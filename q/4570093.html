@@ -1,0 +1,114 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to get notified about changes of the history via history.pushState?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to get notified about changes of the history via history.pushState?</h1>
+<p class="meta"><b>258 votes</b> · asked 2010-12-31 by Felix Kling · <span class="tag">javascript</span><span class="tag">firefox-addon</span><span class="tag">browser-history</span><span class="tag">pushstate</span> · <a href="https://stackoverflow.com/questions/4570093/how-to-get-notified-about-changes-of-the-history-via-history-pushstate">original on Stack Overflow</a></p>
+<p>So now that HTML5 introduces <a href="http://www.w3.org/TR/html5/history.html#the-history-interface" rel="noreferrer"><code>history.pushState</code></a> to change the browsers history, websites start using this in combination with Ajax instead of changing the fragment identifier of the URL.</p>
+<p>Sadly that means that those calls cannot be detect anymore by <code>onhashchange</code>.</p>
+<p><strong>My question is:</strong> Is there a reliable way (hack? ;)) to detect when a website uses <code>history.pushState</code>? The specification does not state anything about events that are raised (at least I couldn't find anything).<br />
+I tried to create a facade and replaced <code>window.history</code> with my own JavaScript object, but it didn't have any effect at all.</p>
+<p><strong>Further explanation:</strong> I'm developing a Firefox add-on that needs to detect these changes and act accordingly.<br />
+I know there was a similar question a few days ago that asked whether listening to some <a href="https://developer.mozilla.org/en-US/docs/Web/Events" rel="noreferrer">DOM events</a> would be efficient but I would rather not rely on that because these events can be generated for a lot of different reasons.</p>
+<p><strong>Update:</strong></p>
+<p><a href="http://jsfiddle.net/fkling/vV9vd/" rel="noreferrer">Here is a jsfiddle</a> (use Firefox 4 or Chrome 8) that shows that <code>onpopstate</code> is not triggered when <code>pushState</code> is called (or am I doing something wrong? Feel free to improve it!).</p>
+<p><strong>Update 2:</strong></p>
+<p>Another (side) problem is that <code>window.location</code> is not updated when using <code>pushState</code> (but I read about this already here on SO I think).</p>
+
+<div class="ans acc"><p class="meta"><b>261 votes</b> · ✔ accepted answer · by gblazex · 2011-01-03 · <a href="https://stackoverflow.com/a/4585031">original</a></p><blockquote>
+  <p><strong>5.5.9.1 Event definitions</strong></p>
+  
+  <p>The <strong>popstate</strong> event is fired in certain cases when navigating to a session history entry.</p>
+</blockquote>
+
+<p>According to this, there is no reason for popstate to be fired when you use <code>pushState</code>. But an event such as <code>pushstate</code> would come in handy. Because <code>history</code> is a host object, you should be careful with it, but Firefox seems to be nice in this case. This code works just fine:</p>
+
+<pre><code>(function(history){
+    var pushState = history.pushState;
+    history.pushState = function(state) {
+        if (typeof history.onpushstate == "function") {
+            history.onpushstate({state: state});
+        }
+        // ... whatever else you want to do
+        // maybe call onhashchange e.handler
+        return pushState.apply(history, arguments);
+    };
+})(window.history);
+</code></pre>
+
+<p>Your jsfiddle <em><a href="http://jsfiddle.net/UZHTW/1/" rel="noreferrer">becomes</a></em>:</p>
+
+<pre><code>window.onpopstate = history.onpushstate = function(e) { ... }
+</code></pre>
+
+<p>You can monkey-patch <code>window.history.replaceState</code> in the same way.</p>
+
+<p><em>Note: of course you can add <code>onpushstate</code> simply to the global object, and you can even make it handle more events via <code>add/removeListener</code></em></p>
+</div>
+<div class="ans"><p class="meta"><b>59 votes</b> · by Kalanj Djordje Djordje · 2020-11-20 · <a href="https://stackoverflow.com/a/64927639">original</a></p><p>I do this with simple proxy. This is an alternative to prototype</p>
+<pre><code>window.history.pushState = new Proxy(window.history.pushState, {
+  apply: (target, thisArg, argArray) =&gt; {
+    // trigger here what you need
+    return target.apply(thisArg, argArray);
+  },
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>24 votes</b> · by CBHacking · 2019-01-15 · <a href="https://stackoverflow.com/a/54209263">original</a></p><p>Finally found the &quot;correct&quot; (no monkeypatching, no risk of breaking other code) way to do this! It requires adding a privilege to your extension (which, yes person who helpfully pointed this out in the comments, it's for the extension API <em>which is what was asked for</em>) and using the background page (not just a content script), but it does work.</p>
+<p>The event you want is <a href="https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/webNavigation/onHistoryStateUpdated" rel="noreferrer"><code>browser.webNavigation.onHistoryStateUpdated</code></a>, which is fired when a page uses the <code>history</code> API to change the URL. It only fires for sites that you have permission to access, and you can also use a URL filter to further cut down on the spam if you need to. It requires the <code>webNavigation</code> permission (and of course host permission for the relevant domain(s)).</p>
+<p>The event callback gets the tab ID, the URL that is being &quot;navigated&quot; to, and other such details. If you need to take an action in the content script on that page when the event fires, either inject the relevant script directly from the background page, or have the content script open a <code>port</code> to the background page when it loads, have the background page save that port in a collection indexed by tab ID, and send a message across the relevant port (from the background script to the content script) when the event fires.</p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by Mir-Ismaili · 2021-07-17 · <a href="https://stackoverflow.com/a/68418536">original</a></p><p>Thank <a href="https://stackoverflow.com/users/1584157/kalanj-djordje-djordje">@KalanjDjordjeDjordje</a> for <a href="https://stackoverflow.com/a/64927639/5318303">his answer</a>. I tried to make his idea a complete solution:</p>
+<pre class="lang-js prettyprint-override"><code>const onChangeState = (state, title, url, isReplace) =&gt; { 
+    // define your listener here ...
+}
+
+// set onChangeState() listener:
+['pushState', 'replaceState'].forEach((changeState) =&gt; {
+    // store original values under underscored keys (`window.history._pushState()` and `window.history._replaceState()`):
+    window.history['_' + changeState] = window.history[changeState]
+    
+    window.history[changeState] = new Proxy(window.history[changeState], {
+        apply (target, thisArg, argList) {
+            const [state, title, url] = argList
+            onChangeState(state, title, url, changeState === 'replaceState')
+            
+            return target.apply(thisArg, argList)
+        },
+    })
+})
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Rudie · 2014-09-04 · <a href="https://stackoverflow.com/a/25673946">original</a></p><p>I used to use this:</p>
+
+<pre><code>var _wr = function(type) {
+    var orig = history[type];
+    return function() {
+        var rv = orig.apply(this, arguments);
+        var e = new Event(type);
+        e.arguments = arguments;
+        window.dispatchEvent(e);
+        return rv;
+    };
+};
+history.pushState = _wr('pushState'), history.replaceState = _wr('replaceState');
+
+window.addEventListener('replaceState', function(e) {
+    console.warn('THEY DID IT AGAIN!');
+});
+</code></pre>
+
+<p>It's almost the same as <a href="4570093.html">galambalazs</a> did.</p>
+
+<p>It's usually overkill though. And it might not work in all browsers. (I only care about my version of my browser.)</p>
+
+<p>(And it leaves a var <code>_wr</code>, so you might want to wrap it or something. I didn't care about that.)</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by Doliman100 · 2020-08-21 · <a href="https://stackoverflow.com/a/63533418">original</a></p><p>In addition to other answers. Instead of storing the original function, we can use the History interface.</p>
+<pre><code>history.pushState = function()
+{
+    // ...
+
+    History.prototype.pushState.apply(history, arguments);
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 18 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

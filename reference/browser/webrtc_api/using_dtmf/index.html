@@ -1,0 +1,320 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Using DTMF with WebRTC</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="webrtc_api/using_dtmf"><main><h1>Using DTMF with WebRTC</h1><p>In order to more fully support audio/video conferencing, <a href="../index.html">WebRTC</a> supports sending <a href="https://developer.mozilla.org/en-US/docs/Glossary/DTMF">DTMF</a> to the remote peer on an <a href="../../rtcpeerconnection/index.html"><code>RTCPeerConnection</code></a>. This article offers a brief high-level overview of how DTMF works over WebRTC, then provides a guide for everyday developers about how to send DTMF over an <code>RTCPeerConnection</code>. The DTMF system is often referred to as &quot;touch tone,&quot; after an old trade name for the system.</p>
+<p>WebRTC doesn't send DTMF codes as audio data. Instead, they're sent out-of-band, as RTP payloads. Note, however, that although it's possible to <em>send</em> DTMF using WebRTC, there is currently no way to detect or receive <em>incoming</em> DTMF. WebRTC currently ignores these payloads; this is because WebRTC's DTMF support is primarily intended for use with legacy telephone services that rely on DTMF tones to perform tasks such as:</p>
+<ul>
+<li>Teleconferencing systems</li>
+<li>Menu systems</li>
+<li>Voicemail systems</li>
+<li>Entry of credit card or other payment information</li>
+<li>Passcode entry</li>
+</ul>
+<blockquote>
+<p><strong>Note:</strong>
+While the DTMF is not sent to the remote peer as audio, browsers may choose to play the corresponding tone to the local user as part of their user experience, since users are typically used to hearing their phone play the tones audibly.</p>
+</blockquote>
+<h2 id="sending_dtmf_on_an_rtcpeerconnection">Sending DTMF on an RTCPeerConnection</h2>
+<p>A given <a href="../../rtcpeerconnection/index.html"><code>RTCPeerConnection</code></a> can have multiple media tracks sent or received on it. When you wish to transmit DTMF signals, you first need to decide which track to send them on, since DTMF is sent as a series of out-of-band payloads on the <a href="../../rtcrtpsender/index.html"><code>RTCRtpSender</code></a> responsible for transmitting that track's data to the other peer.</p>
+<p><a href="../../rtcpeerconnection/addtrack/index.html"><code>RTCPeerConnection.addTrack()</code></a> returns the <code>RTCRtpSender</code> for the track you add, so you usually have the sender you need already. You can also find it later with <a href="../../rtcpeerconnection/getsenders/index.html"><code>RTCPeerConnection.getSenders()</code></a>.</p>
+<p>Read the sender's <a href="../../rtcrtpsender/dtmf/index.html"><code>dtmf</code></a> property to get the <a href="../../rtcdtmfsender/index.html"><code>RTCDTMFSender</code></a> for that track. Only audio senders have one; video senders return <code>null</code>.</p>
+<p>Call <a href="../../rtcdtmfsender/insertdtmf/index.html"><code>RTCDTMFSender.insertDTMF()</code></a> to enqueue tones. The <code>RTCRtpSender</code> sends them to the other peer as packets alongside the track's audio data. Since the tones ride along with the audio, the connection must be connected and sending, and the two peers must have negotiated the <code>audio/telephone-event</code> codec. Until then, <a href="../../rtcdtmfsender/caninsertdtmf/index.html"><code>canInsertDTMF</code></a> is <code>false</code> and <code>insertDTMF()</code> throws an <code>InvalidStateError</code>. Waiting for the connection state to become <code>connected</code> is usually enough.</p>
+<p>Each time a tone starts playing out, the <code>RTCDTMFSender</code> receives a <a href="../../rtcdtmfsender/tonechange_event/index.html"><code>tonechange</code></a> event whose <a href="../../rtcdtmftonechangeevent/tone/index.html"><code>tone</code></a> property names that tone. This is an opportunity to update interface elements, for example. When the tone buffer is empty, indicating that all the tones have been sent, a <code>tonechange</code> event with its <code>tone</code> property set to <code>&quot;&quot;</code> (an empty string) is delivered.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Older code might be using the deprecated, non-standard <a href="../../rtcpeerconnection/createdtmfsender/index.html"><code>RTCPeerConnection.createDTMFSender()</code></a> method instead. Firefox and Safari never implemented it, and Chrome is removing it. Use <a href="../../rtcrtpsender/dtmf/index.html"><code>RTCRtpSender.dtmf</code></a> in new code.</p>
+</blockquote>
+<p>If you'd like to know more about how this works, read <a href="https://datatracker.ietf.org/doc/html/rfc3550">RFC 3550</a> and <a href="https://datatracker.ietf.org/doc/html/rfc4733">RFC 4733</a>. The details of how DTMF payloads are handled on RTP are beyond the scope of this article. Instead, we'll focus on how to use DTMF within the context of an <a href="../../rtcpeerconnection/index.html"><code>RTCPeerConnection</code></a> by studying how an example works.</p>
+<h2 id="simple_example">Simple example</h2>
+<p>This simple example constructs two <a href="../../rtcpeerconnection/index.html"><code>RTCPeerConnection</code></a>s, establishes a connection between them, then waits for the user to click a &quot;Dial&quot; button. When the button is clicked, a DTMF string is sent over the connection using <a href="../../rtcdtmfsender/insertdtmf/index.html"><code>RTCDTMFSender.insertDTMF()</code></a>. Once the tones finish transmitting, the connection is closed.</p>
+<blockquote>
+<p><strong>Note:</strong>
+This example is obviously somewhat contrived, since normally the two <code>RTCPeerConnection</code> objects would exist on different devices, and signaling would be done over the network instead of it all being linked up inline as it is here.</p>
+</blockquote>
+<h3 id="html">HTML</h3>
+<p>The HTML for this example is very basic; there are only three elements of importance:</p>
+<ul>
+<li>An <a href="../../../html/reference/elements/audio/index.html"><code>&lt;audio&gt;</code></a> element to play the audio received by the <code>RTCPeerConnection</code> being &quot;called.&quot;</li>
+<li>A <a href="../../../html/reference/elements/button/index.html"><code>&lt;button&gt;</code></a> element to trigger creating and connecting the two <code>RTCPeerConnection</code> objects, then sending the DTMF tones.</li>
+<li>A <a href="../../../html/reference/elements/div/index.html"><code>&lt;div&gt;</code></a> to receive and display log text to show status information.</li>
+</ul>
+<pre><code class="language-html">&lt;p&gt;
+  This example demonstrates the use of DTMF in WebRTC. Note that this example is
+  &quot;cheating&quot; by generating both peers in one code stream, rather than having
+  each be a truly separate entity.
+&lt;/p&gt;
+
+&lt;audio id=&quot;audio&quot; autoplay controls&gt;&lt;/audio&gt;&lt;br /&gt;
+&lt;button name=&quot;dial&quot; id=&quot;dial&quot;&gt;Dial&lt;/button&gt;
+
+&lt;div class=&quot;log&quot;&gt;&lt;/div&gt;
+</code></pre>
+<h3 id="javascript">JavaScript</h3>
+<p>Let's take a look at the JavaScript code next. Keep in mind that the process of establishing the connection is somewhat contrived here; you normally don't build both ends of the connection in the same document.</p>
+<h4 id="global_variables">Global variables</h4>
+<p>First, we establish global variables.</p>
+<pre><code class="language-js">const dialString = &quot;12024561111&quot;;
+
+const dialButton = document.querySelector(&quot;#dial&quot;);
+const logElement = document.querySelector(&quot;.log&quot;);
+const audioElement = document.querySelector(&quot;#audio&quot;);
+
+let callerPC;
+let receiverPC;
+let dtmfSender;
+</code></pre>
+<p>These are, in order:</p>
+<ul>
+<li><code>dialString</code>
+<ul>
+<li class="def">The DTMF string the caller will send when the &quot;Dial&quot; button is clicked.</li>
+</ul>
+</li>
+<li><code>dialButton</code>, <code>logElement</code>, and <code>audioElement</code>
+<ul>
+<li class="def">The elements from the HTML section: the button that starts the call, the box we log status messages to, and the <code>&lt;audio&gt;</code> element that plays the audio the receiver gets.</li>
+</ul>
+</li>
+<li><code>callerPC</code> and <code>receiverPC</code>
+<ul>
+<li class="def">The <a href="../../rtcpeerconnection/index.html"><code>RTCPeerConnection</code></a> objects representing the caller and the receiver, respectively. These get created when the call starts up, in our <code>connectAndDial()</code> function, as shown in <a href="#starting_the_connection_process">Starting the connection process</a>.</li>
+</ul>
+</li>
+<li><code>dtmfSender</code>
+<ul>
+<li class="def">The <a href="../../rtcdtmfsender/index.html"><code>RTCDTMFSender</code></a> we send the tones on. We get it from the caller's audio sender in <code>connectAndDial()</code>.</li>
+</ul>
+</li>
+</ul>
+<h4 id="initialization">Initialization</h4>
+<p>We add an event listener to the dial button so that clicking it calls the <code>connectAndDial()</code> function to begin the connection process.</p>
+<pre><code class="language-js">dialButton.addEventListener(&quot;click&quot;, connectAndDial);
+</code></pre>
+<h4 id="starting_the_connection_process">Starting the connection process</h4>
+<p>When the dial button is clicked, <code>connectAndDial()</code> is called. This starts building the WebRTC connection in preparation for sending the DTMF codes.</p>
+<pre><code class="language-js">async function connectAndDial() {
+  callerPC = new RTCPeerConnection();
+  receiverPC = new RTCPeerConnection();
+
+  callerPC.addEventListener(&quot;negotiationneeded&quot;, negotiate);
+  callerPC.addEventListener(&quot;connectionstatechange&quot;, dialWhenConnected);
+
+  callerPC.addEventListener(&quot;icecandidate&quot;, (event) =&gt; {
+    addCandidate(receiverPC, event.candidate);
+  });
+  receiverPC.addEventListener(&quot;icecandidate&quot;, (event) =&gt; {
+    addCandidate(callerPC, event.candidate);
+  });
+
+  receiverPC.addEventListener(&quot;track&quot;, (event) =&gt; {
+    audioElement.srcObject = event.streams[0];
+  });
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    log(&quot;Got access to the microphone.&quot;);
+
+    const [track] = stream.getAudioTracks();
+    const sender = callerPC.addTrack(track, stream);
+
+    // The track is an audio track, so the sender has a DTMF sender
+    dtmfSender = sender.dtmf;
+    dtmfSender.addEventListener(&quot;tonechange&quot;, handleToneChange);
+  } catch (err) {
+    log(`Error getting the microphone: ${err}`);
+  }
+}
+</code></pre>
+<p>First we create both <code>RTCPeerConnection</code> objects: <code>callerPC</code> for the caller and <code>receiverPC</code> for the receiver.</p>
+<p>Then we add event listeners. The caller's <a href="../../rtcpeerconnection/negotiationneeded_event/index.html"><code>negotiationneeded</code></a> event tells us to negotiate the connection, and its <a href="../../rtcpeerconnection/connectionstatechange_event/index.html"><code>connectionstatechange</code></a> event tells us when the connection is up, which is when we dial. Each connection's <a href="../../rtcpeerconnection/icecandidate_event/index.html"><code>icecandidate</code></a> event hands us a candidate to pass to the other peer. The receiver's <a href="../../rtcpeerconnection/track_event/index.html"><code>track</code></a> event fires when the incoming audio arrives, and we attach its stream to the <code>&lt;audio&gt;</code> element to play it.</p>
+<p>Finally we call <a href="../../mediadevices/getusermedia/index.html"><code>getUserMedia()</code></a> to get the caller's microphone, and add its audio track to the caller with <a href="../../rtcpeerconnection/addtrack/index.html"><code>addTrack()</code></a>. That returns the <a href="../../rtcrtpsender/index.html"><code>RTCRtpSender</code></a> for the track, whose <a href="../../rtcrtpsender/dtmf/index.html"><code>dtmf</code></a> property is the <a href="../../rtcdtmfsender/index.html"><code>RTCDTMFSender</code></a> we'll send tones on. We listen for its <a href="../../rtcdtmfsender/tonechange_event/index.html"><code>tonechange</code></a> event so we get notified each time a tone plays.</p>
+<p>Adding the track also causes the <code>negotiationneeded</code> event to fire, which starts negotiation.</p>
+<h4 id="negotiating_the_connection">Negotiating the connection</h4>
+<p>Because we control both ends of the call, <code>negotiate()</code> can play both parts, passing each description straight to the other connection instead of over a signaling channel.</p>
+<pre><code class="language-js">async function negotiate() {
+  try {
+    log(&quot;Negotiating…&quot;);
+    await callerPC.setLocalDescription();
+    await receiverPC.setRemoteDescription(callerPC.localDescription);
+    await receiverPC.setLocalDescription();
+    await callerPC.setRemoteDescription(receiverPC.localDescription);
+  } catch (err) {
+    log(`Error during negotiation: ${err}`);
+  }
+}
+</code></pre>
+<p>Calling <a href="../../rtcpeerconnection/setlocaldescription/index.html"><code>setLocalDescription()</code></a> with no parameters creates the right description for the connection's current state — an offer for the caller, an answer for the receiver — so we don't need <code>createOffer()</code> or <code>createAnswer()</code>. The steps are:</p>
+<ol>
+<li>The caller sets its local description, which produces an offer.</li>
+<li>The receiver takes that offer as its remote description, so it knows how the caller is configured.</li>
+<li>The receiver sets its own local description, which produces an answer.</li>
+<li>The caller takes that answer as its remote description, so it knows how the receiver is configured.</li>
+<li>If anything fails, the <code>catch</code> block logs the error.</li>
+</ol>
+<h4 id="exchanging_ice_candidates">Exchanging ICE candidates</h4>
+<p>Each time a connection's ICE layer comes up with a candidate, it fires an <a href="../../rtcpeerconnection/icecandidate_event/index.html"><code>icecandidate</code></a> event. Normally you'd send the candidate to the other peer over your signaling channel. In this example, both peers are in the same page, so we hand the candidate directly to the other connection with <a href="../../rtcpeerconnection/addicecandidate/index.html"><code>addIceCandidate()</code></a>.</p>
+<pre><code class="language-js">async function addCandidate(pc, candidate) {
+  try {
+    await pc.addIceCandidate(candidate);
+  } catch (err) {
+    log(`Error adding candidate: ${err}`);
+  }
+}
+</code></pre>
+<p>A <code>null</code> candidate means the connection has no more candidates to offer, and acts as an end-of-candidates signal to the peer.</p>
+<h4 id="dialing_once_the_connection_is_open">Dialing once the connection is open</h4>
+<p>We send the DTMF string as soon as the connection is established. The caller's <a href="../../rtcpeerconnection/connectionstatechange_event/index.html"><code>connectionstatechange</code></a> event fires whenever the <a href="../../rtcpeerconnection/connectionstate/index.html"><code>connectionState</code></a> changes, so we watch for the <code>connected</code> state.</p>
+<pre><code class="language-js">function dialWhenConnected() {
+  log(`Caller's connection state changed to ${callerPC.connectionState}`);
+
+  if (callerPC.connectionState !== &quot;connected&quot;) {
+    return;
+  }
+  log(`Sending DTMF: &quot;${dialString}&quot;`);
+  dtmfSender.insertDTMF(dialString, 400, 50);
+}
+</code></pre>
+<p>Our call to <a href="../../rtcdtmfsender/insertdtmf/index.html"><code>insertDTMF()</code></a> specifies not only the DTMF to send (<code>dialString</code>), but also the length of each tone in milliseconds (400 ms) and the amount of time between tones (50 ms).</p>
+<h4 id="when_a_tone_finishes_playing">When a tone finishes playing</h4>
+<p>Each time a DTMF tone plays, a <a href="../../rtcdtmfsender/tonechange_event/index.html"><code>tonechange</code></a> event is delivered to the <code>RTCDTMFSender</code>. The event listener for <code>tonechange</code> events is implemented as the <code>handleToneChange()</code> function.</p>
+<pre><code class="language-js">function handleToneChange(event) {
+  if (event.tone !== &quot;&quot;) {
+    log(`Tone played: ${event.tone}`);
+    return;
+  }
+  log(&quot;All tones have played. Disconnecting.&quot;);
+
+  for (const pc of [callerPC, receiverPC]) {
+    for (const sender of pc.getSenders()) {
+      sender.track?.stop();
+    }
+    pc.close();
+  }
+  audioElement.pause();
+  audioElement.srcObject = null;
+}
+</code></pre>
+<p>The <a href="../../rtcdtmfsender/tonechange_event/index.html"><code>tonechange</code></a> event is used both to indicate when an individual tone has played and when all tones have finished playing. The event's <a href="../../rtcdtmftonechangeevent/tone/index.html"><code>tone</code></a> property is a string indicating which tone just played. If all tones have finished playing, <code>tone</code> is an empty string; when that's the case, <a href="../../rtcdtmfsender/tonebuffer/index.html"><code>RTCDTMFSender.toneBuffer</code></a> is empty.</p>
+<p>In this example, we log to the screen which tone just played. In a more advanced application, you might update the user interface, for example, to indicate which tone is currently playing.</p>
+<p>On the other hand, if the tone buffer is empty, our example is designed to disconnect the call. For each connection, we call <a href="../../mediastreamtrack/stop/index.html"><code>stop()</code></a> on each <a href="../../rtcrtpsender/index.html"><code>RTCRtpSender</code></a>'s track to stop everything we're sending, then close the connection with <a href="../../rtcpeerconnection/close/index.html"><code>close()</code></a>. Closing a connection also ends the tracks it was receiving.</p>
+<p>Then we pause the <a href="../../../html/reference/elements/audio/index.html"><code>&lt;audio&gt;</code></a> element and set its <a href="../../htmlmediaelement/srcobject/index.html"><code>srcObject</code></a> to <code>null</code>, which detaches the audio stream from it.</p>
+<h4 id="logging">Logging</h4>
+<p>A simple <code>log()</code> function is used throughout the code to append text to a <a href="../../../html/reference/elements/div/index.html"><code>&lt;div&gt;</code></a> box for displaying status and errors to the user.</p>
+<pre><code class="language-js">function log(msg) {
+  logElement.innerText += `${msg}\n`;
+}
+</code></pre>
+<h3 id="result">Result</h3>
+<p>You can try this example here. When you click the &quot;Dial&quot; button, you should see a series of logging messages output; then the dialing will begin. If your browser plays the tones audibly as part of its user experience, you should hear them as they're transmitted.</p>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:530px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;p&gt;
+  This example demonstrates the use of DTMF in WebRTC. Note that this example is
+  &quot;cheating&quot; by generating both peers in one code stream, rather than having
+  each be a truly separate entity.
+&lt;/p&gt;
+
+&lt;audio id=&quot;audio&quot; autoplay controls&gt;&lt;/audio&gt;&lt;br /&gt;
+&lt;button name=&quot;dial&quot; id=&quot;dial&quot;&gt;Dial&lt;/button&gt;
+
+&lt;div class=&quot;log&quot;&gt;&lt;/div&gt;
+&lt;script&gt;const dialString = &quot;12024561111&quot;;
+
+const dialButton = document.querySelector(&quot;#dial&quot;);
+const logElement = document.querySelector(&quot;.log&quot;);
+const audioElement = document.querySelector(&quot;#audio&quot;);
+
+let callerPC;
+let receiverPC;
+let dtmfSender;
+
+dialButton.addEventListener(&quot;click&quot;, connectAndDial);
+
+async function connectAndDial() {
+  callerPC = new RTCPeerConnection();
+  receiverPC = new RTCPeerConnection();
+
+  callerPC.addEventListener(&quot;negotiationneeded&quot;, negotiate);
+  callerPC.addEventListener(&quot;connectionstatechange&quot;, dialWhenConnected);
+
+  callerPC.addEventListener(&quot;icecandidate&quot;, (event) =&gt; {
+    addCandidate(receiverPC, event.candidate);
+  });
+  receiverPC.addEventListener(&quot;icecandidate&quot;, (event) =&gt; {
+    addCandidate(callerPC, event.candidate);
+  });
+
+  receiverPC.addEventListener(&quot;track&quot;, (event) =&gt; {
+    audioElement.srcObject = event.streams[0];
+  });
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    log(&quot;Got access to the microphone.&quot;);
+
+    const [track] = stream.getAudioTracks();
+    const sender = callerPC.addTrack(track, stream);
+
+    // The track is an audio track, so the sender has a DTMF sender
+    dtmfSender = sender.dtmf;
+    dtmfSender.addEventListener(&quot;tonechange&quot;, handleToneChange);
+  } catch (err) {
+    log(`Error getting the microphone: ${err}`);
+  }
+}
+
+async function negotiate() {
+  try {
+    log(&quot;Negotiating…&quot;);
+    await callerPC.setLocalDescription();
+    await receiverPC.setRemoteDescription(callerPC.localDescription);
+    await receiverPC.setLocalDescription();
+    await callerPC.setRemoteDescription(receiverPC.localDescription);
+  } catch (err) {
+    log(`Error during negotiation: ${err}`);
+  }
+}
+
+async function addCandidate(pc, candidate) {
+  try {
+    await pc.addIceCandidate(candidate);
+  } catch (err) {
+    log(`Error adding candidate: ${err}`);
+  }
+}
+
+function dialWhenConnected() {
+  log(`Caller&#x27;s connection state changed to ${callerPC.connectionState}`);
+
+  if (callerPC.connectionState !== &quot;connected&quot;) {
+    return;
+  }
+  log(`Sending DTMF: &quot;${dialString}&quot;`);
+  dtmfSender.insertDTMF(dialString, 400, 50);
+}
+
+function handleToneChange(event) {
+  if (event.tone !== &quot;&quot;) {
+    log(`Tone played: ${event.tone}`);
+    return;
+  }
+  log(&quot;All tones have played. Disconnecting.&quot;);
+
+  for (const pc of [callerPC, receiverPC]) {
+    for (const sender of pc.getSenders()) {
+      sender.track?.stop();
+    }
+    pc.close();
+  }
+  audioElement.pause();
+  audioElement.srcObject = null;
+}
+
+function log(msg) {
+  logElement.innerText += `${msg}\n`;
+}
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<p>Once transmission of the tones is complete, the connection is closed. You can click &quot;Dial&quot; again to reconnect and send the tones.</p>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../index.html">WebRTC API</a></li>
+<li><a href="../session_lifetime/index.html">Lifetime of a WebRTC session</a></li>
+<li><a href="../signaling_and_video_calling/index.html">Signaling and video calling</a> (a tutorial and example which explains the signaling process in more detail)</li>
+<li><a href="../protocols/index.html">Introduction to WebRTC protocols</a></li>
+</ul>
+<hr><p class="meta">“Using DTMF with WebRTC” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Using_DTMF/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Using_DTMF">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

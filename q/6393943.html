@@ -1,0 +1,378 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to convert a string in dot notation into an object reference?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to convert a string in dot notation into an object reference?</h1>
+<p class="meta"><b>327 votes</b> · asked 2011-06-17 by nevf · <span class="tag">javascript</span> · <a href="https://stackoverflow.com/questions/6393943/how-to-convert-a-string-in-dot-notation-into-an-object-reference">original on Stack Overflow</a></p>
+<p>Given a JavaScript object,</p>
+<pre><code>var obj = { a: { b: '1', c: '2' } }
+</code></pre>
+<p>and a string</p>
+<pre><code>&quot;a.b&quot;
+</code></pre>
+<p>how can I convert the string to dot notation so I can go</p>
+<pre><code>var val = obj.a.b
+</code></pre>
+<p>If the string was just <code>'a'</code>, I could use <code>obj[a]</code>. But this is more complex. I imagine there is some straightforward method, but it escapes me at present.</p>
+
+<div class="ans"><p class="meta"><b>606 votes</b> · by ninjagecko · 2011-06-17 · <a href="https://stackoverflow.com/a/6394168">original</a></p><blockquote>
+<p><strong>recent note:</strong> While I'm flattered that this answer has gotten many upvotes, I am also somewhat horrified. If one needs to convert dot-notation strings like &quot;x.a.b.c&quot; into references, it could (maybe) be a sign that there is something very wrong going on (unless maybe you're performing some strange deserialization).</p>
+</blockquote>
+<blockquote>
+<p>That is to say, novices who find their way to this answer must ask themselves the question &quot;why am I doing this?&quot;</p>
+</blockquote>
+<blockquote>
+<p>It is of course generally fine to do this if your use case is small and you will not run into performance issues, AND you won't need to build upon your abstraction to make it more complicated later. In fact, if this will reduce code complexity and keep things simple, you <em>should</em> probably go ahead and do what OP is asking for. However, if that's not the case, consider if any of these apply:</p>
+</blockquote>
+<blockquote>
+<p><em>case 1</em>: As the primary method of working with your data (e.g. as your app's default form of passing objects around and dereferencing them). Like asking &quot;how can I look up a function or variable name from a string&quot;.</p>
+</blockquote>
+<blockquote>
+<ul>
+<li>This is bad programming practice (unnecessary metaprogramming specifically, and kind of violates function side-effect-free coding style, and will have performance hits). Novices who find themselves in this case, should instead consider working with array representations, e.g. ['x','a','b','c'], or even something more direct/simple/straightforward if possible: like not losing track of the references themselves in the first place (most ideal if it's only client-side or only server-side), etc. (A pre-existing unique id would be inelegant to add, but could be used if the spec otherwise requires its existence regardless.)</li>
+</ul>
+</blockquote>
+<blockquote>
+<p><em>case 2</em>: Working with serialized data, or data that will be displayed to the user. Like using a date as a string &quot;1999-12-30&quot; rather than a Date object (which can cause timezone bugs or added serialization complexity if not careful). Or you know what you're doing.</p>
+</blockquote>
+<blockquote>
+<ul>
+<li>This is maybe fine. Be careful that there are no dot strings &quot;.&quot; in your sanitized input fragments.</li>
+</ul>
+</blockquote>
+<blockquote>
+<p>If you find yourself using this answer all the time and converting back and forth between string and array, you may be in the bad case, and should consider an alternative.</p>
+</blockquote>
+<p>Here's an elegant one-liner that's 10x shorter than the other solutions:</p>
+<pre><code>function index(obj,i) {return obj[i]}
+'a.b.etc'.split('.').reduce(index, obj)
+</code></pre>
+<p>[edit] Or in ECMAScript 6:</p>
+<pre><code>'a.b.etc'.split('.').reduce((o,i)=&gt; o[i], obj)
+</code></pre>
+<p>(Not that I think eval always bad like others suggest it is (though it usually is), nevertheless those people will be pleased that this method doesn't use eval. The above will find <code>obj.a.b.etc</code> given <code>obj</code> and the string <code>&quot;a.b.etc&quot;</code>.)</p>
+<p>In response to those who still are afraid of using <code>reduce</code> despite it being in the ECMA-262 standard (5th edition), here is a two-line recursive implementation:</p>
+<pre><code>function multiIndex(obj,is) {  // obj,['1','2','3'] -&gt; ((obj['1'])['2'])['3']
+    return is.length ? multiIndex(obj[is[0]],is.slice(1)) : obj
+}
+function pathIndex(obj,is) {   // obj,'1.2.3' -&gt; multiIndex(obj,['1','2','3'])
+    return multiIndex(obj,is.split('.'))
+}
+pathIndex('a.b.etc')
+</code></pre>
+<p>Depending on the optimizations the JS compiler is doing, you may want to make sure any nested functions are not re-defined on every call via the usual methods (placing them in a closure, object, or global namespace).</p>
+<p><strong>edit</strong>:</p>
+<p>To answer an interesting question in the comments:</p>
+<blockquote>
+<p>how would you turn this into a setter as well? Not only returning the values by path, but also setting them if a new value is sent into the function? – Swader Jun 28 at 21:42</p>
+</blockquote>
+<p>(sidenote: sadly can't return an object with a Setter, as that would violate the calling convention; commenter seems to instead be referring to a general setter-style function with side-effects like <code>index(obj,&quot;a.b.etc&quot;, value)</code> doing <code>obj.a.b.etc = value</code>.)</p>
+<p>The <code>reduce</code> style is not really suitable to that, but we can modify the recursive implementation:</p>
+<pre><code>function index(obj,is, value) {
+    if (typeof is == 'string')
+        return index(obj,is.split('.'), value);
+    else if (is.length==1 &amp;&amp; value!==undefined)
+        return obj[is[0]] = value;
+    else if (is.length==0)
+        return obj;
+    else
+        return index(obj[is[0]],is.slice(1), value);
+}
+</code></pre>
+<p>Demo:</p>
+<pre><code>&gt; obj = {a:{b:{etc:5}}}
+
+&gt; index(obj,'a.b.etc')
+5
+&gt; index(obj,['a','b','etc'])   #works with both strings and lists
+5
+
+&gt; index(obj,'a.b.etc', 123)    #setter-mode - third argument (possibly poor form)
+123
+
+&gt; index(obj,'a.b.etc')
+123
+</code></pre>
+<p>...though personally I'd recommend making a separate function <code>setIndex(...)</code>. I would like to end on a side-note that the original poser of the question could (should?) be working with arrays of indices (which they can get from <code>.split</code>), rather than strings; though there's usually nothing wrong with a convenience function.</p>
+<hr />
+<p>A commenter asked:</p>
+<blockquote>
+<p>what about arrays? something like &quot;a.b[4].c.d[1][2][3]&quot; ? –AlexS</p>
+</blockquote>
+<p>Javascript is a very weird language; in general objects can only have strings as their property keys, so for example if <code>x</code> was a generic object like <code>x={}</code>, then <code>x[1]</code> would become <code>x[&quot;1&quot;]</code>... you read that right... yup...</p>
+<p>Javascript Arrays (which are themselves instances of Object) specifically encourage integer keys, even though you could do something like <code>x=[]; x[&quot;puppy&quot;]=5;</code>.</p>
+<p>But in general (and there are exceptions), <code>x[&quot;somestring&quot;]===x.somestring</code> (when it's allowed; you can't do <code>x.123</code>).</p>
+<p>(Keep in mind that whatever JS compiler you're using might choose, maybe, to compile these down to saner representations if it can prove it would not violate the spec.)</p>
+<p>So the answer to your question would depend on whether you're assuming those objects only accept integers (due to a restriction in your problem domain), or not. Let's assume not. Then a valid expression is a concatenation of a base identifier plus some <code>.identifier</code>s plus some <code>[&quot;stringindex&quot;]</code>s.</p>
+<p>Let us ignore for a moment that we can of course do other things legitimately in the grammar like <code>identifier[0xFA7C25DD].asdf[f(4)?.[5]+k][false][null][undefined][NaN]</code>; integers are not (that) 'special'.</p>
+<p>Commenter's statement would then be equivalent to <code>a[&quot;b&quot;][4][&quot;c&quot;][&quot;d&quot;][1][2][3]</code>, though we should probably also support <code>a.b[&quot;c\&quot;validjsstringliteral&quot;][3]</code>. You'd have to check the <a href="https://www.ecma-international.org/ecma-262/5.1/#sec-7.8.4" rel="noreferrer">ecmascript grammar section on string literals</a> to see how to parse a valid string literal. Technically you'd also want to check (unlike in my first answer) that <code>a</code> is a valid <a href="https://www.ecma-international.org/ecma-262/5.1/#sec-7.6" rel="noreferrer">javascript identifier</a>.</p>
+<p>A simple answer to your question though, <em>if your strings don't contain commas or brackets</em>, would be just be to match length 1+ sequences of characters not in the set <code>,</code> or <code>[</code> or <code>]</code>:</p>
+<pre><code>&gt; &quot;abc[4].c.def[1][2][\&quot;gh\&quot;]&quot;.match(/[^\]\[.]+/g)
+// ^^^ ^  ^ ^^^ ^  ^   ^^^^^
+[&quot;abc&quot;, &quot;4&quot;, &quot;c&quot;, &quot;def&quot;, &quot;1&quot;, &quot;2&quot;, &quot;&quot;gh&quot;&quot;]
+</code></pre>
+<p><em>If your strings don't contain escape characters or <code>&quot;</code> characters</em>, and because IdentifierNames are a sublanguage of StringLiterals (I think???) you could first convert your dots to []:</p>
+<pre><code>&gt; var R=[], demoString=&quot;abc[4].c.def[1][2][\&quot;gh\&quot;]&quot;;
+&gt; for(var match,matcher=/^([^\.\[]+)|\.([^\.\[]+)|\[&quot;([^&quot;]+)&quot;\]|\[(\d+)\]/g; 
+      match=matcher.exec(demoString); ) {
+  R.push(Array.from(match).slice(1).filter(x=&gt; x!==undefined)[0]);
+  // extremely bad code because js regexes are weird, don't use this
+}
+&gt; R
+
+[&quot;abc&quot;, &quot;4&quot;, &quot;c&quot;, &quot;def&quot;, &quot;1&quot;, &quot;2&quot;, &quot;gh&quot;]
+</code></pre>
+<p>Of course, always be careful and never trust your data. Some bad ways to do this that might work for some use cases also include:</p>
+<pre><code>// hackish/wrongish; preprocess your string into &quot;a.b.4.c.d.1.2.3&quot;, e.g.: 
+&gt; yourstring.replace(/]/g,&quot;&quot;).replace(/\[/g,&quot;.&quot;).split(&quot;.&quot;)
+&quot;a.b.4.c.d.1.2.3&quot;  //use code from before
+</code></pre>
+<hr />
+<p>Special 2018 edit:</p>
+<p>Let's go full-circle and do the most inefficient, horribly-overmetaprogrammed solution we can come up with... in the interest of syntactical <strike>purity</strike>hamfistery. With ES6 Proxy objects!... Let's also define some properties which (imho are fine and wonderful but) may break improperly-written libraries. You should perhaps be wary of using this if you care about performance, sanity (yours or others'), your job, etc.</p>
+<pre><code>// [1,2,3][-1]==3 (or just use .slice(-1)[0])
+if (![1][-1])
+    Object.defineProperty(Array.prototype, -1, {get() {return this[this.length-1]}}); //credit to caub
+
+// WARNING: THIS XTREME™ RADICAL METHOD IS VERY INEFFICIENT,
+// ESPECIALLY IF INDEXING INTO MULTIPLE OBJECTS,
+// because you are constantly creating wrapper objects on-the-fly and,
+// even worse, going through Proxy i.e. runtime ~reflection, which prevents
+// compiler optimization
+
+// Proxy handler to override obj[*]/obj.* and obj[*]=...
+var hyperIndexProxyHandler = {
+    get: function(obj,key, proxy) {
+        return key.split('.').reduce((o,i)=&gt; o[i], obj);
+    },
+    set: function(obj,key,value, proxy) {
+        var keys = key.split('.');
+        var beforeLast = keys.slice(0,-1).reduce((o,i)=&gt; o[i], obj);
+        beforeLast[keys[-1]] = value;
+    },
+    has: function(obj,key) {
+        //etc
+    }
+};
+function hyperIndexOf(target) {
+    return new Proxy(target, hyperIndexProxyHandler);
+}
+</code></pre>
+<p>Demo:</p>
+<pre><code>var obj = {a:{b:{c:1, d:2}}};
+console.log(&quot;obj is:&quot;, JSON.stringify(obj));
+
+var objHyper = hyperIndexOf(obj);
+console.log(&quot;(proxy override get) objHyper['a.b.c'] is:&quot;, objHyper['a.b.c']);
+objHyper['a.b.c'] = 3;
+console.log(&quot;(proxy override set) objHyper['a.b.c']=3, now obj is:&quot;, JSON.stringify(obj));
+
+console.log(&quot;(behind the scenes) objHyper is:&quot;, objHyper);
+
+if (!({}).H)
+    Object.defineProperties(Object.prototype, {
+        H: {
+            get: function() {
+                return hyperIndexOf(this); // TODO:cache as a non-enumerable property for efficiency?
+            }
+        }
+    });
+
+console.log(&quot;(shortcut) obj.H['a.b.c']=4&quot;);
+obj.H['a.b.c'] = 4;
+console.log(&quot;(shortcut) obj.H['a.b.c'] is obj['a']['b']['c'] is&quot;, obj.H['a.b.c']);
+</code></pre>
+<p>Output:</p>
+<blockquote>
+<p>obj is: {&quot;a&quot;:{&quot;b&quot;:{&quot;c&quot;:1,&quot;d&quot;:2}}}</p>
+</blockquote>
+<blockquote>
+<p>(proxy override get) objHyper['a.b.c'] is: 1</p>
+</blockquote>
+<blockquote>
+<p>(proxy override set) objHyper['a.b.c']=3, now obj is: {&quot;a&quot;:{&quot;b&quot;:{&quot;c&quot;:3,&quot;d&quot;:2}}}</p>
+</blockquote>
+<blockquote>
+<p>(behind the scenes) objHyper is: Proxy {a: {…}}</p>
+</blockquote>
+<blockquote>
+<p>(shortcut) obj.H['a.b.c']=4</p>
+</blockquote>
+<blockquote>
+<p>(shortcut) obj.H['a.b.c'] is obj['a']['b']['c'] is: 4</p>
+</blockquote>
+<p>inefficient idea: You can modify the above to dispatch based on the input argument; either use the <code>.match(/[^\]\[.]+/g)</code> method to support <code>obj['keys'].like[3]['this']</code>, or if <code>instanceof Array</code>, then just accept an Array as input like <code>keys = ['a','b','c']; obj.H[keys]</code>.</p>
+<hr />
+<p>Per suggestion that maybe you want to handle undefined indices in a 'softer' NaN-style manner (e.g. <code>index({a:{b:{c:...}}}, 'a.x.c')</code> return undefined rather than uncaught TypeError)...:</p>
+<ol>
+<li><p>This makes sense from the perspective of &quot;we should return undefined rather than throw an error&quot; in the 1-dimensional index situation ({})['e.g.']==undefined, so &quot;we should return undefined rather than throw an error&quot; in the N-dimensional situation.</p>
+</li>
+<li><p>This does <em>not</em> make sense from the perspective that we are doing <code>x['a']['x']['c']</code>, which would fail with a TypeError in the above example.</p>
+</li>
+</ol>
+<p>That said, you'd make this work by replacing your reducing function with either:</p>
+<p><code>(o,i)=&gt; o===undefined?undefined:o[i]</code>, or
+<code>(o,i)=&gt; (o||{})[i]</code>.</p>
+<p>(You can make this more efficient by using a for loop and breaking/returning whenever the subresult you'd next index into is undefined, or using a try-catch if you expect such failures to be sufficiently rare.)</p>
+</div>
+<div class="ans"><p class="meta"><b>107 votes</b> · by Petar Ivanov · 2016-08-10 · <a href="https://stackoverflow.com/a/38881329">original</a></p><p>If you can use <a href="https://en.wikipedia.org/wiki/Lodash" rel="noreferrer">Lodash</a>, there is a function, which does exactly that:</p>
+<p><a href="https://lodash.com/docs#get" rel="noreferrer">_.get(object, path, [defaultValue])</a></p>
+<pre><code>var val = _.get(obj, &quot;a.b&quot;);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>44 votes</b> · by 1hko · 2021-10-05 · <a href="https://stackoverflow.com/a/69459511">original</a></p><p><strong>esnext</strong></p>
+<p>You don't need to pull in another dependency every time you wish for new capabilities in your program. Modern JS is very capable and the <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators#optional_chaining_operator" rel="nofollow noreferrer">optional-chaining operator</a> <code>?.</code> is now widely supported and makes this kind of task easy as heck.</p>
+<p>With a single line of code we can write <code>get</code> that takes an input object, <code>t</code> and string <code>path</code>. It works for object <strong>and</strong> arrays of any nesting level  -</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const get = (t, path) =&gt;
+  path.split(".").reduce((r, k) =&gt; r?.[k], t)
+  
+const mydata =
+  { a: { b: [ 0, { c: { d: [ "hello", "world" ] } } ] } }
+
+console.log(get(mydata, "a.b.1.c.d.0"))
+console.log(get(mydata, "a.b.1.c.d.1"))
+console.log(get(mydata, "a.b.x.y.z"))</code></pre>
+</div>
+</div>
+</p>
+<pre class="lang-js prettyprint-override"><code>&quot;hello&quot;
+&quot;world&quot;
+undefined
+</code></pre>
+<p><strong>set</strong></p>
+<p>The <code>set</code> operation is a non-trivial function when you consider an object's values may be other objects or arrays. How should we handle deep sets on objects or arrays that don't exist? Should we create them along the way? And how do you resolve collisions like this one?</p>
+<pre class="lang-js prettyprint-override"><code>set(mydata, &quot;a&quot;, 1)   // { &quot;a&quot;: 1 }
+set(mydata, &quot;a.b&quot;, 2) // Error: cannot set &quot;b&quot; property on number
+</code></pre>
+<p>We'll write a simple <code>set</code> below -</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const get = (t, path) =&gt;
+  path.split(".").reduce((r, k) =&gt; r?.[k], t)
+
+const set = (t, path, value) =&gt; {
+  if (typeof t != "object") throw Error("non-object")
+  if (path == "") throw Error("empty path")
+  const pos = path.indexOf(".")
+  return pos == -1
+    ? (t[path] = value, value)
+    : set(t[path.slice(0, pos)], path.slice(pos + 1), value) 
+}
+
+// build data from previous example
+const mydata = {}
+set(mydata, "a", {})
+set(mydata, "a.b", [])
+set(mydata, "a.b.0", 0)
+set(mydata, "a.b.1", {})
+set(mydata, "a.b.1.c", {})
+set(mydata, "a.b.1.c.d", [])
+set(mydata, "a.b.1.c.d.0", "hello")
+set(mydata, "a.b.1.c.d.1", "world")
+
+// read by path
+console.log(get(mydata, "a.b.1.c.d.0"))
+console.log(get(mydata, "a.b.1.c.d.1"))
+console.log(get(mydata, "a.b.x.y.z"))</code></pre>
+</div>
+</div>
+</p>
+<p><strong>set (advanced)</strong></p>
+<p>But what if we want <code>set</code> to automatically create objects and arrays if they don't already exist? We can do that too -</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const get = (t, path) =&gt;
+  path.split(".").reduce((r, k) =&gt; r?.[k], t)
+
+const set = (t, path, value) =&gt; {
+  if (path == "") return value
+  const [k, next] = path.split({
+    [Symbol.split](s) {
+      const i = s.indexOf(".")
+      return i == -1 ? [s, ""] : [s.slice(0, i), s.slice(i + 1)]
+    }
+  })
+  if (t !== undefined &amp;&amp; typeof t !== "object")
+    throw Error(`cannot set property ${k} of ${typeof t}`)
+  return Object.assign(
+    t ?? (/^\d+$/.test(k) ? [] : {}),
+    { [k]: set(t?.[k], next, value) },
+  )
+}
+
+// build data from previous example
+const mydata = set({}, "a.b.0.c.d", ["hello", "world"])
+
+// print checkpoint
+console.log(JSON.stringify(mydata, null, 2))
+
+// set additional fields
+set(mydata, "a.b.1.c.d.1", "moon")
+set(mydata, "a.b.1.w", "x.y.z")
+
+// ensure changes
+console.log(JSON.stringify(mydata, null, 2))</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>.as-console-wrapper { min-height: 100%; top: 0; }</code></pre>
+</div>
+</div>
+</p>
+<p>If we attempt to set a key on a non-object value that has already been set, a runtime error is raised -</p>
+<pre class="lang-js prettyprint-override"><code>const mydata = { a: 1 }
+set(mydata, &quot;a.foo&quot;, &quot;bar&quot;)
+// Error: cannot set property &quot;foo&quot; of number
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>32 votes</b> · by DarkCrazy · 2017-12-01 · <a href="https://stackoverflow.com/a/47601074">original</a></p><p>You could use <a href="https://www.npmjs.com/package/lodash.get" rel="noreferrer">lodash.get</a></p>
+<p>After installing (<code>npm i lodash.get</code>), use it like this:</p>
+<pre><code>const get = require('lodash.get');
+
+const myObj = { 
+    user: { 
+        firstName: 'Stacky', 
+        lastName: 'Overflowy',
+        list: ['zero', 'one', 'two']
+    }, 
+    id: 123 
+};
+
+console.log(get(myObj, 'user.firstName')); // outputs Stacky
+console.log(get(myObj, 'id'));             // outputs 123
+console.log(get(myObj, 'user.list[1]'));   // outputs one
+
+// You can also update values
+get(myObj, 'user').firstName = 'John';
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>25 votes</b> · by joekarl · 2011-06-17 · <a href="https://stackoverflow.com/a/6394014">original</a></p><p>A little more involved example with recursion.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function recompose(obj, string) {
+  var parts = string.split('.');
+  var newObj = obj[parts[0]];
+  if (parts[1]) {
+    parts.splice(0, 1);
+    var newString = parts.join('.');
+    return recompose(newObj, newString);
+  }
+  return newObj;
+}
+
+var obj = { a: { b: '1', c: '2', d:{a:{b:'blah'}}}};
+console.log(recompose(obj, 'a.d.a.b')); //blah</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>15 votes</b> · by Nina Scholz · 2016-11-16 · <a href="https://stackoverflow.com/a/40634765">original</a></p><p>I suggest to split the path and iterate it and reduce the object you have. This proposal works <strong>with a default value</strong> for missing properties.</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const getValue = (object, keys) =&gt; keys.split('.').reduce((o, k) =&gt; (o || {})[k], object);
+
+console.log(getValue({ a: { b: '1', c: '2' } }, 'a.b'));
+console.log(getValue({ a: { b: '1', c: '2' } }, 'foo.bar.baz'));</code></pre>
+</div>
+</div>
+</p>
+</div>
+<p class="meta">Showing 6 of 36 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

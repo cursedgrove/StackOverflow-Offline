@@ -1,0 +1,182 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Angular: Http vs fetch api</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Angular: Http vs fetch api</h1>
+<p class="meta"><b>61 votes</b> · asked 2018-12-06 by ryanwaite28 · <span class="tag">javascript</span><span class="tag">angular</span><span class="tag">typescript</span><span class="tag">http</span> · <a href="https://stackoverflow.com/questions/53660262/angular-http-vs-fetch-api">original on Stack Overflow</a></p>
+<p>Although I understand the way Angular makes HTTP requests, I prefer using the built-in Fetch API because I don't have to subscribe and unsubscribe just to make 1 simple request. I tried using it in my angular app and it didn't throw any errors, page didn't reload (still a SPA), everything worked fine. I suppose there is a time and place for everything.</p>
+
+<p>This:</p>
+
+<pre><code>fetch('/api/get_post_by_id/1').then(r =&gt; r.json()).then(j =&gt; { console.log(j); });
+</code></pre>
+
+<p>Is more simple, than this:</p>
+
+<pre><code>const obs = this.http.get('/api');
+obs.subscribe(() =&gt; { ... });
+obs.unsubscribe();
+</code></pre>
+
+<p>Basically my question is, is it wrong to use the Fetch API when developing Angular apps?</p>
+
+<div class="ans acc"><p class="meta"><b>30 votes</b> · ✔ accepted answer · by Igor · 2018-12-06 · <a href="https://stackoverflow.com/a/53660337">original</a></p><pre><code>this.http.get('/api').subscribe(j =&gt; console.log(j)); 
+</code></pre>
+
+<p>You made it too complicated, above is all you need and it is similar to the code you have for <code>window.fetch</code>. You can use the generic version and it will be typed to the expected interface as well making it even easier.</p>
+
+<pre><code>this.http.get&lt;IModel&gt;('/api').subscribe(j =&gt; console.log(j));
+</code></pre>
+
+<p>There is no need for <code>unsubscribe</code> and you only need to <code>pipe</code> + <code>map</code> if you want to transform the result before hand. Calling <code>json()</code> was required for the "old" HttpModule which has been replaced with (<em>technically extended by</em>) <code>HttpClient</code> as of version 4.3</p>
+
+<hr>
+
+<p>And if you still prefer <code>Promise</code> over an <code>Observable</code> you can always call <code>toPromise()</code>.</p>
+
+<pre><code>this.http.get('/api').toPromise().then(j =&gt; console.log(j)); 
+</code></pre>
+
+<p>See also <a href="https://angular.io/guide/http" rel="noreferrer">HttpClient</a></p>
+
+<hr>
+
+<blockquote>
+  <p>is it wrong to use the Fetch API when developing Angular apps?</p>
+</blockquote>
+
+<p>It is not wrong but there are reasons not to do it. You can inject <code>HttpClient</code> and write comprehensive unit tests for various scenarios, URLs, Http verbs, etc. Doing the same if you have used <code>window.fetch</code> throughout your code becomes much more difficult. <code>HttpClient</code> is also richer in that you can use the type system for your results. Observables are also more feature rich than Promises and this can come in handy in more complex scenarios like sequencing calls when dealing with multiple micro services or canceling a call if additional user input is received.</p>
+
+<p>So there are multiple reasons to use the <code>HttpClient</code> and I can't think of a single one not to besides that it is a small learning curve.</p>
+</div>
+<div class="ans"><p class="meta"><b>75 votes</b> · by David Mulder · 2019-07-15 · <a href="https://stackoverflow.com/a/57038001">original</a></p><p>Like any tool you encounter during development each tool will have advantages and disadvantages and it's good to think about why a tool is being used.</p>
+<p>When we take a look at <code>HttpClient</code> it originally simplified the mess that was <code>XMLHttpRequest</code>. In the same way <code>$.ajax</code> originally did it, <code>HttpClient</code> was the 'angular solution'. It followed the ideology of everything being an observable which has advantages (you can mix and match it with other observables) and disadvantages (it adds a lot of bloat).</p>
+<h1>Advantages of <code>HttpClient</code></h1>
+<ul>
+<li>It allows easy mixing and matching of two observables (e.g. let's say you have one observable which returns multiple times and an API request which returns once and you want to zip the two together it's trivially easy to do). Of course, turning a promise into an observable only requires importing <code>from</code> from <code>rxjs</code></li>
+<li>If you forget adding an abstraction - having all requests going through an <code>apiService</code> layer - you can still use an interceptor to achieve similar results magically.</li>
+<li>It will increase the learning curve for new Angular developers, thus making your job more special.</li>
+<li><code>HttpClient</code> does some magic for you such as automatic retrying of requests.</li>
+<li>It's already included in Angular, so if you need to support 7 year old browsers like IE11 you don't need to load a polyfill like with <code>fetch</code>.</li>
+</ul>
+<h1>Advantages of <code>fetch</code></h1>
+<p><strong>Important</strong> : All fetch related code assumes you do create a very simple abstraction (e.g. <code>apiService</code> in these examples). This is the same as setting up an interceptor in <code>HttpClient</code>-land.</p>
+<ul>
+<li><p>It's the new industry standard. Once you know it, it can be used anywhere (most likely once Angular and React die - which at some point they will - <code>fetch</code> will still most likely be around).</p>
+</li>
+<li><p>It simplifies working with service workers as the <code>Request</code> and <code>Response</code> objects are the same you are using in your normal code.</p>
+</li>
+<li><p>HTTP requests will typically return once and only once (of course you might be loading a file chunk by chunk, but that's a very rare exception to the rule). <code>fetch</code> is built around the norm (single return values), not the exception (multiple return values), and thus returns a <code>Promise</code> rather than a stream-like-type. The advantage this results in is that it plays nicely with any and all relevant new language features such as <code>async</code> and <code>await</code>. Compare:</p>
+<pre><code> try {
+     const posts = await this.apiService.get('/posts');
+     // work with posts
+ } catch (error) {
+     // handle error
+ }
+ console.log('this happens **after** the request completes');
+</code></pre>
+<p>with</p>
+<pre><code> this.http.get('/posts')
+     .subscribe(posts =&gt; {
+         // work with posts
+     })
+     .catch(error =&gt; {
+         // work with error
+     });
+ console.log('this happens **before** the request completes');
+</code></pre>
+<p>(of course you can also <code>toPromise</code> each Observable that will complete (or add <code>.pipe(take(1))</code>, but that's frankly a bunch of superfluous code (which I still often end up using))</p>
+</li>
+<li><p>It simplifies onboarding of new people. When you see a request such as</p>
+<pre><code> this.apiService.get('/posts');
+</code></pre>
+<p>a developer from any framework can come and right-click on <code>.get</code> and check out the function definition where things such as a domain and an authentication header being added will be clearly defined.</p>
+<p>On the other hand when a developer sees</p>
+<pre><code> this.http.get('/posts')
+</code></pre>
+<p>they have no way of easily discovering if and where the request might be changed unless they are aware of Angular specific magic. This is one of the reasons why Angular is considered to have a steep learning curve.</p>
+</li>
+<li><p>There is no risk of there being magic you aren't aware of such as automatic retrying of requests which can end up in the same request triggering 4 times on the server and you having no idea how that's possible.</p>
+</li>
+<li><p>It's already included in the browser - provided you don't need to support 7 year old browsers - so it can result in a slightly smaller bundle size.</p>
+</li>
+</ul>
+<h1>Complete tie</h1>
+<ul>
+<li>I sincerely don't see how types are a difference, as typing a return value from any method can be done. <code>&lt;Model&gt;this.apiService.get('/posts')</code> works perfectly fine.</li>
+</ul>
+<h1>Conclusion</h1>
+<p>Personally, I would strongly recommend anybody to use <code>fetch</code> with an abstraction layer. It results in easier to read code (even a junior who hasn't ever seen <code>async</code> and <code>await</code> is able to read it) and even if you are in a rare situation where your <code>apiService</code> has to return multiple times you are still completely free to do so as you're fully in control. And in general, you should only <em>not</em> use the standard (<code>fetch</code>) if the alternative offers significant advantages. Even if it was a perfect tie in terms of advantages and disadvantages it probably isn't worth going for a 'framework specific' solution.</p>
+<p><code>HttpClient</code> just doesn't seem to offer any tangible advantages beyond saving a couple of minutes of time during the initial project setup where you don't need to set up an abstraction layer for API requests.</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by ryanwaite28 · 2020-12-19 · <a href="https://stackoverflow.com/a/65375820">original</a></p><p>So, after 2 years of using Angular, here are some things i found out:</p>
+<ol>
+<li>There is this library called RxJS - <a href="https://rxjs-dev.firebaseapp.com/guide/overview" rel="nofollow noreferrer">https://rxjs-dev.firebaseapp.com/guide/overview</a>, which is written in TypeScript (superset of JavaScript). It is like one of thee best libraries for JavaScript.</li>
+</ol>
+<p>Basically, it makes event-driven apps a breeze in JS by using the <code>Observable</code> paradigm. A <code>Promise</code> can only return a value once and is <strong>async</strong> only. Observables can be used to return a single value OR multiple values and can be sync or async (depending on how you use it), you can add pipes and operators to transform the results before it is used/consumed by the subscriber to it and etc; it gives a functional programming feel to using it, which is great. It is far more feature-rich than promises.</p>
+<p>A <code>subscriber</code> listens or &quot;subscribes&quot; to and Observable (the <code>.subscribe()</code> call on an observable). An Observable emits 3 types of events: <code>next</code>, <code>error</code>, and <code>complete</code>. Next means an event with/without data was emitted, error means there was an error within the event stream, and complete means the event stream has ended and the observable will not emit anymore.</p>
+<p>Now, just because there was an error emitted, does not mean the event stream stopped. An event stream is only stopped when the complete event happens. Also, a subscriber can <code>unsuscribe</code> from an observable, meaning it will stop listening to the event stream.</p>
+<ol start="2">
+<li>The <code>HttpClient</code> service from Angular is built using RxJS. They basically wrapped it over the old XmlHttpRequest way of making requests - <a href="https://github.com/angular/angular/blob/main/packages/common/http/src/xhr.ts#L193" rel="nofollow noreferrer">https://github.com/angular/angular/blob/main/packages/common/http/src/xhr.ts#L193</a>.</li>
+</ol>
+<p>When you make a request using Angular's HttpClient service, it automatically completes the observable on <code>ok</code> response, so there is no needed to call unsuscribe on the observable since it's done anyway; it won't call complete on error response but http calls only response once.</p>
+<ol start="3">
+<li>Observables don't execute until they are subscribed to; a Promise executes immediately.</li>
+</ol>
+<p>I would say Observables are far better to use over Promises; i don't see RxJS leaving any time soon or ever.</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Aaron · 2020-12-28 · <a href="https://stackoverflow.com/a/65487484">original</a></p><p>I wanted to leave this a comment but I'm too new here. For the abstraction you could use HttpBackend for the fetch call and just extend the HttpClient.</p>
+<pre><code>
+import { HttpBackend, HttpClient, HttpEvent, HttpHeaders, HttpRequest, HttpResponse } from '@angular/common/http';
+import { Injectable } from '@angular/core';
+import { Observable, Observer } from 'rxjs';
+
+@Injectable({
+  providedIn: 'root'
+})
+export class FetchBackend implements HttpBackend {
+  handle(req: HttpRequest&lt;any&gt;): Observable&lt;HttpEvent&lt;any&gt;&gt; {
+    
+    if (!('fetch' in window)) {
+      throw new Error(
+        `Fetch not supported with this browser`);
+    }
+
+    if (req.method === 'JSONP') {
+      throw new Error(
+        `Attempted to construct Jsonp request without HttpClientJsonpModule installed.`);
+    }
+
+    return new Observable((observer: Observer&lt;HttpEvent&lt;any&gt;&gt;) =&gt; {
+      const request = new Request(req.urlWithParams, { method: req.method});
+      fetch(request)
+        .then((r) =&gt; {
+          r.json().then((body) =&gt; {
+            const headers = new HttpHeaders();
+            r?.headers.forEach((value, name) =&gt; {
+              headers.append(name, value)
+            })
+            observer.next(new HttpResponse({
+              url: r.url,
+              status: r.status,
+              statusText: r.statusText,
+              body: body,
+              headers: headers
+            }))
+          });
+        })
+
+    });
+  }
+}
+
+@Injectable({
+  providedIn: 'root'
+})
+export class FetchClient extends HttpClient {
+  constructor(handler: FetchBackend) {
+    super(handler);
+  }
+}
+
+</code></pre>
+<p><a href="https://stackblitz.com/edit/angular-ivy-wojcsu?file=src/app/fetchBackend.ts" rel="nofollow noreferrer">StackBlitz</a></p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

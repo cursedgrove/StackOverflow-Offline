@@ -1,0 +1,317 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Prevent scrolling of parent element when inner element scroll position reaches top/bottom?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Prevent scrolling of parent element when inner element scroll position reaches top/bottom?</h1>
+<p class="meta"><b>249 votes</b> · asked 2011-04-27 by T4NK3R · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">scroll</span><span class="tag">event-bubbling</span><span class="tag">event-propagation</span> · <a href="https://stackoverflow.com/questions/5802467/prevent-scrolling-of-parent-element-when-inner-element-scroll-position-reaches-t">original on Stack Overflow</a></p>
+<p>I have a little "floating tool box" - a div with <code>position:fixed; overflow:auto</code>.
+Works just fine.</p>
+
+<p>But when scrolling inside that box (with the mouse wheel) and reaching the bottom OR top, the parent element "takes over" the "scroll request" : The document behind the tool box scrolls.<br>
+- Which is annoying and not what the user "asked for".</p>
+
+<p>I'm using jQuery and thought I could stop this behaviour with event.stoppropagation():<br>
+<code>$("#toolBox").scroll( function(event){ event.stoppropagation() });</code>  </p>
+
+<p>It does enter the function, but still, propagation happens anyway (the document scrolls)<br>
+- It's surprisingly hard to search for this topic on SO (and Google), so I have to ask:<br>
+How to prevent propagation / bubbling of the scroll-event ?  </p>
+
+<p>Edit:<br>
+Working solution thanks to amustill (and Brandon Aaron for the mousewheel-plugin here:<br>
+<a href="https://github.com/brandonaaron/jquery-mousewheel/raw/master/jquery.mousewheel.js" rel="noreferrer">https://github.com/brandonaaron/jquery-mousewheel/raw/master/jquery.mousewheel.js</a>  </p>
+
+<pre><code>$(".ToolPage").bind('mousewheel', function(e, d)  
+    var t = $(this);
+    if (d &gt; 0 &amp;&amp; t.scrollTop() === 0) {
+        e.preventDefault();
+    }
+    else {
+        if (d &lt; 0 &amp;&amp; (t.scrollTop() == t.get(0).scrollHeight - t.innerHeight())) {
+            e.preventDefault();
+        }
+    }
+});
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>45 votes</b> · ✔ accepted answer · by amustill · 2011-04-27 · <a href="https://stackoverflow.com/a/5802887">original</a></p><p>It's possible with the use of Brandon Aaron's <a href="https://plugins.jquery.com/mousewheel/" rel="nofollow noreferrer">Mousewheel plugin</a>.</p>
+<p>Here's a demo: <a href="http://jsbin.com/jivutakama/edit?html,js,output" rel="nofollow noreferrer">http://jsbin.com/jivutakama/edit?html,js,output</a></p>
+<pre><code>$(function() {
+
+  var toolbox = $('#toolbox'),
+      height = toolbox.height(),
+      scrollHeight = toolbox.get(0).scrollHeight;
+
+  toolbox.bind('mousewheel', function(e, d) {
+    if((this.scrollTop === (scrollHeight - height) &amp;&amp; d &lt; 0) || (this.scrollTop === 0 &amp;&amp; d &gt; 0)) {
+      e.preventDefault();
+    }
+  });
+
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>177 votes</b> · by Troy Alford · 2013-05-01 · <a href="https://stackoverflow.com/a/16324762">original</a></p><p>I am adding this answer for completeness because <strong>the accepted answer by @amustill does not correctly solve the problem in Internet Explorer</strong>. Please see the comments in <a href="https://stackoverflow.com/a/16324663/1454806">my original post</a> for details. In addition, this solution does not require any plugins - only jQuery.</p>
+
+<p>In essence, the code works by handling the <code>mousewheel</code> event. Each such event contains a <code>wheelDelta</code> equal to the number of <code>px</code> which it is going to move the scrollable area to. If this value is <code>&gt;0</code>, then we are scrolling <code>up</code>. If the <code>wheelDelta</code> is <code>&lt;0</code> then we are scrolling <code>down</code>. </p>
+
+<p><strong>FireFox</strong>: FireFox uses <code>DOMMouseScroll</code> as the event, and populates <code>originalEvent.detail</code>, whose <code>+/-</code> is reversed from what is described above. It generally returns intervals of <code>3</code>, while other browsers return scrolling in intervals of <code>120</code> (at least on my machine). To correct, we simply detect it and multiply by <code>-40</code> to normalize.</p>
+
+<p><a href="https://stackoverflow.com/a/5802887/1454806">@amustill's answer</a> works by canceling the event if the <code>&lt;div&gt;</code>'s scrollable area is already either at the top or the bottom maximum position. However, <em>Internet Explorer</em> disregards the canceled event in situations where the <code>delta</code> is larger than the remaining scrollable space.</p>
+
+<p>In other words, if you have a <code>200px</code> tall <code>&lt;div&gt;</code> containing <code>500px</code> of scrollable content, and the current <code>scrollTop</code> is <code>400</code>, a <code>mousewheel</code> event which tells the browser to scroll <code>120px</code> further will result in both the <code>&lt;div&gt;</code> and the <code>&lt;body&gt;</code> scrolling, because <code>400</code> + <code>120</code> > <code>500</code>.</p>
+
+<p>So - to solve the problem, we have to do something slightly different, as shown below:</p>
+
+<p>The requisite <code>jQuery</code> code is:</p>
+
+<pre><code>$(document).on('DOMMouseScroll mousewheel', '.Scrollable', function(ev) {
+    var $this = $(this),
+        scrollTop = this.scrollTop,
+        scrollHeight = this.scrollHeight,
+        height = $this.innerHeight(),
+        delta = (ev.type == 'DOMMouseScroll' ?
+            ev.originalEvent.detail * -40 :
+            ev.originalEvent.wheelDelta),
+        up = delta &gt; 0;
+
+    var prevent = function() {
+        ev.stopPropagation();
+        ev.preventDefault();
+        ev.returnValue = false;
+        return false;
+    }
+
+    if (!up &amp;&amp; -delta &gt; scrollHeight - height - scrollTop) {
+        // Scrolling down, but this will take us past the bottom.
+        $this.scrollTop(scrollHeight);
+        return prevent();
+    } else if (up &amp;&amp; delta &gt; scrollTop) {
+        // Scrolling up, but this will take us past the top.
+        $this.scrollTop(0);
+        return prevent();
+    }
+});
+</code></pre>
+
+<p>In essence, this code cancels any scrolling event which would create the unwanted edge condition, then uses jQuery to set the <code>scrollTop</code> of the <code>&lt;div&gt;</code> to either the maximum or minimum value, depending on which direction the <code>mousewheel</code> event was requesting.</p>
+
+<p>Because the event is canceled entirely in either case, it never propagates to the <code>body</code> at all, and therefore solves the issue in IE, as well as all of the other browsers.</p>
+
+<p>I have also put up a <a href="http://jsfiddle.net/4wrxq/272/" rel="noreferrer">working example on jsFiddle</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>81 votes</b> · by raina77ow · 2018-01-03 · <a href="https://stackoverflow.com/a/48084076">original</a></p><p><strong>TL;DR: You can safely use <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/overscroll-behavior" rel="noreferrer"><code>overscroll-behavior: contain</code></a> to achieve this on modern browsers.</strong></p>
+<hr />
+<p>All the solutions given in this thread don't mention an existing - and native - way to solve this problem without reordering DOM and/or using event preventing tricks. But there's a good reason: this way is proprietary - and available on MS web platform only. Quoting <a href="https://msdn.microsoft.com/en-us/library/hh772034(v=vs.85).aspx" rel="noreferrer"><strong>MSDN</strong></a>:</p>
+<blockquote>
+<p><strong><em>-ms-scroll-chaining</em></strong> property - specifies the scrolling behavior that occurs when a user hits the scroll limit during a manipulation. Property values:</p>
+<p><strong>chained</strong> - Initial value. The nearest scrollable parent element begins scrolling when the user hits a scroll limit during a manipulation. No bounce effect is shown.</p>
+<p><strong>none</strong> - A bounce effect is shown when the user hits a scroll limit during a manipulation.</p>
+</blockquote>
+<p>Granted, this property is supported on IE10+/Edge only. Still, here's a <a href="https://github.com/WICG/overscroll-behavior" rel="noreferrer"><strong>telling quote</strong></a>:</p>
+<blockquote>
+<p>To give you a sense of how popular preventing scroll chaining may be,
+according to my quick http-archive search &quot;-ms-scroll-chaining: none&quot;
+is used in 0.4% of top 300K pages despite being limited in
+functionality and only supported on IE/Edge.</p>
+</blockquote>
+<p>And now good news, everyone! Starting from Chrome 63, we finally have a native cure for Blink-based platforms too - and that's both Chrome (obviously) and Android WebView (soon).</p>
+<p>Quoting <a href="https://developers.google.com/web/updates/2017/11/overscroll-behavior" rel="noreferrer"><strong>the introducing article</strong></a>:</p>
+<blockquote>
+<p>The <strong>overscroll-behavior</strong> property is a new CSS feature that controls
+the behavior of what happens when you over-scroll a container
+(including the page itself). You can use it to cancel scroll chaining,
+disable/customize the pull-to-refresh action, disable rubberbanding
+effects on iOS (when Safari implements overscroll-behavior), and more.[...]</p>
+<p>The property takes three possible values:</p>
+<p><strong>auto</strong> - Default. Scrolls that originate on the element may propagate to
+ancestor elements.</p>
+<p><strong>contain</strong> - prevents scroll chaining. Scrolls do not
+propagate to ancestors but local effects within the node are shown.
+For example, the overscroll glow effect on Android or the
+rubberbanding effect on iOS which notifies the user when they've hit a
+scroll boundary. Note: using overscroll-behavior: contain on the html
+element prevents overscroll navigation actions.</p>
+<p><strong>none</strong> - same as contain but it also prevents overscroll effects within the node itself (e.g. Android overscroll glow or iOS rubberbanding).</p>
+<p>[...] <strong>The best part is that using overscroll-behavior does not adversely
+affect page performance like the hacks mentioned in the intro!</strong></p>
+</blockquote>
+<p>Here's this <a href="https://ebidel.github.io/demos/chatbox.html" rel="noreferrer"><strong>feature in action</strong></a>. And here's corresponding <a href="https://wicg.github.io/overscroll-behavior/" rel="noreferrer"><strong>CSS Module document</strong></a>.</p>
+<p><strong>UPDATE:</strong> Firefox, since version 59, has joined the club, and MS Edge is expected to implement this feature in version 18. Here's the corresponding <a href="https://caniuse.com/#feat=css-overscroll-behavior" rel="noreferrer"><strong>caniusage</strong></a>.</p>
+<p><strong>UPDATE 2:</strong> And now (Oct, 2022) Safari officially joined the club: since 16.0 version, <code>overscroll-behavior</code> is <a href="https://developer.apple.com/documentation/safari-release-notes/safari-16-release-notes" rel="noreferrer">no longer behind the feature flag</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>28 votes</b> · by Nebril · 2012-03-20 · <a href="https://stackoverflow.com/a/9786301">original</a></p><p>I know it's quite an old question, but since this is one of top results in google... I had to somehow cancel scroll bubbling without jQuery and this code works for me:</p>
+
+<pre><code>function preventDefault(e) {
+  e = e || window.event;
+  if (e.preventDefault)
+    e.preventDefault();
+  e.returnValue = false;  
+}
+
+document.getElementById('a').onmousewheel = function(e) { 
+  document.getElementById('a').scrollTop -= e. wheelDeltaY; 
+  preventDefault(e);
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by dOxxx · 2014-01-02 · <a href="https://stackoverflow.com/a/20894131">original</a></p><p>EDIT: <a href="http://codepen.io/anon/pen/yejxXM" rel="nofollow noreferrer">CodePen example</a></p>
+
+<p>For AngularJS, I defined the following directive:</p>
+
+<pre><code>module.directive('isolateScrolling', function () {
+  return {
+    restrict: 'A',
+      link: function (scope, element, attr) {
+        element.bind('DOMMouseScroll', function (e) {
+          if (e.detail &gt; 0 &amp;&amp; this.clientHeight + this.scrollTop == this.scrollHeight) {
+            this.scrollTop = this.scrollHeight - this.clientHeight;
+            e.stopPropagation();
+            e.preventDefault();
+            return false;
+          }
+          else if (e.detail &lt; 0 &amp;&amp; this.scrollTop &lt;= 0) {
+            this.scrollTop = 0;
+            e.stopPropagation();
+            e.preventDefault();
+            return false;
+          }
+        });
+        element.bind('mousewheel', function (e) {
+          if (e.deltaY &gt; 0 &amp;&amp; this.clientHeight + this.scrollTop &gt;= this.scrollHeight) {
+            this.scrollTop = this.scrollHeight - this.clientHeight;
+            e.stopPropagation();
+            e.preventDefault();
+            return false;
+          }
+          else if (e.deltaY &lt; 0 &amp;&amp; this.scrollTop &lt;= 0) {
+            this.scrollTop = 0;
+            e.stopPropagation();
+            e.preventDefault();
+            return false;
+          }
+
+          return true;
+        });
+      }
+  };
+});
+</code></pre>
+
+<p>And then added it to the scrollable element (the dropdown-menu ul):</p>
+
+<pre><code>&lt;div class="dropdown"&gt;
+  &lt;button type="button" class="btn dropdown-toggle"&gt;Rename &lt;span class="caret"&gt;&lt;/span&gt;&lt;/button&gt;
+  &lt;ul class="dropdown-menu" isolate-scrolling&gt;
+    &lt;li ng-repeat="s in savedSettings | objectToArray | orderBy:'name' track by s.name"&gt;
+      &lt;a ng-click="renameSettings(s.name)"&gt;{{s.name}}&lt;/a&gt;
+    &lt;/li&gt;
+  &lt;/ul&gt;
+&lt;/div&gt;
+</code></pre>
+
+<p>Tested on Chrome and Firefox. Chrome's smooth scrolling defeats this hack when a large mousewheel movement is made near (but not at) the top or bottom of the scroll region.</p>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by Daniel S. · 2015-12-24 · <a href="https://stackoverflow.com/a/34451070">original</a></p><p>There are tons of questions like this out there, with many answers, but I could not find a satisfactory solution that did not involve events, scripts, plugins, etc.  I wanted to keep it straight in HTML and CSS.  I finally found a solution that worked, although it involved restructuring the markup to break the event chain.</p>
+
+<hr>
+
+<p><strong>1. Basic problem</strong></p>
+
+<p>Scrolling input (i.e.: mousewheel) applied to the modal element will spill over into an ancestor element and scroll it in the same direction, if some such element is scrollable:</p>
+
+<p><em>(All examples are meant to be viewed on desktop resolutions)</em></p>
+
+<p><a href="https://jsfiddle.net/ybkbg26c/5/" rel="noreferrer">https://jsfiddle.net/ybkbg26c/5/</a></p>
+
+<p>HTML:</p>
+
+<pre><code>&lt;div id="parent"&gt;
+  &lt;div id="modal"&gt;
+    This text is pretty long here.  Hope fully, we will get some scroll bars.
+  &lt;/div&gt;
+&lt;/div&gt;
+</code></pre>
+
+<p>CSS:</p>
+
+<pre><code>#modal {
+  position: absolute;
+  height: 100px;
+  width: 100px;
+  top: 20%;
+  left: 20%;
+  overflow-y: scroll;
+}
+#parent {
+  height: 4000px;
+}
+</code></pre>
+
+<hr>
+
+<p><strong>2. No parent scroll on modal scroll</strong></p>
+
+<p>The reason why the ancestor ends up scrolling is because the scroll event bubbles and some element on the chain <em>is able to</em> handle it.  A way to stop that is to make sure none of the elements on the chain know how to handle the scroll.  In terms of our example, we can refactor the tree to move the modal out of the parent element.  For obscure reasons, it is not enough to keep the parent and the modal DOM siblings; the parent must be wrapped by another element that establishes a new stacking context.  An absolutely positioned wrapper around the parent can do the trick.  </p>
+
+<p>The result we get is that as long as the modal receives the scroll event, the event will not bubble to the "parent" element.  </p>
+
+<p>It should typically be possible to redesign the DOM tree to support this behavior without affecting what the end user sees.</p>
+
+<p><a href="https://jsfiddle.net/0bqq31Lv/3/" rel="noreferrer">https://jsfiddle.net/0bqq31Lv/3/</a> </p>
+
+<p>HTML:</p>
+
+<pre><code>&lt;div id="context"&gt;
+  &lt;div id="parent"&gt;
+  &lt;/div&gt;
+&lt;/div&gt;
+&lt;div id="modal"&gt;
+  This text is pretty long here.  Hope fully, we will get some scroll bars.
+&lt;/div&gt;
+</code></pre>
+
+<p>CSS (new only):</p>
+
+<pre><code>#context {
+  position: absolute;
+  overflow-y: scroll;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 0;
+}
+</code></pre>
+
+<hr>
+
+<p><strong>3. No scroll anywhere except in modal while it is up</strong></p>
+
+<p>The solution above still allows the parent to receive scroll events, as long as they are not intercepted by the modal window (i.e. if triggered by mousewheel while the cursor is not over the modal).  This is sometimes undesirable and we may want to forbid all background scrolling while the modal is up.  To do that, we need to insert an extra stacking context that spans the whole viewport behind the modal.  We can do that by displaying an absolutely positioned overlay, which can be fully transparent if necessary (but not <code>visibility:hidden</code>).</p>
+
+<p><a href="https://jsfiddle.net/0bqq31Lv/2/" rel="noreferrer">https://jsfiddle.net/0bqq31Lv/2/</a></p>
+
+<p>HTML:</p>
+
+<pre><code>&lt;div id="context"&gt;
+  &lt;div id="parent"&gt;
+  &lt;/div&gt;
+&lt;/div&gt;
+&lt;div id="overlay"&gt;  
+&lt;/div&gt;
+&lt;div id="modal"&gt;
+  This text is pretty long here.  Hope fully, we will get some scroll bars.
+&lt;/div&gt;
+</code></pre>
+
+<p>CSS (new on top of #2):</p>
+
+<pre><code>#overlay {
+  background-color: transparent;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 0;
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 32 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

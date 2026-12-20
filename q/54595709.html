@@ -1,0 +1,250 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Create angular material theme with CSS variables</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/colors-fonts-and-dark-mode.html">Colors, fonts and dark mode</a> · <a href="../css.html">CSS</a></p>
+<h1>Create angular material theme with CSS variables</h1>
+<p class="meta"><b>14 votes</b> · asked 2019-02-08 by David Genger · <span class="tag">css</span><span class="tag">angular</span><span class="tag">sass</span><span class="tag">angular-material</span> · <a href="https://stackoverflow.com/questions/54595709/create-angular-material-theme-with-css-variables">original on Stack Overflow</a></p>
+<p>I'm working on a project that requires to be themeable at runtime. So I created a theme system that combines SCSS variable with CSS Variables.
+This is how it looks.</p>
+<pre><code>:root {
+  --primary-color: 196;
+}
+
+
+// Primary
+$primary-100: hsl(var(--primary-color), 90%, 98%);
+$primary-400: hsl(var(--primary-color), 90%, 65%);
+$primary-main: hsl(var(--primary-color), 90%, 50%);
+$primary-700: hsl(var(--primary-color), 90%, 30%);
+$primary-900: hsl(var(--primary-color), 90%, 10%);
+</code></pre>
+<p>While this works amazingly with my custom components, I'm having a hard time making it work with the Material design theme system.</p>
+<p>My thinking was that I will create the theme as explained in the Angular material docs, and instead of using static colors, I will use my SCSS variables. this is how my theme.scss file looks like.</p>
+<pre><code>@import '~@angular/material/theming';
+@import 'var.scss';
+
+@include mat-core();
+
+$shop-primary: (
+  50: $primary-100,
+  100: $primary-100,
+  200: $primary-200,
+  300: $primary-300,
+  400: $primary-400,
+ // ..... all other colors
+  contrast: (
+    50: $black-87-opacity,
+    100: $black-87-opacity,
+    200: $black-87-opacity,
+     // ..... all other colors
+  )
+);
+
+
+$shop-app-primary: mat-palette($shop-primary);
+$shop-app-accent:  mat-palette($shop-primary);
+$shop-app-warn: mat-palette($shop-primary);
+
+
+$shop-app-theme: mat-light-theme($shop-app-primary, $shop-app-accent, $shop-app-warn);
+
+@include angular-material-theme($shop-app-theme);
+</code></pre>
+<p>And I'm getting an error:</p>
+<pre><code> Argument `$color` of `rgba($color, $alpha)` must be a color
+</code></pre>
+<p>Presumingly because the Angular Material mixin is expecting a <code>color</code> and not a <code>hsl()</code> value.</p>
+<p><strong>So my question is how would I be able to create a custom material theme with runtime CSS variables?</strong></p>
+
+<div class="ans acc"><p class="meta"><b>15 votes</b> · ✔ accepted answer · by hugo der hungrige · 2019-08-14 · <a href="https://stackoverflow.com/a/57503414">original</a></p><p>I created a <a href="https://github.com/johannesjo/angular-material-css-vars" rel="noreferrer">little library</a> to make this a little easier. </p>
+
+<p>You can use it like so:</p>
+
+<ol>
+<li><p>Install:</p>
+
+<pre><code>npm i angular-material-css-vars -S
+</code></pre></li>
+<li><p>Then remove any existing <code>@import '~@angular/material/theming';</code> from your main stylesheet file.</p></li>
+<li><p>Add this to your main stylesheet instead:</p>
+
+<pre><code>@import '~angular-material-css-vars/main';
+@include initMaterialCssVars();
+</code></pre></li>
+<li><p>Change the main theme color like so:</p>
+
+<pre class="lang-js prettyprint-override"><code>import {MaterialCssVarsService} from 'angular-material-css-vars';
+
+export class SomeComponentOrService {
+  constructor(public materialCssVarsService: MaterialCssVarsService) {
+    const hex = '#3f51b5';
+    this.materialCssVarsService.changePrimaryColor(hex);
+  }
+}
+</code></pre></li>
+</ol>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Benedikt Langer · 2019-03-22 · <a href="https://stackoverflow.com/a/55306685">original</a></p><p>If you upgrade to @angular/material 7.3.4 CSS Variables will mostly work. Only riples and other stuff that uses opacity will need a little fix. I use rgba() for my project, but it should also work for hsla()</p>
+
+<p>Include this:</p>
+
+<pre><code>@function mat-color($palette, $hue: default, $opacity: null) {
+    @if type-of($hue) == number and $hue &gt;= 0 and $hue &lt;= 1 {
+        @return mat-color($palette, default, $hue);
+    }
+
+    $color: map-get($palette, $hue);
+
+    @if (type-of($color) != color) {
+        @if ($opacity == null){
+            @return $color;
+        }
+
+        // Here is the change from the original function:
+        // If the $color resolved to something different from a color, we assume it is a CSS variable
+        // in the form of rgba(var(--rgba-css-var),a) and replace the 'a' value.
+        @return #{str-slice($color, 0, str-index($color, ',')) + $opacity + ')'};
+    }
+
+    @return rgba($color, if($opacity == null, opacity($color), $opacity));
+}
+</code></pre>
+
+<p>directly after:</p>
+
+<pre><code>@import '~@angular/material/theming';
+</code></pre>
+
+<p>and define your colors like this:</p>
+
+<pre><code>--primary-color-50-parts: 0,158,224;
+// ... all other colors
+
+$color-primary: (
+    50: rgba(var(--primary-color-50-parts), 1),
+    // ... all other colors
+);
+</code></pre>
+
+<p>if you define your colors in the map like this:</p>
+
+<pre><code>50: hsla(var(--primary-color), 90%, 98%, 1);
+</code></pre>
+
+<p>then you need to change str-index($color, ',') in the sass function to something that finds the last ',' in the string. Unfortunatelly my sass knowledge covers only the bare minimum and I don't know how to do that :/</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Artik Man · 2021-03-16 · <a href="https://stackoverflow.com/a/66653020">original</a></p><p>I created a little library - material-theme-creator</p>
+<p>You can theming your angular-application or use this approach to create themes</p>
+<p>NPM: <a href="https://www.npmjs.com/package/material-theme-creator" rel="nofollow noreferrer">https://www.npmjs.com/package/material-theme-creator</a></p>
+<p>DOCS: <a href="https://artik-man.github.io/material-theme-creator/" rel="nofollow noreferrer">https://artik-man.github.io/material-theme-creator/</a></p>
+<p><code>npm i material-theme-creator</code></p>
+<pre><code>@import &quot;~material-theme-creator/ngx-mtc&quot;;
+@import '~@angular/material/theming';
+
+@include mat-core();
+@include ngx-mtc-init();
+
+$primary-map: ngx-mtc-create-theme-map('primary');
+$accent-map: ngx-mtc-create-theme-map('accent');
+$warn-map: ngx-mtc-create-theme-map('warn');
+
+:root {
+  --is-dark-theme: 1; // Is dark theme? 1 or 0;
+  @include ngx-mtc-theme-base(); // Creates base colors
+
+  // Creates theme colors
+  @include ngx-mtc-create-variables-from-color('primary', #009688, 38%);
+  @include ngx-mtc-create-variables-from-color('accent', #2196f3, 57%);
+  @include ngx-mtc-create-variables-from-color('warn', #f44336, 62%);
+}
+
+// Creates Angular Material Theme
+@include angular-material-theme(
+  ngx-mtc-custom-theme(
+    mat-palette($primary-map),
+    mat-palette($accent-map),
+    mat-palette($warn-map)
+  )
+);
+ 
+</code></pre>
+<p>The second theme code:</p>
+<pre><code>.second-theme {
+  --is-dark-theme: 0;
+  @include ngx-mtc-update-theme('primary', #142148, 45%);
+  @include ngx-mtc-update-theme('accent', #658e14, 50%);
+  @include ngx-mtc-update-theme('warn', #750101, 50%);
+}
+</code></pre>
+<p>You can use it with Angular Material or SCSS or pure CSS</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by steve · 2023-06-14 · <a href="https://stackoverflow.com/a/76475930">original</a></p><p>This is fairly easy to achieve out of the box.</p>
+<p>Define a palette and variables for Primary, Accent, and Warn, based on the angular palette in your themes.scss file. See <a href="https://github.com/angular/components/blob/main/src/material/core/theming/_palette.scss" rel="nofollow noreferrer">this</a> for reference.</p>
+<pre><code>@import '@angular/material/theming';
+@include mat.core();
+
+$dark-primary-text: rgba(black, 0.87);
+$dark-secondary-text: rgba(black, 0.54);
+$dark-disabled-text: rgba(black, 0.38);
+$dark-dividers: rgba(black, 0.12);
+$dark-focused: rgba(black, 0.12);
+$light-primary-text: white;
+$light-secondary-text: rgba(white, 0.7);
+$light-disabled-text: rgba(white, 0.5);
+$light-dividers: rgba(white, 0.12);
+$light-focused: rgba(white, 0.12);
+
+$primary-var-palette: (
+  50: var(--primary-50, #fafafa),
+  100: var(--primary-100, #f5f5f5),
+  200: var(--primary-200, #eeeeee),
+  300: var(--primary-300, #e0e0e0),
+  400: var(--primary-400, #bdbdbd),
+  500: var(--primary-500, #9e9e9e),
+  600: var(--primary-600, #757575),
+  700: var(--primary-700, #616161),
+  800: var(--primary-800, #424242),
+  900: var(--primary-900, #212121),
+  A100: var(--primary-A100, #ffffff),
+  A200: var(--primary-A200, #eeeeee),
+  A400: var(--primary-A400, #bdbdbd),
+  A700: var(--primary-A700, #616161),
+  contrast: (
+    50: $dark-primary-text,
+    100: $dark-primary-text,
+    200: $dark-primary-text,
+    300: $dark-primary-text,
+    400: $dark-primary-text,
+    500: $light-primary-text,
+    600: $light-primary-text,
+    700: $light-primary-text,
+    800: $light-primary-text,
+    900: $light-primary-text,
+    A100: $dark-primary-text,
+    A200: $light-primary-text,
+    A400: $light-primary-text,
+    A700: $light-primary-text,
+  )
+);
+</code></pre>
+<p>Then add the palettes to the theme.</p>
+<pre><code>$var-primary: mat.define-palette($primary-var-palette);
+$var-accent:  mat.define-palette($accent-var-palette, 400, 900, A100);
+$var-warn:    mat.define-palette($warn-var-palette);
+$var-theme: mat.define-light-theme($var-primary, $var-accent, $var-warn);
+@include mat.all-component-themes($var-theme);
+</code></pre>
+<p>You can not set or change the css variable in the html so change the theme dynamically.</p>
+<pre><code>document.documentElement.style.setProperty('--primary-50', myPrimary50Value);
+...
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>-2 votes</b> · by Budhead2004 · 2019-02-08 · <a href="https://stackoverflow.com/a/54596806">original</a></p><p>Sooo... css variables are runtime, not compile time. SASS doesn't know what to do with them. You should be able to refactor your css vars using the ${} interpolation of SCSS and have everything still work the same. <a href="http://sass-lang.com/documentation/file.SASS_REFERENCE.html#interpolation_" rel="nofollow noreferrer">http://sass-lang.com/documentation/file.SASS_REFERENCE.html#interpolation_</a></p>
+
+<pre><code>$primary-color: 196;
+
+:root {
+  --primary-color: #{$primary-color};
+}
+
+$primary-100: hsl($primary-color, 90%, 98%);
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

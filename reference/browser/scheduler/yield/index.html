@@ -1,0 +1,153 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Scheduler: yield() method</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="scheduler/yield"><main><h1>Scheduler: yield() method</h1><p class="meta">Also works in web workers.</p>
+<p>The <strong><code>yield()</code></strong> method of the <a href="../index.html"><code>Scheduler</code></a> interface is used for yielding to the <a href="https://developer.mozilla.org/en-US/docs/Glossary/Main_thread">main thread</a> during a task and continuing execution later, with the continuation scheduled as a prioritized task (see the <a href="../../prioritized_task_scheduling_api/index.html">Prioritized Task Scheduling API</a> for more information). This allows long-running work to be broken up so the browser stays responsive.</p>
+<p>The task can continue when the promise returned by the method is resolved. The priority for when the promise is resolved defaults to <a href="../../prioritized_task_scheduling_api/index.html#user-visible"><code>&quot;user-visible&quot;</code></a>, but can inherit a different priority if the <code>yield()</code> call occurs within a <a href="../posttask/index.html"><code>Scheduler.postTask()</code></a> callback.</p>
+<p>In addition, the continuation of work after the <code>yield()</code> call can be canceled if it occurs within a <code>postTask()</code> callback and the <a href="../posttask/index.html#aborting_tasks">task is aborted</a>.</p>
+<h2 id="syntax">Syntax</h2>
+<pre><code class="language-js-nolint">yield()
+</code></pre>
+<h3 id="parameters">Parameters</h3>
+<p>None.</p>
+<h3 id="return_value">Return value</h3>
+<p>Returns a <a href="../../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a> that is fulfilled with <a href="../../../javascript/reference/global_objects/undefined/index.html"><code>undefined</code></a>, or rejected with an <a href="../../abortsignal/reason/index.html"><code>AbortSignal.reason</code></a>.</p>
+<h2 id="examples">Examples</h2>
+<h3 id="feature_checking">Feature checking</h3>
+<p>Check whether prioritized task scheduling is supported by testing for <code>scheduler.yield</code> on <a href="../../../javascript/reference/global_objects/globalthis/index.html"><code>globalThis</code></a>, either in a window or worker scope.</p>
+<p>For example, the code below logs <code>&quot;scheduler.yield: Supported&quot;</code> if the API is supported in the current browser.</p>
+<pre><code class="language-js">// Check for support before using.
+if (globalThis.scheduler?.yield) {
+  console.log(&quot;scheduler.yield: Supported&quot;);
+} else {
+  console.error(&quot;scheduler.yield: NOT Supported&quot;);
+}
+</code></pre>
+<h3 id="basic_usage">Basic usage</h3>
+<p>Long tasks can be broken up by awaiting <code>scheduler.yield()</code>. The function returns a promise, yielding to the main thread to allow the browser to execute other pending work—like responding to user input—if needed. The browser schedules a follow-up task that resolves the promise, at which point execution of the code can continue where it left off.</p>
+<p>For instance, if a <a href="../../element/click_event/index.html"><code>click</code></a> event listener on a button results in significant work to load and display new page content, there will be no visual feedback to the user that their button click was even registered by the page until that work is complete. A <code>scheduler.yield()</code> can be inserted into the event listener so that quick feedback can be shown (like a spinner), and then the remainder of the work can be done when execution continues after the yield.</p>
+<pre><code class="language-js">button.addEventListener(&quot;click&quot;, async () =&gt; {
+  // Provide immediate feedback so the user knows their click was received.
+  showSpinner();
+  await scheduler.yield();
+  // Do longer processing
+  doSlowContentSwap();
+});
+</code></pre>
+<p>It may also be sufficient to provide quick interaction feedback with the default UI. For instance, if a <a href="../../htmlelement/change_event/index.html"><code>change</code></a> event listener on a checkbox triggers slow filtering of page content, a <code>scheduler.yield()</code> call can be inserted to show the check state change immediately before continuing to the remainder of the event response.</p>
+<pre><code class="language-js">checkbox.addEventListener(&quot;change&quot;, async () =&gt; {
+  await scheduler.yield();
+  doSlowContentFiltering();
+});
+</code></pre>
+<p>In situations where there is lengthy work that needs to be done on the main thread that can be chunked into a series of tasks, <code>scheduler.yield()</code> can be called repeatedly to keep the page responsive throughout.</p>
+<pre><code class="language-js">function doWork(value) {
+  console.log(`work chunk ${value}`);
+}
+
+const workList = [0, 1, 2, 3, 4];
+
+for (const work of workList) {
+  doWork(work);
+  await scheduler.yield();
+}
+</code></pre>
+<h3 id="yield_priority">Yield priority</h3>
+<p>The order in which the promise returned by <code>scheduler.yield()</code> is resolved relative to other tasks is based on an implicit <a href="../../prioritized_task_scheduling_api/index.html#task_priorities">task priority</a>.</p>
+<p>By default, <code>scheduler.yield()</code> is run with a <a href="../../prioritized_task_scheduling_api/index.html#user-visible"><code>&quot;user-visible&quot;</code></a> priority. However, continuation after a <code>scheduler.yield()</code> call has a slightly different behavior than <code>scheduler.postTask()</code> tasks of the same <code>priority</code>.</p>
+<p><code>scheduler.yield()</code> enqueues its task in a boosted task queue compared to a <code>scheduler.postTask()</code> of the same priority level. So, for instance, a <code>scheduler.yield()</code> continuation with <code>&quot;user-visible&quot;</code> priority will be prioritized after <code>scheduler.postTask()</code> tasks of the higher <code>&quot;user-blocking&quot;</code> priority level, but before <code>scheduler.postTask()</code> tasks of the same <code>&quot;user-visible&quot;</code> priority (in the spec, this is defined by a task queue's <a href="https://wicg.github.io/scheduling-apis/#scheduler-task-queue-effective-priority">effective priority</a>).</p>
+<p>This is sometimes described as <code>scheduler.yield()</code> enqueuing its task at the front of a priority level's queue, while <code>scheduler.postTask()</code> tasks go at the end. This can be a useful mental model. In situations with just a few tasks, this means that with the same priority, the <code>scheduler.yield()</code> continuation will come first, allowing additional flexibility in how tasks can be scheduled. For example:</p>
+<pre><code class="language-js">scheduler.postTask(() =&gt; console.log(&quot;user-visible postTask&quot;));
+scheduler.postTask(() =&gt; console.log(&quot;user-blocking postTask&quot;), {
+  priority: &quot;user-blocking&quot;,
+});
+await scheduler.yield();
+console.log(&quot;user-visible yield&quot;);
+</code></pre>
+<p>will log the following:</p>
+<pre><code class="language-plain">user-blocking postTask
+user-visible yield
+user-visible postTask
+</code></pre>
+<p>However, in cases where there are multiple <code>scheduler.yield()</code> calls, the distinction that the <code>scheduler.yield()</code> continuation tasks go into a boosted-priority <em>queue</em> becomes important because a second <code>scheduler.yield()</code> task won't be run before one that's already in the queue.</p>
+<p>If one function yields its work before a second function does, the first function to yield will continue first. For example:</p>
+<pre><code class="language-js">async function first() {
+  console.log(&quot;starting first function&quot;);
+  await scheduler.yield();
+  console.log(&quot;ending first function&quot;);
+}
+
+async function second() {
+  console.log(&quot;starting second function&quot;);
+  await scheduler.yield();
+  console.log(&quot;ending second function&quot;);
+}
+
+first();
+second();
+</code></pre>
+<p>will log the following:</p>
+<pre><code class="language-plain">starting first function
+starting second function
+ending first function
+ending second function
+</code></pre>
+<h3 id="inheriting_task_priorities">Inheriting task priorities</h3>
+<p>A <code>scheduler.yield()</code> call within a <code>scheduler.postTask()</code> task will inherit the task's priority. For example, work after a <code>scheduler.yield()</code> within a low-priority <a href="../../prioritized_task_scheduling_api/index.html#user-blocking"><code>&quot;background&quot;</code></a> task will also be scheduled as <code>&quot;background&quot;</code> by default (but, again, inserted in the boosted <code>&quot;background&quot;</code> priority queue so running before any <code>&quot;background&quot;</code> <code>postTask()</code> tasks).</p>
+<p>For example:</p>
+<pre><code class="language-js">async function backgroundWork() {
+  scheduler.postTask(() =&gt; console.log(&quot;background postTask&quot;), {
+    priority: &quot;background&quot;,
+  });
+  scheduler.postTask(() =&gt; console.log(&quot;user-visible postTask&quot;), {
+    priority: &quot;user-visible&quot;,
+  });
+  // yield() inherits &quot;background&quot; priority from surrounding task.
+  await scheduler.yield();
+  console.log(&quot;default-background yield&quot;);
+}
+
+await scheduler.postTask(backgroundWork, { priority: &quot;background&quot; });
+</code></pre>
+<p>will log the following:</p>
+<pre><code class="language-plain">user-visible postTask
+default-background yield
+background postTask
+</code></pre>
+<p><code>scheduler.yield()</code> continuations will inherit whatever priority the containing <code>scheduler.postTask()</code> task has, including whether the task's priority was <a href="../../prioritized_task_scheduling_api/index.html#changing_task_priorities">changed dynamically</a>.</p>
+<h3 id="aborting_a_yield">Aborting a yield</h3>
+<p>Similar to setting priority, a <code>scheduler.yield()</code> call can't be aborted directly, but it will inherit the abort signal from a surrounding <code>scheduler.postTask()</code> task. Aborting the task will also abort any pending yields within it.</p>
+<p>This example uses a <a href="../../taskcontroller/index.html"><code>TaskController</code></a> to <a href="../../prioritized_task_scheduling_api/index.html#aborting_tasks">abort a task</a> with a <code>scheduler.yield()</code> within it.</p>
+<pre><code class="language-js">const taskController = new TaskController();
+
+function firstHalfOfWork() {
+  console.log(&quot;first half of work&quot;);
+  taskController.abort(&quot;cancel work&quot;);
+}
+
+function secondHalfOfWork() {
+  // Never runs.
+  console.log(&quot;second half of work&quot;);
+}
+
+scheduler.postTask(
+  async () =&gt; {
+    firstHalfOfWork();
+    await scheduler.yield();
+    secondHalfOfWork();
+  },
+  { signal: taskController.signal },
+);
+</code></pre>
+<p>The example is somewhat contrived in that it always triggers the <code>taskController.abort()</code> call within the task itself, but the <code>abort()</code> call could come from anywhere. For example, it could be triggered by the user pressing a 'Cancel' button.</p>
+<p>In this case, the <code>abort()</code> occurs after the <code>scheduler.postTask()</code> task has already started (<code>&quot;first half of work&quot;</code> is logged), but the yield call inherits the <a href="../../abortsignal/index.html">abort signal</a> therefore the <code>await scheduler.yield()</code> call will throw with an abort reason of <code>&quot;cancel work&quot;</code>.</p>
+<h3 id="using_yield_within_requestidlecallback">Using <code>yield()</code> within <code>requestIdleCallback()</code></h3>
+<p><code>scheduler.yield()</code> calls also inherit their priority from <a href="../../window/requestidlecallback/index.html"><code>Window.requestIdleCallback()</code></a>, when called from inside the callback function. In this case, the <a href="../../prioritized_task_scheduling_api/index.html#background"><code>&quot;background&quot;</code></a> priority value is inherited. Note however that <code>scheduler.yield()</code> calls inside <code>requestIdleCallback()</code> callbacks are not abortable.</p>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://wicg.github.io/scheduling-apis/#dom-scheduler-yield">wicg.github.io/scheduling-apis/#dom-scheduler-yield</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>yield</code></th><td class="yes">✔ Since 129</td><td class="yes">✔ Since 129</td><td class="yes">✔ Since 142</td><td class="no">✘ No</td><td class="yes">✔ Since 129</td><td class="no">✘ No</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../../prioritized_task_scheduling_api/index.html">Prioritized Task Scheduling API</a></li>
+<li><a href="../index.html"><code>Scheduler</code></a></li>
+<li><a href="../posttask/index.html"><code>Scheduler.postTask()</code></a></li>
+</ul>
+<hr><p class="meta">“Scheduler: yield() method” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Scheduler/yield/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Scheduler/yield">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

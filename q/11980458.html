@@ -1,0 +1,181 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bundler not including .min files</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Bundler not including .min files</h1>
+<p class="meta"><b>260 votes</b> · asked 2012-08-15 by Fatal · <span class="tag">c#</span><span class="tag">javascript</span><span class="tag">asp.net-mvc-4</span><span class="tag">bundling-and-minification</span> · <a href="https://stackoverflow.com/questions/11980458/bundler-not-including-min-files">original on Stack Overflow</a></p>
+<p>I have a weird issue with the mvc4 bundler not including files with extension .min.js</p>
+
+<p>In my BundleConfig class, I declare</p>
+
+<pre><code>public static void RegisterBundles(BundleCollection bundles)
+{
+    bundles.Add(new ScriptBundle("~/Scripts/jquery")
+        .Include("~/Scripts/jquery-1.8.0.js")
+        .Include("~/Scripts/jquery.tmpl.min.js"));            
+}
+</code></pre>
+
+<p>In my view, I declare</p>
+
+<pre><code>&lt;html&gt;
+    &lt;head&gt;
+    @Scripts.Render("~/Scripts/jquery")
+    &lt;/head&gt;&lt;body&gt;test&lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+
+<p>And when it renders, it only renders</p>
+
+<pre><code>&lt;html&gt;
+    &lt;head&gt;
+         &lt;script src="/Scripts/jquery-1.8.0.js"&gt;&lt;/script&gt;
+    &lt;/head&gt;
+    &lt;body&gt;test&lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+
+<p>If I rename the jquery.tmpl.min.js to jquery.tmpl.js (and update the path in the bundle accordingly), both scripts are rendered correctly.</p>
+
+<p>Is there some config setting that is causing it to ignore '.min.js' files?</p>
+
+<div class="ans acc"><p class="meta"><b>258 votes</b> · ✔ accepted answer · by Pavel · 2012-08-17 · <a href="https://stackoverflow.com/a/12005272">original</a></p><p>The solution I originally posted is questionable (is a dirty hack). The tweaked behaviour has changed in Microsoft.AspNet.Web.Optimization package and the tweak does not work anymore, as pointed out by many commenters. Right now I cannot reproduce the issue at all with the version 1.1.3 of the package.</p>
+
+<p>Please see sources of System.Web.Optimization.BundleCollection (you can use <a href="http://www.jetbrains.com/decompiler/" rel="noreferrer">dotPeek</a> for example) for better understanding of what you are about to do. 
+Also read <a href="https://stackoverflow.com/a/12901050/1178142">Max Shmelev's answer</a>.</p>
+
+<p><strong>Original answer</strong>: </p>
+
+<p>Either rename .min.js to .js or do something like </p>
+
+<pre><code>    public static void AddDefaultIgnorePatterns(IgnoreList ignoreList)
+    {
+        if (ignoreList == null)
+            throw new ArgumentNullException("ignoreList");
+        ignoreList.Ignore("*.intellisense.js");
+        ignoreList.Ignore("*-vsdoc.js");
+        ignoreList.Ignore("*.debug.js", OptimizationMode.WhenEnabled);
+        //ignoreList.Ignore("*.min.js", OptimizationMode.WhenDisabled);
+        ignoreList.Ignore("*.min.css", OptimizationMode.WhenDisabled);
+    }
+
+    public static void RegisterBundles(BundleCollection bundles)
+    {
+        bundles.IgnoreList.Clear();
+        AddDefaultIgnorePatterns(bundles.IgnoreList);
+        //NOTE: it's bundles.DirectoryFilter in Microsoft.AspNet.Web.Optimization.1.1.3 and not bundles.IgnoreList
+
+        //...your code
+     }
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>180 votes</b> · by Max Shmelev · 2012-10-15 · <a href="https://stackoverflow.com/a/12901050">original</a></p><p>Microsoft implies the following behavior (and I prefer to follow it in my projects):</p>
+
+<h2>short version</h2>
+
+<ol>
+<li>You have both debug and minified versions of a script in your project under the same folder:
+<ul>
+<li><strong>script.js</strong></li>
+<li><strong>script.min.js</strong></li>
+</ul></li>
+<li>You add only <strong>script.js</strong> to a bundle in your code.</li>
+</ol>
+
+<p>As a result you will <strong>automatically</strong> have the <strong>script.js</strong> included in <strong>DEBUG</strong> mode and <strong>script.min.js</strong> in <strong>RELEASE</strong> mode.</p>
+
+<h2>long version</h2>
+
+<p>You can have also <strong>.debug.js</strong> version. In that case the file is included in the following priority in DEBUG:</p>
+
+<ol>
+<li><strong>script.debug.js</strong></li>
+<li><strong>script.js</strong></li>
+</ol>
+
+<p>in RELEASE:</p>
+
+<ol>
+<li><strong>script.min.js</strong></li>
+<li><strong>script.js</strong></li>
+</ol>
+
+<h2>note</h2>
+
+<p>And by the way, the only reason to have a <strong>.min</strong> versions of your scripts in MVC4 is the case when the minified version can not be processed automatically. For example the following code can not be obfuscated automatically:</p>
+
+<pre><code>if (DEBUG) console.log("Debug message");
+</code></pre>
+
+<p>In all the other cases you can go with just a debug version of your script.</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by joelfp · 2013-12-10 · <a href="https://stackoverflow.com/a/20499671">original</a></p><p>If all you have is a minified version of a file, the simplest solution I've found is to copy the minified file, remove .min from the copied file's name, then reference the non-minified file name in your bundle.</p>
+
+<p>For example, let's say you purchased a js component and they gave you a file called some-lib-3.2.1.min.js. To use this file in a bundle, do the following:</p>
+
+<ol>
+<li><p>Copy some-lib-3.2.1.min.js and rename the copied file to some-lib-3.2.1.js. Include both files in your project.</p></li>
+<li><p>Reference the non-minified file in your bundle, like this:</p>
+
+<pre><code>bundles.Add(new ScriptBundle("~/bundles/libraries").Include(
+    "~/Scripts/some-lib-{version}.js"
+));
+</code></pre></li>
+</ol>
+
+<p>Just because the file without 'min' in the name is actually minified shouldn't cause any issues (other than the fact it's essentially unreadable). It's only used in debug mode and gets written out as a separate script. When not in debug mode the pre-compiled min file should be included in your bundle.</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Ilya Chernomordik · 2015-07-15 · <a href="https://stackoverflow.com/a/31428911">original</a></p><p>I have found a good solution that works at least in MVC5, you can just use <code>Bundle</code> instead of <code>ScriptBundle</code>. It does not have the smart behavior of <code>ScriptBundle</code> that we don't like (ignoring .min, etc.) in this case. In my solution I use <code>Bundle</code> for 3d party scripts with .min and .map files and I use <code>ScriptBundle</code> for our code. I have not noticed any drawbacks of doing it. To make it work this way you will need to add original file e.g. angular.js, and it will load angular.js in debug and it will bundle the angular.min.js in release mode.</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Steven Liekens · 2016-04-20 · <a href="https://stackoverflow.com/a/36742995">original</a></p><p>To render <code>*.min.js</code> files, you must disable <code>BundleTable.EnableOptimizations</code>, which is a global setting that applies to all bundles.</p>
+
+<p>If you want to enable optimizations for specific bundles only, you can create your own <code>ScriptBundle</code> type that temporarily enables optimizations when enumerating files in the bundle.</p>
+
+<pre><code>public class OptimizedScriptBundle : ScriptBundle
+{
+    public OptimizedScriptBundle(string virtualPath)
+        : base(virtualPath)
+    {
+    }
+
+    public OptimizedScriptBundle(string virtualPath, string cdnPath)
+        : base(virtualPath, cdnPath)
+    {
+    }
+
+    public override IEnumerable&lt;BundleFile&gt; EnumerateFiles(BundleContext context)
+    {
+        if (context.EnableOptimizations)
+            return base.EnumerateFiles(context);
+        try
+        {
+            context.EnableOptimizations = true;
+            return base.EnumerateFiles(context);
+        }
+        finally
+        {
+            context.EnableOptimizations = false;
+        }
+    }
+}
+</code></pre>
+
+<p>Use <code>OptimizedScriptBundle</code> instead of <code>ScriptBundle</code> for bundles whose minified file should always be used, regardless of whether a non-minified file exists.</p>
+
+<p>Example for Kendo UI for ASP.NET MVC, which is distributed as a collection of only minified files.</p>
+
+<pre><code>bundles.Add(new OptimizedScriptBundle("~/bundles/kendo")
+        .Include(
+            "~/Scripts/kendo/kendo.all.*",
+            "~/Scripts/kendo/kendo.aspnetmvc.*",
+            "~/Scripts/kendo/cultures/kendo.*",
+            "~/Scripts/kendo/messages/kendo.*"));
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by AcidPAT · 2012-11-14 · <a href="https://stackoverflow.com/a/13392345">original</a></p><p>For my case, I was using the (wonderful!) Knockout.js library which comes as Debug/Non versions:</p>
+
+<pre><code>"~/Scripts/knockout-{Version}.js"
+"~/Scripts/knockout-{Version}.Debug.js"
+</code></pre>
+
+<p>To make this work, I included "Knockout-{Version}.js" (non-debug) in my Bundle and got the .debug. js file in Debug mode.</p>
+</div>
+<p class="meta">Showing 6 of 10 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

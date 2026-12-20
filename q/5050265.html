@@ -1,0 +1,172 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JavaScript, Node.js: is Array.forEach asynchronous?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>JavaScript, Node.js: is Array.forEach asynchronous?</h1>
+<p class="meta"><b>446 votes</b> · asked 2011-02-19 by R. Gr. · <span class="tag">javascript</span><span class="tag">arrays</span><span class="tag">asynchronous</span><span class="tag">foreach</span><span class="tag">node.js</span> · <a href="https://stackoverflow.com/questions/5050265/javascript-node-js-is-array-foreach-asynchronous">original on Stack Overflow</a></p>
+<p>I have a question regarding the native <code>Array.forEach</code> implementation of JavaScript: Does it behave asynchronously?
+For example, if I call:</p>
+
+<pre><code>[many many elements].forEach(function () {lots of work to do})
+</code></pre>
+
+<p>Will this be non-blocking?</p>
+
+<div class="ans acc"><p class="meta"><b>447 votes</b> · ✔ accepted answer · by Felix Kling · 2011-02-19 · <a href="https://stackoverflow.com/a/5050317">original</a></p><p>No, it is blocking. Have a look at the <a href="https://www.ecma-international.org/ecma-262/5.1/#sec-15.4.4.18" rel="noreferrer">specification of the algorithm</a>.</p>
+
+<p>However a maybe easier to understand implementation is given on <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/forEach#Polyfill" rel="noreferrer">MDN</a>:</p>
+
+<pre><code>if (!Array.prototype.forEach)
+{
+  Array.prototype.forEach = function(fun /*, thisp */)
+  {
+    "use strict";
+
+    if (this === void 0 || this === null)
+      throw new TypeError();
+
+    var t = Object(this);
+    var len = t.length &gt;&gt;&gt; 0;
+    if (typeof fun !== "function")
+      throw new TypeError();
+
+    var thisp = arguments[1];
+    for (var i = 0; i &lt; len; i++)
+    {
+      if (i in t)
+        fun.call(thisp, t[i], i, t);
+    }
+  };
+}
+</code></pre>
+
+<hr>
+
+<p>If you have to execute a lot of code for each element, you should consider to use a different approach:</p>
+
+<pre><code>function processArray(items, process) {
+    var todo = items.concat();
+
+    setTimeout(function() {
+        process(todo.shift());
+        if(todo.length &gt; 0) {
+            setTimeout(arguments.callee, 25);
+        }
+    }, 25);
+}
+</code></pre>
+
+<p>and then call it with:</p>
+
+<pre><code>processArray([many many elements], function () {lots of work to do});
+</code></pre>
+
+<p>This would be non-blocking then. The example is taken from <a href="https://rads.stackoverflow.com/amzn/click/com/059680279X" rel="noreferrer" rel="nofollow noreferrer"><em>High Performance JavaScript</em></a>.</p>
+
+<p>Another option might be <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers" rel="noreferrer"><em>web workers</em></a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>84 votes</b> · by Caolan · 2012-02-26 · <a href="https://stackoverflow.com/a/9459513">original</a></p><p>If you need an asynchronous-friendly version of <code>Array.forEach</code> and similar, they're available in the Node.js 'async' module: <a href="http://github.com/caolan/async" rel="noreferrer">http://github.com/caolan/async</a> ...as a bonus this module also works in the browser.</p>
+
+<pre><code>async.each(openFiles, saveFile, function(err){
+    // if any of the saves produced an error, err would equal that error
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by Dave Dopson · 2011-08-02 · <a href="https://stackoverflow.com/a/6916411">original</a></p><p>There is a common pattern for doing a really heavy computation in Node that may be applicable to you...</p>
+
+<p>Node is single-threaded (as a deliberate design choice, see <a href="1884724.html">What is Node.js?</a>); this means that it can only utilize a single core.  Modern boxes have 8, 16, or even more cores, so this could leave 90+% of the machine idle.  The common pattern for a REST service is to fire up one node process per core, and put these behind a local load balancer like <a href="http://nginx.org/" rel="noreferrer">http://nginx.org/</a>.</p>
+
+<p><strong><em>Forking a child</em></strong> - 
+For what you are trying to do, there is another common pattern, forking off a child process to do the heavy lifting.  The upside is that the child process can do heavy computation in the background while your parent process is responsive to other events.  The catch is that you can't / shouldn't share memory with this child process (not without a LOT of contortions and some native code); you have to pass messages.  This will work beautifully if the size of your input and output data is small compared to the computation that must be performed.  You can even fire up a child node.js process and use the same code you were using previously.</p>
+
+<p>For example:</p>
+
+<pre>
+var child_process = require('child_process');
+function run_in_child(array, cb) {
+    var process = child_process.exec('node libfn.js', function(err, stdout, stderr) {
+        var output = JSON.parse(stdout);
+        cb(err, output);
+    });
+    process.stdin.write(JSON.stringify(array), 'utf8');
+    process.stdin.end();
+}
+</pre>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by Tobu · 2011-02-24 · <a href="https://stackoverflow.com/a/5112095">original</a></p><p><code>Array.forEach</code> is meant for computing stuff not waiting, and there is nothing to be gained making computations asynchronous in an event loop (webworkers add multiprocessing, if you need multi-core computation). If you want to wait for multiple tasks to end, use a counter, which you can wrap in a semaphore class.</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Josh Mc · 2016-07-23 · <a href="https://stackoverflow.com/a/38547648">original</a></p><p>Edit 2018-10-11:
+It looks like there is a good chance the standard described below may not go through, consider <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Pipeline_operator" rel="nofollow noreferrer">pipelineing</a> as an alternative (does not behave exactly the same but methods could be implemented in a similar manor).</p>
+
+<p>This is exactly why I am excited about es7, in future you will be able to do something like the code below (some of the specs are not complete so use with caution, I will try to keep this up to date). But basically using the new :: bind operator, you will be able to run a method on an object as if the object's prototype contains the method. eg [Object]::[Method] where normally you would call [Object].[ObjectsMethod]</p>
+
+<p>Note to do this today (24-July-16) and have it work in all browsers you will need to transpile your code for the following functionality:<strong>Import / Export</strong>, <strong>Arrow functions</strong>, <strong>Promises</strong>, <strong>Async / Await</strong> and most importantly <strong>function bind</strong>. The code below could be modfied to use only function bind if nessesary, all this functionality is neatly available today by using <a href="https://babeljs.io/" rel="nofollow noreferrer">babel</a>.</p>
+
+<p>YourCode.js (where '<em>lots of work to do</em>' must simply return a promise, resolving it when the asynchronous work is done.)</p>
+
+<pre><code>import { asyncForEach } from './ArrayExtensions.js';
+
+await [many many elements]::asyncForEach(() =&gt; lots of work to do);
+</code></pre>
+
+<p>ArrayExtensions.js</p>
+
+<pre><code>export function asyncForEach(callback)
+{
+    return Promise.resolve(this).then(async (ar) =&gt;
+    {
+        for(let i=0;i&lt;ar.length;i++)
+        {
+            await callback.call(ar, ar[i], i, ar);
+        }
+    });
+};
+
+export function asyncMap(callback)
+{
+    return Promise.resolve(this).then(async (ar) =&gt;
+    {
+        const out = [];
+        for(let i=0;i&lt;ar.length;i++)
+        {
+            out[i] = await callback.call(ar, ar[i], i, ar);
+        }
+        return out;
+    });
+};
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Mukesh Jeengar · 2021-07-11 · <a href="https://stackoverflow.com/a/68342897">original</a></p><p>These code snippet will give you better understanding of forEach and forOf comparison.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>/* eslint-disable no-console */
+async function forEachTest() {
+    console.log('########### Testing forEach ################ ')
+    console.log('start of forEachTest func')
+    let a = [1, 2, 3]
+    await a.forEach(async (v) =&gt; {
+        console.log('start of forEach: ', v)
+        await new Promise(resolve =&gt; setTimeout(resolve, v * 1000))
+        console.log('end of forEach: ', v)
+    })
+    console.log('end of forEachTest func')
+}
+forEachTest()
+
+
+async function forOfTest() {
+    await new Promise(resolve =&gt; setTimeout(resolve, 10000)) //just see console in proper way
+    console.log('\n\n########### Testing forOf ################ ')
+    console.log('start of forOfTest func')
+    let a = [1, 2, 3]
+    for (const v of a) {
+        console.log('start of forOf: ', v)
+        await new Promise(resolve =&gt; setTimeout(resolve, v * 1000))
+        console.log('end of forOf: ', v)
+    }
+    console.log('end of forOfTest func')
+}
+forOfTest()</code></pre>
+</div>
+</div>
+</p>
+</div>
+<p class="meta">Showing 6 of 12 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

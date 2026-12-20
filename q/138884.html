@@ -1,0 +1,71 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>When should I use Inline vs. External JavaScript?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>When should I use Inline vs. External JavaScript?</h1>
+<p class="meta"><b>135 votes</b> · asked 2008-09-26 by Dan · <span class="tag">javascript</span><span class="tag">html</span> · <a href="https://stackoverflow.com/questions/138884/when-should-i-use-inline-vs-external-javascript">original on Stack Overflow</a></p>
+<p>I would like to know when I should include external scripts or write them inline with the html code, in terms of performance and ease of maintenance.</p>
+<p>What is the general practice for this?</p>
+<p>Real-world-scenario - I have several HTML pages that need client-side form validation. For this I use a jQuery plugin that I include on all these pages. But the question is, do I:</p>
+<ul>
+<li>write the bits of code that configure this script inline?</li>
+<li>include all bits in one file that's share among all these HTML pages?</li>
+<li>include each bit in a separate external file, one for each HTML page?</li>
+</ul>
+
+<div class="ans acc"><p class="meta"><b>117 votes</b> · ✔ accepted answer · by Konrad Rudolph · 2008-09-26 · <a href="https://stackoverflow.com/a/138893">original</a></p><p>At the time this answer was originally posted (2008), the rule was simple: All script should be external. Both for maintenance and performance.</p>
+
+<p>(Why performance? Because if the code is separate, it can easier be cached by browsers.)</p>
+
+<p>JavaScript doesn't belong in the HTML code and if it contains special characters (such as <code>&lt;</code>, <code>&gt;</code>) it even creates problems.</p>
+
+<p>Nowadays, web scalability has changed. Reducing the number of requests has become a valid consideration due to the latency of making multiple HTTP requests. This makes the answer more complex: in most cases, having JavaScript external is <em>still</em> recommended. But for certain cases, especially very small pieces of code, inlining them into the site’s HTML makes sense.</p>
+</div>
+<div class="ans"><p class="meta"><b>31 votes</b> · by Horst Gutmann · 2008-09-26 · <a href="https://stackoverflow.com/a/138910">original</a></p><p>Maintainability is definitely a reason to keep them external, but if the configuration is a one-liner (or in general shorter than the HTTP overhead you would get for making those files external) it's performance-wise better to keep them inline. Always remember, that each HTTP request generates some overhead in terms of execution time and traffic. </p>
+
+<p>Naturally this all becomes irrelevant the moment your code is longer than a couple of lines and is not really specific to one single page. The moment you want to be able to reuse that code, make it external. If you don't, look at its size and decide then.</p>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by Gleno · 2014-10-07 · <a href="https://stackoverflow.com/a/26247774">original</a></p><p>If you only care about performance, most of advice in this thread is flat out wrong, and is becoming more and more wrong in the SPA era, where we can assume that the page is useless without the JS code. I've spent countless hours optimizing SPA page load times, and verifying these results with different browsers. Across the board the performance increase by re-orchestrating your html, can be quite dramatic.</p>
+
+<p>To get the best performance, you have to think of pages as two-stage rockets. These two stages roughly correspond to <code>&lt;head&gt;</code> and <code>&lt;body&gt;</code> phases, but think of them instead as <code>&lt;static&gt;</code> and <code>&lt;dynamic&gt;</code>. The static portion is basically a string constant which you shove down the response pipe as fast as you possibly can. This can be a little tricky if you use a lot of middleware that sets cookies (these need to be set before sending http content), but in principle it's just flushing the response buffer, hopefully before jumping into some templating code (razor, php, etc) on the server. This may sound difficult, but then I'm just explaining it wrong, because it's near trivial. As you may have guessed, this static portion should contain all javascript inlined and minified. It would look something like</p>
+
+<pre><code>&lt;!DOCTYPE html&gt;
+     &lt;html&gt;
+         &lt;head&gt;
+             &lt;script&gt;/*...inlined jquery, angular, your code*/&lt;/script&gt;
+             &lt;style&gt;/* ditto css */&lt;/style&gt;
+         &lt;/head&gt;
+         &lt;body&gt;
+             &lt;!-- inline all your templates, if applicable --&gt;
+             &lt;script type='template-mime' id='1'&gt;&lt;/script&gt;
+             &lt;script type='template-mime' id='2'&gt;&lt;/script&gt;
+             &lt;script type='template-mime' id='3'&gt;&lt;/script&gt;
+</code></pre>
+
+<p>Since it costs you next to nothing to send this portion down the wire, you can expect that the client will start receiving this somewhere around 5ms + latency after connecting to your server. Assuming the server is reasonably close this latency could be between 20ms to 60ms. Browsers will start processing this section as soon as they get it, and the processing time will normally dominate transfer time by factor 20 or more, which is now your amortized window for server-side processing of the <code>&lt;dynamic&gt;</code> portion.</p>
+
+<p>It takes about 50ms for the browser (chrome, rest maybe 20% slower) to process inline jquery + signalr + angular + ng animate + ng touch + ng routes + lodash. That's pretty amazing in and of itself. Most web apps have less code than all those popular libraries put together, but let's say you have just as much, so we would win latency+100ms of processing on the client (this latency win comes from the second transfer chunk). By the time the second chunk arrives, we've processed all js code and templates and we can start executing dom transforms.</p>
+
+<p>You may object that this method is orthogonal to the inlining concept, but it isn't. If you, instead of inlining, link to cdns or your own servers the browser would have to open another connection(s) and delay execution. Since this execution is basically free (as the server side is talking to the database) it must be clear that all of these jumps would cost more than doing no jumps at all. If there were a browser quirk that said external js executes faster we could measure which factor dominates. My measurements indicate that extra requests kill performance at this stage. </p>
+
+<p>I work a lot with optimization of SPA apps. It's common for people to think that data volume is a big deal, while in truth latency, and execution often dominate. The minified libraries I listed add up to 300kb of data, and that's just 68 kb gzipped, or 200ms download on a 2mbit 3g/4g phone, which is exactly the latency it would take on the same phone to check IF it had the same data in its cache already, even if it was proxy cached, because the mobile latency tax (phone-to-tower-latency) still applies. Meanwhile, desktop connections that have lower first-hop latency typically have higher bandwidth anyway. </p>
+
+<p>In short, right now (2014), it's best to inline all scripts, styles and templates. </p>
+
+<p><strong>EDIT (MAY 2016)</strong></p>
+
+<p>As JS applications continue to grow, and some of my payloads now stack up to 3+ megabytes of minified code, it's becoming obvious that at the very least common libraries should no longer be inlined.</p>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by Joeri Sebrechts · 2008-09-26 · <a href="https://stackoverflow.com/a/138918">original</a></p><p>Externalizing javascript is one of the yahoo performance rules: 
+<a href="http://developer.yahoo.com/performance/rules.html#external" rel="noreferrer">http://developer.yahoo.com/performance/rules.html#external</a></p>
+
+<p>While the hard-and-fast rule that you should always externalize scripts will generally be a good bet, in some cases you may want to inline some of the scripts and styles. You should however only inline things that you know will improve performance (because you've measured this).</p>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by Gene T · 2008-09-30 · <a href="https://stackoverflow.com/a/154440">original</a></p><p>i think the <a href="http://www.thefutureoftheweb.com/blog/when-to-use-inline-javascript" rel="noreferrer">specific to one page, short script case</a> is (only) defensible case for inline script</p>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Miguel Ping · 2011-08-10 · <a href="https://stackoverflow.com/a/7012473">original</a></p><p>Actually, there's a pretty solid case to use inline javascript. <strong>If the js is small enough</strong> (one-liner), I tend to prefer the javascript inline because of two factors:</p>
+
+<ul>
+<li><strong>Locality</strong>. There's no need to navigate an external file to validate the behaviour of some javascript</li>
+<li><strong>AJAX</strong>. If you're refreshing some section of the page via AJAX, you <strong>may</strong> lose all of your DOM handlers (onclick, etc) for that section, depending on how you binded them. For example, using <code>jQuery</code> you can either use the <a href="http://api.jquery.com/live/" rel="noreferrer"><code>live</code></a> or <a href="http://api.jquery.com/delegate/" rel="noreferrer"><code>delegate</code></a> methods to circumvent this, but I find that if the js is small enough it is preferrable to just put it inline. </li>
+</ul>
+</div>
+<p class="meta">Showing 6 of 19 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

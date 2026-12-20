@@ -1,0 +1,334 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JavaScript Promises - reject vs. throw</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>JavaScript Promises - reject vs. throw</h1>
+<p class="meta"><b>680 votes</b> · asked 2015-10-30 by Naresh · <span class="tag">javascript</span><span class="tag">promise</span> · <a href="https://stackoverflow.com/questions/33445415/javascript-promises-reject-vs-throw">original on Stack Overflow</a></p>
+<p>I have read several articles on this subject, but it is still not clear to me if there is a difference between <code>Promise.reject</code> vs. throwing an error. For example,</p>
+
+<p><strong>Using Promise.reject</strong></p>
+
+<pre><code>return asyncIsPermitted()
+    .then(function(result) {
+        if (result === true) {
+            return true;
+        }
+        else {
+            return Promise.reject(new PermissionDenied());
+        }
+    });
+</code></pre>
+
+<p><strong>Using throw</strong></p>
+
+<pre><code>return asyncIsPermitted()
+    .then(function(result) {
+        if (result === true) {
+            return true;
+        }
+        else {
+            throw new PermissionDenied();
+        }
+    });
+</code></pre>
+
+<p>My preference is to use <code>throw</code> simply because it is shorter, but was wondering if there is any advantage of one over the other.</p>
+
+<div class="ans acc"><p class="meta"><b>571 votes</b> · ✔ accepted answer · by user400654 · 2015-10-30 · <a href="https://stackoverflow.com/a/33446005">original</a></p><p>There is no advantage of using one vs the other, but, there is a specific case where <code>throw</code> won't work. However, those cases can be fixed.</p>
+<p>Any time you are inside of a promise callback, you can use <code>throw</code>. However, if you're in any other asynchronous callback, you must use <code>reject</code>.</p>
+<p>For example, this won't trigger the catch:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>new Promise(function() {
+  setTimeout(function() {
+    throw 'or nah';
+    // return Promise.reject('or nah'); also won't work
+  }, 1000);
+}).catch(function(e) {
+  console.log(e); // doesn't happen
+});</code></pre>
+</div>
+</div>
+</p>
+<p>Instead you're left with an unresolved promise and an uncaught exception. That is a case where you would want to instead use <code>reject</code>. However, you could fix this in two ways.</p>
+<ol>
+<li>by using the original Promise's reject function inside the timeout:</li>
+</ol>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>new Promise(function(resolve, reject) {
+  setTimeout(function() {
+    reject('or nah');
+  }, 1000);
+}).catch(function(e) {
+  console.log(e); // works!
+});</code></pre>
+</div>
+</div>
+</p>
+<ol start="2">
+<li>by promisifying the timeout:</li>
+</ol>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function timeout(duration) { // Thanks joews
+  return new Promise(function(resolve) {
+    setTimeout(resolve, duration);
+  });
+}
+
+timeout(1000).then(function() {
+  throw 'worky!';
+  // return Promise.reject('worky'); also works
+}).catch(function(e) {
+  console.log(e); // 'worky!'
+});</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>308 votes</b> · by lukyer · 2016-07-04 · <a href="https://stackoverflow.com/a/38181613">original</a></p><p>Another important fact is that <code>reject()</code> <strong>DOES NOT</strong> terminate control flow like a <code>return</code> statement does. In contrast <code>throw</code> does terminate control flow. </p>
+
+<p>Example:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>new Promise((resolve, reject) =&gt; {
+  throw "err";
+  console.log("NEVER REACHED");
+})
+.then(() =&gt; console.log("RESOLVED"))
+.catch(() =&gt; console.log("REJECTED"));</code></pre>
+</div>
+</div>
+</p>
+
+<p>vs</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>new Promise((resolve, reject) =&gt; {
+  reject(); // resolve() behaves similarly
+  console.log("ALWAYS REACHED"); // "REJECTED" will print AFTER this
+})
+.then(() =&gt; console.log("RESOLVED"))
+.catch(() =&gt; console.log("REJECTED"));</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>79 votes</b> · by Blondie · 2015-10-30 · <a href="https://stackoverflow.com/a/33445671">original</a></p><p>Yes, the biggest difference is that <strong>reject</strong> is a callback function that gets carried out after the promise is rejected, whereas <strong>throw</strong> cannot be used asynchronously. If you chose to use reject, your code will continue to run normally in asynchronous fashion whereas <strong>throw</strong> will prioritize completing the resolver function (this function will run immediately).</p>
+<p>An example I've seen that helped clarify the issue for me was that you could set a Timeout function with reject, for example:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>new Promise((resolve, reject) =&gt; {
+  setTimeout(()=&gt;{reject('err msg');console.log('finished')}, 1000);
+  return resolve('ret val')
+})
+.then((o) =&gt; console.log("RESOLVED", o))
+.catch((o) =&gt; console.log("REJECTED", o));</code></pre>
+</div>
+</div>
+</p>
+<p>The above could would not be possible to write with throw.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>try{
+  new Promise((resolve, reject) =&gt; {
+    setTimeout(()=&gt;{throw new Error('err msg')}, 1000);
+    return resolve('ret val')
+  })
+  .then((o) =&gt; console.log("RESOLVED", o))
+  .catch((o) =&gt; console.log("REJECTED", o));
+}catch(o){
+  console.log("IGNORED", o)
+}</code></pre>
+</div>
+</div>
+</p>
+<p>In the OP's small example the difference in indistinguishable but when dealing with more complicated asynchronous concept the difference between the two can be drastic.</p>
+</div>
+<div class="ans"><p class="meta"><b>65 votes</b> · by maxwell · 2017-08-07 · <a href="https://stackoverflow.com/a/45556546">original</a></p><p><strong>TLDR:</strong> <strong><em>A function is hard to use when it sometimes returns a promise and sometimes throws an exception. When writing an async function, prefer to signal failure by returning a rejected promise</em></strong></p>
+
+<p>Your particular example obfuscates some important distinctions between them: </p>
+
+<p>Because you are error handling <em>inside</em> a promise chain, thrown exceptions get automatically <em>converted</em> to rejected promises. This may explain why they seem to be interchangeable - they are not. </p>
+
+<p>Consider the situation below:</p>
+
+<pre><code>checkCredentials = () =&gt; {
+    let idToken = localStorage.getItem('some token');
+    if ( idToken ) {
+      return fetch(`https://someValidateEndpoint`, {
+        headers: {
+          Authorization: `Bearer ${idToken}`
+        }
+      })
+    } else {
+      throw new Error('No Token Found In Local Storage')
+    }
+  }
+</code></pre>
+
+<p>This would be an anti-pattern because you would then need to support both async and sync error cases.  It might look something like:</p>
+
+<pre><code>try {
+  function onFulfilled() { ... do the rest of your logic }
+  function onRejected() { // handle async failure - like network timeout }
+  checkCredentials(x).then(onFulfilled, onRejected);
+} catch (e) {
+  // Error('No Token Found In Local Storage')
+  // handle synchronous failure
+} 
+</code></pre>
+
+<p>Not good and here is exactly where <code>Promise.reject</code> ( available in the global scope ) comes to the rescue and effectively differentiates itself from <code>throw</code>.  The refactor now becomes:</p>
+
+<pre><code>checkCredentials = () =&gt; {
+  let idToken = localStorage.getItem('some_token');
+  if (!idToken) {
+    return Promise.reject('No Token Found In Local Storage')
+  }
+  return fetch(`https://someValidateEndpoint`, {
+    headers: {
+      Authorization: `Bearer ${idToken}`
+    }
+  })
+}
+</code></pre>
+
+<p>This now lets you use just one <code>catch()</code> for network failures <strong><em>and</em></strong> the synchronous error check for lack of tokens:</p>
+
+<pre><code>checkCredentials()
+      .catch((error) =&gt; if ( error == 'No Token' ) {
+      // do no token modal
+      } else if ( error === 400 ) {
+      // do not authorized modal. etc.
+      }
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>20 votes</b> · by T.J. Crowder · 2020-08-12 · <a href="https://stackoverflow.com/a/63373036">original</a></p><p>There's one difference — which shouldn't matter — that the other answers haven't touched on, so:</p>
+<p>If the fulfillment handler passed to <code>then</code> throws, the promise returned by that call to <code>then</code> is rejected with what was thrown.</p>
+<p>If it returns a rejected promise, the promise returned by the call to <code>then</code> is <em>resolved to</em> that promise (and will ultimately be rejected, since the promise it's resolved to is rejected), which may introduce one extra async &quot;tick&quot; (one more loop in the microtask queue, to put it in browser terms).</p>
+<p>Any code that relies on that difference is fundamentally broken, though. :-) It shouldn't be that sensitive to the timing of the promise settlement.</p>
+<p>Here's an example:</p>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function usingThrow(val) {
+    return Promise.resolve(val)
+        .then(v =&gt; {
+            if (v !== 42) {
+                throw new Error(`${v} is not 42!`);
+            }
+            return v;
+        });
+}
+function usingReject(val) {
+    return Promise.resolve(val)
+        .then(v =&gt; {
+            if (v !== 42) {
+                return Promise.reject(new Error(`${v} is not 42!`));
+            }
+            return v;
+        });
+}
+
+// The rejection handler on this chain may be called **after** the
+// rejection handler on the following chain
+usingReject(1)
+.then(v =&gt; console.log(v))
+.catch(e =&gt; console.error("Error from usingReject:", e.message));
+
+// The rejection handler on this chain may be called **before** the
+// rejection handler on the preceding chain
+usingThrow(2)
+.then(v =&gt; console.log(v))
+.catch(e =&gt; console.error("Error from usingThrow:", e.message));</code></pre>
+</div>
+</div>
+</p>
+<p>If you run that, as of this writing you get:</p>
+<pre>
+Error from usingThrow: 2 is not 42!
+Error from usingReject: 1 is not 42!
+</pre>
+<p>Note the order.</p>
+<p>Compare that to the same chains but both using <code>usingThrow</code>:</p>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function usingThrow(val) {
+    return Promise.resolve(val)
+        .then(v =&gt; {
+            if (v !== 42) {
+                throw new Error(`${v} is not 42!`);
+            }
+            return v;
+        });
+}
+
+usingThrow(1)
+.then(v =&gt; console.log(v))
+.catch(e =&gt; console.error("Error from usingThrow:", e.message));
+
+usingThrow(2)
+.then(v =&gt; console.log(v))
+.catch(e =&gt; console.error("Error from usingThrow:", e.message));</code></pre>
+</div>
+</div>
+</p>
+<p>which shows that the rejection handlers ran in the other order:</p>
+<pre>
+Error from usingThrow: 1 is not 42!
+Error from usingThrow: 2 is not 42!
+</pre>
+<p>I said &quot;may&quot; above because there's been some work in other areas that removed this unnecessary extra tick in other similar situations <strong>if</strong> all of the promises involved are native promises (not just thenables). (Specifically: In an <code>async</code> function, <code>return await x</code> originally introduced an extra async tick vs. <code>return x</code> while being otherwise identical; ES2020 changed it so that if <code>x</code> is a native promise, the extra tick is removed where there is no other difference.)</p>
+<p>Again, any code that's that sensitive to the timing of the settlement of a promise is <em>already broken</em>. So really it doesn't/shouldn't matter.</p>
+<p>In practical terms, as other answers have mentioned:</p>
+<ul>
+<li>As <a href="https://stackoverflow.com/a/33446005/157247">Kevin B pointed out</a>, <code>throw</code> won't work if you're in a callback to some other function you've used within your fulfillment handler — this is the biggie</li>
+<li>As <a href="https://stackoverflow.com/a/38181613/157247">lukyer pointed out</a>, <code>throw</code> abruptly terminates the function, which can be useful (but you're using <code>return</code> in your example, which does the same thing)</li>
+<li>As <a href="https://stackoverflow.com/a/62733465/157247">Vencator pointed out</a>, you can't use <code>throw</code> in a conditional expression (<code>? :</code>), at least <a href="https://github.com/tc39/proposal-throw-expressions" rel="noreferrer">not for now</a></li>
+</ul>
+<p>Other than that, it's mostly a matter of style/preference, so as with most of those, agree with your team what you'll do (or that you don't care either way), and be consistent.</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Chris Livdahl · 2017-12-13 · <a href="https://stackoverflow.com/a/47803880">original</a></p><p>An example to try out. Just change isVersionThrow to false to use reject instead of throw. </p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const isVersionThrow = true
+
+class TestClass {
+  async testFunction () {
+    if (isVersionThrow) {
+      console.log('Throw version')
+      throw new Error('Fail!')
+    } else {
+      console.log('Reject version')
+      return new Promise((resolve, reject) =&gt; {
+        reject(new Error('Fail!'))
+      })
+    }
+  }
+}
+
+const test = async () =&gt; {
+  const test = new TestClass()
+  try {
+    var response = await test.testFunction()
+    return response 
+  } catch (error) {
+    console.log('ERROR RETURNED')
+    throw error 
+  }  
+}
+
+test()
+.then(result =&gt; {
+  console.log('result: ' + result)
+})
+.catch(error =&gt; {
+  console.log('error: ' + error)
+})</code></pre>
+</div>
+</div>
+</p>
+</div>
+<p class="meta">Showing 6 of 9 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

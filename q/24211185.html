@@ -1,0 +1,128 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Twitter Bootstrap. Why do modal events work in JQuery but NOT in pure JS?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/popups-and-modals.html">Popups and modals</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Twitter Bootstrap. Why do modal events work in JQuery but NOT in pure JS?</h1>
+<p class="meta"><b>33 votes</b> · asked 2014-06-13 by dugla · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">twitter-bootstrap-3</span> · <a href="https://stackoverflow.com/questions/24211185/twitter-bootstrap-why-do-modal-events-work-in-jquery-but-not-in-pure-js">original on Stack Overflow</a></p>
+<p>The Twitter Bootstrap modal dialog has a set of events that can be used with callbacks.</p>
+
+<p>Here is an example in jQuery:</p>
+
+<pre><code>    $(modalID).on('hidden.bs.modal', function (e) {
+
+        console.log("hidden.bs.modal");
+    });
+</code></pre>
+
+<p>However, when I transcribe this method to JS the event <strong>'hidden.bs.modal'</strong> does not work. Using <strong>'click'</strong> does work:</p>
+
+<pre><code>    document.querySelector(modalID).addEventListener('hidden.bs.modal', function(e) {
+
+        console.log("hidden.bs.modal");
+    }, false);
+</code></pre>
+
+<p>Are these Bootstrap events only useable with jQuery? Why?</p>
+
+<p>Thanks,<br>
+Doug</p>
+
+<div class="ans acc"><p class="meta"><b>36 votes</b> · ✔ accepted answer · by Adam Merrifield · 2014-06-13 · <a href="https://stackoverflow.com/a/24212373">original</a></p><p>The reasoning behind this is because Twitter Bootstrap uses <code>that.$element.trigger('hidden.bs.modal')</code>(<a href="https://raw.githubusercontent.com/twbs/bootstrap/master/dist/js/bootstrap.js" rel="noreferrer">line 997</a>) to trigger it's events. In other words it uses <a href="https://api.jquery.com/trigger/" rel="noreferrer"><code>.trigger</code></a>.</p>
+
+<p>Now jQuery keeps track of each element's event handlers (all <code>.on</code> or <code>.bind</code> or <code>.click</code> etc) using <code>._data</code>. This is because <a href="https://stackoverflow.com/a/10030771/543693">there isn't any other way to get the event handlers</a> that are bound (using <code>.addEventListener</code>) to an element. So the trigger method actually just get's the set event listener(s)/handler(s) from <code>._data(element, 'events')</code> &amp; <code>._data(element, 'handle')</code> as an array and runs each of them.</p>
+
+<pre><code>handle = ( jQuery._data( cur, "events" ) || {} )[ event.type ] &amp;&amp; jQuery._data( cur, "handle" );
+if ( handle ) {
+    handle.apply( cur, data );
+}
+</code></pre>
+
+<p>(<a href="https://code.jquery.com/jquery-1.11.1.js" rel="noreferrer">line 4548</a>)</p>
+
+<p>This means that no matter what context is, if an event is bound via <code>.addEventListener</code> it will not run using <code>.trigger</code>. Here's an example. On load only <code>jquery</code> will be logged (triggered by <code>.trigger</code>). If you click the <code>a</code> element though, both will run.</p>
+
+<pre><code>$('a')[0].addEventListener('click', function(){console.log('addlistener');}, false);
+
+$('a').on('click', function(){
+    console.log('jquery');
+});
+
+$('a').trigger('click');
+</code></pre>
+
+<p><a href="http://jsfiddle.net/v4VgG/2/" rel="noreferrer">DEMO</a></p>
+
+<p>Alternatively, you <a href="https://stackoverflow.com/a/2490876/543693">can trigger an event</a> on an element in javascript using <code>fireEvent</code>(ie) &amp; <code>dispatchEvent</code>(non-ie). <strike>I don't necessarily understand or know the reasoning of jQuery's <code>.trigger</code> not doing this, but they may or may not have one.</strike> After <a href="http://bugs.jquery.com/ticket/11047" rel="noreferrer">a little more research</a> I've found that they don't do this because some older browsers only supported 1 event handler per event. </p>
+
+<blockquote>
+  <p>In general we haven't tried to implement functionality that only works on some browsers (and some events) but not all, since someone will immediately file a bug that it doesn't work right.</p>
+</blockquote>
+
+<p>Although I do not recommend it, you can get around this with a minimal amount of changes to bootstraps code. You would just have to make sure that the function below is attached <strong>first</strong> (or you will have listeners firing twice). </p>
+
+<pre><code>$(modalID).on('hidden.bs.modal', function (e, triggered) {
+    var event; // The custom event that will be created
+
+    if(!triggered){
+        return false;
+    }
+
+    e.preventDefault();
+    e.stopImmediatePropagation();
+
+    if (document.createEvent) {
+        event = document.createEvent("HTMLEvents");
+        event.initEvent("hidden.bs.modal", true, true);
+    } else {
+        event = document.createEventObject();
+        event.eventType = "hidden.bs.modal";
+    }
+
+    event.eventName = "hidden.bs.modal";
+
+    if (document.createEvent) {
+        this.dispatchEvent(event);
+    } else {
+        this.fireEvent("on" + event.eventType, event);
+    }
+});
+</code></pre>
+
+<p>Finally change the Twitter Bootstrap line from above to:</p>
+
+<pre><code>that.$element.trigger('hidden.bs.modal', true)
+</code></pre>
+
+<p>This is so you know its being triggered and not the event that you're firing yourself after. Please keep in mind I have not tried this code with the modal. Although it does work fine on the <code>click</code> demo below, it may or may not work as expected with the modal. </p>
+
+<p><a href="http://jsfiddle.net/v4VgG/3/" rel="noreferrer">DEMO</a></p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Tom · 2020-06-07 · <a href="https://stackoverflow.com/a/62254669">original</a></p><p><strong>Native Javascript Solution.</strong> Here is my way of doing it without JQuery.</p>
+<pre><code>//my code ----------------------------------------
+export const ModalHiddenEventListener = (el, fn, owner) =&gt; {
+    const opts = {
+        attributeFilter: ['style']
+    },
+    mo = new MutationObserver(mutations =&gt; {
+        for (let mutation of mutations) {
+            if (mutation.type === 'attributes' 
+            &amp;&amp; mutation.attributeName ==='style' 
+            &amp;&amp; mutation.target.getAttribute('style') === 'display: none;') {
+                mo.disconnect();
+                fn({
+                    owner: owner,
+                    element: mutation.target
+                });
+            }
+        }
+    });
+    mo.observe(el, opts);
+};
+//your code with Bootstrap modal id='modal'------- 
+const el = document.getElementById('modal'),
+      onHide = e =&gt; {
+          console.log(`hidden.bs.modal`); 
+      };
+ModalHiddenEventListener(el, onHide, this);
+</code></pre>
+<p>Compatibility:
+<a href="https://developer.mozilla.org/en-US/docs/Web/API/MutationObserver/observe#Browser_compatibility" rel="noreferrer">https://developer.mozilla.org/en-US/docs/Web/API/MutationObserver/observe#Browser_compatibility</a></p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

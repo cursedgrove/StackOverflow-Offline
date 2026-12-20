@@ -1,0 +1,476 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Transforming a Javascript iterable into an array</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Transforming a Javascript iterable into an array</h1>
+<p class="meta"><b>270 votes</b> · asked 2015-02-25 by Stefano · <span class="tag">javascript</span><span class="tag">ecmascript-6</span> · <a href="https://stackoverflow.com/questions/28718641/transforming-a-javascript-iterable-into-an-array">original on Stack Overflow</a></p>
+<p>I'm trying to use the new <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map">Map</a> object from Javascript EC6, since it's already supported in the latest Firefox and Chrome versions.</p>
+
+<p>But I'm finding it very limited in "functional" programming, because it lacks classic map, filter etc. methods that would work nicely with a <code>[key, value]</code> pair. It has a forEach but that does NOT returns the callback result.</p>
+
+<p>If I could transform its <code>map.entries()</code> from a MapIterator into a simple Array I could then use the standard <code>.map</code>, <code>.filter</code> with no additional hacks.</p>
+
+<p>Is there a "good" way to transform a Javascript Iterator into an Array?
+In python it's as easy as doing <code>list(iterator)</code>... but <code>Array(m.entries())</code> return an array with the Iterator as its first element!!!</p>
+
+<p><strong>EDIT</strong></p>
+
+<p>I forgot to specify I'm looking for an answer which works wherever Map works, which means at least Chrome and Firefox (Array.from does not work in Chrome).</p>
+
+<p><strong>PS.</strong></p>
+
+<p>I know there's the fantastic <a href="https://fitzgen.github.io/wu.js/">wu.js</a> but its dependency on traceur puts me off...</p>
+
+<div class="ans acc"><p class="meta"><b>390 votes</b> · ✔ accepted answer · by Bergi · 2015-02-25 · <a href="https://stackoverflow.com/a/28718967">original</a></p><p>You are looking for the new <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/from"><code>Array.from</code> function</a> which converts arbitrary iterables to array instances:</p>
+
+<pre><code>var arr = Array.from(map.entries());
+</code></pre>
+
+<p>It is now <a href="http://kangax.github.io/compat-table/es6/#test-Array_static_methods_Array.from,_instances_of_generic_iterables">supported in Edge, FF, Chrome and Node 4+</a>.</p>
+
+<p>Of course, it might be worth to define <code>map</code>, <code>filter</code> and similar methods directly on the iterator interface, so that you can avoid allocating the array. You also might want to use a generator function instead of higher-order functions:</p>
+
+<pre><code>function* map(iterable) {
+    var i = 0;
+    for (var item of iterable)
+        yield yourTransformation(item, i++);
+}
+function* filter(iterable) {
+    var i = 0;
+    for (var item of iterable)
+        if (yourPredicate(item, i++))
+             yield item;
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>71 votes</b> · by Ginden · 2015-02-25 · <a href="https://stackoverflow.com/a/28719692">original</a></p><p><code>[...map.entries()]</code> or <code>Array.from(map.entries())</code></p>
+
+<p>It's super-easy.</p>
+
+<p>Anyway - iterators lack reduce, filter, and similar methods. You have to write them on your own, as it's more perfomant than converting Map to array and back. But don't to do jumps Map -> Array -> Map -> Array -> Map -> Array, because it will kill performance.</p>
+</div>
+<div class="ans"><p class="meta"><b>28 votes</b> · by nromaniv · 2019-01-23 · <a href="https://stackoverflow.com/a/54323648">original</a></p><h1>A small update from 2019:</h1>
+
+<p>Now Array.from seems to be universally available, and, furthermore, it accepts a second argument <em>mapFn</em>, which prevents it from creating an intermediate array. This basically looks like this:</p>
+
+<pre><code>Array.from(myMap.entries(), entry =&gt; {...});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>20 votes</b> · by Aadit M Shah · 2015-02-25 · <a href="https://stackoverflow.com/a/28719419">original</a></p><p>There's no need to transform a <code>Map</code> into an <code>Array</code>. You could simply create <code>map</code> and <code>filter</code> functions for <code>Map</code> objects:</p>
+
+<pre><code>function map(functor, object, self) {
+    var result = new Map;
+
+    object.forEach(function (value, key, object) {
+        result.set(key, functor.call(this, value, key, object));
+    }, self);
+
+    return result;
+}
+
+function filter(predicate, object, self) {
+    var result = new Map;
+
+    object.forEach(function (value, key, object) {
+        if (predicate.call(this, value, key, object)) result.set(key, value);
+    }, self);
+
+    return result;
+}
+</code></pre>
+
+<p>For example, you could append a bang (i.e. <code>!</code> character) to the value of each entry of a map whose key is a primitive.</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var object = new Map;
+
+object.set("", "empty string");
+object.set(0,  "number zero");
+object.set(object, "itself");
+
+var result = map(appendBang, filter(primitive, object));
+
+alert(result.get(""));     // empty string!
+alert(result.get(0));      // number zero!
+alert(result.get(object)); // undefined
+
+function primitive(value, key) {
+    return isPrimitive(key);
+}
+
+function appendBang(value) {
+    return value + "!";
+}
+
+function isPrimitive(value) {
+    var type = typeof value;
+    return value === null ||
+        type !== "object" &amp;&amp;
+        type !== "function";
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script&gt;
+function map(functor, object, self) {
+    var result = new Map;
+
+    object.forEach(function (value, key, object) {
+        result.set(key, functor.call(this, value, key, object));
+    }, self || null);
+
+    return result;
+}
+
+function filter(predicate, object, self) {
+    var result = new Map;
+
+    object.forEach(function (value, key, object) {
+        if (predicate.call(this, value, key, object)) result.set(key, value);
+    }, self || null);
+
+    return result;
+}
+&lt;/script&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<p>You could also add <code>map</code> and <code>filter</code> methods on <code>Map.prototype</code> to make it read better. Although it is generally not advised to modify native prototypes yet I believe that an exception may be made in the case of <code>map</code> and <code>filter</code> for <code>Map.prototype</code>:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var object = new Map;
+
+object.set("", "empty string");
+object.set(0,  "number zero");
+object.set(object, "itself");
+
+var result = object.filter(primitive).map(appendBang);
+
+alert(result.get(""));     // empty string!
+alert(result.get(0));      // number zero!
+alert(result.get(object)); // undefined
+
+function primitive(value, key) {
+    return isPrimitive(key);
+}
+
+function appendBang(value) {
+    return value + "!";
+}
+
+function isPrimitive(value) {
+    var type = typeof value;
+    return value === null ||
+        type !== "object" &amp;&amp;
+        type !== "function";
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script&gt;
+Map.prototype.map = function (functor, self) {
+    var result = new Map;
+
+    this.forEach(function (value, key, object) {
+        result.set(key, functor.call(this, value, key, object));
+    }, self || null);
+
+    return result;
+};
+
+Map.prototype.filter = function (predicate, self) {
+    var result = new Map;
+
+    this.forEach(function (value, key, object) {
+        if (predicate.call(this, value, key, object)) result.set(key, value);
+    }, self || null);
+
+    return result;
+};
+&lt;/script&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<hr>
+
+<p><strong>Edit:</strong> In Bergi's answer, he created generic <code>map</code> and <code>filter</code> generator functions for all iterable objects. The advantage of using them is that since they are generator functions, they don't allocate intermediate iterable objects.</p>
+
+<p>For example, my <code>map</code> and <code>filter</code> functions defined above create new <code>Map</code> objects. Hence calling <code>object.filter(primitive).map(appendBang)</code> creates two new <code>Map</code> objects:</p>
+
+<pre><code>var intermediate = object.filter(primitive);
+var result = intermediate.map(appendBang);
+</code></pre>
+
+<p>Creating intermediate iterable objects is expensive. Bergi's generator functions solve this problem. They do not allocate intermediate objects but allow one iterator to feed its values lazily to the next. This kind of optimization is known as <a href="https://stackoverflow.com/q/27529486/783743">fusion or deforestation</a> in functional programming languages and it can significantly improve program performance.</p>
+
+<p>The only problem I have with Bergi's generator functions is that they are not specific to <code>Map</code> objects. Instead, they are generalized for all iterable objects. Hence instead of calling the callback functions with <code>(value, key)</code> pairs (as I would expect when mapping over a <code>Map</code>), it calls the callback functions with <code>(value, index)</code> pairs. Otherwise, it's an excellent solution and I would definitely recommend using it over the solutions that I provided.</p>
+
+<p>So these are the specific generator functions that I would use for mapping over and filtering <code>Map</code> objects:</p>
+
+<pre><code>function * map(functor, entries, self) {
+    var that = self || null;
+
+    for (var entry of entries) {
+        var key   = entry[0];
+        var value = entry[1];
+
+        yield [key, functor.call(that, value, key, entries)];
+    }
+}
+
+function * filter(predicate, entries, self) {
+    var that = self || null;
+
+    for (var entry of entries) {
+        var key    = entry[0];
+        var value  = entry[1];
+
+        if (predicate.call(that, value, key, entries)) yield [key, value];
+    }
+}
+
+function toMap(entries) {
+    var result = new Map;
+
+    for (var entry of entries) {
+        var key   = entry[0];
+        var value = entry[1];
+
+        result.set(key, value);
+    }
+
+    return result;
+}
+
+function toArray(entries) {
+    var array = [];
+
+    for (var entry of entries) {
+        array.push(entry[1]);
+    }
+
+    return array;
+}
+</code></pre>
+
+<p>They can be used as follows:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var object = new Map;
+
+object.set("", "empty string");
+object.set(0,  "number zero");
+object.set(object, "itself");
+
+var result = toMap(map(appendBang, filter(primitive, object.entries())));
+
+alert(result.get(""));     // empty string!
+alert(result.get(0));      // number zero!
+alert(result.get(object)); // undefined
+
+var array  = toArray(map(appendBang, filter(primitive, object.entries())));
+
+alert(JSON.stringify(array, null, 4));
+
+function primitive(value, key) {
+    return isPrimitive(key);
+}
+
+function appendBang(value) {
+    return value + "!";
+}
+
+function isPrimitive(value) {
+    var type = typeof value;
+    return value === null ||
+        type !== "object" &amp;&amp;
+        type !== "function";
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script&gt;
+function * map(functor, entries, self) {
+    var that = self || null;
+
+    for (var entry of entries) {
+        var key   = entry[0];
+        var value = entry[1];
+
+        yield [key, functor.call(that, value, key, entries)];
+    }
+}
+
+function * filter(predicate, entries, self) {
+    var that = self || null;
+
+    for (var entry of entries) {
+        var key    = entry[0];
+        var value  = entry[1];
+
+        if (predicate.call(that, value, key, entries)) yield [key, value];
+    }
+}
+
+function toMap(entries) {
+    var result = new Map;
+
+    for (var entry of entries) {
+        var key   = entry[0];
+        var value = entry[1];
+
+        result.set(key, value);
+    }
+
+    return result;
+}
+
+function toArray(entries) {
+    var array = [];
+
+    for (var entry of entries) {
+        array.push(entry[1]);
+    }
+
+    return array;
+}
+&lt;/script&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<p>If you want a more fluent interface then you could do something like this:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var object = new Map;
+
+object.set("", "empty string");
+object.set(0,  "number zero");
+object.set(object, "itself");
+
+var result = new MapEntries(object).filter(primitive).map(appendBang).toMap();
+
+alert(result.get(""));     // empty string!
+alert(result.get(0));      // number zero!
+alert(result.get(object)); // undefined
+
+var array  = new MapEntries(object).filter(primitive).map(appendBang).toArray();
+
+alert(JSON.stringify(array, null, 4));
+
+function primitive(value, key) {
+    return isPrimitive(key);
+}
+
+function appendBang(value) {
+    return value + "!";
+}
+
+function isPrimitive(value) {
+    var type = typeof value;
+    return value === null ||
+        type !== "object" &amp;&amp;
+        type !== "function";
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script&gt;
+MapEntries.prototype = {
+    constructor: MapEntries,
+    map: function (functor, self) {
+        return new MapEntries(map(functor, this.entries, self), true);
+    },
+    filter: function (predicate, self) {
+        return new MapEntries(filter(predicate, this.entries, self), true);
+    },
+    toMap: function () {
+        return toMap(this.entries);
+    },
+    toArray: function () {
+        return toArray(this.entries);
+    }
+};
+
+function MapEntries(map, entries) {
+    this.entries = entries ? map : map.entries();
+}
+
+function * map(functor, entries, self) {
+    var that = self || null;
+
+    for (var entry of entries) {
+        var key   = entry[0];
+        var value = entry[1];
+
+        yield [key, functor.call(that, value, key, entries)];
+    }
+}
+
+function * filter(predicate, entries, self) {
+    var that = self || null;
+
+    for (var entry of entries) {
+        var key    = entry[0];
+        var value  = entry[1];
+
+        if (predicate.call(that, value, key, entries)) yield [key, value];
+    }
+}
+
+function toMap(entries) {
+    var result = new Map;
+
+    for (var entry of entries) {
+        var key   = entry[0];
+        var value = entry[1];
+
+        result.set(key, value);
+    }
+
+    return result;
+}
+
+function toArray(entries) {
+    var array = [];
+
+    for (var entry of entries) {
+        array.push(entry[1]);
+    }
+
+    return array;
+}
+&lt;/script&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<p>Hope that helps.</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by ValRob · 2019-09-30 · <a href="https://stackoverflow.com/a/58163021">original</a></p><p>You can get the <strong>array of arrays</strong> (key and value): </p>
+
+<pre><code>[...this.state.selected.entries()]
+/**
+*(2) [Array(2), Array(2)]
+*0: (2) [2, true]
+*1: (2) [3, true]
+*length: 2
+*/
+</code></pre>
+
+<p>And then, you can easly get values from inside, like for example the keys with the map iterator. </p>
+
+<pre><code>[...this.state.selected[asd].entries()].map(e=&gt;e[0])
+//(2) [2, 3]
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by dimadeveatii · 2018-08-09 · <a href="https://stackoverflow.com/a/51780205">original</a></p><p>You could use a library like <a href="https://www.npmjs.com/package/itiriri" rel="nofollow noreferrer">https://www.npmjs.com/package/itiriri</a> that implements array-like methods for iterables:</p>
+
+<pre><code>import { query } from 'itiriri';
+
+const map = new Map();
+map.set(1, 'Alice');
+map.set(2, 'Bob');
+
+const result = query(map)
+  .filter([k, v] =&gt; v.indexOf('A') &gt;= 0)
+  .map([k, v] =&gt; `k - ${v.toUpperCase()}`);
+
+for (const r of result) {
+  console.log(r); // prints: 1 - ALICE
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 9 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

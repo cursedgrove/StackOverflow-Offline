@@ -1,0 +1,380 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Using the Web Speech API</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="web_speech_api/using_the_web_speech_api"><main><h1>Using the Web Speech API</h1><p>The Web Speech API provides two distinct areas of functionality — speech recognition and speech synthesis (also known as text to speech, or TTS) — which open up interesting possibilities for accessibility and control. This article provides an introduction to both the areas, along with demos.</p>
+<h2 id="speech_recognition">Speech recognition</h2>
+<p>Speech recognition involves receiving audio from a device's microphone (or from an audio track), which is then checked by a speech recognition service. When the service successfully recognizes a word or phrase, it returns a text string (or a list of strings) that you can use to initiate further actions.</p>
+<p>The Web Speech API has a main controller interface for this — <a href="../../speechrecognition/index.html"><code>SpeechRecognition</code></a> — and several related interfaces for representing results.</p>
+<p>The browser decides where speech recognition is performed.
+Depending on the browser, your audio might be sent to a server-based recognition service, in which case recognition won't work offline, or it might be processed on the user's device.</p>
+<p>To improve privacy and performance, you can require that speech recognition be performed on the device.
+This ensures that neither the audio nor the transcribed speech is sent to a third-party service for processing.
+We cover the on-device functionality in more detail in the <a href="#on-device_speech_recognition">On-device speech recognition</a> section.</p>
+<h3 id="demo">Demo</h3>
+<p>To demonstrate how to use speech recognition, we've created a sample app called <a href="https://mdn.github.io/dom-examples/web-speech-api/speech-color-changer/">Speech color changer</a>. After you press the <strong>Start recognition</strong> button, say an HTML color keyword. The app's background color will change to that color.</p>
+<p><img src="speech-color-changer.png" alt="Screenshot of our demo app called speech color changer. It invites the user to press the button and say a color. It turns the background of the app to that color. In this case, it has turned the background color to pink." /></p>
+<p>To run the demo, navigate to the <a href="https://mdn.github.io/dom-examples/web-speech-api/speech-color-changer/">live demo URL</a> in a <a href="../../speechrecognition/index.html#browser_compatibility">supporting browser</a>.</p>
+<h3 id="html_and_css">HTML and CSS</h3>
+<p>The HTML and CSS for the app are basic. There's a title, an instruction paragraph (<a href="../../../html/reference/elements/p/index.html"><code>&lt;p&gt;</code></a>), a control <a href="../../../html/reference/elements/button/index.html"><code>&lt;button&gt;</code></a>, and an output paragraph where we display diagnostic messages, including the words that our app recognized.</p>
+<pre><code class="language-html">&lt;h1&gt;Speech color changer&lt;/h1&gt;
+
+&lt;p class=&quot;hints&quot;&gt;&lt;/p&gt;
+
+&lt;button&gt;Start recognition&lt;/button&gt;
+
+&lt;p class=&quot;output&quot;&gt;&lt;em&gt;...diagnostic messages&lt;/em&gt;&lt;/p&gt;
+</code></pre>
+<p>The CSS provides a basic responsive styling so that it looks OK across devices.</p>
+<h3 id="javascript">JavaScript</h3>
+<p>Let's look at the JavaScript in a bit more detail.</p>
+<h4 id="prefixed_properties">Prefixed properties</h4>
+<p>Some browsers currently support speech recognition with prefixed properties.
+Therefore, at the start of our code, we include these lines to allow for both prefixed properties and unprefixed versions:</p>
+<pre><code class="language-js">const SpeechRecognition =
+  window.SpeechRecognition || window.webkitSpeechRecognition;
+const SpeechRecognitionEvent =
+  window.SpeechRecognitionEvent || window.webkitSpeechRecognitionEvent;
+</code></pre>
+<h4 id="color_list">Color list</h4>
+<p>The next part of our code defines a few sample colors that we print to the UI to give users an idea of what to say:</p>
+<pre><code class="language-js">const colors = [
+  &quot;aqua&quot;,
+  &quot;azure&quot;,
+  &quot;beige&quot;,
+  &quot;bisque&quot;,
+  &quot;black&quot;,
+  &quot;blue&quot;,
+  &quot;brown&quot;,
+  &quot;chocolate&quot;,
+  &quot;coral&quot;,
+  // …
+];
+</code></pre>
+<h4 id="creating_a_speech_recognition_instance">Creating a speech recognition instance</h4>
+<p>Next, we define a speech recognition instance to control the recognition in our app. We do this by using the <a href="../../speechrecognition/speechrecognition/index.html"><code>SpeechRecognition()</code></a> constructor.</p>
+<pre><code class="language-js">const recognition = new SpeechRecognition();
+</code></pre>
+<p>We then set a few properties of the recognition instance:</p>
+<ul>
+<li><a href="../../speechrecognition/continuous/index.html"><code>SpeechRecognition.continuous</code></a>: Controls whether results are captured continuously (<code>true</code>) or only once each time a recognition starts (<code>false</code>).</li>
+<li><a href="../../speechrecognition/lang/index.html"><code>SpeechRecognition.lang</code></a>: Sets the language of the recognition. Setting this explicitly is the recommended best practice.</li>
+<li><a href="../../speechrecognition/interimresults/index.html"><code>SpeechRecognition.interimResults</code></a>: Defines whether the speech recognition system should return interim results or only final results. For this demo, final results are good enough.</li>
+<li><a href="../../speechrecognition/maxalternatives/index.html"><code>SpeechRecognition.maxAlternatives</code></a>: Sets the number of alternative potential matches that should be returned per result. This can sometimes be useful, say if a result is not completely clear and you want to display a list of alternatives for the user to choose from. But it's not needed for this demo, so we're just specifying one (which is the default anyway).</li>
+</ul>
+<pre><code class="language-js">recognition.continuous = false;
+recognition.lang = &quot;en-US&quot;;
+recognition.interimResults = false;
+recognition.maxAlternatives = 1;
+</code></pre>
+<h4 id="starting_the_speech_recognition">Starting the speech recognition</h4>
+<p>After grabbing references to the output paragraph, the <code>&lt;html&gt;</code> element, the instruction paragraph, and the <code>&lt;button&gt;</code>, we use the <a href="../../../javascript/reference/global_objects/array/map/index.html"><code>map()</code></a> and <a href="../../../javascript/reference/global_objects/array/join/index.html"><code>join()</code></a> methods to output colored indicators showing what colors users can try to say.
+We then implement an <code>onclick</code> handler.
+When a user presses the button, the handler calls <a href="../../speechrecognition/start/index.html"><code>SpeechRecognition.start()</code></a> to start the speech recognition service.</p>
+<pre><code class="language-js">const diagnostic = document.querySelector(&quot;.output&quot;);
+const bg = document.querySelector(&quot;html&quot;);
+const hints = document.querySelector(&quot;.hints&quot;);
+const startBtn = document.querySelector(&quot;button&quot;);
+
+const colorHTML = colors
+  .map((v) =&gt; `&lt;span style=&quot;background-color:${v};&quot;&gt;${v}&lt;/span&gt;`)
+  .join(&quot;&quot;);
+hints.innerHTML = `Press the button then say a color to change the background color of the app. Try ${colorHTML}.`;
+
+startBtn.onclick = () =&gt; {
+  recognition.start();
+  console.log(&quot;Ready to receive a color command.&quot;);
+};
+</code></pre>
+<h4 id="receiving_and_handling_results">Receiving and handling results</h4>
+<p>Once the speech recognition has started, several event handlers become available, which you can use to retrieve results and other related information (see <a href="../../speechrecognition/index.html#events">Events</a> for <code>SpeechRecognition</code>). The most common one is the <a href="../../speechrecognition/result_event/index.html"><code>result</code></a> event, which fires after a successful result is received:</p>
+<pre><code class="language-js">recognition.onresult = (event) =&gt; {
+  const color = event.results[0][0].transcript;
+  diagnostic.textContent = `Result received: ${color}.`;
+  bg.style.backgroundColor = color;
+  console.log(`Confidence: ${event.results[0][0].confidence}`);
+};
+</code></pre>
+<p>The second line is a bit complex, so the following list explains each part:</p>
+<ul>
+<li>The <a href="../../speechrecognitionevent/results/index.html"><code>SpeechRecognitionEvent.results</code></a> property returns a <a href="../../speechrecognitionresultlist/index.html"><code>SpeechRecognitionResultList</code></a> object containing <a href="../../speechrecognitionresult/index.html"><code>SpeechRecognitionResult</code></a> objects.
+You can access its items like an array, so the first <code>[0]</code> returns the <code>SpeechRecognitionResult</code> at position <code>0</code>.</li>
+<li>Each <code>SpeechRecognitionResult</code> object contains one or more <a href="../../speechrecognitionalternative/index.html"><code>SpeechRecognitionAlternative</code></a> objects, each representing one possible match for what the user said, ordered from most to least confident.
+You can access these like an array too, so the second <code>[0]</code> returns the most likely match.</li>
+<li>The <code>transcript</code> property of the <code>SpeechRecognitionAlternative</code> returns a string containing the recognized text.
+This value is then used to set the background color to a recognized color and also report it as a diagnostic message in the UI.</li>
+</ul>
+<p>We also use the <a href="../../speechrecognition/speechend_event/index.html"><code>speechend</code></a> event to stop the speech recognition service (using <a href="../../speechrecognition/stop/index.html"><code>SpeechRecognition.stop()</code></a>) after a single word has been recognized:</p>
+<pre><code class="language-js">recognition.onspeechend = () =&gt; {
+  recognition.stop();
+};
+</code></pre>
+<h4 id="handling_errors_and_unrecognized_speech">Handling errors and unrecognized speech</h4>
+<p>The last two handlers cover cases where the spoken term isn't recognized or an error occurs with the recognition. The <a href="../../speechrecognition/nomatch_event/index.html"><code>nomatch</code></a> event is supposed to handle the first case, although in most cases the recognition engine will return something, even if it is unintelligible:</p>
+<pre><code class="language-js">recognition.onnomatch = (event) =&gt; {
+  diagnostic.textContent = &quot;I didn't recognize that color.&quot;;
+};
+</code></pre>
+<p>The <a href="../../speechrecognition/error_event/index.html"><code>error</code></a> event handles cases when there is an actual error with the recognition — the <a href="../../speechrecognitionerrorevent/error/index.html"><code>SpeechRecognitionErrorEvent.error</code></a> property contains the error returned:</p>
+<pre><code class="language-js">recognition.onerror = (event) =&gt; {
+  diagnostic.textContent = `Error occurred in recognition: ${event.error}`;
+};
+</code></pre>
+<h2 id="on-device_speech_recognition">On-device speech recognition</h2>
+<p>Some browsers perform speech recognition using an online service.
+This means that an audio recording is sent to a server for processing, and the results are then returned to the browser.
+This has a couple of problems:</p>
+<ul>
+<li>Privacy: Many users are not comfortable with their speech being sent to a server.</li>
+<li>Performance: Sending data to a server for every bit of recognition can slow down performance in more intensive applications, and your apps won't work offline.</li>
+</ul>
+<p>To mitigate these problems, the Web Speech API lets you specify that speech recognition should be handled on-device by the browser. This requires a one-time language pack download for each language you want to recognize; once installed, the functionality will be available offline.</p>
+<p>This section explains how to use on-device speech recognition.</p>
+<h3 id="demo_2">Demo</h3>
+<p>To demonstrate on-device speech recognition, we've created a sample app called <a href="https://github.com/mdn/dom-examples/tree/main/web-speech-api/on-device-speech-color-changer">On-device speech color changer</a> (<a href="https://mdn.github.io/dom-examples/web-speech-api/on-device-speech-color-changer/">run the demo live</a>).</p>
+<p>This demo works in a very similar fashion to the online speech color changer demo discussed earlier, with the differences noted below.</p>
+<blockquote>
+<p><strong>Note:</strong>
+In the original speech color changer demo, we included extra lines to handle browsers that support the Web Speech API only with vendor-prefixed properties (see the <a href="#prefixed_properties">Prefixed properties</a> section for more details). In the on-device version of the demo, prefix-handling code is not needed because the implementations that support this functionality do so without prefixes.</p>
+</blockquote>
+<h3 id="specifying_on-device_recognition">Specifying on-device recognition</h3>
+<p>To specify that you want to use the browser's on-device processing, set the <a href="../../speechrecognition/processlocally/index.html"><code>SpeechRecognition.processLocally</code></a> property to <code>true</code> before starting any speech recognition (the default value is <code>false</code>):</p>
+<pre><code class="language-js">recognition.processLocally = true;
+</code></pre>
+<h3 id="checking_availability_and_installing_language_packs">Checking availability and installing language packs</h3>
+<p>For on-device speech recognition to work, the browser must have a language pack installed for the language you want to recognize.
+If you call <code>start()</code> after setting <code>processLocally</code> to <code>true</code> but the correct language pack isn't installed, recognition fails and an <a href="../../speechrecognition/error_event/index.html"><code>error</code></a> event fires with a <a href="../../speechrecognitionerrorevent/error/index.html#service-not-allowed"><code>service-not-allowed</code></a> error code.</p>
+<p>To install the correct language pack, follow these two steps:</p>
+<ol>
+<li>Use the <a href="../../speechrecognition/available_static/index.html"><code>SpeechRecognition.available()</code></a> method to check whether the language pack is installed on the user's device.</li>
+<li>If it isn't installed, use the <a href="../../speechrecognition/install_static/index.html"><code>SpeechRecognition.install()</code></a> method to install it.</li>
+</ol>
+<p>These steps are handled in the following <code>click</code> event handler on the app's control <code>&lt;button&gt;</code>:</p>
+<pre><code class="language-js">startBtn.addEventListener(&quot;click&quot;, () =&gt; {
+  // check availability of target language
+  SpeechRecognition.available({ langs: [&quot;en-US&quot;], processLocally: true }).then(
+    (result) =&gt; {
+      if (result === &quot;unavailable&quot;) {
+        diagnostic.textContent = `en-US is not available to download at this time. Sorry!`;
+      } else if (result === &quot;available&quot;) {
+        recognition.start();
+        console.log(&quot;Ready to receive a color command.&quot;);
+      } else {
+        diagnostic.textContent = `en-US language pack is downloading...`;
+        SpeechRecognition.install({
+          langs: [&quot;en-US&quot;],
+          processLocally: true,
+        }).then((result) =&gt; {
+          if (result) {
+            diagnostic.textContent = `en-US language pack downloaded. Start recognition again.`;
+          } else {
+            diagnostic.textContent = `en-US language pack failed to download. Try again later.`;
+          }
+        });
+      }
+    },
+  );
+});
+</code></pre>
+<p>In this demo, we pass <code>available()</code> an options object containing two properties:</p>
+<ul>
+<li>A <code>langs</code> array containing the languages to check availability for.</li>
+<li>A <code>processLocally</code> boolean specifying whether to check for the availability of the language only on-device (<code>true</code>) <em>or</em> either locally or via a server-based recognition service (<code>false</code>, the default).</li>
+</ul>
+<p>When run, this method returns a <a href="../../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a> that resolves with an enumerated value indicating the availability of the specified languages. In our demo, we test for three conditions:</p>
+<ul>
+<li>If the resulting value is <code>unavailable</code>, it means that no suitable language pack is available to download. We also print an appropriate message to the output.</li>
+<li>If the resulting value is <code>available</code>, it means that the language pack is available locally, so recognition can begin. In this case, we run <code>start()</code> and log a message to the console when the app is ready to receive speech.</li>
+<li>If the value is something else (<code>downloadable</code> or <code>downloading</code>), we print a diagnostic message to inform the user that a language pack download is starting, then run the <code>install()</code> method to handle the download.</li>
+</ul>
+<p>We then call the <code>install()</code> method with the same options.
+It starts downloading the language packs for the languages listed in <code>langs</code>, and returns a <a href="../../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a> that resolves with <code>true</code> if the language packs were downloaded and installed successfully, or <code>false</code> if not.</p>
+<p>For this demo, we print a diagnostic message to indicate the success and failure cases. In a more complete app, you'd probably disable the controls during the download process and enable them again after the promise resolves.</p>
+<h3 id="permissions-policy_integration">Permissions-policy integration</h3>
+<p>Access to the <code>available()</code> and <code>install()</code> methods is controlled by the <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy/on-device-speech-recognition"><code>on-device-speech-recognition</code></a> <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy"><code>Permissions-Policy</code></a> directive.
+If a policy blocks access, the promise returned by <code>available()</code> resolves to <code>unavailable</code>, and the promise returned by <code>install()</code> rejects with a <code>NotAllowedError</code> <a href="../../domexception/index.html"><code>DOMException</code></a>.</p>
+<p>The default allowlist value for <code>on-device-speech-recognition</code> is <code>self</code>. This means you don't need to worry about adjusting the policy unless you're attempting to use these methods in embedded cross-origin documents or want to explicitly disable their use.</p>
+<h3 id="specifying_quality_level_requirements">Specifying quality level requirements</h3>
+<p>The <code>available()</code> and <code>install()</code> methods both support the <a href="../../speechrecognition/available_static/index.html#quality"><code>quality</code></a> option. This allows you to check support for varying speech recognition complexity levels — for example, processing short voice commands is much simpler than handling dictation/transcription, and the former use case is likely to be supported by more hardware and language pack combinations than the latter.</p>
+<p>For example, the following code snippet modifies code from the <a href="#demo_2">On-device speech color changer</a> example.
+It calls <code>available()</code> with the <code>quality</code> option set to <code>dictation</code>, to check whether on-device recognition supports this quality level.
+If the result is <code>unavailable</code>, we set the <code>SpeechRecognition</code> object's <a href="../../speechrecognition/processlocally/index.html"><code>processLocally</code></a> property to <code>false</code>, which allows the browser to use a remote recognition service if it has one, and then call <code>start()</code>.</p>
+<p>If the result is <code>available</code>, we call <code>start()</code> to begin on-device recognition.
+If the result is any other value, we call <code>install()</code> with the <code>quality</code> option set to <code>dictation</code> to install the required language packs.</p>
+<pre><code class="language-js">startBtn.addEventListener(&quot;click&quot;, () =&gt; {
+  // Check availability of on-device target language dictation quality
+  SpeechRecognition.available({
+    langs: [&quot;en-US&quot;],
+    processLocally: true,
+    quality: &quot;dictation&quot;,
+  }).then((result) =&gt; {
+    if (result === &quot;unavailable&quot;) {
+      diagnostic.textContent = `On-device recognition for dictation not available. Falling back to any available recognition service.`;
+      recognition.processLocally = false;
+      recognition.start();
+    } else if (result === &quot;available&quot;) {
+      recognition.start();
+      console.log(&quot;Ready to receive a color command.&quot;);
+    } else {
+      diagnostic.textContent = `en-US language pack downloading`;
+      SpeechRecognition.install({
+        langs: [&quot;en-US&quot;],
+        processLocally: true,
+        quality: &quot;dictation&quot;,
+      }).then((result) =&gt; {
+        if (result) {
+          diagnostic.textContent = `en-US language pack downloaded. Try again.`;
+        } else {
+          diagnostic.textContent = `en-US language pack failed to download. Try again later.`;
+        }
+      });
+    }
+  });
+});
+</code></pre>
+<h2 id="contextual_biasing_in_speech_recognition">Contextual biasing in speech recognition</h2>
+<p>There will be times when a speech recognition service will fail to correctly recognize a specific word or phrase. This most often happens with domain-specific terms (such as medical or scientific vocabulary), proper nouns, uncommon phrases, or words that sound similar to other words and so may be misidentified.</p>
+<p>For example, during testing, we found that our <a href="https://mdn.github.io/dom-examples/web-speech-api/on-device-speech-color-changer/">On-device speech color changer</a> had trouble recognizing the color <code>azure</code> — it kept returning results like &quot;as you&quot;. Other colors that were frequently misidentified included <code>khaki</code> (&quot;car key&quot;), <code>tan</code>, and <code>thistle</code> (&quot;this all&quot;).</p>
+<p>To mitigate such problems, the Web Speech API lets you provide hints to the recognition engine to highlight phrases that are more likely to be spoken and which the engine should be biased towards. This makes those words and phrases more likely to be recognized correctly.</p>
+<p>You can do this by setting an array of <a href="../../speechrecognitionphrase/index.html"><code>SpeechRecognitionPhrase</code></a> objects as the value of the <a href="../../speechrecognition/phrases/index.html"><code>SpeechRecognition.phrases</code></a> property. Each <code>SpeechRecognitionPhrase</code> object contains:</p>
+<ul>
+<li>A <code>phrase</code> property, which is a string containing the word or phrase you want to boost.</li>
+<li>A <code>boost</code> property, which is a floating point number between <code>0.0</code> and <code>10.0</code> (inclusive) that sets the amount of boost you want to apply to that word or phrase. Higher values make the word or phrase more likely to be recognized.</li>
+</ul>
+<p>In our &quot;On-device speech color changer&quot; demo, we handle this by creating an array of phrases to boost and their boost values:</p>
+<pre><code class="language-js">const phraseData = [
+  { phrase: &quot;azure&quot;, boost: 5.0 },
+  { phrase: &quot;khaki&quot;, boost: 3.0 },
+  { phrase: &quot;tan&quot;, boost: 2.0 },
+];
+</code></pre>
+<p>These need to be represented as an <code>ObservableArray</code> of <code>SpeechRecognitionPhrase</code> objects. We handle this by mapping the original array to convert each array element into a <code>SpeechRecognitionPhrase</code> object using the <a href="../../speechrecognitionphrase/speechrecognitionphrase/index.html"><code>SpeechRecognitionPhrase()</code></a> constructor:</p>
+<pre><code class="language-js">const phraseObjects = phraseData.map(
+  (p) =&gt; new SpeechRecognitionPhrase(p.phrase, p.boost),
+);
+</code></pre>
+<p>After creating the <code>SpeechRecognition</code> instance, we add our contextual biasing phrases by setting the <code>phraseObjects</code> array as the value of the <code>SpeechRecognition.phrases</code> property:</p>
+<pre><code class="language-js">recognition.phrases = phraseObjects;
+</code></pre>
+<p>The phrases array can be modified just like a normal JavaScript array, for example by pushing new phrases to it dynamically:</p>
+<pre><code class="language-js">recognition.phrases.push(new SpeechRecognitionPhrase(&quot;thistle&quot;, 5.0));
+</code></pre>
+<p>With this code, we found that the problematic color keywords were recognized more accurately than before.</p>
+<h2 id="speech_synthesis">Speech synthesis</h2>
+<p>Speech synthesis (aka text-to-speech, or TTS) involves receiving synthesizing text contained within an app to speech, and playing it out of a device's speaker or audio output connection.</p>
+<p>The Web Speech API has a main controller interface for this — <a href="../../speechsynthesis/index.html"><code>SpeechSynthesis</code></a> — plus a number of closely-related interfaces for representing text to be synthesized (known as utterances), voices to be used for the utterance, etc. Again, most OSes have some kind of speech synthesis system, which will be used by the API for this task as available.</p>
+<h3 id="demo_3">Demo</h3>
+<p>To demonstrate how to use web speech synthesis, we've created a sample app called <a href="https://github.com/mdn/dom-examples/tree/main/web-speech-api/speak-easy-synthesis">Speech synthesizer</a>. It has an input field for entering the text to be synthesized. You can adjust the rate and pitch and also select a voice from the dropdown menu to use for the spoken text. After you've entered your text, press <kbd>Enter</kbd>/<kbd>Return</kbd> or click the <strong>Play</strong> button to hear the text read aloud.</p>
+<p><img src="speak-easy-synthesis.png" alt="UI of an app called speak easy synthesis. It has an input field in which to input text to be synthesized, slider controls to change the rate and pitch of the speech, and a dropdown menu to choose between different voices." /></p>
+<p>To run the demo, navigate to the <a href="https://mdn.github.io/dom-examples/web-speech-api/speak-easy-synthesis/">live demo URL</a> in a <a href="../../speechsynthesis/index.html#browser_compatibility">supporting browser</a>.</p>
+<h3 id="html_and_css_2">HTML and CSS</h3>
+<p>The HTML and CSS for this app are pretty basic. There's a title, some instructions for use, and a form with some basic controls. The <a href="../../../html/reference/elements/select/index.html"><code>&lt;select&gt;</code></a> element is initially empty; it is populated with <a href="../../../html/reference/elements/option/index.html"><code>&lt;option&gt;</code></a>s via JavaScript (covered later).</p>
+<pre><code class="language-html">&lt;h1&gt;Speech synthesizer&lt;/h1&gt;
+
+&lt;p&gt;
+  Enter some text in the input below and press return to hear it. Change voices
+  using the dropdown menu.
+&lt;/p&gt;
+
+&lt;form&gt;
+  &lt;input type=&quot;text&quot; class=&quot;txt&quot; /&gt;
+  &lt;div&gt;
+    &lt;label for=&quot;rate&quot;&gt;Rate&lt;/label
+    &gt;&lt;input type=&quot;range&quot; min=&quot;0.5&quot; max=&quot;2&quot; value=&quot;1&quot; step=&quot;0.1&quot; id=&quot;rate&quot; /&gt;
+    &lt;div class=&quot;rate-value&quot;&gt;1&lt;/div&gt;
+    &lt;div class=&quot;clearfix&quot;&gt;&lt;/div&gt;
+  &lt;/div&gt;
+  &lt;div&gt;
+    &lt;label for=&quot;pitch&quot;&gt;Pitch&lt;/label
+    &gt;&lt;input type=&quot;range&quot; min=&quot;0&quot; max=&quot;2&quot; value=&quot;1&quot; step=&quot;0.1&quot; id=&quot;pitch&quot; /&gt;
+    &lt;div class=&quot;pitch-value&quot;&gt;1&lt;/div&gt;
+    &lt;div class=&quot;clearfix&quot;&gt;&lt;/div&gt;
+  &lt;/div&gt;
+  &lt;select&gt;&lt;/select&gt;
+&lt;/form&gt;
+</code></pre>
+<h3 id="javascript_2">JavaScript</h3>
+<p>Let's investigate the JavaScript that powers this app.</p>
+<h4 id="setting_variables">Setting variables</h4>
+<p>First of all, we capture references to all the DOM elements involved in the UI, but more interestingly, we capture a reference to <a href="../../window/speechsynthesis/index.html"><code>Window.speechSynthesis</code></a>. This is API's entry point — it returns an instance of <a href="../../speechsynthesis/index.html"><code>SpeechSynthesis</code></a>, the controller interface for web speech synthesis.</p>
+<pre><code class="language-js">const synth = window.speechSynthesis;
+
+const inputForm = document.querySelector(&quot;form&quot;);
+const inputTxt = document.querySelector(&quot;.txt&quot;);
+const voiceSelect = document.querySelector(&quot;select&quot;);
+
+const pitch = document.querySelector(&quot;#pitch&quot;);
+const pitchValue = document.querySelector(&quot;.pitch-value&quot;);
+const rate = document.querySelector(&quot;#rate&quot;);
+const rateValue = document.querySelector(&quot;.rate-value&quot;);
+
+let voices = [];
+</code></pre>
+<h4 id="populating_the_select_element">Populating the select element</h4>
+<p>To populate the <a href="../../../html/reference/elements/select/index.html"><code>&lt;select&gt;</code></a> element with the different voice options the device has available, we've written a <code>populateVoiceList()</code> function.
+We first invoke <a href="../../speechsynthesis/getvoices/index.html"><code>SpeechSynthesis.getVoices()</code></a>, which returns an array of all the available voices, represented by <a href="../../speechsynthesisvoice/index.html"><code>SpeechSynthesisVoice</code></a> objects.
+We then loop through this array, and for each voice we create an <a href="../../../html/reference/elements/option/index.html"><code>&lt;option&gt;</code></a> element.
+We set its text content to the name of the voice (from <a href="../../speechsynthesisvoice/name/index.html"><code>SpeechSynthesisVoice.name</code></a>) followed by its language (from <a href="../../speechsynthesisvoice/lang/index.html"><code>SpeechSynthesisVoice.lang</code></a>).
+If the voice is the default voice for the synthesis engine (that is, <a href="../../speechsynthesisvoice/default/index.html"><code>SpeechSynthesisVoice.default</code></a> returns <code>true</code>), we also append <code>— DEFAULT</code> to it.</p>
+<p>We also create <code>data-</code> attributes for each option, containing the name and language of the associated voice, so we can grab them easily later on, and then append the options as children of the select.</p>
+<pre><code class="language-js">function populateVoiceList() {
+  voices = synth.getVoices();
+
+  for (const voice of voices) {
+    const option = document.createElement(&quot;option&quot;);
+    option.textContent = `${voice.name} (${voice.lang})`;
+
+    if (voice.default) {
+      option.textContent += &quot; — DEFAULT&quot;;
+    }
+
+    option.setAttribute(&quot;data-lang&quot;, voice.lang);
+    option.setAttribute(&quot;data-name&quot;, voice.name);
+    voiceSelect.appendChild(option);
+  }
+}
+</code></pre>
+<p>Older browser don't support the <a href="../../speechsynthesis/voiceschanged_event/index.html"><code>voiceschanged</code></a> event, and just return a list of voices when <a href="../../speechsynthesis/getvoices/index.html"><code>SpeechSynthesis.getVoices()</code></a> is fired.
+While on others, such as Chrome, you have to wait for the event to fire before populating the list.
+To allow for both cases, we run the function as shown below:</p>
+<pre><code class="language-js">populateVoiceList();
+if (speechSynthesis.onvoiceschanged !== undefined) {
+  speechSynthesis.onvoiceschanged = populateVoiceList;
+}
+</code></pre>
+<h4 id="speaking_the_entered_text">Speaking the entered text</h4>
+<p>Next, we create an event handler to start speaking the text entered into the text field. We are using an <a href="../../htmlformelement/submit_event/index.html">onsubmit</a> handler on the form so that the action happens when <kbd>Enter</kbd>/<kbd>Return</kbd> is pressed. We first create a new <a href="../../speechsynthesisutterance/speechsynthesisutterance/index.html"><code>SpeechSynthesisUtterance()</code></a> instance using its constructor — this is passed the text input's value as a parameter.</p>
+<p>Next, we need to figure out which voice to use. We use the <a href="../../htmlselectelement/index.html"><code>HTMLSelectElement</code></a> <code>selectedOptions</code> property to return the currently selected <a href="../../../html/reference/elements/option/index.html"><code>&lt;option&gt;</code></a> element. We then use this element's <code>data-name</code> attribute, finding the <a href="../../speechsynthesisvoice/index.html"><code>SpeechSynthesisVoice</code></a> object whose name matches this attribute's value. We set the matching voice object to be the value of the <a href="../../speechsynthesisutterance/voice/index.html"><code>SpeechSynthesisUtterance.voice</code></a> property.</p>
+<p>Finally, we set the <a href="../../speechsynthesisutterance/pitch/index.html"><code>SpeechSynthesisUtterance.pitch</code></a> and <a href="../../speechsynthesisutterance/rate/index.html"><code>SpeechSynthesisUtterance.rate</code></a> to the values of the relevant range form elements. Then, with all necessary preparations made, we start the utterance being spoken by invoking <a href="../../speechsynthesis/speak/index.html"><code>SpeechSynthesis.speak()</code></a>, passing it the <a href="../../speechsynthesisutterance/index.html"><code>SpeechSynthesisUtterance</code></a> instance as a parameter.</p>
+<pre><code class="language-js">inputForm.onsubmit = (event) =&gt; {
+  event.preventDefault();
+
+  const utterThis = new SpeechSynthesisUtterance(inputTxt.value);
+  const selectedOption =
+    voiceSelect.selectedOptions[0].getAttribute(&quot;data-name&quot;);
+  for (const voice of voices) {
+    if (voice.name === selectedOption) {
+      utterThis.voice = voice;
+    }
+  }
+  utterThis.pitch = pitch.value;
+  utterThis.rate = rate.value;
+  synth.speak(utterThis);
+  utterThis.onpause = (event) =&gt; {
+    const char = event.utterance.text.charAt(event.charIndex);
+    console.log(
+      `Speech paused at character ${event.charIndex} of &quot;${event.utterance.text}&quot;, which is &quot;${char}&quot;.`,
+    );
+  };
+  inputTxt.blur();
+};
+</code></pre>
+<p>In the final part of the handler, we include a <a href="../../speechsynthesisutterance/pause_event/index.html"><code>pause</code></a> event to demonstrate how <a href="../../speechsynthesisevent/index.html"><code>SpeechSynthesisEvent</code></a> can be put to good use. When <a href="../../speechsynthesis/pause/index.html"><code>SpeechSynthesis.pause()</code></a> is invoked, this returns a message reporting the character number and name that the speech was paused at.</p>
+<p>Finally, we call <a href="../../htmlelement/blur/index.html"><code>blur()</code></a> on the text input. This is mainly to hide the keyboard on Firefox OS.</p>
+<h4 id="updating_the_displayed_pitch_and_rate_values">Updating the displayed pitch and rate values</h4>
+<p>The last part of the code updates the <code>pitch</code>/<code>rate</code> values displayed in the UI, each time the slider positions are moved.</p>
+<pre><code class="language-js">pitch.onchange = () =&gt; {
+  pitchValue.textContent = pitch.value;
+};
+
+rate.onchange = () =&gt; {
+  rateValue.textContent = rate.value;
+};
+</code></pre>
+<hr><p class="meta">“Using the Web Speech API” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API/Using_the_Web_Speech_API/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API/Using_the_Web_Speech_API">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

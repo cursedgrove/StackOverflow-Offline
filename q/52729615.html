@@ -1,0 +1,248 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to modify the first pageNumber or execute JS in header or footer template with Chrome DevTools Protocol&#x27;s printToPDF</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to modify the first pageNumber or execute JS in header or footer template with Chrome DevTools Protocol&#x27;s printToPDF</h1>
+<p class="meta"><b>64 votes</b> · asked 2018-10-09 by user9179380 · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">pdf-generation</span><span class="tag">google-chrome-devtools</span><span class="tag">google-chrome-headless</span> · <a href="https://stackoverflow.com/questions/52729615/how-to-modify-the-first-pagenumber-or-execute-js-in-header-or-footer-template-wi">original on Stack Overflow</a></p>
+<p>I'm using <a href="https://developers.google.com/web/updates/2017/04/headless-chrome" rel="noreferrer">Headless Chrome</a> to print out PDF files by using the <a href="https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-printToPDF" rel="noreferrer">printToPDF</a> CDP method. If we set the <code>displayHeaderFooter</code> parameter to <code>true</code>, then we can set specific page header and footer by using the parameters <code>headerTemplate</code> and <code>footerTemplate</code>. The protocol provides some HTML classes to display some information, these are: <code>date</code>, <code>title</code>, <code>URL</code>, <code>pageNumber</code>, and <code>totalPages</code>.</p>
+<p>For example, we can set <code>footerTemplate</code> to <code>&lt;span class=&quot;pageNumber&quot;&gt;&lt;/span&gt;</code> to display the current page number in the footer. We also need to add some style to display it properly. The default header and footer settings can be found <a href="https://cs.chromium.org/chromium/src/components/printing/resources/print_header_footer_template_page.html" rel="noreferrer">here</a>, and the renderer C++ component is <a href="https://cs.chromium.org/chromium/src/components/printing/renderer/print_render_frame_helper.cc?q=print_header_footer_template_page&amp;dr=C&amp;l=670" rel="noreferrer">here</a>.</p>
+<blockquote>
+<p>I would like to modify the displayed pageNumber values. My goal is to count pages from a given number.</p>
+</blockquote>
+<p>The <a href="https://github.com/GoogleChrome/puppeteer/blob/master/docs/api.md#pagepdfoptions" rel="noreferrer">Puppeteer API documentation note</a> that <code>headerTemplate</code> and <code>footerTemplate</code> markup have the following limitations:</p>
+<ol>
+<li>Script tags inside templates are not evaluated.</li>
+<li>Page styles are not visible inside templates.</li>
+</ol>
+<p>A <a href="https://github.com/GoogleChrome/puppeteer/issues/2167#issuecomment-425448926" rel="noreferrer">GitHub comment</a> provides the following:</p>
+<pre><code>&lt;div style=&quot;font-size: 10px;&quot;&gt;
+  &lt;div id=&quot;test&quot;&gt;header test&lt;/div&gt;
+  &lt;img src='http://www.chromium.org/_/rsrc/1438879449147/config/customLogo.gif?revision=3' onload='document.getElementById(&quot;test&quot;).style.color = &quot;green&quot;;this.parentNode.removeChild(this);'/&gt;
+&lt;/div&gt;
+</code></pre>
+<p>It says, if we use an <code>onload</code> attribute on an <code>img</code> tag, then we can run JavaScript in the templates. However, I was not able to reproduce the result, which is shown in the screenshot under the snippet.</p>
+<blockquote>
+<p>For example, the following JavaScript could count pages from 10:</p>
+</blockquote>
+<pre><code>&lt;img src=&quot;data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7&quot; alt=&quot;tmpimg&quot; 
+onload=&quot;var x = document.getElementById('pn').innerHTML; var y = 10; document.getElementById('pn').innerHTML = parseInt(x) + y; this.parentNode.removeChild(this);&quot;/&gt;
+&lt;span id=&quot;pn&quot; class=&quot;pageNumber&quot;&gt;&lt;/span&gt;
+</code></pre>
+<p>But unfortunately, this script does not modify the page numbering, and I have no idea how to solve this problem. I've also tried to use pure CSS solutions, but without success.</p>
+<blockquote>
+<p>Any ideas are welcome to resolve this issue.</p>
+</blockquote>
+
+<div class="ans"><p class="meta"><b>1 votes</b> · by TheChetan · 2023-01-15 · <a href="https://stackoverflow.com/a/75127154">original</a></p><p>I tried straight forward approaches to solve this problem and they didn't work. Even obscure apis like CSS expressions and counters don't work to solve this. Fortunately there seems to be a simple enough work around.</p>
+<p>We print each page separately using the <code>pageRange</code> parameter and then combine all the pages to generate the required pdf. This enables us to print each header/footer if it were a function of the <code>pageNumber</code>. For example:</p>
+<pre><code>const footerTemplate = function (pageNumber) {
+    return `&lt;div&gt;Page number: ${pageNumber + 24}&lt;/div&gt;`;
+};
+</code></pre>
+<p>We need to iterate over each page and print it.</p>
+<pre><code>const printPage = function (pageNumber) {
+    return {
+        ...
+        path: `html-page-${pageNumber}.pdf`,
+        footerTemplate: footerTemplate(pageNumber),
+        pageRanges: String(pageNumber)
+    };
+};
+
+
+(async function () {
+    ...
+    const page = await browser.newPage();
+    var pageNumber = 1;
+    try {
+        while (pageNumber &gt; 0) {
+            await page.pdf(printPage(pageNumber));
+            pageNumber += 1;
+        }
+    } catch (e) {
+    } finally {
+       // Merge and clean up
+    }
+})();
+</code></pre>
+<p>There is no trivial way to determine the total number of pages to print. So we don't know when to stop. Fortunately, <a href="https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-printToPDF" rel="nofollow noreferrer">Chrome sends an error</a> when we try to print a page that's out of range. So we can use that to stop our printing.</p>
+<p>Attached below is a working sample with page numbers offset by 24. Run with dependencies: <code>fs</code>, <a href="https://www.npmjs.com/package/pdf-merger-js" rel="nofollow noreferrer"><code>pdf-merger-js</code></a> and <a href="https://www.npmjs.com/package/puppeteer" rel="nofollow noreferrer"><code>puppeteer</code></a>.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const puppeteer = require("puppeteer");
+const PDFMerger = require('pdf-merger-js');
+const fs = require("fs");
+
+const footerTemplate = function (pageNumber) {
+    return `&lt;div style="font-size: 10px; display: flex; flex-direction: row; justify-content: space-between; width: 100%" id='template'&gt;
+        &lt;div&gt;Page number: ${pageNumber + 24}&lt;/div&gt;
+    &lt;/div&gt;`;
+};
+
+const mergePdfs = async function (totalPages, fileName) {
+    var merger = new PDFMerger();
+    for (var pageNumber = 1; pageNumber &lt; totalPages; pageNumber++) {
+        await merger.add(`html-page-${pageNumber}.pdf`);
+    }
+    await merger.save(fileName);
+};
+
+const cleanup = function (totalPages) {
+    for (var pageNumber = 1; pageNumber &lt; totalPages; pageNumber++) {
+        var path = `html-page-${pageNumber}.pdf`
+        fs.rmSync(path);
+    }
+};
+
+const pageSetup = function (pageNumber) {
+    return {
+        path: `html-page-${pageNumber}.pdf`,
+        format: 'Letter',
+        printBackground: true,
+        displayHeaderFooter: true,
+        footerTemplate: footerTemplate(pageNumber),
+        pageRanges: String(pageNumber),
+        margin: {
+            top: '1in',
+            right: '0in',
+            bottom: '1in',
+            left: '0in'
+        }
+    };
+};
+
+
+(async function () {
+    const browser = await puppeteer.launch({
+        ignoreHTTPSErrors: true,
+        dumpio: true,
+        headless: true
+    });
+    const page = await browser.newPage();
+    await page.goto('http://worrydream.com/KillMath/');
+    var pageNumber = 1;
+    try {
+        while (pageNumber &gt; 0) {
+            await page.pdf(pageSetup(pageNumber));
+            pageNumber += 1;
+        }
+    } catch (e) {
+        await mergePdfs(pageNumber, 'html-page.pdf');
+        cleanup(pageNumber);
+    }
+    await browser.close();
+})();</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Shawn Cothran · 2023-04-04 · <a href="https://stackoverflow.com/a/75933122">original</a></p><p>This shows how to print each page separately with a footer that displays the page number with an offset of 10, and then merge all the pages into a single PDF using pdf-merger-js like <a href="https://stackoverflow.com/users/4110233/thechetan">TheChetan</a> said. This example assumes you have already installed fs, pdf-merger-js, and puppeteer as dependencies. The pdfPath variable should be set to the path where the merged PDF file will be saved:</p>
+<pre class="lang-js prettyprint-override"><code>const puppeteer = require('puppeteer');
+const PDFMerger = require('pdf-merger-js');
+const fs = require('fs');
+
+const headerTemplate = '&lt;div style=&quot;font-size: 10px; margin-left: 20px;&quot;&gt;Header&lt;/div&gt;';
+const footerTemplate = function (pageNumber) {
+  return `&lt;div style=&quot;font-size: 10px; margin-left: 20px;&quot;&gt;Page number: ${pageNumber + 10}&lt;/div&gt;`;
+};
+
+const printPage = function (pageNumber) {
+  return {
+    path: `html-page-${pageNumber}.pdf`,
+    displayHeaderFooter: true,
+    headerTemplate: headerTemplate,
+    footerTemplate: footerTemplate(pageNumber),
+    pageRanges: String(pageNumber)
+  };
+};
+
+(async function () {
+  const browser = await puppeteer.launch();
+  const page = await browser.newPage();
+  let pageNumber = 1;
+
+  try {
+    while (true) {
+      await page.goto(`https://www.example.com/page=${pageNumber}`, { waitUntil: 'networkidle2' });
+      const pdfBuffer = await page.pdf(printPage(pageNumber));
+
+      fs.writeFileSync(printPage(pageNumber).path, pdfBuffer);
+
+      pageNumber += 1;
+    }
+  } catch (e) {
+    // When an out-of-range page is printed, the page.pdf method throws an error
+  } finally {
+    await browser.close();
+
+    const merger = new PDFMerger();
+    for (let i = 1; i &lt; pageNumber; i++) {
+      merger.add(`html-page-${i}.pdf`);
+    }
+
+    const pdfPath = 'output.pdf'; // Set the path to save the merged PDF
+    await merger.save(pdfPath);
+  }
+})();
+
+</code></pre>
+<p>This code assumes a pattern for the page URLs where the page number can be changed in the query string (e.g. <a href="https://www.example.com/page=1" rel="nofollow noreferrer">https://www.example.com/page=1</a>, <a href="https://www.example.com/page=2" rel="nofollow noreferrer">https://www.example.com/page=2</a>, etc.). You will need to adjust the code accordingly to match the URL pattern of the website you're using.</p>
+<p>I hope this helps!</p>
+</div>
+<div class="ans"><p class="meta"><b>-1 votes</b> · by code_love · 2023-04-28 · <a href="https://stackoverflow.com/a/76127731">original</a></p><p>To modify the first page number, you can use the <code>@page</code> CSS rule in the <code>@media print</code> media query. Here's an example:</p>
+<pre class="lang-css prettyprint-override"><code>@page {
+  /* Set the initial page number */
+  @top-center {
+    content: counter(page);
+  }
+}
+</code></pre>
+<p>This will set the initial page number to 1. If you want to start from a different number, you can use the <code>counter-reset</code> property to set the page counter to a different value:</p>
+<pre class="lang-css prettyprint-override"><code>@page {
+  /* Reset the page counter to 4 */
+  @top-center {
+    content: counter(page);
+    counter-reset: page 3;
+  }
+}
+</code></pre>
+<p>To execute JavaScript in the header or footer template, you can use the <code>{{#inHeader}}</code> and <code>{{#inFooter}}</code> block helpers provided by puppeteer. Here's an example:</p>
+<pre><code>{{#inHeader}}
+  &lt;script&gt;
+    console.log('This is executed in the header');
+  &lt;/script&gt;
+{{/inHeader}}
+
+{{#inFooter}}
+  &lt;script&gt;
+    console.log('This is executed in the footer');
+  &lt;/script&gt;
+{{/inFooter}}
+</code></pre>
+<p>This will execute the JavaScript code in the header or footer of each page.</p>
+<p>Note that the <code>{{#inHeader}}</code> and <code>{{#inFooter}}</code> block helpers are only available in the header and footer templates, not in the main content template. If you need to execute JavaScript in the main content template, you can use the <code>{{#custom}}</code> block helper and pass a parameter to indicate where the code should be executed. For example:</p>
+<pre><code>{{#custom &quot;header&quot;}}
+  &lt;script&gt;
+    console.log('This is executed in the header');
+  &lt;/script&gt;
+{{/custom}}
+
+{{#custom &quot;footer&quot;}}
+  &lt;script&gt;
+    console.log('This is executed in the footer');
+  &lt;/script&gt;
+{{/custom}}
+</code></pre>
+<p>Then, in your puppeteer code, you can define a <code>handlebars</code> function to register the <code>custom</code> block helper:</p>
+<pre class="lang-js prettyprint-override"><code>const handlebars = require('handlebars');
+
+handlebars.registerHelper('custom', function(position, options) {
+  if (position === 'header') {
+    return options.fn({inHeader: true});
+  } else if (position === 'footer') {
+    return options.fn({inFooter: true});
+  } else {
+    return options.fn({});
+  }
+});
+</code></pre>
+<p>This will allow you to execute JavaScript code in the header, footer, or main content template.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

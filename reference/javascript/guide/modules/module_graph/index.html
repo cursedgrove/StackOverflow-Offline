@@ -1,0 +1,513 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Understanding the module graph</title><link rel="stylesheet" href="../../../../../style.css"></head><body data-root="../../../../../" data-section="reference" data-tree="javascript" data-path="guide/modules/module_graph"><main><h1>Understanding the module graph</h1><p>Through <code>import</code> and <code>export</code> declarations, JavaScript modules form a complex graph of dependencies. This guide talks about various concepts related to how modules are loaded, and how that impacts the way you structure and author your code.</p>
+<h2 id="what_is_the_module_graph">What is the module graph?</h2>
+<p>In the <a href="../index.html">JavaScript modules</a> guide, we already showed a basic example of a module graph:</p>
+<p><img src="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules/module-loading.svg" alt="Diagram showing how modules are attached to web pages" /></p>
+<p>Graphs are made of nodes connected by edges. In this module graph, the nodes are the different JavaScript files being imported (all modules here are JavaScript, but JSON, CSS, WebAssembly, etc. would all be valid). Each time you write <code>import ... from &quot;module B&quot;</code> (or <code>export ... from &quot;module B&quot;</code>) in <code>module A</code>, you create a directed edge from <code>module A</code> to <code>module B</code>. The HTML file itself is not part of the module graph, but it defines all the <em>entry points</em>.</p>
+<p>Each module graph needs at least one entry point, from which the runtime starts discovering dependencies. In the example above, there are multiple entry points: each <code>&lt;script&gt;</code> element starts one. In <a href="../modules_across_platforms/index.html">Node.js</a> (or other server-side runtimes), this entry point is the file you invoked <code>node</code> with. In workers, this is the file you passed to the <a href="../../../../browser/worker/worker/index.html"><code>Worker()</code></a> constructor. Graphs from different entry points aren't necessarily disjoint: if they import the same module (or the entry point itself is already imported), they can be merged into one larger graph.</p>
+<h2 id="from_module_source_to_execution">From module source to execution</h2>
+<p>Let's talk about how modules are loaded and evaluated, using the following example. We'll assume it is run in Node with <code>node main.js</code> (there's nothing Node-specific here, but modules are easier to spin up in Node).</p>
+<pre><code class="language-js">// -- main.js --
+import { greet } from &quot;./formatters.js&quot;;
+import config from &quot;./config.js&quot;;
+
+greet(&quot;Josh&quot;, config.locale);
+</code></pre>
+<pre><code class="language-js">// -- formatters.js --
+import config from &quot;./config.js&quot;;
+import { log } from &quot;./logger.js&quot;;
+
+export function greet(name, localeName = config.defaultLocale) {
+  const locale = new Intl.Locale(localeName);
+  if (locale.language === &quot;en&quot;) {
+    log(`Hello, ${name}!`);
+  } else if (locale.language === &quot;fr&quot;) {
+    log(`Bonjour, ${name} !`);
+  } else {
+    throw new Error(`Sorry, I don't speak ${locale}.`);
+  }
+}
+</code></pre>
+<pre><code class="language-js">// -- config.js --
+export default {
+  locale: &quot;en-US&quot;,
+  defaultLocale: &quot;en-US&quot;,
+};
+</code></pre>
+<pre><code class="language-js">// -- logger.js --
+export function log(message) {
+  console.log(`[${new Date().toISOString()}] ${message}`);
+}
+</code></pre>
+<h3 id="loading_the_graph">Loading the graph</h3>
+<p>Module loading requires a close collaboration between the host (Node) and the engine (V8). This happens recursively, where at each level of recursion, the host receives a <em>modules request</em> (containing the module specifier and import attributes, if any), and then:</p>
+<ul>
+<li>The host loads the respective module's source code (such as by mapping it to a file system location and reading that file's content).
+<ul>
+<li>This step can be further broken down into two steps: <a href="../modules_on_the_web/index.html#module_specifiers_on_the_web">specifier resolution</a> and actually sending the request, which may be an HTTP request in browsers or a file system access in Node.</li>
+<li>The entry point is slightly different: there's usually no specifier resolution. For example, the <code>main.js</code> command-line argument is directly read as a file path, and the <code>src</code> attribute of <code>&lt;script&gt;</code> elements is directly read as a URL; neither are module specifiers. The fetching process might also be slightly different.</li>
+</ul>
+</li>
+<li>The host gives the engine the module source code. The engine parses the source code and collects all <code>import</code> and <code>export from</code> declarations, which create new module requests. (If the source is not JavaScript, the host may ask some other parser to process the source code instead.)</li>
+<li>All these module requests are given to the host and the host starts the whole process again, possibly handling multiple requests concurrently.</li>
+<li>If the host finds out that it has already loaded or is loading a module request (in browsers and Node.js, modules are cached by both resolved URLs and module types), it does not fetch it again and does not ask the engine to parse again. Instead, it supplies the existing module, waiting for the ongoing load to finish if necessary.</li>
+</ul>
+<p>In this particular example:</p>
+<ul>
+<li>The host reads the <code>main.js</code> file and asks the engine to parse it.</li>
+<li>The engine finds two module requests, for <code>./formatters.js</code> and <code>./config.js</code>. It sends those module requests to the host.</li>
+<li>The host loads both of them by reading the corresponding files. Suppose <code>formatters.js</code> finishes loading first, so the host sends its source text to the engine first.</li>
+<li>Parsing <code>formatters.js</code> reveals another request for <code>./config.js</code>, as well as a new dependency, <code>./logger.js</code>. The engine sends both of them to the host.</li>
+<li>The host finds out that <code>./config.js</code> was already requested by <code>main.js</code> and skips it (although it's still loading), and starts loading <code>logger.js</code>.</li>
+<li>The loading for both <code>logger.js</code> and <code>config.js</code> finishes; neither contains further requests.</li>
+</ul>
+<p>After this step, the module graph is already established. All modules have been loaded and parsed, but no JavaScript module bodies have been executed by this loading process.</p>
+<p><img src="module-graph.svg" alt="Module graph" /></p>
+<h3 id="linking_modules">Linking modules</h3>
+<p>After the graph has finished loading successfully, the host asks the engine to <em>link</em> the entry module. The main goal of linking is to set up the <a href="https://developer.mozilla.org/en-US/docs/Glossary/Scope">module environment</a>, i.e., the various <a href="https://developer.mozilla.org/en-US/docs/Glossary/binding">bindings</a>, including the bindings to be exported. Each imported name is resolved to the place where it's actually defined and exported, potentially going through multiple layers of <code>export from</code> declarations. All modules in the graph need to be linked before they can be evaluated, so that importing a name that isn't exported on the other side can be caught early, before any code starts evaluating. It also makes subsequent evaluation easier because it avoids walking the module graph many times as each imported name gets used.</p>
+<p>During the linking phase, the engine traverses the module graph using depth-first search (DFS). This happens recursively, where at each level of recursion, the engine visits a module (starting at the entry point), and then:</p>
+<ul>
+<li>If the module is already linked, or is already being linked (which happens with <a href="#cyclic_imports">cyclic imports</a>), the engine does not process it again. Otherwise, the engine marks the module as currently linking.</li>
+<li>The engine recursively links each of the module's dependencies using the same process. Unlike loading, linking is fully synchronous and deterministic: dependencies are visited in the order their module requests appear in the source.</li>
+<li>After all dependencies have been visited, the engine sets up the module's own environment. It creates a binding for each top-level declaration of the module. For each imported name (other than imports that resolve to a module namespace object), it resolves the name to the binding in the module that actually declares it, then creates an <em>indirect binding</em>: a name in the importing module that permanently refers to that other module's binding. Imports that resolve to a module namespace object, including named imports of <code>export * as ns from</code> exports, instead create local bindings initialized with that object. If some imported name cannot be resolved, linking fails.</li>
+<li>This module is marked as linked. (If there's a cycle, then they are all marked as linked together; again, we'll talk about this later.)</li>
+</ul>
+<p>Just like normal declarations (see <a href="https://developer.mozilla.org/en-US/docs/Glossary/hoisting">hoisting</a>), exported bindings are also created and initialized in separate steps—function declarations are initialized during linking, <code>var</code> declarations are initialized to <code>undefined</code>, while <code>export default</code>, <code>let</code>, <code>const</code>, and <code>class</code> declarations remain uninitialized until evaluation reaches them.</p>
+<p>In our example:</p>
+<ul>
+<li>
+<p>The engine starts with <code>main.js</code>, follows its dependency on <code>formatters.js</code>, and then reaches <code>config.js</code>. It marks <code>main.js</code> and <code>formatters.js</code> as &quot;linking&quot;.</p>
+<blockquote>
+<p><strong>Note:</strong>
+This is how the traversal is &quot;depth-first&quot;: the engine first goes as far as possible until it hits a module with no further unprocessed requests, and works back from there.</p>
+</blockquote>
+</li>
+<li>
+<p>For <code>config.js</code>, the engine creates a binding for the default export, but does not yet evaluate the object literal—evaluation happens in the next phase. The binding remains uninitialized.</p>
+</li>
+<li>
+<p>Next, it links <code>logger.js</code>, the next dependency of <code>formatters.js</code>. The engine creates the <code>log</code> binding and initializes it with the function object.</p>
+</li>
+<li>
+<p>The engine returns to <code>formatters.js</code>. Its imported <code>config</code> binding refers to the default export of <code>config.js</code>, and its imported <code>log</code> binding refers to the <code>log</code> binding in <code>logger.js</code>. Its own <code>greet</code> binding is initialized with the function object.</p>
+</li>
+<li>
+<p>Finally, the engine returns to <code>main.js</code>. Its other dependency, <code>config.js</code>, has already been linked, so it is not linked again. The engine connects <code>main.js</code>'s <code>greet</code> and <code>config</code> imports to their respective exported bindings.</p>
+</li>
+</ul>
+<p><img src="module-linking.svg" alt="Imported identifiers point to their corresponding exports in the dependency modules." /></p>
+<p>Most of the time, the imported name is declared directly in the imported module, as in the example here, so the binding connections follow the same paths as the module dependency graph. However, if you use <code>export from</code>, or export an identifier you imported, the linker will follow those layers until it finds the place where it's actually declared.</p>
+<p><img src="module-reexports.svg" alt="Solid arrows show the dependency chain from a.js through b.js and c.js to d.js. Dashed arrows connect the imported x bindings in a.js and b.js directly to the x declaration in d.js." /></p>
+<p>Here, although the import chain is <code>a.js → b.js → c.js → d.js</code>, every single <code>x</code> binding in this chain eventually resolves to the same <code>const</code> declaration in <code>d.js</code>, while <code>c.js</code> has no module-scoped binding. The binding connections go directly to <code>d.js</code>, while the module dependency graph still includes the entire import chain.</p>
+<p>An <code>export * from</code> declaration re-exports all names from another module (except for <code>default</code>) as named exports of the current module. When resolving an imported name, the engine first checks for an explicit export of that name. If there is none, it follows the <code>export * from</code> declarations and recursively resolves the name in those modules.</p>
+<p>Multiple <code>export * from</code> declarations may make the current module export the same name multiple times (again, <code>export * from</code> never collides with an explicit named export; the latter always takes priority). If these declarations eventually resolve to the same binding, then there's no ambiguity. If they resolve to different bindings, the name is ambiguous, even if those bindings happen to contain the same value. For example:</p>
+<pre><code class="language-js">// -- first.js --
+export const x = 1;
+</code></pre>
+<pre><code class="language-js">// -- second.js --
+export const x = 1;
+</code></pre>
+<pre><code class="language-js">// -- combined.js --
+export * from &quot;./first.js&quot;;
+export * from &quot;./second.js&quot;;
+// Should &quot;x&quot; from this module resolve to first.js or second.js?
+</code></pre>
+<p>The star exports alone do not cause an error. However, <code>import { x } from &quot;./combined.js&quot;</code> or <code>export { x } from &quot;./combined.js&quot;</code> causes a <a href="../../../reference/global_objects/syntaxerror/index.html"><code>SyntaxError</code></a> during linking. A namespace import, <code>import * as combined from &quot;./combined.js&quot;</code>, succeeds, but the namespace object has no <code>x</code> property.</p>
+<p>Adding <code>export { x } from &quot;./first.js&quot;</code> to <code>combined.js</code> resolves the ambiguity: explicit exports take precedence over star exports, regardless of declaration order.</p>
+<h3 id="evaluating_modules">Evaluating modules</h3>
+<p>Now that all modules have their environment prepared, they are finally ready for evaluation. The host asks the engine to evaluate the entry module. The engine traverses the module graph yet again, using depth-first search. For now, assume no module uses <a href="#top-level_await_and_asynchronous_evaluation">top-level <code>await</code></a>. This happens recursively, where at each level of recursion, the engine visits a module (starting at the entry point), and then:</p>
+<ul>
+<li>If the module has already been evaluated successfully, it does not execute it again. If a previous evaluation failed, the engine propagates the recorded error instead. If the module is already being evaluated, the engine does not visit its dependencies again, avoiding infinite recursion in a cycle. Otherwise, it marks the module as currently evaluating.</li>
+<li>The engine recursively evaluates each dependency using the same process, in the order their module requests appear in the source.</li>
+<li>After visiting all dependencies, the engine executes the module body. Variable initializers run, initializing the bindings prepared during linking, and other statements execute in source order. Imported names access the bindings connected during linking. In a cycle, a dependency's body may not have executed yet, so an imported binding may still be uninitialized; we'll discuss this <a href="#cyclic_imports">later</a>.</li>
+<li>After the module body finishes successfully, the module is marked as evaluated. In a cycle, modules in the same <a href="#errors_with_cyclic_imports">strongly connected component</a> are marked as evaluated together once their bodies have finished.</li>
+</ul>
+<p>In our example:</p>
+<ul>
+<li>The engine starts with <code>main.js</code>, follows its dependency on <code>formatters.js</code>, and then reaches <code>config.js</code>. It marks <code>main.js</code> and <code>formatters.js</code> as &quot;evaluating&quot;.</li>
+<li>For <code>config.js</code>, the engine evaluates the object literal and initializes the default-export binding with the resulting object.</li>
+<li>Next, it evaluates <code>logger.js</code>, the next dependency of <code>formatters.js</code>. Its <code>log</code> function was already created during linking, and the function body does not execute until the function is called, so there's nothing else to evaluate here.</li>
+<li>The engine returns to <code>formatters.js</code>. Its <code>greet</code> function was also created during linking, so again nothing to evaluate here.</li>
+<li>Finally, the engine returns to <code>main.js</code>. Its other dependency, <code>config.js</code>, has already been evaluated, so it is not executed again. The engine calls <code>greet(&quot;Josh&quot;, config.locale)</code>, which calls <code>log</code> and prints a timestamp followed by <code>Hello, Josh!</code>.</li>
+</ul>
+<p>Moving the <code>import</code> declarations below the <code>greet()</code> call, while keeping their relative order, would not change this order: dependencies are evaluated before the importing module's body starts, regardless of where its import declarations appear among other statements.</p>
+<p>If evaluation throws an uncaught error, it propagates through the dependent modules being evaluated, and the entry module's evaluation promise rejects. Effects of code that already ran are not undone, and the error is retained so subsequent evaluation attempts do not execute the failed module again.</p>
+<p>With top-level <code>await</code>, a module can suspend execution and delay modules that depend on it while other branches continue; we'll cover this in <a href="#top-level_await_and_asynchronous_evaluation">asynchronous evaluation</a>.</p>
+<h2 id="errors_during_the_module_pipeline">Errors during the module pipeline</h2>
+<p>Any point in the module pipeline—load, link, and evaluate—could fail. The errors might leave the graph in a half-processed state.</p>
+<h3 id="errors_from_loading">Errors from loading</h3>
+<p>Loading errors for a module request may be for one of the following reasons (this step is performed by the host, so many reasons are host-specific):</p>
+<ul>
+<li>The specifier failed to resolve (for example, it's not a valid URL)</li>
+<li>The request contains invalid import attributes</li>
+<li>The request returned an error status or the file system generated an error</li>
+<li>The source code failed to parse</li>
+</ul>
+<p>If a module request failed, the loading process for this graph stops immediately without processing any unprocessed module requests. Already in-progress requests may still complete normally and be used later.</p>
+<p>For example, suppose we add an import to <code>config.js</code> in the graph above:</p>
+<pre><code class="language-js">// -- config.js --
+import &quot;./non-existent.js&quot;;
+
+export default {
+  locale: &quot;en-US&quot;,
+  defaultLocale: &quot;en-US&quot;,
+};
+</code></pre>
+<ol>
+<li><code>main.js</code> starts loading both <code>formatters.js</code> and <code>config.js</code>.</li>
+<li><code>config.js</code> finishes first.</li>
+<li>Its request for <code>non-existent.js</code> fails (in Node.js, resolution throws <code>ERR_MODULE_NOT_FOUND</code>) while <code>formatters.js</code> is still loading.</li>
+<li>The request for <code>formatters.js</code> can still finish, but this graph's loading process no longer traverses its dependencies, so <code>logger.js</code> is never requested by this traversal.</li>
+</ol>
+<p>This assumes a fresh load without preloading or another entry point requesting these modules; if <code>formatters.js</code> had finished earlier, <code>logger.js</code> might already be loading too. No modules in this example are linked or evaluated.</p>
+<p><img src="module-loading-error.svg" alt="Loading stops after non-existent.js fails: main.js and config.js have been fetched and parsed, formatters.js is still loading, and logger.js has not been discovered or requested." /></p>
+<p>Retry behavior depends on the host and the kind of failure. For browser-specific retry behavior, see <a href="../modules_on_the_web/index.html#module_caching">Module caching on the web</a>. Unlike module loading, <a href="../../../../browser/window/fetch/index.html"><code>fetch()</code></a> does not reject merely because the response has an HTTP error status.</p>
+<p>Linking is only performed if <em>all</em> modules in the graph completed loading. A graph partially loaded due to errors is never linked.</p>
+<h3 id="errors_from_linking">Errors from linking</h3>
+<p>Linking errors for an import may be for one of the following reasons:</p>
+<ul>
+<li>The import points to a non-exported binding in the target module</li>
+<li>The import points to a binding that's cyclically exported and never actually defined (for example, <code>a.js</code> writes <code>export { x } from &quot;./b.js&quot;</code> and <code>b.js</code> writes <code>export { x } from &quot;./a.js&quot;</code>)</li>
+<li>The import points to a binding that's ambiguous between two <code>export * from</code> declarations</li>
+</ul>
+<p>For example, starting from the original graph without the loading error, suppose we add <code>missing</code> to the import from <code>logger.js</code> in <code>formatters.js</code>:</p>
+<pre><code class="language-js">// -- formatters.js --
+import config from &quot;./config.js&quot;;
+import { log, missing } from &quot;./logger.js&quot;;
+
+// The rest of the module is unchanged.
+</code></pre>
+<ol>
+<li>All four modules finish loading and are marked as unlinked.</li>
+<li>Linking starts with <code>main.js</code>, then visits <code>formatters.js</code> and its dependencies.</li>
+<li><code>config.js</code> and <code>logger.js</code> are linked successfully.</li>
+<li>While setting up the environment for <code>formatters.js</code>, the engine creates the imports for <code>config</code> and <code>log</code>, but cannot resolve <code>missing</code>, because <code>logger.js</code> does not export that name. It throws a <a href="../../../reference/global_objects/syntaxerror/index.html"><code>SyntaxError</code></a>.</li>
+<li><code>formatters.js</code> and <code>main.js</code>, which were still being linked, return to the unlinked state. <code>config.js</code> and <code>logger.js</code> remain linked. No module bodies are evaluated.</li>
+</ol>
+<p><img src="module-linking-error.svg" alt="All modules have loaded. config.js and logger.js are linked; the missing import in formatters.js fails, and formatters.js and main.js return from linking to unlinked." /></p>
+<p>Note that linking is synchronous and side-effect-free. The host can do it after loading and before evaluation, and even retry it if it fails (although the same graph of JavaScript modules will encounter the same linking error). If a linking error occurs, this import does not start evaluation. Shared dependencies may already have been evaluated through another entry point.</p>
+<h3 id="errors_from_evaluation">Errors from evaluation</h3>
+<p>Errors from evaluation are the normal errors you get from executing JavaScript: using <code>throw</code> statements, making invalid function calls, accessing uninitialized variables, etc. When evaluation of a module throws, it may also leave the module graph in a partially-evaluated state.</p>
+<p>For example, starting from the original graph without the loading or linking errors, suppose we add a top-level <code>throw</code> to <code>config.js</code>:</p>
+<pre><code class="language-js">// -- config.js --
+export default {
+  locale: &quot;en-US&quot;,
+  defaultLocale: &quot;en-US&quot;,
+};
+
+throw new Error(&quot;Configuration unavailable&quot;);
+</code></pre>
+<p>We also add one more dependency before the existing imports in <code>main.js</code>, just to show the case where a module finished evaluating successfully.</p>
+<ol>
+<li>All five modules finish loading and linking successfully.</li>
+<li>Evaluation starts with <code>main.js</code>, then visits its first dependency, <code>extra.js</code>, which finishes evaluating successfully.</li>
+<li>The traversal visits <code>formatters.js</code>, then its first dependency, <code>config.js</code>, which creates the configuration object, then reaches the <code>throw</code> statement.</li>
+<li>The error propagates through <code>formatters.js</code> to <code>main.js</code>. Neither module's body starts executing, so <code>greet(&quot;Josh&quot;, config.locale)</code> is never called.</li>
+<li><code>config.js</code>, <code>formatters.js</code>, and <code>main.js</code> are marked as evaluated, with the error recorded. <code>extra.js</code> remains successfully evaluated. The traversal never reaches <code>logger.js</code>, which remains linked but unevaluated.</li>
+</ol>
+<p><img src="module-evaluation-error.svg" alt="extra.js evaluates successfully; config.js throws, and config.js, formatters.js, and main.js are marked as evaluated with an error. logger.js remains linked but unevaluated." /></p>
+<p>The <em>evaluated</em> status means the evaluation attempt is finished, not necessarily that the module's body ran successfully—or at all. Because module evaluation has side effects, the engine guarantees that the same module is only ever evaluated once, whether or not it encountered an error (including when its dependency errored). Subsequent imports that reuse this module expose the same module namespace object on success, or propagate the recorded error on failure. The namespace object continues to expose live bindings. A new environment, such as a new page or worker, can load and evaluate the source again. Any effects of code that ran before the error are not undone.</p>
+<h2 id="cyclic_imports">Cyclic imports</h2>
+<p>The module dependency graph is traversed using depth-first search (DFS) twice for linking and evaluation (loading can traverse branches concurrently in a non-deterministic order, and cycles do not affect it any more than normal shared dependencies do). This strategy works well for acyclic dependency graphs, like the example presented above. Even the case where two modules import the same module is minimally problematic—there's always a well-defined &quot;end&quot; (<code>config.js</code> and <code>logger.js</code>) from where we can work backwards. We just need to be careful not to link or evaluate the same module twice.</p>
+<p>However, cycles are often inevitable. A cyclic import arises if module <code>a</code> imports module <code>b</code>, but <code>b</code> directly or indirectly depends on <code>a</code>. For example, consider the simplest two-module cycle:</p>
+<pre><code class="language-js">// -- a.js --
+import { b } from &quot;./b.js&quot;;
+
+export const a = 2;
+</code></pre>
+<pre><code class="language-js">// -- b.js --
+import { a } from &quot;./a.js&quot;;
+
+export const b = 1;
+</code></pre>
+<p><img src="module-cycle.svg" alt="A module dependency cycle: a.js imports b.js, and b.js imports a.js." /></p>
+<p>Assuming no errors are ever thrown (including errors caused by accessing uninitialized imports, which we'll talk about very soon), the naïve DFS approach actually still works. Take the linking steps as an example:</p>
+<ul>
+<li>The engine visits <code>a.js</code> and marks it as currently linking. But before actually setting up its module environment, its dependencies must be visited first.</li>
+<li>The engine visits <code>b.js</code> and marks it as currently linking. But before actually setting up its module environment, its dependencies must be visited first.</li>
+<li>The engine visits <code>a.js</code> again, and sees that it's already marked as linking. There's no other downstream dependency.</li>
+<li>The engine links <code>b.js</code>, pointing <code>a</code> to the <code>export const a</code> in <code>a.js</code>.</li>
+<li>The engine links <code>a.js</code> by pointing <code>b</code> similarly.</li>
+<li>No upstream dependency is waiting for <code>a.js</code> and <code>b.js</code> to link; the whole graph finishes.</li>
+</ul>
+<p>As long as each import can be traced back to some concrete definition and not a cyclic re-export (for example, <code>a.js</code> writes <code>export { x } from &quot;./b.js&quot;</code> and <code>b.js</code> writes <code>export { x } from &quot;./a.js&quot;</code>), linking does not require the definition to come from an already-linked module.</p>
+<p>Similarly, for evaluation, <code>b.js</code> evaluates first because it's a dependency of <code>a.js</code>. It also depends on <code>a.js</code>, but <code>a.js</code> is already marked as evaluating, so the engine doesn't go back to <code>a.js</code>. The <code>b.js</code> module then evaluates the <code>const b</code> initialization. Finally, the <code>a.js</code> module evaluates and initializes <code>a = 2</code>.</p>
+<p>As this example shows, cyclic imports don't always fail. The imported variable's value is only retrieved when the variable is actually used (hence allowing <a href="../../../reference/statements/import/index.html#imported_values_can_only_be_modified_by_the_exporter">live bindings</a>), and only if the variable remains uninitialized at that time will a <a href="../../../reference/errors/cant_access_lexical_declaration_before_init/index.html"><code>ReferenceError</code></a> be thrown. So for example, even if you use the value of <code>a</code> and <code>b</code>, you can prevent errors if you make sure the initialization happens before the usage:</p>
+<pre><code class="language-js">// -- a.js --
+import { b } from &quot;./b.js&quot;;
+
+setTimeout(() =&gt; {
+  console.log(b); // 1
+}, 10);
+
+export const a = 2;
+</code></pre>
+<pre><code class="language-js">// -- b.js --
+import { a } from &quot;./a.js&quot;;
+
+setTimeout(() =&gt; {
+  console.log(a); // 2
+}, 10);
+
+export const b = 1;
+</code></pre>
+<p>In this example, both <code>a</code> and <code>b</code> are used asynchronously. Therefore, at the time the module is evaluated, neither <code>b</code> nor <code>a</code> is actually read, so the rest of the code is executed as normal, and the two <code>export</code> declarations produce the values of <code>a</code> and <code>b</code>. Then, after the timeout, both <code>a</code> and <code>b</code> are available, so the two <code>console.log</code> statements also execute as normal.</p>
+<p>If you change the code to use <code>a</code> synchronously, the module evaluation fails:</p>
+<pre><code class="language-js">// -- a.js (entry module) --
+import { b } from &quot;./b.js&quot;;
+
+export const a = 2;
+</code></pre>
+<pre><code class="language-js">// -- b.js --
+import { a } from &quot;./a.js&quot;;
+
+console.log(a); // ReferenceError: Cannot access 'a' before initialization
+export const b = 1;
+</code></pre>
+<p>This is because when JavaScript evaluates <code>a.js</code>, it needs to first evaluate <code>b.js</code>, the dependency of <code>a.js</code>. However, <code>b.js</code> uses <code>a</code>, which is not yet available.</p>
+<p>On the other hand, if you change the code to use <code>b</code> synchronously but <code>a</code> asynchronously, the module evaluation succeeds:</p>
+<pre><code class="language-js">// -- a.js (entry module) --
+import { b } from &quot;./b.js&quot;;
+
+console.log(b); // 1
+export const a = 2;
+</code></pre>
+<pre><code class="language-js">// -- b.js --
+import { a } from &quot;./a.js&quot;;
+
+setTimeout(() =&gt; {
+  console.log(a); // 2
+}, 10);
+export const b = 1;
+</code></pre>
+<p>This is because the evaluation of <code>b.js</code> completes normally, so the value of <code>b</code> is available when <code>a.js</code> is evaluated.</p>
+<p>Function declarations are much more resilient in cycles, because they are initialized during <a href="#linking_modules">linking</a>, before any module body runs. Just like how <a href="https://developer.mozilla.org/en-US/docs/Glossary/hoisting">hoisting</a> allows two functions to call each other regardless of their declaration order, link-time initialization allows the same to happen across module boundaries.</p>
+<pre><code class="language-js">// -- a.js (entry module) --
+import { isEven } from &quot;./b.js&quot;;
+
+export function isOdd(n) {
+  return n !== 0 &amp;&amp; isEven(n - 1);
+}
+</code></pre>
+<pre><code class="language-js">// -- b.js --
+import { isOdd } from &quot;./a.js&quot;;
+
+console.log(isEven(5)); // false
+
+export function isEven(n) {
+  return n === 0 || isOdd(n - 1);
+}
+</code></pre>
+<p>Even though there's no asynchronous waiting, the <code>isOdd</code> binding in <code>a.js</code> was already initialized with its function object during linking, before <code>a.js</code>'s body has run. These modules only export function declarations, and their functions do not read any state initialized during module evaluation, so they can safely call each other. Reading an uninitialized <code>let</code>, <code>const</code>, or <code>class</code> binding would still throw, even if that binding were private to an exported function's module.</p>
+<h3 id="errors_with_cyclic_imports">Errors with cyclic imports</h3>
+<p>The problem becomes more complicated when there's a linking or evaluation error. Suppose we add <code>throw new Error(&quot;Evaluation failed&quot;);</code> after <code>export const a = 2;</code> in the two-module cycle above. A naïve traversal would mark <code>b.js</code> as evaluated successfully before executing <code>a.js</code>, which then throws:</p>
+<p><img src="module-cycle-error.svg" alt="A naïve traversal marks b.js as evaluated before a.js throws. A red circled question mark challenges b.js's successful status." /></p>
+<p>In this example, if <code>a.js</code> fails to link or evaluate, we don't want to mark <code>b.js</code> as successful even though it has finished its own linking and evaluating—because its success is contingent on the success of <code>a.js</code>, a dependency of <code>b.js</code>! Therefore, in a cycle, we must mark all modules as succeeding or failing together.</p>
+<p>The precise term we are looking for is a <em>strongly connected component</em> (SCC). An SCC is a maximal group of modules where every module can reach every other module. An SCC can consist of a single cycle or a union of cycles that share vertices, as long as the group is maximal:</p>
+<p><img src="module-connected-cycles.svg" alt="Two cycles sharing b.js and c.js form one strongly connected component: a.js → b.js → c.js → d.js → a.js, and e.js → b.js → c.js → f.js → e.js." /></p>
+<p>In graph theory, we know that any directed graph can be seen as an acyclic graph of SCCs (by viewing SCCs as nodes, we get a &quot;condensation graph&quot;). So if we process SCCs like we process single nodes (marking everything as succeeding or failing together), then we would end up with an acyclic graph, which we've established as easy to handle.</p>
+<p>The end effect is that, in the case above, when <code>b.js</code> finishes evaluating, it is not marked as evaluated yet—it waits until <code>a.js</code> finishes.</p>
+<p><img src="module-cycle-error-correct.svg" alt="b.js remains evaluating after its body finishes. When a.js throws, both modules become evaluated with the error recorded." /></p>
+<h3 id="avoiding_cyclic_imports">Avoiding cyclic imports</h3>
+<p>You should usually avoid cyclic imports in your project, because they make your code more error-prone. Some common cycle-elimination techniques are:</p>
+<ul>
+<li>Merge the two modules into one.</li>
+<li>Move the shared code into a third module.</li>
+<li>Move some code from one module to the other.</li>
+</ul>
+<p>However, cyclic imports can also occur if the libraries depend on each other, which is harder to fix.</p>
+<h2 id="top-level_await_and_asynchronous_evaluation">Top-level await and asynchronous evaluation</h2>
+<p>Modules can use <a href="../../../reference/operators/await/index.html#top-level_await"><code>await</code></a> at the top level, outside any function. This allows a module to finish asynchronous initialization before modules that depend on it execute. Previously, our <a href="#evaluating_modules">evaluation</a> was synchronous; now, we must make it asynchronous too, which has lots of implications about side-effect ordering and errors.</p>
+<p>For example, suppose we change <code>config.js</code> to retrieve its configuration from a server, which returns the same object as in our original example:</p>
+<pre><code class="language-js">// -- config.js --
+const response = await fetch(&quot;https://example.com/config.json&quot;);
+if (!response.ok) {
+  throw new Error(`Failed to fetch configuration: ${response.status}`);
+}
+export default await response.json();
+</code></pre>
+<p>The other modules don't need to change: the module system automatically waits for <code>config.js</code> to finish before executing their bodies and executing their dependents like <code>main.js</code>.</p>
+<p>Previously, a module was either evaluated, unevaluated, or in an SCC and waiting for other modules to evaluate. Now, a module can also be <em>in progress</em>. This status covers both modules whose own asynchronous execution is in progress and modules waiting for asynchronous dependencies. A module can therefore have this status without containing an <code>await</code> expression.</p>
+<p>The engine still traverses dependencies depth-first, in the order their module requests appear in the source. However, it no longer needs to finish executing one branch before visiting another. For an acyclic graph, the process is:</p>
+<ul>
+<li>The engine visits a module's dependencies, as before. If a dependency is still in progress, the engine records that this module must wait for it, but continues visiting the other dependencies.</li>
+<li>Once all dependencies have been visited and none is in progress, the engine starts the module's body. A module with top-level <code>await</code> executes until it reaches an <code>await</code>, then suspends until the awaited value settles. It remains in progress until its entire body finishes, including any further <code>await</code> expressions.</li>
+<li>A module whose dependencies are still in progress is also in progress and waits without executing any of its body, even the code before its first <code>await</code>. This also applies to modules that have no top-level <code>await</code> themselves.</li>
+<li>When a module finishes successfully, the engine checks which waiting importers can now execute. An importer starts only after all the dependencies it was waiting for have finished successfully. If several modules become ready together, the engine uses the evaluation order established by the depth-first traversal to decide which to start first.</li>
+</ul>
+<blockquote>
+<p><strong>Note:</strong>
+When multiple asynchronous modules are simultaneously executing (for example if <code>logger.js</code> also contains a top-level <code>await</code>), the behavior is the same as executing two async functions concurrently: each <code>await</code> yields out the current job and allows the other module to resume. See <a href="../../../reference/operators/await/index.html#control_flow_effects_of_await">control flow effects of <code>await</code></a>.</p>
+</blockquote>
+<p>In our example, the engine reaches <code>config.js</code> through <code>main.js</code> and <code>formatters.js</code>. It starts the fetch and suspends <code>config.js</code> at the first <code>await</code>. It then visits and evaluates <code>logger.js</code>, which doesn't depend on the configuration. <code>formatters.js</code> must wait for <code>config.js</code>, and <code>main.js</code> must wait for both <code>formatters.js</code> and <code>config.js</code>. After the response body has been parsed and <code>config.js</code> finishes, <code>formatters.js</code> executes, followed by <code>main.js</code>, which calls <code>greet()</code>.</p>
+<p><img src="module-async-evaluation.svg" alt="While config.js awaits its fetch, config.js, formatters.js, and main.js are in progress, shown in amber. logger.js has evaluated successfully, shown in green." /></p>
+<h3 id="tainting_effects_of_top-level_await">Tainting effects of top-level await</h3>
+<p>Top-level <code>await</code> therefore affects more than the module that contains it: it makes the evaluation of every module that transitively imports it asynchronous too. In the following module graph, only <code>Config</code> and <code>Database</code> contain top-level <code>await</code>, but <code>Auth</code>, <code>Reports</code>, <code>Documents</code>, <code>Router</code>, <code>Dashboard</code>, <code>Editor</code>, and <code>App</code> all depend on their asynchronous completion. The other branches can still evaluate synchronously.</p>
+<p><img src="module-async-propagation.svg" alt="An application module graph. Config and Database contain top-level await and are dark teal. Their transitive importers Auth, Reports, Documents, Router, Dashboard, Editor, and App are light teal. Help, Routes, Charts, Toolbar, Markdown, Tokens, Format, Icons, Parse, and Codec have synchronous dependency subgraphs and are gray." /></p>
+<p>This matters when an API needs evaluation to finish synchronously. In Node.js, <a href="https://nodejs.org/api/modules.html#loading-ecmascript-modules-using-require"><code>require()</code> can load an ES module</a> only if its entire dependency graph is synchronous. A module with top-level <code>await</code> &quot;taints&quot; every module above it (in other words, everything that imports it), so they cannot be synchronously imported with <code>require()</code>. In the graph above, <code>require()</code> can load <code>Help</code>, but it cannot load <code>Router</code>, even though <code>Router</code> itself contains no <code>await</code>.</p>
+<p>The <a href="../../../reference/statements/import/defer/index.html#top-level_await"><code>import defer</code></a> declaration (see <a href="#controlling_import_phases">Controlling import phases</a>) is another example: the deferred evaluation is triggered by accessing a property on the namespace object, which must be able to finish synchronously, so it cannot entirely defer the evaluation of an asynchronous subgraph. However, in this case, it wouldn't just give up on deferral, or throw an error like <code>require()</code> does. Rather, it eagerly evaluates just those parts that prevent the graph from becoming synchronous—namely, the modules that use top-level await plus all their dependencies. For example, if another module uses <code>import defer</code> to import <code>App</code> in the graph above, then <code>Config</code> and <code>Database</code>, together with their dependencies <code>Parse</code> and <code>Codec</code>, evaluate before that importer's body runs. The bodies of <code>App</code> and its remaining dependencies can stay deferred. Essentially, the graph's dependencies on these asynchronous modules are replaced with results that are synchronously available, removing the taint and allowing the deferred evaluation to synchronously proceed later.</p>
+<p>Adding top-level <code>await</code> to an existing module can be a breaking change for its importers, even if its exports remain unchanged. It delays their entire bodies, including statements written before their <code>import</code> declarations, while independent modules can continue executing. This can alter the execution order of sibling modules.</p>
+<p>For example, these modules rely on the order of sibling imports to initialize a global variable before reading it:</p>
+<pre><code class="language-js">// -- entry.js --
+import &quot;./setup.js&quot;;
+import &quot;./display.js&quot;;
+</code></pre>
+<pre><code class="language-js">// -- setup.js --
+import { locale } from &quot;./settings.js&quot;;
+
+globalThis.appLocale = locale;
+</code></pre>
+<pre><code class="language-js">// -- settings.js --
+export const locale = &quot;en-US&quot;;
+</code></pre>
+<pre><code class="language-js">// -- display.js --
+console.log(globalThis.appLocale); // &quot;en-US&quot;
+</code></pre>
+<p>Now suppose <code>settings.js</code> introduces top-level <code>await</code>:</p>
+<pre><code class="language-js">// -- settings.js --
+export const locale = await Promise.resolve(&quot;en-US&quot;);
+</code></pre>
+<p><code>setup.js</code> now waits for <code>settings.js</code> before executing the assignment to <code>globalThis.appLocale</code>. Meanwhile, <code>display.js</code> executes and logs <code>undefined</code>, assuming <code>appLocale</code> was not already defined. The order of imports in <code>entry.js</code> does not make <code>display.js</code> wait for <code>setup.js</code> to finish.</p>
+<p>To preserve the required ordering, make <code>display.js</code> explicitly depend on <code>setup.js</code>. This is safe because a module is only evaluated once per application.</p>
+<pre><code class="language-js">// -- display.js --
+import &quot;./setup.js&quot;;
+
+console.log(globalThis.appLocale); // &quot;en-US&quot;
+</code></pre>
+<p>The same issue can occur if <code>setup.js</code> and <code>display.js</code> are entry points of separate <code>&lt;script type=&quot;module&quot;&gt;</code> elements in that order. The explicit import ensures that <code>display.js</code> waits for setup in that case too.</p>
+<h3 id="handling_cycles_with_top-level_await">Handling cycles with top-level await</h3>
+<p>Cycles require an additional distinction between the static dependency graph and the dependencies that evaluation actually waits for. Consider the <a href="https://tc39.es/ecma262/multipage/ecmascript-language-scripts-and-modules.html#sec-example-cyclic-module-record-graphs">asynchronous example in the specification</a>, with <code>a.js</code> as the entry point and all five modules containing top-level <code>await</code>:</p>
+<p><img src="module-async-cycle.svg" alt="An asynchronous module graph: a.js imports b.js and c.js; b.js imports d.js; c.js imports d.js and e.js; and d.js imports a.js. Every module contains top-level await." /></p>
+<p>The modules <code>a.js</code>, <code>b.js</code>, <code>c.js</code>, and <code>d.js</code> form one SCC. The engine first visits <code>a.js</code>, <code>b.js</code>, and <code>d.js</code>. When it encounters <code>d.js</code>'s import of <code>a.js</code>, it breaks out of the cycle as before. At this point, <code>a.js</code> has not yet been recorded as awaiting asynchronous completion, so this edge does not make <code>d.js</code> wait for <code>a.js</code>. <code>d.js</code> starts executing. The engine then visits the other branch through <code>c.js</code>, finds that <code>d.js</code> is pending, and starts <code>e.js</code>.</p>
+<p>Suppose the asynchronous operations finish in the following order:</p>
+<ul>
+<li><code>e.js</code> finishes. <code>c.js</code> still waits for <code>d.js</code>, so no other module starts yet.</li>
+<li><code>d.js</code> finishes. Both <code>b.js</code> and <code>c.js</code> are now ready. <code>b.js</code> starts first, following the traversal's evaluation order, but when it suspends at <code>await</code>, <code>c.js</code> can start too.</li>
+<li><code>c.js</code> finishes. <code>a.js</code> still waits for <code>b.js</code>.</li>
+<li><code>b.js</code> finishes. <code>a.js</code> can now start executing its body.</li>
+<li><code>a.js</code> finishes. The entry point's evaluation promise fulfills.</li>
+</ul>
+<p>Unlike the synchronous cycles discussed earlier, the modules in an asynchronous SCC do not necessarily transition to <em>evaluated</em> together. Each can finish at a different time. To preserve the component's overall outcome, the engine associates its modules with a <em>cycle root</em>: the first module visited in that SCC, <code>a.js</code> in our case. Imports that encounter the component after its initial traversal use this root to wait for the component's completion and check for an evaluation error. A module's body finishing successfully does not, by itself, mean that the whole component can be imported successfully.</p>
+<p>For example, suppose <code>c.js</code> fails while <code>b.js</code> is still awaiting. The error propagates to <code>a.js</code>, whose body never starts, and the entry point's evaluation promise rejects. <code>b.js</code> keeps executing. Nevertheless, a later dynamic import of <code>b.js</code> rejects with the error recorded on the cycle root <code>a.js</code>. The successful execution of <code>b.js</code> does not erase the component's failure.</p>
+<p><img src="module-async-cycle-error.svg" alt="After c.js fails, a.js and c.js are evaluated with an error, evaluation of b.js is still in progress, and d.js and e.js have evaluated successfully." /></p>
+<h3 id="deadlocks">Deadlocks</h3>
+<p>You can have deadlocks with modules containing top-level await:</p>
+<pre><code class="language-js">// -- a.js --
+import { resolve } from &quot;./b.js&quot;;
+
+resolve();
+</code></pre>
+<pre><code class="language-js">// -- b.js --
+const { promise, resolve } = Promise.withResolvers();
+export { resolve };
+await promise;
+</code></pre>
+<p>If evaluation starts at <code>a.js</code>, it waits for <code>b.js</code> to finish before executing its body. But <code>b.js</code> awaits a promise that only the call to <code>resolve()</code> in <code>a.js</code> can fulfill. Neither evaluation can complete. The module algorithm does not automatically reject the promises to break this deadlock.</p>
+<p>The above may look contrived. A more realistic situation is when you wait on a dynamic import of a module that depends on the current module.</p>
+<pre><code class="language-js">// -- a.js --
+await import(&quot;./b.js&quot;);
+</code></pre>
+<pre><code class="language-js">// -- b.js --
+import &quot;./a.js&quot;;
+</code></pre>
+<p>Similarly in this case, <code>b.js</code> waits for the dynamic import in <code>a.js</code> to complete, but the dynamic import can only complete when <code>b.js</code> finishes executing.</p>
+<h2 id="dynamic_imports">Dynamic imports</h2>
+<p>Everything introduced so far uses static <code>import</code> with the entry point being the entry point to the whole application (the <code>node</code> command line, the HTML file, etc.), so the loading and linking happens before any user code is run. A <a href="../../../reference/operators/import/index.html">dynamic import</a>, <code>import()</code>, instead starts an import when user code execution reaches the expression, with the requested module as the entry point. This allows you to dynamically <em>augment</em> the module graph after the initial graph is already up and running (or—with top-level <code>await</code>—<em>while</em> the initial graph is evaluating).</p>
+<p>For example, we can change the original <code>main.js</code> to listen for data from Node.js's <a href="https://nodejs.org/api/process.html#processstdin"><code>process.stdin</code></a>, and import <code>formatters.js</code> only when the user types <code>Hi</code> and presses Enter:</p>
+<pre><code class="language-js">// -- main.js --
+import config from &quot;./config.js&quot;;
+
+process.stdin.on(&quot;data&quot;, async (data) =&gt; {
+  if (data.toString().trim() !== &quot;Hi&quot;) return;
+  const { greet } = await import(&quot;./formatters.js&quot;);
+  greet(&quot;Josh&quot;, config.locale);
+});
+</code></pre>
+<p>Initially, loading <code>main.js</code> discovers <code>config.js</code>. Registering the listener completes <code>main.js</code>'s evaluation without loading <code>formatters.js</code>. When the listener receives <code>Hi</code>, another loading process starts from <code>formatters.js</code> and discovers its imports of <code>config.js</code> and <code>logger.js</code>. In this case, <code>config.js</code> is already available and is reused, while <code>logger.js</code> needs to be loaded too, assuming nothing else has requested it. The new branch therefore joins the existing graph at <code>config.js</code>, reusing the same module.</p>
+<p><img src="module-dynamic-import.svg" alt="A double-line arrow shows the dynamic import from main.js to formatters.js. Single-line arrows show static dependencies. The added formatters.js and logger.js modules are highlighted in teal. The existing main.js and config.js are light gray. formatters.js imports the same config.js already used by main.js." /></p>
+<p>Augmentation of the module graph can encounter existing modules in any state, and that state is preserved—loading modules keep loading, loaded modules aren't re-fetched, linked modules aren't re-linked, evaluated modules are never re-evaluated (including if the previous evaluation threw an error). In the example above, <code>config.js</code> has already evaluated, so only <code>logger.js</code> and <code>formatters.js</code> need to execute. The dynamically imported module itself may also already exist in the module graph and get reused.</p>
+<p>Dynamic import is async, because the loading may need to fetch new modules and evaluation may need to wait for top-level <code>await</code>. The <code>import()</code> promise resolves when the requested module's evaluation finishes successfully.</p>
+<p>The new traversal can also reach the module that called <code>import()</code> (<code>main.js</code>, for example). Because dynamic imports do not constitute dependency edges (they are only entry points), this does not create a cycle. However, if the caller uses top-level <code>await</code> to wait for that import, neither can finish, as shown in the <a href="#deadlocks">deadlock example</a>.</p>
+<h2 id="module_caching">Module caching</h2>
+<p><em>Module caching</em> means reusing a module's identity and state. Repeated successful requests from the same importer, with the same specifier and import attributes, must refer to the same module. Different requests can also refer to the same module, such as when two modules import the same dependency. The host determines how requests map to module identities; see <a href="../modules_on_the_web/index.html#module_caching">Module caching on the web</a> for browser-specific rules.</p>
+<p>This means importers share the module's bindings, including changes made after evaluation. For example, this <code>counter.js</code> module keeps a count:</p>
+<pre><code class="language-js">export let count = 0;
+
+export function increment() {
+  count++;
+}
+</code></pre>
+<p>Another module can access the same counter through both static and dynamic imports. The namespace object is shared too.</p>
+<pre><code class="language-js">import * as counter from &quot;./counter.js&quot;;
+
+counter.increment();
+
+const sameCounter = await import(&quot;./counter.js&quot;);
+console.log(sameCounter === counter); // true
+console.log(sameCounter.count); // 1
+
+sameCounter.increment();
+console.log(counter.count); // 2
+</code></pre>
+<p>JavaScript provides no standard API for clearing the module cache. If callers need independent state, the module can export a function that creates it:</p>
+<pre><code class="language-js">export function createCounter() {
+  let count = 0;
+  return {
+    increment() {
+      return ++count;
+    },
+  };
+}
+</code></pre>
+<p>Alternatively, you can add an arbitrary query or fragment to your URL specifier (see <a href="../../../reference/operators/import/index.html#module_namespace_object"><code>import()</code></a>).</p>
+<h2 id="controlling_import_phases">Controlling import phases</h2>
+<p>Ordinary <code>import</code> declarations trigger the whole <a href="#from_module_source_to_execution">load-link-evaluate process</a>. <em>Import phase modifiers</em> let the importer pause the process at a certain stage. The later phases can be triggered at some point during execution only when actually needed.</p>
+<p>With <a href="../../../reference/statements/import/source/index.html"><code>import source</code></a>, the process is stopped partway through <em>loading</em>: the requested module itself is fetched and parsed, but its dependencies are not requested. The imported value is a <a href="../../../reference/global_objects/abstractmodulesource/index.html"><em>module source object</em></a>, which can be linked and evaluated using other mechanisms. The following example uses JavaScript source imports:</p>
+<blockquote>
+<p><strong>Note:</strong>
+JavaScript source imports and passing a module source object to <code>import()</code> are still proposed features, defined by the <a href="https://github.com/tc39/proposal-esm-phase-imports">ECMAScript Module Phase Imports proposal</a>.</p>
+</blockquote>
+<pre><code class="language-js">// -- main.js --
+import source formattersSource from &quot;./formatters.js&quot;;
+import config from &quot;./config.js&quot;;
+
+process.stdin.on(&quot;data&quot;, async (data) =&gt; {
+  if (data.toString().trim() !== &quot;Hi&quot;) return;
+  const { greet } = await import(formattersSource);
+  greet(&quot;Josh&quot;, config.locale);
+});
+</code></pre>
+<p>After <code>main.js</code> evaluates, <code>formatters.js</code> has been parsed, but its dependencies have not been traversed through the source import. <code>logger.js</code> has not been requested. <code>config.js</code> has evaluated because <code>main.js</code> imports it normally:</p>
+<p><img src="module-source-phase.svg" alt="main.js and config.js have evaluated. The source import reaches formatters.js, which is parsed but not linked or evaluated. Its dependencies have not been traversed: logger.js is not loaded, while config.js is already available through main.js." /></p>
+<p>When the listener receives <code>Hi</code>, it passes the module source object to <code>import()</code>. This starts loading <code>formatters.js</code>'s dependencies, reusing <code>config.js</code> and loading <code>logger.js</code>, then links and evaluates the remaining modules. The promise fulfills with the namespace after evaluation succeeds. Repeated <code>Hi</code> inputs reuse the same module instance, without causing another evaluation.</p>
+<p>With <a href="../../../reference/statements/import/defer/index.html"><code>import defer</code></a>, the process is stopped before <em>evaluation</em> (but asynchronous evaluation, if any, remains eager). The imported value is a <a href="../../../reference/statements/import/defer/index.html#deferred_module_namespace_object"><em>deferred module namespace object</em></a>. For example:</p>
+<pre><code class="language-js">// -- main.js --
+import defer * as formatters from &quot;./formatters.js&quot;;
+import config from &quot;./config.js&quot;;
+
+process.stdin.on(&quot;data&quot;, (data) =&gt; {
+  if (data.toString().trim() !== &quot;Hi&quot;) return;
+  formatters.greet(&quot;Josh&quot;, config.locale);
+});
+</code></pre>
+<p>Assuming the original synchronous modules and no other imports, <code>main.js</code> can finish evaluating with <code>formatters.js</code> and <code>logger.js</code> still linked but unevaluated. <code>config.js</code> evaluates because <code>main.js</code> also imports it normally:</p>
+<p><img src="module-defer-phase.svg" alt="main.js and config.js have evaluated. formatters.js and logger.js are linked but unevaluated. The deferred branch stops before evaluation, while its shared dependency config.js is already evaluated through the ordinary import from main.js." /></p>
+<p>When the listener receives <code>Hi</code>, reading <code>formatters.greet</code> triggers synchronous evaluation of <code>logger.js</code> and then <code>formatters.js</code>, reusing the already evaluated <code>config.js</code>. If evaluation throws, the property access throws. Loading and linking errors, however, have already been checked before <code>main.js</code> executes.</p>
+<p>Deferred imports can also be nested, creating a pausing boundary at each <code>defer</code>. In the following example, <code>a.js</code> defers <code>b.js</code>, which defers <code>c.js</code>, which in turn defers <code>d.js</code>. The other imports are ordinary imports. All modules are synchronous. Each timer reads a property of a deferred namespace, triggering the next stage of evaluation. Each timer has a one-second delay measured from when it is scheduled, so the stages occur roughly 1, 2, and 3 seconds after startup.</p>
+<p>At startup, all seven modules are loaded and linked, but only <code>a.js</code> evaluates. It schedules a timer without accessing <code>b</code>'s properties:</p>
+<p><img src="module-defer-nested-1.svg" alt="After startup, a.js is evaluated. b.js, c.js, d.js, e.js, f.js, and g.js are linked but unevaluated." /></p>
+<p>When the first timer runs, reading <code>b.x</code> evaluates <code>e.js</code>, <code>f.js</code>, and then <code>b.js</code>. Evaluating <code>b.js</code> schedules another timer. Its deferred import of <code>c.js</code> does not evaluate it, so <code>c.js</code>, <code>d.js</code>, and <code>g.js</code> remain linked:</p>
+<p><img src="module-defer-nested-2.svg" alt="After the first timer, a.js, e.js, f.js, and b.js are evaluated. c.js, d.js, and g.js remain linked." /></p>
+<p>When the second timer runs, reading <code>c.x</code> evaluates <code>g.js</code> and then <code>c.js</code>. Evaluating <code>c.js</code> schedules the third timer, without accessing <code>d</code>'s properties yet:</p>
+<p><img src="module-defer-nested-3.svg" alt="After the second timer, g.js and c.js have also evaluated. Only d.js remains linked but unevaluated." /></p>
+<p>When the third timer runs, reading <code>d.x</code> evaluates <code>d.js</code>, reusing the already evaluated <code>e.js</code> and <code>g.js</code>. All modules have now evaluated:</p>
+<p><img src="module-defer-nested-4.svg" alt="After the third timer, all seven modules are evaluated. d.js reuses e.js and g.js." /></p>
+<p>As explained in <a href="#tainting_effects_of_top-level_await">Tainting effects of top-level await</a>, modules containing top-level <code>await</code> and their dependencies must execute eagerly, immediately following the initial linking. Only the remaining synchronous execution can stay deferred.</p>
+<p>For both kinds of phase modifiers, note that the modifier acts on the <em>import</em>, not on the <em>target module</em>. This means another ordinary import can cause the same module to evaluate earlier, and no separate cache entries are created for deferred and eager imports of the same module. For more information, see the caching semantics of <a href="../../../reference/statements/import/defer/index.html#caching_semantics"><code>import defer</code></a> and <a href="../../../reference/statements/import/source/index.html#caching_semantics"><code>import source</code></a>.</p>
+<p>Just like <code>import</code> is to <code>import()</code>, <code>import source</code> and <code>import defer</code> declarations also have dynamic <a href="../../../reference/operators/import/source/index.html"><code>import.source()</code></a> and <a href="../../../reference/operators/import/defer/index.html"><code>import.defer()</code></a> forms, which start their requests when the expressions evaluate.</p>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../index.html">JavaScript modules</a></li>
+<li><a href="../modules_on_the_web/index.html">Using modules on the web</a></li>
+<li><a href="../modules_across_platforms/index.html">Modules across platforms</a></li>
+</ul>
+<hr><p class="meta">“Understanding the module graph” by <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules/Module_graph/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules/Module_graph">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../../nav-javascript.js"></script><script src="../../../../../site.js"></script></body></html>

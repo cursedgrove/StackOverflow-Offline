@@ -1,0 +1,375 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Can JavaScript objects have constructors?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Can JavaScript objects have constructors?</h1>
+<p class="meta"><b>405 votes</b> · asked 2009-07-11 by Ali · <span class="tag">javascript</span><span class="tag">oop</span> · <a href="https://stackoverflow.com/questions/1114024/can-javascript-objects-have-constructors">original on Stack Overflow</a></p>
+<p>Can JavaScript classes/objects have constructors? How are they created?</p>
+
+<div class="ans acc"><p class="meta"><b>410 votes</b> · ✔ accepted answer · by Nick · 2009-07-12 · <a href="https://stackoverflow.com/a/1115565">original</a></p><p>Using prototypes:</p>
+
+<pre><code>function Box(color) // Constructor
+{
+    this.color = color;
+}
+
+Box.prototype.getColor = function()
+{
+    return this.color;
+};
+</code></pre>
+
+<p>Hiding "color" (somewhat resembles a private member variable):</p>
+
+<pre><code>function Box(col)
+{
+   var color = col;
+
+   this.getColor = function()
+   {
+       return color;
+   };
+}
+</code></pre>
+
+<p>Usage:</p>
+
+<pre><code>var blueBox = new Box("blue");
+alert(blueBox.getColor()); // will alert blue
+
+var greenBox = new Box("green");
+alert(greenBox.getColor()); // will alert green
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>246 votes</b> · by Blixt · 2009-07-11 · <a href="https://stackoverflow.com/a/1114121">original</a></p><p>Here's a template I sometimes use for OOP-similar behavior in JavaScript. As you can see, you can simulate private (both static and instance) members using closures. What <code>new MyClass()</code> will return is an object with only the properties assigned to the <code>this</code> object and in the <code>prototype</code> object of the "class."</p>
+
+<pre><code>var MyClass = (function () {
+    // private static
+    var nextId = 1;
+
+    // constructor
+    var cls = function () {
+        // private
+        var id = nextId++;
+        var name = 'Unknown';
+
+        // public (this instance only)
+        this.get_id = function () { return id; };
+
+        this.get_name = function () { return name; };
+        this.set_name = function (value) {
+            if (typeof value != 'string')
+                throw 'Name must be a string';
+            if (value.length &lt; 2 || value.length &gt; 20)
+                throw 'Name must be 2-20 characters long.';
+            name = value;
+        };
+    };
+
+    // public static
+    cls.get_nextId = function () {
+        return nextId;
+    };
+
+    // public (shared across instances)
+    cls.prototype = {
+        announce: function () {
+            alert('Hi there! My id is ' + this.get_id() + ' and my name is "' + this.get_name() + '"!\r\n' +
+                  'The next fellow\'s id will be ' + MyClass.get_nextId() + '!');
+        }
+    };
+
+    return cls;
+})();
+</code></pre>
+
+<p>I've been asked about inheritance using this pattern, so here goes:</p>
+
+<pre><code>// It's a good idea to have a utility class to wire up inheritance.
+function inherit(cls, superCls) {
+    // We use an intermediary empty constructor to create an
+    // inheritance chain, because using the super class' constructor
+    // might have side effects.
+    var construct = function () {};
+    construct.prototype = superCls.prototype;
+    cls.prototype = new construct;
+    cls.prototype.constructor = cls;
+    cls.super = superCls;
+}
+
+var MyChildClass = (function () {
+    // constructor
+    var cls = function (surName) {
+        // Call super constructor on this instance (any arguments
+        // to the constructor would go after "this" in call(…)).
+        this.constructor.super.call(this);
+
+        // Shadowing instance properties is a little bit less
+        // intuitive, but can be done:
+        var getName = this.get_name;
+
+        // public (this instance only)
+        this.get_name = function () {
+            return getName.call(this) + ' ' + surName;
+        };
+    };
+    inherit(cls, MyClass); // &lt;-- important!
+
+    return cls;
+})();
+</code></pre>
+
+<p>And an example to use it all:</p>
+
+<pre><code>var bob = new MyClass();
+bob.set_name('Bob');
+bob.announce(); // id is 1, name shows as "Bob"
+
+var john = new MyChildClass('Doe');
+john.set_name('John');
+john.announce(); // id is 2, name shows as "John Doe"
+
+alert(john instanceof MyClass); // true
+</code></pre>
+
+<p>As you can see, the classes correctly interact with each other (they share the static id from <code>MyClass</code>, the <code>announce</code> method uses the correct <code>get_name</code> method, etc.)</p>
+
+<p>One thing to note is the need to shadow instance properties. You can actually make the <code>inherit</code> function go through all instance properties (using <code>hasOwnProperty</code>) that are functions, and automagically add a <code>super_&lt;method name&gt;</code> property. This would let you call <code>this.super_get_name()</code> instead of storing it in a temporary value and calling it bound using <code>call</code>.</p>
+
+<p>For methods on the prototype you don't need to worry about the above though, if you want to access the super class' prototype methods, you can just call <code>this.constructor.super.prototype.methodName</code>. If you want to make it less verbose you can of course add convenience properties. :)</p>
+</div>
+<div class="ans"><p class="meta"><b>166 votes</b> · by Jon · 2012-07-08 · <a href="https://stackoverflow.com/a/11388974">original</a></p><p>It seems to me most of you are giving example of getters and setters not a constructor, ie <a href="http://en.wikipedia.org/wiki/Constructor_(object-oriented_programming)">http://en.wikipedia.org/wiki/Constructor_(object-oriented_programming)</a>.</p>
+
+<p>lunched-dan was closer but the example didn't work in jsFiddle.</p>
+
+<p>This example creates a private constructor function that only runs during the creation of the object.</p>
+
+<pre><code>var color = 'black';
+
+function Box()
+{
+   // private property
+   var color = '';
+
+   // private constructor 
+   var __construct = function() {
+       alert("Object Created.");
+       color = 'green';
+   }()
+
+   // getter
+   this.getColor = function() {
+       return color;
+   }
+
+   // setter
+   this.setColor = function(data) {
+       color = data;
+   }
+
+}
+
+var b = new Box();
+
+alert(b.getColor()); // should be green
+
+b.setColor('orange');
+
+alert(b.getColor()); // should be orange
+
+alert(color); // should be black
+</code></pre>
+
+<p>If you wanted to assign public properties then the constructor could be defined as such:</p>
+
+<pre><code>var color = 'black';
+
+function Box()
+{
+   // public property
+   this.color = '';
+
+   // private constructor 
+   var __construct = function(that) {
+       alert("Object Created.");
+       that.color = 'green';
+   }(this)
+
+   // getter
+   this.getColor = function() {
+       return this.color;
+   }
+
+   // setter
+   this.setColor = function(color) {
+       this.color = color;
+   }
+
+}
+
+var b = new Box();
+
+alert(b.getColor()); // should be green
+
+b.setColor('orange'); 
+
+alert(b.getColor()); // should be orange
+
+alert(color); // should be black
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>23 votes</b> · by Joost Diepenmaat · 2011-03-13 · <a href="https://stackoverflow.com/a/5292835">original</a></p><blockquote>
+  <p>So what is the point of "constructor"
+  property? Cannot figure out where it
+  could be useful, any ideas?</p>
+</blockquote>
+
+<p>The point of the constructor property is to provide some way of pretending JavaScript has classes. One of the things you <strong>cannot</strong> usefully do is change an object's constructor after it's been created. It's complicated.</p>
+
+<p>I wrote a fairly comprehensive piece on it a few years ago: <a href="http://joost.zeekat.nl/constructors-considered-mildly-confusing.html" rel="noreferrer">http://joost.zeekat.nl/constructors-considered-mildly-confusing.html</a></p>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by bitlather · 2013-05-24 · <a href="https://stackoverflow.com/a/16745714">original</a></p><p>Example here: <a href="http://jsfiddle.net/FZ5nC/">http://jsfiddle.net/FZ5nC/</a></p>
+
+<p>Try this template:</p>
+
+<pre><code>&lt;script&gt;
+//============================================================
+// Register Namespace
+//------------------------------------------------------------
+var Name = Name||{};
+Name.Space = Name.Space||{};
+
+//============================================================
+// Constructor - MUST BE AT TOP OF FILE
+//------------------------------------------------------------
+Name.Space.ClassName = function Name_Space_ClassName(){}
+
+//============================================================
+// Member Functions &amp; Variables
+//------------------------------------------------------------
+Name.Space.ClassName.prototype = {
+  v1: null
+ ,v2: null
+ ,f1: function Name_Space_ClassName_f1(){}
+}
+
+//============================================================
+// Static Variables
+//------------------------------------------------------------
+Name.Space.ClassName.staticVar = 0;
+
+//============================================================
+// Static Functions
+//------------------------------------------------------------
+Name.Space.ClassName.staticFunc = function Name_Space_ClassName_staticFunc(){
+}
+&lt;/script&gt;
+</code></pre>
+
+<p>You must adjust your namespace if you are defining a static class:</p>
+
+<pre><code>&lt;script&gt;
+//============================================================
+// Register Namespace
+//------------------------------------------------------------
+var Shape = Shape||{};
+Shape.Rectangle = Shape.Rectangle||{};
+// In previous example, Rectangle was defined in the constructor.
+&lt;/script&gt;
+</code></pre>
+
+<p>Example class:</p>
+
+<pre><code>&lt;script&gt;
+//============================================================
+// Register Namespace
+//------------------------------------------------------------
+var Shape = Shape||{};
+
+//============================================================
+// Constructor - MUST BE AT TOP OF FILE
+//------------------------------------------------------------
+Shape.Rectangle = function Shape_Rectangle(width, height, color){
+    this.Width = width;
+    this.Height = height;
+    this.Color = color;
+}
+
+//============================================================
+// Member Functions &amp; Variables
+//------------------------------------------------------------
+Shape.Rectangle.prototype = {
+  Width: null
+ ,Height: null
+ ,Color: null
+ ,Draw: function Shape_Rectangle_Draw(canvasId, x, y){
+    var canvas = document.getElementById(canvasId);
+    var context = canvas.getContext("2d");
+    context.fillStyle = this.Color;
+    context.fillRect(x, y, this.Width, this.Height);
+ }
+}
+
+//============================================================
+// Static Variables
+//------------------------------------------------------------
+Shape.Rectangle.Sides = 4;
+
+//============================================================
+// Static Functions
+//------------------------------------------------------------
+Shape.Rectangle.CreateSmallBlue = function Shape_Rectangle_CreateSmallBlue(){
+    return new Shape.Rectangle(5,8,'#0000ff');
+}
+Shape.Rectangle.CreateBigRed = function Shape_Rectangle_CreateBigRed(){
+    return new Shape.Rectangle(50,25,'#ff0000');
+}
+&lt;/script&gt;
+</code></pre>
+
+<p>Example instantiation:</p>
+
+<pre><code>&lt;canvas id="painting" width="500" height="500"&gt;&lt;/canvas&gt;
+&lt;script&gt;
+alert("A rectangle has "+Shape.Rectangle.Sides+" sides.");
+
+var r1 = new Shape.Rectangle(16, 12, "#aa22cc");
+r1.Draw("painting",0, 20);
+
+var r2 = Shape.Rectangle.CreateSmallBlue();
+r2.Draw("painting", 0, 0);
+
+Shape.Rectangle.CreateBigRed().Draw("painting", 10, 0);
+&lt;/script&gt;
+</code></pre>
+
+<p>Notice functions are defined as A.B = function A_B(). This is to make your script easier to debug. Open Chrome's Inspect Element panel, run this script, and expand the debug backtrace:</p>
+
+<pre><code>&lt;script&gt;
+//============================================================
+// Register Namespace
+//------------------------------------------------------------
+var Fail = Fail||{};
+
+//============================================================
+// Static Functions
+//------------------------------------------------------------
+Fail.Test = function Fail_Test(){
+    A.Func.That.Does.Not.Exist();
+}
+
+Fail.Test();
+&lt;/script&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Satish N Ramteare · 2012-04-12 · <a href="https://stackoverflow.com/a/10120152">original</a></p><p>This is a constructor:</p>
+
+<pre><code>function MyClass() {}
+</code></pre>
+
+<p>When you do</p>
+
+<pre><code>var myObj = new MyClass();
+</code></pre>
+
+<p><code>MyClass</code> is executed, and a new object is returned of that class.</p>
+</div>
+<p class="meta">Showing 6 of 19 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

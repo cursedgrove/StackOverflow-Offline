@@ -1,0 +1,200 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wait until all jQuery Ajax requests are done?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Wait until all jQuery Ajax requests are done?</h1>
+<p class="meta"><b>763 votes</b> · asked 2010-09-14 by lejahmie · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">ajax</span> · <a href="https://stackoverflow.com/questions/3709597/wait-until-all-jquery-ajax-requests-are-done">original on Stack Overflow</a></p>
+<p>How do I make a function wait until all jQuery Ajax requests are done inside another function?</p>
+
+<p>In short, I need to wait for all Ajax requests to be done before I execute the next. But how?</p>
+
+<div class="ans acc"><p class="meta"><b>1029 votes</b> · ✔ accepted answer · by Alex · 2012-03-25 · <a href="https://stackoverflow.com/a/9865124">original</a></p><p>jQuery now defines a <a href="http://api.jquery.com/jQuery.when/" rel="noreferrer">when function</a> for this purpose.</p>
+
+<p>It accepts any number of Deferred objects as arguments, and executes a function when all of them resolve.</p>
+
+<p>That means, if you want to initiate (for example) four ajax requests, then perform an action when they are done, you could do something like this:</p>
+
+<pre><code>$.when(ajax1(), ajax2(), ajax3(), ajax4()).done(function(a1, a2, a3, a4){
+    // the code here will be executed when all four ajax requests resolve.
+    // a1, a2, a3 and a4 are lists of length 3 containing the response text,
+    // status, and jqXHR object for each of the four ajax calls respectively.
+});
+
+function ajax1() {
+    // NOTE:  This function must return the value 
+    //        from calling the $.ajax() method.
+    return $.ajax({
+        url: "someUrl",
+        dataType: "json",
+        data:  yourJsonData,            
+        ...
+    });
+}
+</code></pre>
+
+<p>In my opinion, it makes for a clean and clear syntax, and avoids involving any global variables such as ajaxStart and ajaxStop, which could have unwanted side effects as your page develops.</p>
+
+<p>If you don't know in advance how many ajax arguments you need to wait for (i.e. you want to use a variable number of arguments), it can still be done but is just a little bit trickier. See <a href="5627284.html">Pass in an array of Deferreds to $.when()</a> (and maybe <a href="https://stackoverflow.com/questions/9865586/jquery-when-troubleshooting-with-variable-number-of-arguments">jQuery .when troubleshooting with variable number of arguments</a>).</p>
+
+<p>If you need deeper control over the failure modes of the ajax scripts etc., you can save the object returned by <code>.when()</code> - it's a jQuery <a href="http://api.jquery.com/Types/#Promise" rel="noreferrer">Promise</a> object encompassing all of the original ajax queries. You can call <code>.then()</code> or <code>.fail()</code> on it to add detailed success/failure handlers.</p>
+</div>
+<div class="ans"><p class="meta"><b>336 votes</b> · by Arsen Khachaturyan · 2012-12-26 · <a href="https://stackoverflow.com/a/14038050">original</a></p><p>If you want to know <strong>when all</strong> <code>ajax</code> requests are finished in your document, no matter how many of them exist, use <a href="http://api.jquery.com/ajaxStop/" rel="nofollow noreferrer"><code>$.ajaxStop</code></a> event this way:</p>
+<pre><code>$(document).ajaxStop(function () {
+  // 0 === $.active
+  $(this).unbind('ajaxStop'); // to stop this event repeating further
+});
+</code></pre>
+<blockquote>
+<p>In this case, neither you need to guess how many requests are happening in the application that might finish in the future, nor dig into functions' complex logic or find which functions are doing <code>HTTP(S)</code> requests.</p>
+<p><a href="http://api.jquery.com/ajaxStop/" rel="nofollow noreferrer"><code>$.ajaxStop</code></a> here can also be bound to any <code>HTML</code> node that you
+think it might be modified by request.</p>
+</blockquote>
+<hr />
+<p><strong>Update:</strong><br />
+If you want to stick with <code>ES</code> syntax, then you can use <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all" rel="nofollow noreferrer"><code>Promise.all</code></a> for known <code>ajax</code> methods:</p>
+<pre class="lang-js prettyprint-override"><code>Promise.all([ajax1(), ajax2()]).then(() =&gt; {
+  // all requests finished successfully
+}).catch(() =&gt; {
+  // all requests finished, but one or more failed
+})
+</code></pre>
+<p>Interestingly, it works with <code>Promises</code> as well as <code>$.ajax</code> requests.</p>
+<p>Here is the <a href="http://jsfiddle.net/o3vmudhx/4/" rel="nofollow noreferrer">jsFiddle</a> demonstration.</p>
+<hr />
+<p><strong>Update 2:</strong><br />
+Yet more recent version using <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function" rel="nofollow noreferrer">async/await</a> syntax:</p>
+<pre class="lang-js prettyprint-override"><code>try {
+  const results = await Promise.all([ajax1(), ajax2()])
+  // do other actions
+} catch(ex) { }
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>33 votes</b> · by lejahmie · 2010-09-14 · <a href="https://stackoverflow.com/a/3710359">original</a></p><p>I found a <a href="https://stackoverflow.com/questions/3034874/sequencing-ajax-requests/3035268#3035268">good answer</a> by <a href="https://stackoverflow.com/users/91914/gnarf">gnarf</a> my self which is exactly what I was looking for :)</p>
+
+<p><strong>jQuery ajaxQueue</strong> </p>
+
+<pre><code>//This handles the queues    
+(function($) {
+
+  var ajaxQueue = $({});
+
+  $.ajaxQueue = function(ajaxOpts) {
+
+    var oldComplete = ajaxOpts.complete;
+
+    ajaxQueue.queue(function(next) {
+
+      ajaxOpts.complete = function() {
+        if (oldComplete) oldComplete.apply(this, arguments);
+
+        next();
+      };
+
+      $.ajax(ajaxOpts);
+    });
+  };
+
+})(jQuery);
+</code></pre>
+
+<p>Then you can add a ajax request to the queue like this:</p>
+
+<pre><code>$.ajaxQueue({
+        url: 'page.php',
+        data: {id: 1},
+        type: 'POST',
+        success: function(data) {
+            $('#status').html(data);
+        }
+    });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by BBonifield · 2010-09-14 · <a href="https://stackoverflow.com/a/3709809">original</a></p><p><strong>NOTE:</strong> The above answers use functionality that didn't exist at the time that this answer was written.  I recommend using <code>jQuery.when()</code> instead of these approaches, but I'm leaving the answer for historical purposes.</p>
+
+<p>-</p>
+
+<p>You could probably get by with a simple counting semaphore, although how you implement it would be dependent on your code.  A simple example would be something like...</p>
+
+<pre><code>var semaphore  = 0,     // counting semaphore for ajax requests
+    all_queued = false; // bool indicator to account for instances where the first request might finish before the second even starts
+
+semaphore++;
+$.get('ajax/test1.html', function(data) {
+    semaphore--;
+    if (all_queued &amp;&amp; semaphore === 0) {
+        // process your custom stuff here
+    }
+});
+
+semaphore++;
+$.get('ajax/test2.html', function(data) {
+    semaphore--;
+    if (all_queued &amp;&amp; semaphore === 0) {
+        // process your custom stuff here
+    }
+});
+
+semaphore++;
+$.get('ajax/test3.html', function(data) {
+    semaphore--;
+    if (all_queued &amp;&amp; semaphore === 0) {
+        // process your custom stuff here
+    }
+});
+
+semaphore++;
+$.get('ajax/test4.html', function(data) {
+    semaphore--;
+    if (all_queued &amp;&amp; semaphore === 0) {
+        // process your custom stuff here
+    }
+});
+
+// now that all ajax requests are queued up, switch the bool to indicate it
+all_queued = true;
+</code></pre>
+
+<p>If you wanted this to operate like {async: false} but you didn't want to lock the browser, you could accomplish the same thing with a jQuery queue.</p>
+
+<pre><code>var $queue = $("&lt;div/&gt;");
+$queue.queue(function(){
+    $.get('ajax/test1.html', function(data) {
+        $queue.dequeue();
+    });
+}).queue(function(){
+    $.get('ajax/test2.html', function(data) {
+        $queue.dequeue();
+    });
+}).queue(function(){
+    $.get('ajax/test3.html', function(data) {
+        $queue.dequeue();
+    });
+}).queue(function(){
+    $.get('ajax/test4.html', function(data) {
+        $queue.dequeue();
+    });
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by olafure · 2011-05-24 · <a href="https://stackoverflow.com/a/6109843">original</a></p><p>Use the <code>ajaxStop</code> event.</p>
+
+<p>For example, let's say you have a <strong>loading ...</strong> message while fetching 100 ajax requests and you want to hide that message once loaded.</p>
+
+<p>From the jQuery <a href="http://api.jquery.com/ajaxStop/" rel="noreferrer">doc</a>:</p>
+
+<pre><code>$("#loading").ajaxStop(function() {
+  $(this).hide();
+});
+</code></pre>
+
+<p>Do note that it will wait for all ajax requests being done on that page.</p>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by shmuel613 · 2010-09-14 · <a href="https://stackoverflow.com/a/3709819">original</a></p><p>jQuery allows you to specify if you want the ajax request to be asynchronous or not.  You can simply make the ajax requests synchronous and then the rest of the code won't execute until they return.</p>
+
+<p>For example:</p>
+
+<pre><code>jQuery.ajax({ 
+    async: false,
+    //code
+});
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 22 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,255 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Best approach to real time http streaming to HTML5 video client</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>Best approach to real time http streaming to HTML5 video client</h1>
+<p class="meta"><b>222 votes</b> · asked 2014-02-20 by deandob · <span class="tag">html</span><span class="tag">node.js</span><span class="tag">ffmpeg</span><span class="tag">streaming</span> · <a href="https://stackoverflow.com/questions/21921790/best-approach-to-real-time-http-streaming-to-html5-video-client">original on Stack Overflow</a></p>
+<p>I'm really stuck trying to understand the best way to stream real time output of ffmpeg to a HTML5 client using node.js, as there are a number of variables at play and I don't have a lot of experience in this space, having spent many hours trying different combinations.</p>
+
+<p>My use case is:</p>
+
+<p>1) IP video camera RTSP H.264 stream is picked up by FFMPEG and remuxed into a mp4 container using the following FFMPEG settings in node, output to STDOUT. This is only run on the initial client connection, so that partial content requests don't try to spawn FFMPEG again.</p>
+
+<pre><code>liveFFMPEG = child_process.spawn("ffmpeg", [
+                "-i", "rtsp://admin:12345@192.168.1.234:554" , "-vcodec", "copy", "-f",
+                "mp4", "-reset_timestamps", "1", "-movflags", "frag_keyframe+empty_moov", 
+                "-"   // output to stdout
+                ],  {detached: false});
+</code></pre>
+
+<p>2) I use the node http server to capture the STDOUT and stream that back to the client upon a client request. When the client first connects I spawn the above FFMPEG command line then pipe the STDOUT stream to the HTTP response.</p>
+
+<pre><code>liveFFMPEG.stdout.pipe(resp);
+</code></pre>
+
+<p>I have also used the stream event to write the FFMPEG data to the HTTP response but makes no difference</p>
+
+<pre><code>xliveFFMPEG.stdout.on("data",function(data) {
+        resp.write(data);
+}
+</code></pre>
+
+<p>I use the following HTTP header (which is also used and working when streaming pre-recorded files)</p>
+
+<pre><code>var total = 999999999         // fake a large file
+var partialstart = 0
+var partialend = total - 1
+
+if (range !== undefined) {
+    var parts = range.replace(/bytes=/, "").split("-"); 
+    var partialstart = parts[0]; 
+    var partialend = parts[1];
+} 
+
+var start = parseInt(partialstart, 10); 
+var end = partialend ? parseInt(partialend, 10) : total;   // fake a large file if no range reques 
+
+var chunksize = (end-start)+1; 
+
+resp.writeHead(206, {
+                  'Transfer-Encoding': 'chunked'
+                 , 'Content-Type': 'video/mp4'
+                 , 'Content-Length': chunksize // large size to fake a file
+                 , 'Accept-Ranges': 'bytes ' + start + "-" + end + "/" + total
+});
+</code></pre>
+
+<p>3) The client has to use HTML5 video tags.</p>
+
+<p>I have no problems with streaming playback (using fs.createReadStream with 206 HTTP partial content) to the HTML5 client a video file previously recorded with the above FFMPEG command line (but saved to a file instead of STDOUT), so I know the FFMPEG stream is correct, and I can even correctly see the video live streaming in VLC when connecting to the HTTP node server.</p>
+
+<p>However trying to stream live from FFMPEG via node HTTP seems to be a lot harder as the client will display one frame then stop. I suspect the problem is that I am not setting up the HTTP connection to be compatible with the HTML5 video client. I have tried a variety of things like using HTTP 206 (partial content) and 200 responses, putting the data into a buffer then streaming with no luck, so I need to go back to first principles to ensure I'm setting this up the right way.</p>
+
+<p>Here is my understanding of how this should work, please correct me if I'm wrong:</p>
+
+<p>1) FFMPEG should be setup to fragment the output and use an empty moov (FFMPEG frag_keyframe and empty_moov mov flags). This means the client does not use the moov atom which is typically at the end of the file which isn't relevant when streaming (no end of file), but means no seeking possible which is fine for my use case.</p>
+
+<p>2) Even though I use MP4 fragments and empty MOOV, I still have to use HTTP partial content, as the HTML5 player will wait until the entire stream is downloaded before playing, which with a live stream never ends so is unworkable.</p>
+
+<p>3) I don't understand why piping the STDOUT stream to the HTTP response doesn't work when streaming live yet if I save to a file I can stream this file easily to HTML5 clients using similar code. Maybe it's a timing issue as it takes a second for the FFMPEG spawn to start, connect to the IP camera and send chunks to node, and the node data events are irregular as well. However the bytestream should be exactly the same as saving to a file, and HTTP should be able to cater for delays.</p>
+
+<p>4) When checking the network log from the HTTP client when streaming a MP4 file created by FFMPEG from the camera, I see there are 3 client requests: A general GET request for the video, which the HTTP server returns about 40Kb, then a partial content request with a byte range for the last 10K of the file, then a final request for the bits in the middle not loaded. Maybe the HTML5 client once it receives the first response is asking for the last part of the file to load the MP4 MOOV atom? If this is the case it won't work for streaming as there is no MOOV file and no end of the file.</p>
+
+<p>5) When checking the network log when trying to stream live, I get an aborted initial request with only about 200 bytes received, then a re-request again aborted with 200 bytes and a third request which is only 2K long. I don't understand why the HTML5 client would abort the request as the bytestream is exactly the same as I can successfully use when streaming from a recorded file. It also seems node isn't sending the rest of the FFMPEG stream to the client, yet I can see the FFMPEG data in the .on event routine so it is getting to the FFMPEG node HTTP server.</p>
+
+<p>6) Although I think piping the STDOUT stream to the HTTP response buffer should work, do I have to build an intermediate buffer and stream that will allow the HTTP partial content client requests to properly work like it does when it (successfully) reads a file? I think this is the main reason for my problems however I'm not exactly sure in Node how to best set that up. And I don't know how to handle a client request for the data at the end of the file as there is no end of file.</p>
+
+<p>7) Am I on the wrong track with trying to handle 206 partial content requests, and should this work with normal 200 HTTP responses? HTTP 200 responses works fine for VLC so I suspect the HTML5 video client will only work with partial content requests?</p>
+
+<p>As I'm still learning this stuff its difficult to work through the various layers of this problem (FFMPEG, node, streaming, HTTP, HTML5 video) so any pointers will be greatly appreciated. I have spent hours researching on this site and the net, and I have not come across anyone who has been able to do real time streaming in node but I can't be the first, and I think this should be able to work (somehow!).</p>
+
+<div class="ans acc"><p class="meta"><b>215 votes</b> · ✔ accepted answer · by szatmary · 2014-02-24 · <a href="https://stackoverflow.com/a/22001830">original</a></p><blockquote>
+  <p>EDIT 3: As of IOS 10, HLS will support fragmented mp4 files. The answer
+  now, is to create fragmented mp4 assets, with a DASH and HLS manifest. > Pretend flash, iOS9 and below and IE 10 and below don't exist.</p>
+</blockquote>
+
+<h2>Everything below this line is out of date. Keeping it here for posterity.</h2>
+
+<hr>
+
+<blockquote>
+  <p>EDIT 2: As people in the comments are pointing out, things change.
+  Almost all browsers will support AVC/AAC codecs.
+  iOS still requires HLS. But via adaptors like hls.js you can play
+  HLS in MSE. The new answer is HLS+hls.js if you need iOS. or just 
+  Fragmented MP4 (i.e.  DASH) if you don't</p>
+</blockquote>
+
+<p>There are many reasons why video and, specifically, live video is very difficult. (Please note that the original question specified that HTML5 video is a requirement, but the asker stated Flash is possible in the comments. So immediately, this question is misleading)</p>
+
+<p>First I will restate: <strong>THERE IS NO OFFICIAL SUPPORT FOR LIVE STREAMING OVER HTML5</strong>. There are hacks, but your mileage may vary.</p>
+
+<blockquote>
+  <p>EDIT: since I wrote this answer Media Source Extensions have matured,
+  and are now very close to becoming a viable option. They are supported
+  on most major browsers. IOS continues to be a hold out.</p>
+</blockquote>
+
+<p>Next, you need to understand that Video on demand (VOD) and live video are very different. Yes, they are both video, but the problems are different, hence the formats are different. For example, if the clock in your computer runs 1% faster than it should, you will not notice on a VOD. With live video, you will be trying to play video before it happens. If you want to join a a live video stream in progress, you need the data necessary to initialize the decoder, so it must be repeated in the stream, or sent out of band. With VOD, you can read the beginning of the file them seek to whatever point you wish.</p>
+
+<p>Now let's dig in a bit.</p>
+
+<p>Platforms:</p>
+
+<ul>
+<li>iOS</li>
+<li>PC</li>
+<li>Mac</li>
+<li>Android</li>
+</ul>
+
+<p>Codecs:</p>
+
+<ul>
+<li>vp8/9</li>
+<li>h.264</li>
+<li>thora (vp3)</li>
+</ul>
+
+<p>Common Delivery methods for live video in browsers:</p>
+
+<ul>
+<li>DASH (HTTP)</li>
+<li>HLS (HTTP)</li>
+<li>flash (RTMP)</li>
+<li>flash (HDS)</li>
+</ul>
+
+<p>Common Delivery methods for VOD in browsers:</p>
+
+<ul>
+<li>DASH (HTTP Streaming)</li>
+<li>HLS (HTTP Streaming)</li>
+<li>flash (RTMP)</li>
+<li>flash (HTTP Streaming)</li>
+<li>MP4 (HTTP pseudo streaming)</li>
+<li>I'm not going to talk about MKV and OOG because I do not know them very well.</li>
+</ul>
+
+<p>html5 video tag:</p>
+
+<ul>
+<li>MP4</li>
+<li>webm</li>
+<li>ogg</li>
+</ul>
+
+<hr>
+
+<p>Lets look at which browsers support what formats</p>
+
+<p>Safari:</p>
+
+<ul>
+<li>HLS (iOS and mac only)</li>
+<li>h.264</li>
+<li>MP4</li>
+</ul>
+
+<p>Firefox</p>
+
+<ul>
+<li>DASH (via MSE but no h.264)</li>
+<li>h.264 via Flash only!</li>
+<li>VP9</li>
+<li>MP4</li>
+<li>OGG</li>
+<li>Webm</li>
+</ul>
+
+<p>IE</p>
+
+<ul>
+<li>Flash</li>
+<li>DASH (via MSE IE 11+ only)</li>
+<li>h.264</li>
+<li>MP4</li>
+</ul>
+
+<p>Chrome</p>
+
+<ul>
+<li>Flash</li>
+<li>DASH (via MSE)</li>
+<li>h.264</li>
+<li>VP9</li>
+<li>MP4</li>
+<li>webm</li>
+<li>ogg</li>
+</ul>
+
+<p>MP4 cannot be used for live video (NOTE: DASH is a superset of MP4, so don't get confused with that). MP4 is broken into two pieces: moov and mdat. mdat contains the raw audio video data. But it is not indexed, so without the moov, it is useless. The moov contains an index of all data in the mdat. But due to its format, it can not be 'flattened' until the timestamps and size of EVERY frame is known. It may be possible to construct an moov that 'fibs' the frame sizes, but is is very wasteful bandwidth wise. </p>
+
+<p>So if you want to deliver everywhere, we need to find the least common denominator. You will see there is no LCD here without resorting to flash
+example:</p>
+
+<ul>
+<li>iOS only supports h.264 video. and it only supports HLS for live.</li>
+<li>Firefox does not support h.264 at all, unless you use flash</li>
+<li>Flash does not work in iOS</li>
+</ul>
+
+<p>The closest thing to an LCD is using HLS to get your iOS users, and flash for everyone else.
+My personal favorite is to encode HLS, then use flash to play HLS for everyone else. You can play HLS in flash via JW player 6, (or write your own HLS to FLV in AS3 like I did)</p>
+
+<p>Soon, the most common way to do this will be HLS on iOS/Mac and DASH via MSE everywhere else (This is what Netflix will be doing soon). But we are still waiting for everyone to upgrade their browsers. You will also likely need a separate DASH/VP9 for Firefox (I know about open264; it sucks. It can't do video in main or high profile. So it is currently useless).</p>
+</div>
+<div class="ans"><p class="meta"><b>77 votes</b> · by deandob · 2014-02-26 · <a href="https://stackoverflow.com/a/22055011">original</a></p><p>Thanks everyone especially szatmary as this is a complex question and has many layers to it, all which have to be working before you can stream live video. To clarify my original question and HTML5 video use vs flash - my use case has a strong preference for HTML5 because it is generic, easy to implement on the client and the future. Flash is a distant second best so lets stick with HTML5 for this question.</p>
+
+<p>I learnt a lot through this exercise and agree live streaming is much harder than VOD (which works well with HTML5 video). But I did get this to work satisfactorily for my use case and the solution worked out to be very simple, after chasing down more complex options like MSE, flash, elaborate buffering schemes in Node. The problem was that FFMPEG was corrupting the fragmented MP4 and I had to tune the FFMPEG parameters, and the standard node stream pipe redirection over http that I used originally was all that was needed.</p>
+
+<p>In MP4 there is a 'fragmentation' option that breaks the mp4 into much smaller fragments which has its own index and makes the mp4 live streaming option viable. But not possible to seek back into the stream (OK for my use case), and later versions of FFMPEG support fragmentation.</p>
+
+<p>Note timing can be a problem, and with my solution I have a lag of between 2 and 6 seconds caused by a combination of the remuxing (effectively FFMPEG has to receive the live stream, remux it then send it to node for serving over HTTP). Not much can be done about this, however in Chrome the video does try to catch up as much as it can which makes the video a bit jumpy but more current than IE11 (my preferred client).</p>
+
+<p>Rather than explaining how the code works in this post, check out the GIST with comments (the client code isn't included, it is a standard HTML5 video tag with the node http server address). GIST is here: <a href="https://gist.github.com/deandob/9240090" rel="noreferrer">https://gist.github.com/deandob/9240090</a> </p>
+
+<p>I have not been able to find similar examples of this use case, so I hope the above explanation and code helps others, especially as I have learnt so much from this site and still consider myself a beginner! </p>
+
+<p>Although this is the answer to my specific question, I have selected szatmary's answer as the accepted one as it is the most comprehensive.</p>
+</div>
+<div class="ans"><p class="meta"><b>15 votes</b> · by Michael Romanenko · 2014-03-11 · <a href="https://stackoverflow.com/a/22336037">original</a></p><p>Take a look at <a href="https://github.com/phoboslab/jsmpeg">JSMPEG</a> project. There is a great idea implemented there — to decode MPEG in the browser using JavaScript. Bytes from encoder (FFMPEG, for example) can be transfered to browser using WebSockets or Flash, for example. If community will catch up, I think, it will be the best HTML5 live video streaming solution for now.</p>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by Jannis · 2015-02-13 · <a href="https://stackoverflow.com/a/28502664">original</a></p><p>One way to live-stream a RTSP-based webcam to a HTML5 client (involves re-encoding, so expect quality loss and needs some CPU-power):</p>
+
+<ul>
+<li>Set up an icecast server (could be on the same machine you web server is on or on the machine that receives the RTSP-stream from the cam)</li>
+<li><p>On the machine receiving the stream from the camera, don't use FFMPEG but gstreamer. It is able to receive and decode the RTSP-stream, re-encode it and stream it to the icecast server. Example pipeline (only video, no audio):</p>
+
+<pre><code>gst-launch-1.0 rtspsrc location=rtsp://192.168.1.234:554 user-id=admin user-pw=123456 ! rtph264depay ! avdec_h264 ! vp8enc threads=2 deadline=10000 ! webmmux streamable=true ! shout2send password=pass ip=&lt;IP_OF_ICECAST_SERVER&gt; port=12000 mount=cam.webm
+</code></pre></li>
+</ul>
+
+<p>=> You can then use the &lt;video&gt; tag with the URL of the icecast-stream (<a href="http://127.0.0.1:12000/cam.webm" rel="noreferrer">http://127.0.0.1:12000/cam.webm</a>) and it will work in every browser and device that supports webm</p>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by 131 · 2015-09-29 · <a href="https://stackoverflow.com/a/32854751">original</a></p><p>I wrote an HTML5 video player around broadway h264 codec (emscripten) that can play live (no delay) h264 video on all browsers (desktop, iOS, ...).</p>
+
+<p>Video stream is sent through websocket to the client, decoded frame per frame and displayed in a canva (using webgl for acceleration)</p>
+
+<p>Check out <a href="https://github.com/131/h264-live-player" rel="noreferrer">https://github.com/131/h264-live-player</a> on github.</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by ankitr · 2015-09-10 · <a href="https://stackoverflow.com/a/32515735">original</a></p><p>Take a look at <a href="http://www.pr.com/press-release/605764" rel="nofollow">this solution</a>.
+As I know, Flashphoner allows to play Live audio+video stream in the pure HTML5 page. </p>
+
+<p>They use <strong>MPEG1</strong> and <strong>G.711</strong> codecs for playback.
+The hack is rendering decoded video to HTML5 canvas element and playing decoded audio via HTML5 audio context.</p>
+</div>
+<p class="meta">Showing 6 of 8 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,159 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mobile viewport height after orientation change</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/phones-and-screen-sizes.html">Phones and screen sizes</a> · <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Mobile viewport height after orientation change</h1>
+<p class="meta"><b>49 votes</b> · asked 2012-09-16 by Dan Kanze · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">mobile</span><span class="tag">viewport</span><span class="tag">orientation-changes</span> · <a href="https://stackoverflow.com/questions/12452349/mobile-viewport-height-after-orientation-change">original on Stack Overflow</a></p>
+<p>I am attaching a listener to the <a href="https://developer.mozilla.org/en-US/docs/Web/Events/orientationchange" rel="noreferrer"><code>orientationchange</code></a> event:</p>
+
+<pre><code>window.addEventListener('orientationchange', function () {
+    console.log(window.innerHeight);
+});
+</code></pre>
+
+<p>I need to get the height of the document after the <code>orientationchange</code>. However, the event is triggered before the rotation is complete. Therefore, the recorded height reflects the state before the actual orientation change.</p>
+
+<p>How do I register an event that would allow me to capture element dimensions after the orientation change has been completed?</p>
+
+<div class="ans acc"><p class="meta"><b>7 votes</b> · ✔ accepted answer · by Dan Kanze · 2012-09-23 · <a href="https://stackoverflow.com/a/12556928">original</a></p><p>Orientation change needs a delay to pick up on the new heights and widths. This works 80% of the time. </p>
+
+<pre><code>window.setTimeout(function() {
+    //insert logic with height or width calulations here.
+}, 200);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>37 votes</b> · by Christopher Bull · 2018-03-20 · <a href="https://stackoverflow.com/a/49383279">original</a></p><p><strong>Use the resize event</strong></p>
+<p>The <strong>resize</strong> event will include the appropriate width and height after an <strong>orientationchange</strong>, but you do not want to listen for all resize events. Therefore, we add a one-off resize event listener after an orientation change:</p>
+<p><em>Javascript</em>:</p>
+<pre><code>window.addEventListener('orientationchange', function() {
+    // After orientationchange, add a one-time resize event
+    var afterOrientationChange = function() {
+        // YOUR POST-ORIENTATION CODE HERE
+        // Remove the resize event listener after it has executed
+        window.removeEventListener('resize', afterOrientationChange);
+    };
+    window.addEventListener('resize', afterOrientationChange);
+});
+</code></pre>
+<p><em>jQuery</em>:</p>
+<pre><code>$(window).on('orientationchange', function() {
+    // After orientationchange, add a one-time resize event
+    $(window).one('resize', function() {
+        // YOUR POST-ORIENTATION CODE HERE
+    });
+});
+</code></pre>
+<p><strong>Do NOT use timeouts</strong></p>
+<p>Timeouts are unreliable - some devices will fail to capture their orientation change within your hard-coded timeouts; this can be for unforeseen reasons, or because the device is slow. Fast devices will inversely have an unnecessary delay in the code.</p>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by kizzx2 · 2017-06-15 · <a href="https://stackoverflow.com/a/44579732">original</a></p><p>Gajus' and burtelli's solutions are robust but the overhead is high. Here is a slim version that's reasonably fast in 2017, using <code>requestAnimationFrame</code>:</p>
+
+<pre><code>// Wait until innerheight changes, for max 120 frames
+function orientationChanged() {
+  const timeout = 120;
+  return new window.Promise(function(resolve) {
+    const go = (i, height0) =&gt; {
+      window.innerHeight != height0 || i &gt;= timeout ?
+        resolve() :
+        window.requestAnimationFrame(() =&gt; go(i + 1, height0));
+    };
+    go(0, window.innerHeight);
+  });
+}
+</code></pre>
+
+<p>Use it like this:</p>
+
+<pre><code>window.addEventListener('orientationchange', function () {
+    orientationChanged().then(function() {
+      // Profit
+    });
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by Gajus · 2014-11-09 · <a href="https://stackoverflow.com/a/26829372">original</a></p><p>There is no way to capture the end of the orientation change event because handling of the orientation change varies from browser to browser. Drawing a balance between the most reliable and the fastest way to detect the end of orientation change requires racing interval and timeout.</p>
+
+<p>A listener is attached to the <code>orientationchange</code>. Invoking the listener starts an interval. The interval is tracking the state of <code>window.innerWidth</code> and <code>window.innerHeight</code>. The <code>orientationchangeend</code> event is fired when <code>noChangeCountToEnd</code> number of consequent iterations do not detect a value mutation or after <code>noEndTimeout</code> milliseconds, whichever happens first.</p>
+
+<pre><code>var noChangeCountToEnd = 100,
+    noEndTimeout = 1000;
+
+window
+    .addEventListener('orientationchange', function () {
+        var interval,
+            timeout,
+            end,
+            lastInnerWidth,
+            lastInnerHeight,
+            noChangeCount;
+
+        end = function () {
+            clearInterval(interval);
+            clearTimeout(timeout);
+
+            interval = null;
+            timeout = null;
+
+            // "orientationchangeend"
+        };
+
+        interval = setInterval(function () {
+            if (global.innerWidth === lastInnerWidth &amp;&amp; global.innerHeight === lastInnerHeight) {
+                noChangeCount++;
+
+                if (noChangeCount === noChangeCountToEnd) {
+                    // The interval resolved the issue first.
+
+                    end();
+                }
+            } else {
+                lastInnerWidth = global.innerWidth;
+                lastInnerHeight = global.innerHeight;
+                noChangeCount = 0;
+            }
+        });
+        timeout = setTimeout(function () {
+            // The timeout happened first.
+
+            end();
+        }, noEndTimeout);
+    });
+</code></pre>
+
+<p>I am maintaining an implementation of <a href="https://github.com/gajus/orientationchangeend" rel="noreferrer"><code>orientationchangeend</code></a> that extends upon the above described logic.</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Meursault · 2019-10-01 · <a href="https://stackoverflow.com/a/58193664">original</a></p><p>I solved this issue combining a couple of the above solutions. Resize would fire 4-5 times. Using .one, it fired too early. A short time out added to Christopher Bull's solution did the trick.</p>
+
+<pre><code>$(window).on('orientationchange', function () {
+  $(window).one('resize', function () {
+    setTimeout(reference_to_function, 100);
+  });
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by NamotoD · 2022-12-30 · <a href="https://stackoverflow.com/a/74961160">original</a></p><p>As Ramprakash Jagadeesan already mentioned, there is the Resize Observer Api.</p>
+<p>To detect orientation change, just add the observer to your root element:</p>
+<pre><code>     const fullSizeImageObserver = new ResizeObserver(() =&gt; doSomething());
+     fullSizeImageObserver.observe(document.getElementById(&quot;root-element&quot;));
+     function doSomething() {/* Do something with the updated height/width */}
+</code></pre>
+<p>This is how i used it:</p>
+<pre><code>const fullSizeImageObserver = new ResizeObserver(entries =&gt; {
+
+  for (let entry of entries) {
+      const heightAfterRotation = entry.target.clientHeight;
+      // Execute code using the new height of the observed element after the device rotation completed.
+  };
+});
+
+fullSizeImageObserver.observe(document.getElementById(&quot;element-to-observe&quot;));
+</code></pre>
+<p>The resize might fire more than once. You can work around that by:</p>
+<pre><code>  for (let entry of entries) {
+    if(Math.floor(entry.contentRect.height) === entry.target.clientHeight) { 
+      const heightAfterRotation = entry.target.clientHeight;
+      // Execute ONCE code using the new height of the observed element after the device rotation completed.
+    };
+  };
+</code></pre>
+<p>Visit <a href="https://developer.mozilla.org/en-US/docs/Web/API/ResizeObserver" rel="nofollow noreferrer">https://developer.mozilla.org/en-US/docs/Web/API/ResizeObserver</a> for more details and the browser support.</p>
+</div>
+<p class="meta">Showing 6 of 13 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

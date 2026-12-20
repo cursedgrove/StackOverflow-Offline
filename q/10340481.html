@@ -1,0 +1,108 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>popup window in Chrome extension</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/popups-and-modals.html">Popups and modals</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>popup window in Chrome extension</h1>
+<p class="meta"><b>46 votes</b> · asked 2012-04-26 by chaohuang · <span class="tag">javascript</span><span class="tag">google-chrome-extension</span><span class="tag">popup</span> · <a href="https://stackoverflow.com/questions/10340481/popup-window-in-chrome-extension">original on Stack Overflow</a></p>
+<p>I am writing a Chrome extension, and I want a login window to be popped up when users click on the context menu so that user can input username and password. In Chrome extension, I only found <code>chrome.pageAction.setPopup</code> and <code>chrome.browserAction.setPopup</code> can be used to show popup windows,  but they show popups only when the page action's icon or browser action's icon is clicked, not the context menu. Of course, I can use javascript prompt box to do this, but the problem is the password cannot be masked in the prompt box. So I am wondering if there are some other ways to create a popup window in Chrome extension.</p>
+
+<p>Thanks!</p>
+
+<div class="ans acc"><p class="meta"><b>118 votes</b> · ✔ accepted answer · by Rob W · 2012-04-26 · <a href="https://stackoverflow.com/a/10341102">original</a></p><p>Pick and choose:</p>
+
+<ul>
+<li><sup><s><a href="https://developer.mozilla.org/en/DOM/window.showModalDialog" rel="noreferrer"><code>showModalDialog(&lt;String url&gt; [, &lt;object arguments&gt;])</code></a><br>
+Opens a dialog-like window, in which you can load a page within your chrome extension. HTML can be used.</s></sup><br>
+Do <strong>not</strong> use showModalDialog, <a href="https://code.google.com/p/chromium/issues/detail?id=345831" rel="noreferrer">it is going to be removed from Chrome</a>.</li>
+<li><a href="https://code.google.com/p/chromium/issues/detail?id=345831" rel="noreferrer"><code>window.open(&lt;String url&gt; [, &lt;String window_name&gt;[, &lt;String windowFeatures&gt;]])</code></a><br>
+Opens a window, which, unlike the previous method, does not appear as a dialog. The user can minimize the window, and continue with something else.</li>
+<li><a href="https://developer.chrome.com/extensions/windows.html#method-create" rel="noreferrer"><code>chrome.windows.create(&lt;object createData [, &lt;function callback&gt;]&gt;)</code></a><br>
+(Specific to Chrome extensions) Create a new window, with given arguments (size, url, position, ...).</li>
+</ul>
+
+<p>All of these methods allows you (your extension) to open a new window/dialog, and handle the logic from that page. This page should be packaged with your extension.<br>
+See <a href="https://developer.chrome.com/extensions/messaging.html" rel="noreferrer">Message passing</a> to pass the entered data to your extension.</p>
+
+<h2>Demo</h2>
+
+<p>Tabs within your extension have direct access to the background page using <a href="https://developer.chrome.com/extensions/runtime.html#method-getBackgroundPage" rel="noreferrer"><code>chrome.runtime.getBackgroundPage</code></a>. I'll demonstrate this feature in this demo, as well as a conventional way of message passing:</p>
+
+<h2><code>manifest.json</code></h2>
+
+<pre><code>{
+  "name": "Dialog tester",
+  "version": "1.0",
+  "manifest_version": 2,
+  "background": {
+      "scripts": ["background.js"],
+      "persistent": false
+  },
+  "content_scripts": [{
+      "matches": ["&lt;all_urls&gt;"],
+      "js": ["open-dialog.js"]
+  }]
+}
+</code></pre>
+
+<h2><code>background.js</code></h2>
+
+<pre><code>// Handle requests for passwords
+chrome.runtime.onMessage.addListener(function(request) {
+    if (request.type === 'request_password') {
+        chrome.tabs.create({
+            url: chrome.extension.getURL('dialog.html'),
+            active: false
+        }, function(tab) {
+            // After the tab has been created, open a window to inject the tab
+            chrome.windows.create({
+                tabId: tab.id,
+                type: 'popup',
+                focused: true
+                // incognito, top, left, ...
+            });
+        });
+    }
+});
+function setPassword(password) {
+    // Do something, eg..:
+    console.log(password);
+};
+</code></pre>
+
+<h2><code>open-dialog.js</code></h2>
+
+<pre><code>if (confirm('Open dialog for testing?'))
+    chrome.runtime.sendMessage({type:'request_password'});
+</code></pre>
+
+<h2><code>dialog.html</code></h2>
+
+<pre><code>&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;title&gt;Dialog test&lt;/title&gt;&lt;/head&gt;&lt;body&gt;
+&lt;form&gt;
+    &lt;input id="pass" type="password"&gt;
+    &lt;input type="submit" value="OK"&gt;
+&lt;/form&gt;
+&lt;script src="dialog.js"&gt;&lt;/script&gt;
+&lt;/body&gt;&lt;/html&gt;
+</code></pre>
+
+<h2><code>dialog.js</code></h2>
+
+<pre><code>document.forms[0].onsubmit = function(e) {
+    e.preventDefault(); // Prevent submission
+    var password = document.getElementById('pass').value;
+    chrome.runtime.getBackgroundPage(function(bgWindow) {
+        bgWindow.setPassword(password);
+        window.close();     // Close dialog
+    });
+};
+</code></pre>
+
+<h1>Documentation for used methods</h1>
+
+<ul>
+<li><a href="https://developer.chrome.com/extensions/runtime.html#method-sendMessage" rel="noreferrer"><code>chrome.runtime.sendMessage(&lt;request&gt;, &lt;function callback&gt;)</code></a> and <a href="https://developer.chrome.com/extensions/runtime.html#event-onMessage" rel="noreferrer"><code>chrome.runtime.onMessage</code></a><code>.addListener(&lt;function listener&gt;)</code></li>
+<li><a href="https://developer.chrome.com/extensions/extension.html#method-getURL" rel="noreferrer"><code>chrome.extension.getURL(&lt;String path&gt;)</code></a></li>
+<li><a href="https://developer.chrome.com/extensions/runtime.html#method-getBackgroundPage" rel="noreferrer"><code>chrome.runtime.getBackgroundPage(&lt;function callback&gt;)</code></a></li>
+<li><a href="https://developer.chrome.com/extensions/tabs.html#method-create" rel="noreferrer"><code>chrome.tabs.create(&lt;object createData&gt; [, &lt;function callback&gt;])</code></a></li>
+<li><a href="https://developer.chrome.com/extensions/windows.html#method-create" rel="noreferrer"><code>chrome.windows.create(&lt;object createProperties&gt; [, &lt;function callback&gt;])</code></a></li>
+</ul>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

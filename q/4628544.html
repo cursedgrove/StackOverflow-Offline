@@ -1,0 +1,181 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to detect when cancel is clicked on file input?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/forms-and-buttons.html">Forms and buttons</a> · <a href="../html.html">HTML</a></p>
+<h1>How to detect when cancel is clicked on file input?</h1>
+<p class="meta"><b>134 votes</b> · asked 2011-01-07 by Ppp · <span class="tag">html</span><span class="tag">file</span><span class="tag">input</span> · <a href="https://stackoverflow.com/questions/4628544/how-to-detect-when-cancel-is-clicked-on-file-input">original on Stack Overflow</a></p>
+<p>How can I detect when the user cancels a file input using an html file input?</p>
+
+<p>onChange lets me detect when they choose a file, but I would also like to know when they cancel (close the file choose dialog without selecting anything).</p>
+
+<div class="ans"><p class="meta"><b>50 votes</b> · by Shiboe · 2013-03-31 · <a href="https://stackoverflow.com/a/15738200">original</a></p><p>While not a direct solution, and also bad in that it only (as far as I've tested) works with onfocus (requiring a pretty limiting event blocking) you can achieve it with the following:</p>
+
+<pre><code>document.body.onfocus = function(){ /*rock it*/ }
+</code></pre>
+
+<p>What's nice about this, is that you can attach/detach it in time with the file event, and it also seems to work fine with hidden inputs (a definite perk if you're using a visual workaround for the crappy default input type='file'). After that, you just need to figure out if the input value changed.</p>
+
+<p>An example:</p>
+
+<pre><code>var godzilla = document.getElementById('godzilla')
+
+godzilla.onclick = charge
+
+function charge()
+{
+    document.body.onfocus = roar
+    console.log('chargin')
+}
+
+function roar()
+{
+    if(godzilla.value.length) alert('ROAR! FILES!')
+    else alert('*empty wheeze*')
+    document.body.onfocus = null
+    console.log('depleted')
+}
+</code></pre>
+
+<p>See it in action: <a href="http://jsfiddle.net/Shiboe/yuK3r/6/">http://jsfiddle.net/Shiboe/yuK3r/6/</a></p>
+
+<p>Sadly, it only seems to work on webkit browsers. Maybe someone else can figure out the firefox/IE solution</p>
+</div>
+<div class="ans"><p class="meta"><b>27 votes</b> · by Douglas Parker · 2018-04-11 · <a href="https://stackoverflow.com/a/49785583">original</a></p><p>So I'll throw my hat into this question since I came up with a novel solution. I have a Progressive Web App which allows users to capture photos and videos and upload them. We use WebRTC when possible, but fall back to HTML5 file pickers for devices with less support *cough Safari cough*. <strong>If you're working specifically on an Android/iOS mobile web application which uses the native camera to capture photos/videos directly, then this is the best solution I have come across.</strong></p>
+
+<p>The crux of this problem is that when the page loads, the <code>file</code> is <code>null</code>, but then when the user opens the dialog and presses "Cancel", the <code>file</code> is still <code>null</code>, hence it did not "change", so no "change" event is triggered. For desktops, this isn't too bad because most desktop UI's aren't dependent on knowing when a cancel is invoked, but mobile UI's which bring up the camera to capture a photo/video are <strong>very</strong> dependent on knowing when a cancel is pressed.</p>
+
+<p>I originally used the <code>document.body.onfocus</code> event to detect when the user returned from the file picker, and this worked for most devices, but iOS 11.3 broke it as that event is not triggered.</p>
+
+<h1>Concept</h1>
+
+<p>My solution to this is *shudder* to measure CPU timing to determine if the page is currently in the foreground or the background. On mobile devices, processing time is given to the app currently in the foreground. When a camera is visible it will steal CPU time and deprioritize the browser. All we need to do is measure how much processing time our page is given, when camera launches our available time will drop drastically. When the camera is dismissed (either cancelled or otherwise), our available time spike back up.</p>
+
+<h1>Implementation</h1>
+
+<p>We can measure CPU timing by using <code>setTimeout()</code> to invoke a callback in X milliseconds, and then measure how long it took to actually invoke it. The browser will never invoke it <em>exactly</em> after X milliseconds, but if it is reasonable close then we must be in the foreground. If the browser is very far away (over 10x slower than requested) then we must be in the background. A basic implementation of this is like so:</p>
+
+<pre><code>function waitForCameraDismiss() {
+  const REQUESTED_DELAY_MS = 25;
+  const ALLOWED_MARGIN_OF_ERROR_MS = 25;
+  const MAX_REASONABLE_DELAY_MS =
+      REQUESTED_DELAY_MS + ALLOWED_MARGIN_OF_ERROR_MS;
+  const MAX_TRIALS_TO_RECORD = 10;
+
+  const triggerDelays = [];
+  let lastTriggerTime = Date.now();
+
+  return new Promise((resolve) =&gt; {
+    const evtTimer = () =&gt; {
+      // Add the time since the last run
+      const now = Date.now();
+      triggerDelays.push(now - lastTriggerTime);
+      lastTriggerTime = now;
+
+      // Wait until we have enough trials before interpreting them.
+      if (triggerDelays.length &lt; MAX_TRIALS_TO_RECORD) {
+        window.setTimeout(evtTimer, REQUESTED_DELAY_MS);
+        return;
+      }
+
+      // Only maintain the last few event delays as trials so as not
+      // to penalize a long time in the camera and to avoid exploding
+      // memory.
+      if (triggerDelays.length &gt; MAX_TRIALS_TO_RECORD) {
+        triggerDelays.shift();
+      }
+
+      // Compute the average of all trials. If it is outside the
+      // acceptable margin of error, then the user must have the
+      // camera open. If it is within the margin of error, then the
+      // user must have dismissed the camera and returned to the page.
+      const averageDelay =
+          triggerDelays.reduce((l, r) =&gt; l + r) / triggerDelays.length
+      if (averageDelay &lt; MAX_REASONABLE_DELAY_MS) {
+        // Beyond any reasonable doubt, the user has returned from the
+        // camera
+        resolve();
+      } else {
+        // Probably not returned from camera, run another trial.
+        window.setTimeout(evtTimer, REQUESTED_DELAY_MS);
+      }
+    };
+    window.setTimeout(evtTimer, REQUESTED_DELAY_MS);
+  });
+}
+</code></pre>
+
+<p>I tested this on recent version of iOS and Android, bringing up the native camera by setting the attributes on the <code>&lt;input /&gt;</code> element.</p>
+
+<pre><code>&lt;input type="file" accept="image/*" capture="camera" /&gt;
+&lt;input type="file" accept="video/*" capture="camcorder" /&gt;
+</code></pre>
+
+<p>This works out actually a lot better than I expected. It runs 10 trials by requesting a timer to be invoked in 25 milliseconds. It then measures how long it actually took to invoke, and if the average of 10 trials is less than 50 milliseconds, we assume that we must be in the foreground and the camera is gone. If it is greater than 50 milliseconds, then we must still be in the background and should continue to wait.</p>
+
+<h1>Some additional details</h1>
+
+<p>I used <code>setTimeout()</code> rather than <code>setInterval()</code> because the latter can queue multiple invocations which execute immediately after each other. This could drastically increase the noise in our data, so I stuck with <code>setTimeout()</code> even though it is a little more complicated to do so.</p>
+
+<p>These particular numbers worked well for me, though I have see at least once instance where the camera dismiss was detected prematurely. I believe this is because the camera may be slow to open, and the device may run 10 trials before it actually becomes backgrounded. Adding more trials or waiting some 25-50 milliseconds before starting this function may be a workaround for that.</p>
+
+<h1>Desktop</h1>
+
+<p>Unfortuantely, this doesn't really work for desktop browsers. In theory the same trick is possible as they do prioritize the current page over backgrounded pages. However many desktops have enough resources to keep the page running at full speed even when backgrounded, so this strategy doesn't really work in practice.</p>
+
+<h1>Alternative solutions</h1>
+
+<p>One alternative solution not many people mention that I did explore was mocking a <code>FileList</code>. We start with <code>null</code> in the <code>&lt;input /&gt;</code> and then if the user opens the camera and cancels they come back to <code>null</code>, which is not a change and no event will trigger. One solution would be to assign a dummy file to the <code>&lt;input /&gt;</code> at page start, therefore setting to <code>null</code> would be a change which would trigger the appropriate event.</p>
+
+<p>Unfortunately, there's no way official way to create a <code>FileList</code>, and the <code>&lt;input /&gt;</code> element requires a <code>FileList</code> in particular and will not accept any other value besides <code>null</code>. Naturally, <code>FileList</code> objects cannot be directly constructed, do to some old security issue which isn't even relevant anymore apparently. The only way to get ahold of one outside of an <code>&lt;input /&gt;</code> element is to utilize a hack which copy-pastes data to fake a clipboard event which can contain a <code>FileList</code> object (you're basically faking a drag-and-drop-a-file-on-your-website event). This is possible in Firefox, but not for iOS Safari, so it was not viable for my particular use case.</p>
+
+<h1>Browsers, please...</h1>
+
+<p>Needless to say this is patently ridiculous. The fact that web pages are given zero notification that a critical UI element has changed is simply laughable. This is really a bug in the spec, as it was never intended for a full-screen media capture UI, and not triggering the "change" event is <em>technically</em> to spec.</p>
+
+<p><strong>However</strong>, can browser vendors please recognize the reality of this? This could be solved with either a new "done" event which is triggered even when no change occurs, or you could just trigger "change" anyways. Yeah, that would be against spec, but it is trivial for me to dedup a change event on the JavaScript side, yet fundamentally impossible to invent my own "done" event. Even my solution is really just heuristics, if offer no guarantees on the state of the browser.</p>
+
+<p>As it stands, this API is fundamentally unusable for mobile devices, and I think a relatively simple browser change could make this infinitely easier for web developers *steps off soap box*.</p>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by Oded · 2011-01-07 · <a href="https://stackoverflow.com/a/4628563">original</a></p><p>You can't.</p>
+
+<p>The result of the file dialog is not exposed to the browser.</p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by hansmaad · 2021-01-07 · <a href="https://stackoverflow.com/a/65611891">original</a></p><p>The new <a href="https://developer.mozilla.org/en-US/docs/Web/API/File_System_Access_API" rel="noreferrer">File System Access API</a> will make our life easy again :)</p>
+<pre><code>try {
+    const [fileHandle] = await window.showOpenFilePicker();
+    const file = await fileHandle.getFile();
+    // ...
+}
+catch (e) {
+    console.log('Cancelled, no file selected');
+}
+</code></pre>
+<p>Browser support is very limited (Jan, 2021). The example code works well in Chrome Desktop 86.</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Andriy Volkov · 2011-12-19 · <a href="https://stackoverflow.com/a/8568256">original</a></p><p>When you select a file and click open/cancel, the <code>input</code> element should lose focus aka <code>blur</code>. Assuming the initial <code>value</code> of the <code>input</code> is empty, any non empty value in your <code>blur</code> handler would indicate an OK, and an empty value would mean a Cancel. </p>
+
+<p>UPDATE: The <code>blur</code> is not triggered when the <code>input</code> is hidden. So can't use this trick with IFRAME-based uploads, unless you want to temporarily display the <code>input</code>.</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by superdario128 · 2016-01-07 · <a href="https://stackoverflow.com/a/34663616">original</a></p><p>Most of these solutions don't work for me.</p>
+
+<p>The problem is that you never know which event will be triggered fist,
+is it <code>click</code> or is it <code>change</code>? You can't assume any order, because it probably depends on the browser's implementation.</p>
+
+<p>At least in Opera and Chrome (late 2015) <code>click</code> is triggered just before 'filling' input with files, so you will never know the length of <code>files.length != 0</code> until you delay <code>click</code> to be triggered after <code>change</code>.</p>
+
+<p>Here is code:</p>
+
+<pre><code>var inputfile = $("#yourid");
+
+inputfile.on("change click", function(ev){
+    if (ev.originalEvent != null){
+        console.log("OK clicked");
+    }
+    document.body.onfocus = function(){
+        document.body.onfocus = null;
+        setTimeout(function(){
+            if (inputfile.val().length === 0) console.log("Cancel clicked");
+        }, 1000);
+    };
+});
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 38 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

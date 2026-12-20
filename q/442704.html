@@ -1,0 +1,255 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How do you handle multiple submit buttons in ASP.NET MVC Framework?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/forms-and-buttons.html">Forms and buttons</a> · <a href="../html.html">HTML</a></p>
+<h1>How do you handle multiple submit buttons in ASP.NET MVC Framework?</h1>
+<p class="meta"><b>786 votes</b> · asked 2009-01-14 by Spoike · <span class="tag">c#</span><span class="tag">html</span><span class="tag">asp.net-mvc</span><span class="tag">http-post</span><span class="tag">form-submit</span> · <a href="https://stackoverflow.com/questions/442704/how-do-you-handle-multiple-submit-buttons-in-asp-net-mvc-framework">original on Stack Overflow</a></p>
+<p>Is there some easy way to handle multiple submit buttons from the same form? For example:</p>
+
+<pre><code>&lt;% Html.BeginForm("MyAction", "MyController", FormMethod.Post); %&gt;
+&lt;input type="submit" value="Send" /&gt;
+&lt;input type="submit" value="Cancel" /&gt;
+&lt;% Html.EndForm(); %&gt;
+</code></pre>
+
+<p>Any idea how to do this in ASP.NET Framework Beta? All examples I've googled for have single buttons in them.</p>
+
+<div class="ans acc"><p class="meta"><b>672 votes</b> · ✔ accepted answer · by mkozicki · 2011-08-18 · <a href="https://stackoverflow.com/a/7111222">original</a></p><p>Here is a mostly clean attribute-based solution to the multiple submit button issue based heavily on the post and comments from <a href="http://blog.maartenballiauw.be/post/2009/11/26/supporting-multiple-submit-buttons-on-an-aspnet-mvc-view.aspx" rel="noreferrer">Maarten Balliauw</a>.</p>
+
+<pre><code>[AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = true)]
+public class MultipleButtonAttribute : ActionNameSelectorAttribute
+{
+    public string Name { get; set; }
+    public string Argument { get; set; }
+
+    public override bool IsValidName(ControllerContext controllerContext, string actionName, MethodInfo methodInfo)
+    {
+        var isValidName = false;
+        var keyValue = string.Format("{0}:{1}", Name, Argument);
+        var value = controllerContext.Controller.ValueProvider.GetValue(keyValue);
+
+        if (value != null)
+        {
+            controllerContext.Controller.ControllerContext.RouteData.Values[Name] = Argument;
+            isValidName = true;
+        }
+
+        return isValidName;
+    }
+}
+</code></pre>
+
+<p>razor:</p>
+
+<pre><code>&lt;form action="" method="post"&gt;
+ &lt;input type="submit" value="Save" name="action:Save" /&gt;
+ &lt;input type="submit" value="Cancel" name="action:Cancel" /&gt;
+&lt;/form&gt;
+</code></pre>
+
+<p>and controller:</p>
+
+<pre><code>[HttpPost]
+[MultipleButton(Name = "action", Argument = "Save")]
+public ActionResult Save(MessageModel mm) { ... }
+
+[HttpPost]
+[MultipleButton(Name = "action", Argument = "Cancel")]
+public ActionResult Cancel(MessageModel mm) { ... }
+</code></pre>
+
+<p><em>Update:</em> <a href="https://learn.microsoft.com/en-us/aspnet/core/mvc/razor-pages/#using-multiple-handlers" rel="noreferrer">Razor pages</a> looks to provide the same functionality out of the box. For new development, it may be preferable.</p>
+</div>
+<div class="ans"><p class="meta"><b>488 votes</b> · by Dylan Beattie · 2009-01-14 · <a href="https://stackoverflow.com/a/443047">original</a></p><p>Give your submit buttons a name, and then inspect the submitted value in your controller method:</p>
+
+<pre><code>&lt;% Html.BeginForm("MyAction", "MyController", FormMethod.Post); %&gt;
+&lt;input type="submit" name="submitButton" value="Send" /&gt;
+&lt;input type="submit" name="submitButton" value="Cancel" /&gt;
+&lt;% Html.EndForm(); %&gt;
+</code></pre>
+
+<p>posting to</p>
+
+<pre><code>public class MyController : Controller {
+    public ActionResult MyAction(string submitButton) {
+        switch(submitButton) {
+            case "Send":
+                // delegate sending to another controller action
+                return(Send());
+            case "Cancel":
+                // call another action to perform the cancellation
+                return(Cancel());
+            default:
+                // If they've submitted the form without a submitButton, 
+                // just return the view again.
+                return(View());
+        }
+    }
+
+    private ActionResult Cancel() {
+        // process the cancellation request here.
+        return(View("Cancelled"));
+    }
+
+    private ActionResult Send() {
+        // perform the actual send operation here.
+        return(View("SendConfirmed"));
+    }
+
+}
+</code></pre>
+
+<p>EDIT:</p>
+
+<p>To extend this approach to work with localized sites, isolate your messages somewhere else (e.g. compiling a resource file to a strongly-typed resource class)</p>
+
+<p>Then modify the code so it works like:</p>
+
+<pre><code>&lt;% Html.BeginForm("MyAction", "MyController", FormMethod.Post); %&gt;
+&lt;input type="submit" name="submitButton" value="&lt;%= Html.Encode(Resources.Messages.Send)%&gt;" /&gt;
+&lt;input type="submit" name="submitButton" value="&lt;%=Html.Encode(Resources.Messages.Cancel)%&gt;" /&gt;
+&lt;% Html.EndForm(); %&gt;
+</code></pre>
+
+<p>and your controller should look like this:</p>
+
+<pre><code>// Note that the localized resources aren't constants, so 
+// we can't use a switch statement.
+
+if (submitButton == Resources.Messages.Send) { 
+    // delegate sending to another controller action
+    return(Send());
+
+} else if (submitButton == Resources.Messages.Cancel) {
+     // call another action to perform the cancellation
+     return(Cancel());
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>125 votes</b> · by Trevor de Koekkoek · 2009-01-14 · <a href="https://stackoverflow.com/a/442762">original</a></p><p>You can check the name in the action as has been mentioned, but you might consider whether or not this is good design.  It is a good idea to consider the responsibility of the action and not couple this design too much to UI aspects like button names.  So consider using 2 forms and 2 actions:</p>
+
+<pre><code>&lt;% Html.BeginForm("Send", "MyController", FormMethod.Post); %&gt;
+&lt;input type="submit" name="button" value="Send" /&gt;
+&lt;% Html.EndForm(); %&gt;
+
+&lt;% Html.BeginForm("Cancel", "MyController", FormMethod.Post); %&gt;
+&lt;input type="submit" name="button" value="Cancel" /&gt;
+&lt;% Html.EndForm(); %&gt;
+</code></pre>
+
+<p>Also, in the case of "Cancel", you are usually just not processing the form and are going to a new URL.  In this case you do not need to submit the form at all and just need a link:</p>
+
+<pre><code>&lt;%=Html.ActionLink("Cancel", "List", "MyController") %&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>108 votes</b> · by PabloBlamirez · 2009-01-20 · <a href="https://stackoverflow.com/a/463204">original</a></p><p>Eilon suggests you can do it like this:</p>
+
+<blockquote>
+  <p>If you have more than one button you
+  can distinguish between them by giving
+  each button a name:</p>
+
+<pre><code>&lt;input type="submit" name="SaveButton" value="Save data" /&gt;
+&lt;input type="submit" name="CancelButton" value="Cancel and go back to main page" /&gt;
+</code></pre>
+  
+  <p>In your controller action method you
+  can add parameters named after the
+  HTML input tag names:</p>
+
+<pre><code>public ActionResult DoSomeStuff(string saveButton, string
+cancelButton, ... other parameters ...)
+{ ... }
+</code></pre>
+  
+  <p>If any value gets posted to one of
+  those parameters, that means that
+  button was the one that got clicked.
+  The web browser will only post a value
+  for the <em>one</em> button that got clicked.
+  All other values will be null.</p>
+
+<pre><code>if (saveButton != null) { /* do save logic */ }
+if (cancelButton != null) { /* do cancel logic */ }
+</code></pre>
+</blockquote>
+
+<p>I like this method as it does not rely on the value property of the submit buttons which is more likely to change than the assigned names and doesn't require javascript to be enabled</p>
+
+<p>See:
+<a href="http://forums.asp.net/p/1369617/2865166.aspx#2865166" rel="noreferrer">http://forums.asp.net/p/1369617/2865166.aspx#2865166</a></p>
+</div>
+<div class="ans"><p class="meta"><b>46 votes</b> · by Andrey Shchekin · 2010-03-15 · <a href="https://stackoverflow.com/a/2449717">original</a></p><p>Just written a post about that:
+<a href="http://blog.ashmind.com/index.php/2010/03/15/multiple-submit-buttons-with-asp-net-mvc-final-solution/" rel="noreferrer">Multiple submit buttons with ASP.NET MVC</a>:</p>
+
+<p>Basically, instead of using <code>ActionMethodSelectorAttribute</code>, I am using
+<code>ActionNameSelectorAttribute</code>, which allows me to pretend the action name is whatever I want it to be. Fortunately, <code>ActionNameSelectorAttribute</code> does not just make me specify action name, instead I can choose whether the current action matches request. </p>
+
+<p>So there is my class (btw I am not too fond of the name):  </p>
+
+<pre><code>public class HttpParamActionAttribute : ActionNameSelectorAttribute {
+    public override bool IsValidName(ControllerContext controllerContext, string actionName, MethodInfo methodInfo) {
+        if (actionName.Equals(methodInfo.Name, StringComparison.InvariantCultureIgnoreCase))
+            return true;
+
+        if (!actionName.Equals("Action", StringComparison.InvariantCultureIgnoreCase))
+            return false;
+
+        var request = controllerContext.RequestContext.HttpContext.Request;
+        return request[methodInfo.Name] != null;
+    }
+} 
+</code></pre>
+
+<p>To use just define a form like this:</p>
+
+<pre><code>&lt;% using (Html.BeginForm("Action", "Post")) { %&gt;
+  &lt;!— …form fields… --&gt;
+  &lt;input type="submit" name="saveDraft" value="Save Draft" /&gt;
+  &lt;input type="submit" name="publish" value="Publish" /&gt;
+&lt;% } %&gt; 
+</code></pre>
+
+<p>and controller with two methods  </p>
+
+<pre><code>public class PostController : Controller {
+    [HttpParamAction]
+    [AcceptVerbs(HttpVerbs.Post)]
+    public ActionResult SaveDraft(…) {
+        //…
+    }
+
+    [HttpParamAction]
+    [AcceptVerbs(HttpVerbs.Post)]
+    public ActionResult Publish(…) {
+        //…
+    } 
+}
+</code></pre>
+
+<p>As you see, the attribute does not require you to specify anything at all. Also, name of the buttons are translated directly to the method names. Additionally (I haven’t tried that) these should work as normal actions as well, so you can post to any of them
+directly.</p>
+</div>
+<div class="ans"><p class="meta"><b>45 votes</b> · by Ali Gol Gol · 2016-05-28 · <a href="https://stackoverflow.com/a/37497466">original</a></p><p>it is short and suite:</p>
+
+<blockquote>
+  <p>It was answered by <a href="https://stackoverflow.com/a/19652874/3021180">Jeroen Dop</a></p>
+</blockquote>
+
+<pre><code>&lt;input type="submit" name="submitbutton1" value="submit1" /&gt;
+&lt;input type="submit" name="submitbutton2" value="submit2" /&gt;
+</code></pre>
+
+<p>and do like this in code behinde</p>
+
+<pre><code> if( Request.Form["submitbutton1"] != null)
+{
+    // Code for function 1
+}
+else if(Request.Form["submitButton2"] != null )
+{
+       // code for function 2
+}
+</code></pre>
+
+<p>Good luck.</p>
+</div>
+<p class="meta">Showing 6 of 36 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

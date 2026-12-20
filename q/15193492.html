@@ -1,0 +1,300 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to include view/partial specific styling in AngularJS?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../css.html">CSS</a></p>
+<h1>How to include view/partial specific styling in AngularJS?</h1>
+<p class="meta"><b>134 votes</b> · asked 2013-03-03 by Brandon · <span class="tag">css</span><span class="tag">model-view-controller</span><span class="tag">angularjs</span> · <a href="https://stackoverflow.com/questions/15193492/how-to-include-view-partial-specific-styling-in-angularjs">original on Stack Overflow</a></p>
+<p><strong>What is the proper/accepted way to use separate stylesheets for the various views my application uses?</strong></p>
+<p>Currently I'm placing a link element in the view/partial's html at the top but I've been told this is bad practice even though all modern browsers support it but I can see why it's frowned upon.</p>
+<p>The other possibility is placing the separate stylesheets in my index.html's <code>head</code> but I would like it to only load the stylesheet if its view is being loaded in the name of performance.</p>
+<p>Is this bad practice since styling won't take effect until after the css is loaded form the server, leading to a quick flash of unformatted content in a slow browser? I have yet to witness this although I'm testing it locally.</p>
+<p>Is there a way to load the CSS through the object passed to Angular's <code>$routeProvider.when</code>?</p>
+
+<div class="ans acc"><p class="meta"><b>149 votes</b> · ✔ accepted answer · by tennisgent · 2013-12-05 · <a href="https://stackoverflow.com/a/20404559">original</a></p><p>I know this question is old now, but after doing a ton of research on various solutions to this problem, I think I may have come up with a better solution.</p>
+<blockquote>
+<p><strong>UPDATE 1:</strong> Since posting this answer, I have added all of this code to a simple service that I have posted to GitHub.  The repo is located <a href="https://github.com/tennisgent/angular-route-styles" rel="nofollow noreferrer">here</a>.  Feel free to check it out for more info.</p>
+<p><strong>UPDATE 2:</strong> This answer is great if all you need is a lightweight solution for pulling in stylesheets for your routes. If you want a more complete solution for managing on-demand stylesheets throughout your application, you may want to checkout <a href="https://github.com/door3/angular-css" rel="nofollow noreferrer">Door3's AngularCSS project</a>. It provides much more fine-grained functionality.</p>
+</blockquote>
+<p>In case anyone in the future is interested, here's what I came up with:</p>
+<p><strong>1.  Create a custom directive for the <code>&lt;head&gt;</code> element:</strong></p>
+<pre><code>app.directive('head', ['$rootScope','$compile',
+    function($rootScope, $compile){
+        return {
+            restrict: 'E',
+            link: function(scope, elem){
+                var html = '&lt;link rel=&quot;stylesheet&quot; ng-repeat=&quot;(routeCtrl, cssUrl) in routeStyles&quot; ng-href=&quot;{{cssUrl}}&quot; /&gt;';
+                elem.append($compile(html)(scope));
+                scope.routeStyles = {};
+                $rootScope.$on('$routeChangeStart', function (e, next, current) {
+                    if(current &amp;&amp; current.$$route &amp;&amp; current.$$route.css){
+                        if(!angular.isArray(current.$$route.css)){
+                            current.$$route.css = [current.$$route.css];
+                        }
+                        angular.forEach(current.$$route.css, function(sheet){
+                            delete scope.routeStyles[sheet];
+                        });
+                    }
+                    if(next &amp;&amp; next.$$route &amp;&amp; next.$$route.css){
+                        if(!angular.isArray(next.$$route.css)){
+                            next.$$route.css = [next.$$route.css];
+                        }
+                        angular.forEach(next.$$route.css, function(sheet){
+                            scope.routeStyles[sheet] = sheet;
+                        });
+                    }
+                });
+            }
+        };
+    }
+]);
+</code></pre>
+<p>This directive does the following things:</p>
+<ol>
+<li>It compiles (using <a href="http://docs.angularjs.org/api/ng.$compile" rel="nofollow noreferrer"><code>$compile</code></a>) an html string that creates a set of <code>&lt;link /&gt;</code> tags for every item in the <code>scope.routeStyles</code> object using <code>ng-repeat</code> and <code>ng-href</code>.</li>
+<li>It appends that compiled set of <code>&lt;link /&gt;</code> elements to the <code>&lt;head&gt;</code> tag.</li>
+<li>It then uses the <code>$rootScope</code> to listen for <code>'$routeChangeStart'</code> events.  For every <code>'$routeChangeStart'</code> event, it grabs the &quot;current&quot; <code>$$route</code> object (the route that the user is about to leave) and removes its partial-specific css file(s) from the <code>&lt;head&gt;</code> tag.  It also grabs the &quot;next&quot; <code>$$route</code> object (the route that the user is about to go to) and adds any of its partial-specific css file(s) to the <code>&lt;head&gt;</code> tag.</li>
+<li>And the <code>ng-repeat</code> part of the compiled <code>&lt;link /&gt;</code> tag handles all of the adding and removing of the page-specific stylesheets based on what gets added to or removed from the <code>scope.routeStyles</code> object.</li>
+</ol>
+<p><strong>Note:</strong> <em>this requires that your <code>ng-app</code> attribute is on the <code>&lt;html&gt;</code> element, not on <code>&lt;body&gt;</code> or anything inside of <code>&lt;html&gt;</code>.</em></p>
+<p><strong>2. Specify which stylesheets belong to which routes using the <code>$routeProvider</code>:</strong></p>
+<pre><code>app.config(['$routeProvider', function($routeProvider){
+    $routeProvider
+        .when('/some/route/1', {
+            templateUrl: 'partials/partial1.html', 
+            controller: 'Partial1Ctrl',
+            css: 'css/partial1.css'
+        })
+        .when('/some/route/2', {
+            templateUrl: 'partials/partial2.html',
+            controller: 'Partial2Ctrl'
+        })
+        .when('/some/route/3', {
+            templateUrl: 'partials/partial3.html',
+            controller: 'Partial3Ctrl',
+            css: ['css/partial3_1.css','css/partial3_2.css']
+        })
+}]);
+</code></pre>
+<p>This config adds a custom <code>css</code> property to the object that is used to setup each page's route.  That object gets passed to each <code>'$routeChangeStart'</code> event as <code>.$$route</code>.  So when listening to the <code>'$routeChangeStart'</code> event, we can grab the <code>css</code> property that we specified and append/remove those <code>&lt;link /&gt;</code> tags as needed.  Note that specifying a <code>css</code> property on the route is completely optional, as it was omitted from the <code>'/some/route/2'</code> example. If the route doesn't have a <code>css</code> property, the <code>&lt;head&gt;</code> directive will simply do nothing for that route.  Note also that you can even have multiple page-specific stylesheets per route, as in the <code>'/some/route/3'</code> example above, where the <code>css</code> property is an array of relative paths to the stylesheets needed for that route.</p>
+<p><strong>3. You're done</strong>
+Those two things setup everything that was needed and it does it, in my opinion, with the cleanest code possible.</p>
+</div>
+<div class="ans"><p class="meta"><b>34 votes</b> · by castillo.io · 2015-01-13 · <a href="https://stackoverflow.com/a/27928797">original</a></p><p>@tennisgent's solution is great. However, I think is a little limited.</p>
+
+<p>Modularity and Encapsulation in Angular goes beyond routes. Based on the way the web is moving towards component-based development, it is important to apply this in directives as well.</p>
+
+<p>As you already know, in Angular we can include templates (structure) and controllers (behavior) in pages and components. <a href="https://github.com/door3/angular-css" rel="noreferrer">AngularCSS</a> enables the last missing piece: attaching stylesheets (presentation).</p>
+
+<p>For a full solution I suggest using AngularCSS. </p>
+
+<ol>
+<li>Supports Angular's ngRoute, UI Router, directives, controllers and services. </li>
+<li>Doesn't required to have <code>ng-app</code> in the <code>&lt;html&gt;</code> tag. This is important when you have multiple apps running on the same page</li>
+<li>You can customize where the stylesheets are injected: head, body, custom selector, etc...</li>
+<li>Supports preloading, persisting and cache busting</li>
+<li>Supports media queries and optimizes page load via matchMedia API</li>
+</ol>
+
+<p><a href="https://github.com/door3/angular-css" rel="noreferrer">https://github.com/door3/angular-css</a></p>
+
+<p>Here are some examples:</p>
+
+<p><strong>Routes</strong></p>
+
+<pre><code>  $routeProvider
+    .when('/page1', {
+      templateUrl: 'page1/page1.html',
+      controller: 'page1Ctrl',
+      /* Now you can bind css to routes */
+      css: 'page1/page1.css'
+    })
+    .when('/page2', {
+      templateUrl: 'page2/page2.html',
+      controller: 'page2Ctrl',
+      /* You can also enable features like bust cache, persist and preload */
+      css: {
+        href: 'page2/page2.css',
+        bustCache: true
+      }
+    })
+    .when('/page3', {
+      templateUrl: 'page3/page3.html',
+      controller: 'page3Ctrl',
+      /* This is how you can include multiple stylesheets */
+      css: ['page3/page3.css','page3/page3-2.css']
+    })
+    .when('/page4', {
+      templateUrl: 'page4/page4.html',
+      controller: 'page4Ctrl',
+      css: [
+        {
+          href: 'page4/page4.css',
+          persist: true
+        }, {
+          href: 'page4/page4.mobile.css',
+          /* Media Query support via window.matchMedia API
+           * This will only add the stylesheet if the breakpoint matches */
+          media: 'screen and (max-width : 768px)'
+        }, {
+          href: 'page4/page4.print.css',
+          media: 'print'
+        }
+      ]
+    });
+</code></pre>
+
+<p><strong>Directives</strong></p>
+
+<pre><code>myApp.directive('myDirective', function () {
+  return {
+    restrict: 'E',
+    templateUrl: 'my-directive/my-directive.html',
+    css: 'my-directive/my-directive.css'
+  }
+});
+</code></pre>
+
+<p>Additionally, you can use the <code>$css</code> service for edge cases:</p>
+
+<pre><code>myApp.controller('pageCtrl', function ($scope, $css) {
+
+  // Binds stylesheet(s) to scope create/destroy events (recommended over add/remove)
+  $css.bind({ 
+    href: 'my-page/my-page.css'
+  }, $scope);
+
+  // Simply add stylesheet(s)
+  $css.add('my-page/my-page.css');
+
+  // Simply remove stylesheet(s)
+  $css.remove(['my-page/my-page.css','my-page/my-page2.css']);
+
+  // Remove all stylesheets
+  $css.removeAll();
+
+});
+</code></pre>
+
+<p>You can read more about AngularCSS here:</p>
+
+<p><a href="http://door3.com/insights/introducing-angularcss-css-demand-angularjs" rel="noreferrer">http://door3.com/insights/introducing-angularcss-css-demand-angularjs</a></p>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by charlietfl · 2013-03-03 · <a href="https://stackoverflow.com/a/15193714">original</a></p><p>Could append a new stylesheet to head within <code>$routeProvider</code>. For simplicity am using a string but could create new link element also, or create a service for stylesheets</p>
+
+<pre><code>/* check if already exists first - note ID used on link element*/
+/* could also track within scope object*/
+if( !angular.element('link#myViewName').length){
+    angular.element('head').append('&lt;link id="myViewName" href="myViewName.css" rel="stylesheet"&gt;');
+}
+</code></pre>
+
+<p>Biggest benefit of prelaoding in page is any background images will already exist, and less lieklyhood of <code>FOUC</code></p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Denison Luz · 2013-08-29 · <a href="https://stackoverflow.com/a/18511167">original</a></p><p>@sz3, funny enough today I had to do exactly what you were trying to achieve: '<strong><em>load a specific CSS file only when a user access</em></strong>' a specific page. So I used the solution above.</p>
+
+<p>But I am here to answer your last question: '<strong><em>where exactly should I put the code. Any ideas</em></strong>?'</p>
+
+<p>You were right including the code into the <strong>resolve</strong>, but you need to change a bit the format.</p>
+
+<p>Take a look at the code below:</p>
+
+<pre><code>.when('/home', {
+  title:'Home - ' + siteName,
+  bodyClass: 'home',
+  templateUrl: function(params) {
+    return 'views/home.html';
+  },
+  controler: 'homeCtrl',
+  resolve: {
+    style : function(){
+      /* check if already exists first - note ID used on link element*/
+      /* could also track within scope object*/
+      if( !angular.element('link#mobile').length){
+        angular.element('head').append('&lt;link id="home" href="home.css" rel="stylesheet"&gt;');
+      }
+    }
+  }
+})
+</code></pre>
+
+<p><strong>I've just tested and it's working fine</strong>, it injects the html and it loads my 'home.css' only when I hit the '/home' route.</p>
+
+<p>Full explanation can be found <a href="http://docs.angularjs.org/api/ngRoute.%24routeProvider" rel="noreferrer">here</a>, but basically <strong>resolve:</strong> should get an object in the format </p>
+
+<pre><code>{
+  'key' : string or function()
+} 
+</code></pre>
+
+<p>You can name the '<strong>key</strong>' anything you like - in my case I called '<strong>style</strong>'.</p>
+
+<p>Then for the value you have two options:</p>
+
+<ul>
+<li><p>If it's a <strong>string</strong>, then it is an alias for a service.</p></li>
+<li><p>If it's <strong>function</strong>, then it is injected and the return value is treated
+as the dependency.</p></li>
+</ul>
+
+<p>The main point here is that the code inside the function is going to be executed before before the controller is instantiated and the $routeChangeSuccess event is fired.</p>
+
+<p>Hope that helps.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by CraigM · 2014-11-02 · <a href="https://stackoverflow.com/a/26705667">original</a></p><p>Awesome, thank you!! Just had to make a few adjustments to get it working with ui-router:</p>
+
+<pre><code>    var app = app || angular.module('app', []);
+
+    app.directive('head', ['$rootScope', '$compile', '$state', function ($rootScope, $compile, $state) {
+
+    return {
+        restrict: 'E',
+        link: function ($scope, elem, attrs, ctrls) {
+
+            var html = '&lt;link rel="stylesheet" ng-repeat="(routeCtrl, cssUrl) in routeStyles" ng-href="{{cssUrl}}" /&gt;';
+            var el = $compile(html)($scope)
+            elem.append(el);
+            $scope.routeStyles = {};
+
+            function applyStyles(state, action) {
+                var sheets = state ? state.css : null;
+                if (state.parent) {
+                    var parentState = $state.get(state.parent)
+                    applyStyles(parentState, action);
+                }
+                if (sheets) {
+                    if (!Array.isArray(sheets)) {
+                        sheets = [sheets];
+                    }
+                    angular.forEach(sheets, function (sheet) {
+                        action(sheet);
+                    });
+                }
+            }
+
+            $rootScope.$on('$stateChangeStart', function (event, toState, toParams, fromState, fromParams) {
+
+                applyStyles(fromState, function(sheet) {
+                    delete $scope.routeStyles[sheet];
+                    console.log('&gt;&gt; remove &gt;&gt; ', sheet);
+                });
+
+                applyStyles(toState, function(sheet) {
+                    $scope.routeStyles[sheet] = sheet;
+                    console.log('&gt;&gt; add &gt;&gt; ', sheet);
+                });
+            });
+        }
+    }
+}]);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Matt · 2017-04-15 · <a href="https://stackoverflow.com/a/43426000">original</a></p><p>If you only need your CSS to be <em>applied</em> to one specific view, I'm using this handy snippet inside my controller:</p>
+
+<pre><code>$("body").addClass("mystate");
+
+$scope.$on("$destroy", function() {
+  $("body").removeClass("mystate"); 
+});
+</code></pre>
+
+<p>This will add a class to my <code>body</code> tag when the state loads, and remove it when the state is destroyed (i.e. someone changes pages). This solves my related problem of only needing CSS to be applied to one state in my application.</p>
+</div>
+<p class="meta">Showing 6 of 7 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

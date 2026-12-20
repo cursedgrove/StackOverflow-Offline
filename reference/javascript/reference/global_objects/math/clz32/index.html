@@ -1,0 +1,129 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Math.clz32()</title><link rel="stylesheet" href="../../../../../../style.css"></head><body data-root="../../../../../../" data-section="reference" data-tree="javascript" data-path="reference/global_objects/math/clz32"><main><h1>Math.clz32()</h1><p>The <strong><code>Math.clz32()</code></strong> static method returns the number of leading zero bits in the 32-bit binary representation of a number.</p>
+<div class="play js"><textarea spellcheck="false" aria-label="Code editor">
+// 00000000000000000000000000000001
+console.log(Math.clz32(1));
+// Expected output: 31
+
+// 00000000000000000000000000000100
+console.log(Math.clz32(4));
+// Expected output: 29
+
+// 00000000000000000000001111101000
+console.log(Math.clz32(1000));
+// Expected output: 22
+</textarea><pre class="out" role="log" aria-label="Output"></pre><iframe title="Runner"></iframe></div>
+<h2 id="syntax">Syntax</h2>
+<pre><code class="language-js-nolint">Math.clz32(x)
+</code></pre>
+<h3 id="parameters">Parameters</h3>
+<ul>
+<li><code>x</code>
+<ul>
+<li class="def">A number.</li>
+</ul>
+</li>
+</ul>
+<h3 id="return_value">Return value</h3>
+<p>The number of leading zero bits in the 32-bit binary representation of <code>x</code>.</p>
+<h2 id="description">Description</h2>
+<p><code>clz32</code> is short for <strong>C</strong>ount<strong>L</strong>eading<strong>Z</strong>eros<strong>32</strong>.</p>
+<p>If <code>x</code> is not a number, it will be converted to a number first, then converted to a 32-bit unsigned integer.</p>
+<p>If the converted 32-bit unsigned integer is <code>0</code>, <code>32</code> is returned, because all bits are <code>0</code>. If the most significant bit is <code>1</code> (i.e., the number is greater than or equal to 2<sup>31</sup>), <code>0</code> is returned.</p>
+<p>This function is particularly useful for systems that compile to JS, like <a href="https://emscripten.org/">Emscripten</a>.</p>
+<h2 id="examples">Examples</h2>
+<h3 id="using_math.clz32">Using Math.clz32()</h3>
+<pre><code class="language-js">Math.clz32(1); // 31
+Math.clz32(1000); // 22
+Math.clz32(); // 32
+
+const stuff = [
+  NaN,
+  Infinity,
+  -Infinity,
+  0,
+  -0,
+  false,
+  null,
+  undefined,
+  &quot;foo&quot;,
+  {},
+  [],
+];
+stuff.every((n) =&gt; Math.clz32(n) === 32); // true
+
+Math.clz32(true); // 31
+Math.clz32(3.5); // 30
+</code></pre>
+<h3 id="implementing_count_leading_ones_and_beyond">Implementing Count Leading Ones and beyond</h3>
+<p>At present, there is no <code>Math.clon</code> for &quot;Count Leading Ones&quot; (named &quot;clon&quot;, not &quot;clo&quot;, because &quot;clo&quot; and &quot;clz&quot; are too similar especially for non-English-speaking people). However, a <code>clon</code> function can easily be created by inverting the bits of a number and passing the result to <code>Math.clz32</code>. Doing this will work because the inverse of 1 is 0 and vice versa. Thus, inverting the bits will inverse the measured quantity of 0's (from <code>Math.clz32</code>), thereby making <code>Math.clz32</code> count the number of ones instead of counting the number of zeros.</p>
+<p>Consider the following 32-bit word:</p>
+<pre><code class="language-js">const a = 32776; // 00000000000000001000000000001000 (16 leading zeros)
+Math.clz32(a); // 16
+
+const b = ~32776; // 11111111111111110111111111110111 (32776 inverted, 0 leading zeros)
+Math.clz32(b); // 0 (this is equal to how many leading one's there are in a)
+</code></pre>
+<p>Using this logic, a <code>clon</code> function can be created as follows:</p>
+<pre><code class="language-js">const clz = Math.clz32;
+
+function clon(integer) {
+  return clz(~integer);
+}
+</code></pre>
+<p>Further, this technique could be extended to create a jumpless &quot;Count Trailing Zeros&quot; function, as seen below. The <code>ctrz</code> function takes a bitwise AND of the integer with its two's complement. By how two's complement works, all trailing zeros will be converted to ones, and then when adding 1, it would be carried over until the first <code>0</code> (which was originally a <code>1</code>) is reached. All bits higher than this one stay the same and are inverses of the original integer's bits. Therefore, when doing bitwise AND with the original integer, all higher bits become <code>0</code>, which can be counted with <code>clz</code>. The number of trailing zeros, plus the first <code>1</code> bit, plus the leading bits that were counted by <code>clz</code>, total to 32.</p>
+<pre><code class="language-js">function ctrz(integer) {
+  integer &gt;&gt;&gt;= 0; // coerce to Uint32
+  if (integer === 0) {
+    // skipping this step would make it return -1
+    return 32;
+  }
+  integer &amp;= -integer; // equivalent to `int = int &amp; (~int + 1)`
+  return 31 - clz(integer);
+}
+</code></pre>
+<p>Then we can define a &quot;Count Trailing Ones&quot; function like so:</p>
+<pre><code class="language-js">function ctron(integer) {
+  return ctrz(~integer);
+}
+</code></pre>
+<p>These helper functions can be made into an <a href="https://developer.mozilla.org/en-US/docs/Games/Tools/asm.js">asm.js</a> module for a potential performance improvement.</p>
+<pre><code class="language-js">const countTrailsMethods = (function (stdlib, foreign, heap) {
+  &quot;use asm&quot;;
+  const clz = stdlib.Math.clz32;
+
+  // count trailing zeros
+  function ctrz(integer) {
+    integer = integer | 0; // coerce to an integer
+    if ((integer | 0) == 0) {
+      // skipping this step would make it return -1
+      return 32;
+    }
+    // Note: asm.js doesn't have compound assignment operators such as &amp;=
+    integer = integer &amp; -integer; // equivalent to `int = int &amp; (~int + 1)`
+    return (31 - clz(integer)) | 0;
+  }
+
+  // count trailing ones
+  function ctron(integer) {
+    integer = integer | 0; // coerce to an integer
+    return ctrz(~integer) | 0;
+  }
+
+  // asm.js demands plain objects:
+  return { ctrz: ctrz, ctron: ctron };
+})(window, null, null);
+
+const { ctrz, ctron } = countTrailsMethods;
+</code></pre>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.clz32">tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.clz32</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>clz32</code></th><td class="yes">✔ Since 38</td><td class="yes">✔ Since 12</td><td class="yes">✔ Since 31</td><td class="yes">✔ Since 7</td><td class="yes">✔ Since 38</td><td class="yes">✔ Since 7</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="https://core-js.io/docs/features/ecmascript/math">Polyfill of <code>Math.clz32</code> in <code>core-js</code></a></li>
+<li><a href="https://www.npmjs.com/package/math.clz32">es-shims polyfill of <code>Math.clz32</code></a></li>
+<li><a href="../index.html"><code>Math</code></a></li>
+<li><a href="../imul/index.html"><code>Math.imul</code></a></li>
+</ul>
+<hr><p class="meta">“Math.clz32()” by <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Math/clz32/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Math/clz32">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../../../nav-javascript.js"></script><script src="../../../../../../site.js"></script></body></html>

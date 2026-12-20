@@ -1,0 +1,153 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mock dependency in Jest with TypeScript</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Mock dependency in Jest with TypeScript</h1>
+<p class="meta"><b>233 votes</b> · asked 2018-02-12 by Philip Chmalts · <span class="tag">javascript</span><span class="tag">unit-testing</span><span class="tag">typescript</span><span class="tag">jestjs</span> · <a href="https://stackoverflow.com/questions/48759035/mock-dependency-in-jest-with-typescript">original on Stack Overflow</a></p>
+<p>When testing a module that has a dependency in a different file and assigning that module to be a <code>jest.mock</code>, TypeScript gives an error that the method <code>mockReturnThisOnce</code> (or any other <code>jest.mock</code> method) does not exist on the dependency, this is because it is previously typed.</p>
+<p>What is the proper way to get TypeScript to inherit the types from <code>jest.mock</code>?</p>
+<p>Here is a quick example.</p>
+<p>Dependency</p>
+<pre><code>const myDep = (name: string) =&gt; name;
+export default myDep;
+</code></pre>
+<p>test.ts</p>
+<pre><code>import * as dep from '../dependency';
+jest.mock('../dependency');
+
+it('should do what I need', () =&gt; {
+  //this throws ts error
+  // Property mockReturnValueOnce does not exist on type (name: string)....
+  dep.default.mockReturnValueOnce('return')
+}
+</code></pre>
+<p>I feel like this is a very common use case and not sure how to properly type this.</p>
+
+<div class="ans"><p class="meta"><b>191 votes</b> · by Artur Górski · 2018-09-17 · <a href="https://stackoverflow.com/a/52366601">original</a></p><p>You can use type casting and your <code>test.ts</code> should look like this:</p>
+
+<pre><code>import * as dep from '../dependency';
+jest.mock('../dependency');
+
+const mockedDependency = &lt;jest.Mock&lt;typeof dep.default&gt;&gt;dep.default;
+
+it('should do what I need', () =&gt; {
+  //this throws ts error
+  // Property mockReturnValueOnce does not exist on type (name: string)....
+  mockedDependency.mockReturnValueOnce('return');
+});
+</code></pre>
+
+<p>TS transpiler is not aware that <code>jest.mock('../dependency');</code> changes type of <code>dep</code> thus you have to use type casting. As imported <code>dep</code> is not a type definition you have to get its type with <code>typeof dep.default</code>.</p>
+
+<h2>Here are some other useful patterns I've found during my work with Jest and TS</h2>
+
+<p>When imported element is a class then you don't have to use typeof for example:</p>
+
+<pre><code>import { SomeClass } from './SomeClass';
+
+jest.mock('./SomeClass');
+
+const mockedClass = &lt;jest.Mock&lt;SomeClass&gt;&gt;SomeClass;
+</code></pre>
+
+<p>This solution is also useful when you have to mock some node native modules:</p>
+
+<pre><code>import { existsSync } from 'fs';
+
+jest.mock('fs');
+
+const mockedExistsSync = &lt;jest.Mock&lt;typeof existsSync&gt;&gt;existsSync;
+</code></pre>
+
+<p>In case you don't want to use jest automatic mock and prefer create manual one</p>
+
+<pre><code>import TestedClass from './TestedClass';
+import TestedClassDependency from './TestedClassDependency';
+
+const testedClassDependencyMock = jest.fn&lt;TestedClassDependency&gt;(() =&gt; ({
+  // implementation
+}));
+
+it('Should throw an error when calling playSomethingCool', () =&gt; {
+  const testedClass = new TestedClass(testedClassDependencyMock());
+});
+</code></pre>
+
+<p><code>testedClassDependencyMock()</code> creates mocked object instance
+<code>TestedClassDependency</code> can be either class or type or interface</p>
+</div>
+<div class="ans"><p class="meta"><b>189 votes</b> · by François Romain · 2020-01-31 · <a href="https://stackoverflow.com/a/60007123">original</a></p><p><strong>Use the <a href="https://jestjs.io/docs/mock-function-api/#jestmockedsource-options" rel="noreferrer"><code>mocked</code> helper per the documentation</a></strong></p>
+<pre class="lang-js prettyprint-override"><code>// foo.spec.ts
+import { foo } from './foo'
+jest.mock('./foo')
+
+// here the whole foo var is mocked deeply
+const mockedFoo = jest.mocked(foo, true)
+
+test('deep', () =&gt; {
+  // there will be no TS error here, and you'll have completion in modern IDEs
+  mockedFoo.a.b.c.hello('me')
+  // same here
+  expect(mockedFoo.a.b.c.hello.mock.calls).toHaveLength(1)
+})
+
+test('direct', () =&gt; {
+  foo.name()
+  // here only foo.name is mocked (or its methods if it's an object)
+  expect(jest.mocked(foo.name).mock.calls).toHaveLength(1)
+})
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>43 votes</b> · by Black · 2020-02-26 · <a href="https://stackoverflow.com/a/60416990">original</a></p><p>There are two solutions tested for <strong>TypeScript version 3.x and 4.x</strong>, both are casting desired function</p>
+<p><strong>1) Use jest.MockedFunction</strong></p>
+<pre><code>import * as dep from './dependency';
+
+jest.mock('./dependency');
+
+const mockMyFunction = dep.myFunction as jest.MockedFunction&lt;typeof dep.myFunction&gt;;
+</code></pre>
+<p><strong>2) Use jest.Mock</strong></p>
+<pre><code>import * as dep from './dependency';
+
+jest.mock('./dependency');
+
+const mockMyFunction = dep.default as jest.Mock;
+</code></pre>
+<hr />
+<p>There is no difference between these two solutions. The second one is shorter and I would therefore suggest using that one.</p>
+<p>Both casting solutions allows to call any jest mock function on <code>mockMyFunction</code> like <code>mockReturnValue</code> or <code>mockResolvedValue</code>
+<a href="https://jestjs.io/docs/en/mock-function-api.html" rel="noreferrer">https://jestjs.io/docs/en/mock-function-api.html</a></p>
+<pre><code>mockMyFunction.mockReturnValue('value');
+</code></pre>
+<p><code>mockMyFunction</code> can be used normally for expect</p>
+<pre><code>expect(mockMyFunction).toHaveBeenCalledTimes(1);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by adanilev · 2018-10-18 · <a href="https://stackoverflow.com/a/52885286">original</a></p><p>I use the pattern from @types/jest/index.d.ts just above the type def for Mocked (line 515):</p>
+
+<pre><code>import { Api } from "../api";
+jest.mock("../api");
+
+const myApi: jest.Mocked&lt;Api&gt; = new Api() as any;
+myApi.myApiMethod.mockImplementation(() =&gt; "test");
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>15 votes</b> · by exmaxx · 2020-05-25 · <a href="https://stackoverflow.com/a/61999966">original</a></p><h3>Cast <code>as jest.Mock</code></h3>
+
+<p>Simply casting the function to <code>jest.Mock</code> should do the trick:</p>
+
+<pre><code>(dep.default as jest.Mock).mockReturnValueOnce('return')
+
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by klugjo · 2022-02-28 · <a href="https://stackoverflow.com/a/71292516">original</a></p><p>The latest jest allows you to do this very easily with <a href="https://jestjs.io/docs/jest-object#jestmockedtitem-t-deep--false" rel="noreferrer">jest.mocked</a></p>
+<pre><code>import * as dep from '../dependency';
+
+jest.mock('../dependency');
+
+const mockedDependency = jest.mocked(dep);
+
+it('should do what I need', () =&gt; {
+  mockedDependency.mockReturnValueOnce('return');
+});
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 15 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,888 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agent communication and coordination</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="javascript" data-path="guide/agent_communication_and_coordination"><main><h1>Agent communication and coordination</h1><p><strong>Agents</strong> is the JavaScript formal terminology for describing autonomous JavaScript executors. Most JavaScript you write gets executed in a single thread, but you may create more threads with specific platform APIs such as <a href="../../../browser/web_workers_api/index.html">web workers</a>.</p>
+<p>This guide explains general computer science concepts related to thread coordination and how JavaScript implements them. It also introduces the APIs for enabling cross-thread communication: <a href="../../../browser/worker/postmessage/index.html"><code>postMessage()</code></a>, <a href="../../reference/global_objects/sharedarraybuffer/index.html"><code>SharedArrayBuffer</code></a>, and <a href="../../reference/global_objects/atomics/index.html"><code>Atomics</code></a>.</p>
+<p>It is recommended to understand <a href="../typed_arrays/index.html">Typed arrays</a> before reading this. Afterwards, you can continue with the <a href="../../reference/execution_model/index.html">Execution model</a> reference to dive into the technical details.</p>
+<blockquote>
+<p><strong>Note:</strong>
+In this article, we will use &quot;thread&quot; and &quot;agent&quot; interchangeably. An agent is a JavaScript engine abstraction, while a thread is an implementation detail; an agent may or may not run in a separate operating system thread. Technically, we should have used &quot;agents&quot; everywhere because you can only interact with agents in JavaScript, but when talking about general computer science concepts like locks, it's much more natural to use &quot;threads&quot;.</p>
+<p>Also, this guide has nothing to do with <a href="https://en.wikipedia.org/wiki/AI_agent">AI agents</a>.</p>
+</blockquote>
+<h2 id="communication_between_two_agents">Communication between two agents</h2>
+<p>The JavaScript language spec does not provide APIs for creating agents, getting a reference to another agent, or exchanging data between them. Although the concept of &quot;workers&quot; exists in both the web and in Node.js, their APIs are largely distinct. This guide uses <a href="../../../browser/web_workers_api/index.html">web workers</a>.</p>
+<h3 id="creating_agents">Creating agents</h3>
+<p>A parent agent creates and holds a reference to a child agent using the <a href="../../../browser/worker/worker/index.html"><code>Worker()</code></a> constructor:</p>
+<pre><code class="language-js">// -- main.js --
+const worker = new Worker(&quot;./worker.js&quot;, { type: &quot;module&quot; });
+</code></pre>
+<p>The parent agent can be a window or another worker. For example, to run this example in a browser, you can reference <code>main.js</code> in an HTML file:</p>
+<pre><code class="language-html">&lt;script src=&quot;main.js&quot; type=&quot;module&quot;&gt;&lt;/script&gt;
+</code></pre>
+<h3 id="communication_via_messages">Communication via messages</h3>
+<p>Two agents communicate using <em>messages</em>. Messages are sent over <em>message channels</em>. The parent agent (<code>main.js</code> here) and its child agent (<code>worker.js</code> here) have a message channel by default, which routes to their default ports:</p>
+<ul>
+<li><code>main.js</code> sends messages using <a href="../../../browser/worker/postmessage/index.html"><code>worker.postMessage()</code></a>, and receives messages using the <a href="../../../browser/worker/message_event/index.html"><code>message</code></a> event on the <code>worker</code> object.</li>
+<li><code>worker.js</code> sends messages using <a href="../../../browser/dedicatedworkerglobalscope/postmessage/index.html"><code>self.postMessage()</code></a>, and receives messages using the <a href="../../../browser/dedicatedworkerglobalscope/message_event/index.html"><code>message</code></a> event on <code>self</code>.</li>
+</ul>
+<p>However, this is limited to communication between the creator and the agent it creates. When you want any two agents to communicate, you need to use a dedicated <a href="../../../browser/messagechannel/index.html"><code>MessageChannel</code></a>. You pass one of its <a href="../../../browser/messageport/index.html"><code>MessagePort</code></a> objects to the worker over the default channel, and then exclusively use that port:</p>
+<pre><code class="language-js">// -- main.js --
+const worker = new Worker(&quot;./worker.js&quot;, { type: &quot;module&quot; });
+const { port1, port2 } = new MessageChannel();
+
+// We'll explain the [port2] parameter soon
+worker.postMessage({ hereIsYourPort: port2 }, [port2]);
+
+// Mark the port as ready for receiving messages
+port1.start();
+</code></pre>
+<pre><code class="language-js">// -- worker.js --
+// Use top-level await (only available inside modules) so code following it
+// only evaluates when the port is received
+const port = await new Promise((resolve, reject) =&gt; {
+  self.addEventListener(
+    &quot;message&quot;,
+    (e) =&gt; {
+      const port = e.data.hereIsYourPort;
+      if (!(port instanceof MessagePort)) {
+        reject(new Error(&quot;I'm expecting a dedicated port&quot;));
+        return;
+      }
+      resolve(port);
+    },
+    { once: true },
+  );
+});
+
+// Mark the port as ready for receiving messages
+port.start();
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+In all subsequent examples, we'll assume that these lines exist at the top of <code>main.js</code> and <code>worker.js</code>. We won't repeat them.</p>
+</blockquote>
+<p>Now, each agent can call <a href="../../../browser/messageport/postmessage/index.html"><code>postMessage()</code></a> and listen for <a href="../../../browser/messageport/message_event/index.html"><code>message</code></a> events on the <code>MessagePort</code> object.</p>
+<p>Using message channels, you can also connect two agents that aren't in a parent-child relationship, such as two workers created by the same thread:</p>
+<pre><code class="language-js">const { port1, port2 } = new MessageChannel();
+const worker1 = new Worker(&quot;./worker1.js&quot;, { type: &quot;module&quot; });
+const worker2 = new Worker(&quot;./worker2.js&quot;, { type: &quot;module&quot; });
+
+worker1.postMessage({ hereIsYourPort: port1 }, [port1]);
+worker2.postMessage({ hereIsYourPort: port2 }, [port2]);
+</code></pre>
+<p>As a practical example, we implement a number-guessing game. <code>main.js</code> defines a secret number, and <code>worker.js</code> tries to guess it. Each time, <code>main.js</code> tells <code>worker.js</code> whether the guess is correct, too low, or too high, and the worker adjusts its guess. Here's how <code>main.js</code> can receive guesses from the worker using <a href="../../../browser/messageevent/data/index.html"><code>MessageEvent.data</code></a>, and provide feedback using <code>port1.postMessage()</code>:</p>
+<pre><code class="language-js">// -- main.js --
+const secretNumber = 63;
+
+port1.addEventListener(&quot;message&quot;, (e) =&gt; {
+  const workerGuess = e.data;
+  console.log(&quot;Worker guessed:&quot;, workerGuess);
+  if (workerGuess &lt; secretNumber) {
+    port1.postMessage(&quot;Too low&quot;);
+  } else if (workerGuess &gt; secretNumber) {
+    port1.postMessage(&quot;Too high&quot;);
+  } else {
+    port1.postMessage(&quot;Correct&quot;);
+    console.log(&quot;Worker successfully guessed the secret number!&quot;);
+  }
+});
+</code></pre>
+<p>And here's how the worker can submit guesses to <code>main.js</code> and adjust based on the feedback from it:</p>
+<pre><code class="language-js">// -- worker.js --
+let low = 0;
+let high = 100;
+let lastGuess = Math.floor((low + high) / 2);
+
+// First guess submitted immediately after initialization
+port.postMessage(lastGuess);
+port.addEventListener(&quot;message&quot;, (e) =&gt; {
+  const feedback = e.data;
+  if (feedback === &quot;Correct&quot;) {
+    console.log(&quot;Yay&quot;);
+    return;
+  }
+  if (feedback === &quot;Too low&quot;) {
+    low = lastGuess + 1;
+  } else if (feedback === &quot;Too high&quot;) {
+    high = lastGuess - 1;
+  }
+  if (low &gt; high) {
+    throw new Error(
+      &quot;Sorry, the feedback from main.js is inconsistent and I suspect main is cheating&quot;,
+    );
+  }
+  lastGuess = Math.floor((low + high) / 2);
+  port.postMessage(lastGuess);
+});
+
+port.start();
+</code></pre>
+<p>If you run this in a browser, both the worker and the main thread will output to the same DevTools console, so you will see the output as:</p>
+<pre><code class="language-plain">Worker guessed: 50                              main.js
+Worker guessed: 75                              main.js
+Worker guessed: 62                              main.js
+Worker guessed: 68                              main.js
+Worker guessed: 65                              main.js
+Worker guessed: 63                              main.js
+Worker successfully guessed the secret number!  main.js
+Yay                                             worker.js
+</code></pre>
+<h3 id="sending_messages_by_copying_or_transferring">Sending messages by copying or transferring</h3>
+<p>You can pass many kinds of JavaScript values to <code>postMessage</code>. In the number-guessing example, we pass numbers for guesses, strings for feedback, and objects for the <code>MessagePort</code>. By default, each agent has its own <a href="../../reference/execution_model/index.html#agent_execution_model">memory space</a>, so when an object is sent from one heap to another, a copy of it is created in the target heap. The copy uses the <a href="../../../browser/web_workers_api/structured_clone_algorithm/index.html">structured clone algorithm</a>, which only supports a fixed set of data types. When you attempt to copy an unsupported object, a <a href="../../../browser/domexception/index.html"><code>DOMException</code></a> is thrown.</p>
+<p><img src="message-copy-diagram.svg" alt="Two agents, an HTML page and a worker, each contain a heap with one object. An arrow labeled postMessage() points from the object in the page's heap to the object in the worker's heap." /></p>
+<p>Copying an object allows the sender and the recipient to independently manipulate the object without affecting the other. The downside is that the object is re-constructed in the recipient's scope, which means:</p>
+<ul>
+<li>It's not tethered to the original creator, so <a href="../../../browser/messageport/index.html"><code>MessagePort</code></a> can't work (indeed, if you read the list of <a href="../../../browser/web_workers_api/structured_clone_algorithm/index.html#supported_types">serializable objects</a>, you can see that <code>MessagePort</code> is not listed here).</li>
+<li>There are two copies of the same data, which increases memory usage.</li>
+</ul>
+<p>To solve these problems, instead of copying objects, you can pass them by <em>transferring</em> instead. Transferring an object uses a slightly different algorithm for constructing it in the target realm, and marks it as <em>detached</em> in the source realm. The source object still exists, but its transferred resource is now available through the new object in the target realm:</p>
+<p><img src="message-transfer-diagram.svg" alt="An HTML page and a worker each contain a heap. The original object in the page's heap is gray with a dashed border and labeled Detached. An arrow labeled Transfer points to a green object in the worker's heap." /></p>
+<p>To transfer an object, you still pass it (or other objects containing it) to <code>postMessage()</code>. The second parameter of <code>postMessage()</code> takes a list of objects inside the message that should be transferred instead of copied. This explains the following line in the number guessing game:</p>
+<pre><code class="language-js">worker.postMessage({ hereIsYourPort: port2 }, [port2]);
+</code></pre>
+<p>The whole object <code>{ hereIsYourPort: port2 }</code> is copied as usual and can be used in both agents, though it isn't assigned to a variable in the sender, so it will be immediately dropped over there. The <code>port2</code> resource is taken over by the new object in the worker agent, while the source instance is marked as detached. The effects of detachment depend on the object type, but generally operations either throw an error or do nothing. For a <code>MessagePort</code>, the original object loses its connection to the other port.</p>
+<p>Other than <code>MessagePort</code>, another widely-used transferable object is <a href="../../reference/global_objects/arraybuffer/index.html"><code>ArrayBuffer</code></a>, which happens to be both copyable and transferable. When an <code>ArrayBuffer</code> is copied, the source and recipient each hold an independent copy, and mutations on one side do not affect the other. When an <code>ArrayBuffer</code> is transferred, it is again marked as <em>detached</em>. A detached array buffer still exists as an object, but no longer provides access to the underlying memory. This means that:</p>
+<ul>
+<li><a href="../../reference/global_objects/arraybuffer/bytelength/index.html"><code>byteLength</code></a> becomes <code>0</code> (in both the buffer and the associated typed array views).</li>
+<li>Methods, such as <a href="../../reference/global_objects/arraybuffer/resize/index.html"><code>resize()</code></a> and <a href="../../reference/global_objects/arraybuffer/slice/index.html"><code>slice()</code></a>, throw a <a href="../../reference/global_objects/typeerror/index.html"><code>TypeError</code></a> when invoked. The associated typed array views' methods also throw a <code>TypeError</code>.</li>
+</ul>
+<p>You can check whether an <code>ArrayBuffer</code> is detached via its <a href="../../reference/global_objects/arraybuffer/detached/index.html"><code>detached</code></a> property.</p>
+<p>In pure JavaScript, you can also transfer the ownership of memory from one <code>ArrayBuffer</code> to another using its <a href="../../reference/global_objects/arraybuffer/transfer/index.html"><code>transfer()</code></a> or <a href="../../reference/global_objects/arraybuffer/transfertofixedlength/index.html"><code>transferToFixedLength()</code></a> method.</p>
+<pre><code class="language-js">const buffer1 = new ArrayBuffer(1024);
+console.log(buffer1.detached); // false
+console.log(buffer1.byteLength); // 1024
+
+const buffer2 = buffer1.transfer();
+console.log(buffer1.detached); // true
+console.log(buffer1.byteLength); // 0
+console.log(buffer2.byteLength); // 1024
+</code></pre>
+<h2 id="sharing_memory_with_sharedarraybuffer">Sharing memory with SharedArrayBuffer</h2>
+<p>Other than copying and transferring, there's a third model of data passing: <em>sharing</em>. In sharing, both sides hold an object that shares the underlying memory. Memory sharing is available only to the <a href="../../reference/global_objects/sharedarraybuffer/index.html"><code>SharedArrayBuffer</code></a> object. The sender and recipient still hold distinct instances of the <code>SharedArrayBuffer</code> object, but they represent pointers to the same memory span and mutations on one side are visible to the other side.</p>
+<p><img src="message-sharing-diagram.svg" alt="An HTML page and a worker each contain a heap with a SharedArrayBuffer object. A dashed, double-headed arrow labeled Sharing connects the objects, which refer to the same underlying memory." /></p>
+<h3 id="enabling_shared_memory">Enabling shared memory</h3>
+<p>Memory sharing isn't inherently risky; however, it allows implementing a high-precision clock (we won't go into the details here), which was revealed to enable <a href="https://en.wikipedia.org/wiki/Spectre_(security_vulnerability)">Spectre</a> attacks. In response to this, browsers restrict shared memory access to <a href="../../../browser/window/crossoriginisolated/index.html">cross-origin isolated</a> websites only.</p>
+<blockquote>
+<p><strong>Note:</strong>
+If you are using Node.js for this tutorial (which means you had been adapting the previous examples to Node-specific APIs), you can ignore this section, because shared memory is available by default.</p>
+</blockquote>
+<p>If you are using a local HTTP server to experiment with these examples, you must make your website cross-origin isolated, for example by sending the following headers:</p>
+<pre><code class="language-http">Cross-Origin-Embedder-Policy: require-corp
+Cross-Origin-Opener-Policy: same-origin
+</code></pre>
+<p>After you do this, you can perform the following checks to confirm that shared memory is enabled:</p>
+<pre><code class="language-js">console.log(window.crossOriginIsolated); // true
+console.log(&quot;SharedArrayBuffer&quot; in window); // true
+</code></pre>
+<p>Now you can share memory, but only within an <a href="../../reference/execution_model/index.html#agent_clusters_and_memory_sharing">agent cluster</a>—you can't share memory with agents outside of its cluster, even when they have a message channel. A window and its dedicated worker are in the same cluster, so our examples will work fine.</p>
+<h3 id="using_a_shared_buffer">Using a shared buffer</h3>
+<p>The <code>SharedArrayBuffer</code> (SAB) interface is mostly identical to <code>ArrayBuffer</code>. You can construct a <code>SharedArrayBuffer</code>, which allocates the specified number of bytes.</p>
+<pre><code class="language-js">const sab = new SharedArrayBuffer(1024);
+</code></pre>
+<p>You can read and write the memory contents by constructing a <a href="../typed_arrays/index.html#views">view</a>, such as an <a href="../../reference/global_objects/int8array/index.html"><code>Int8Array</code></a>.</p>
+<pre><code class="language-js">const int8 = new Int8Array(sab);
+int8[0] = 63;
+</code></pre>
+<p>You can create a <a href="../../reference/global_objects/sharedarraybuffer/slice/index.html">slice</a> of the SAB, which allocates a new shared memory span and copies its contents.</p>
+<pre><code class="language-js">const sab2 = sab.slice();
+// Entire sab is copied
+const int82 = new Int8Array(sab2);
+console.log(int82[0]); // 63
+</code></pre>
+<p>There are several differences between <code>SharedArrayBuffer</code> and <code>ArrayBuffer</code> (other than memory-sharing behavior, of course):</p>
+<ul>
+<li>Resizable SABs can only be <em>grown</em>, while normal resizable buffers can both be grown and shrunk.</li>
+<li>SABs cannot be transferred/detached.</li>
+</ul>
+<p>To create a resizable/growable SAB, pass the <code>maxByteLength</code> option specifying the maximum length it's allowed to grow to. Then, you can use <a href="../../reference/global_objects/sharedarraybuffer/grow/index.html"><code>grow()</code></a>.</p>
+<pre><code class="language-js">const sabResizable = new SharedArrayBuffer(1024, { maxByteLength: 2048 });
+console.log(sabResizable.byteLength); // 1024
+
+sabResizable.grow(2000);
+console.log(sabResizable.byteLength); // 2000
+</code></pre>
+<h3 id="posting_sharedarraybuffers">Posting SharedArrayBuffers</h3>
+<p><code>SharedArrayBuffer</code> objects are always shared when passed to <code>postMessage()</code> (as long as the security requirements are met); no extra options are necessary. Both sides can mutate this memory span and observe the other side's mutations. You can also pass a view of a <code>SharedArrayBuffer</code> directly—the view and the <code>buffer</code> object are both copied, but the underlying memory span is still shared.</p>
+<p>In the following examples, we'll share a buffer between <code>main.js</code> and <code>worker.js</code> together with the message port. Replace the line in <code>main.js</code>:</p>
+<pre><code class="language-js">worker.postMessage({ hereIsYourPort: port2 }, [port2]);
+</code></pre>
+<p>With:</p>
+<pre><code class="language-js">const sab = new SharedArrayBuffer(1024);
+worker.postMessage({ hereIsYourPort: port2, andHereIsOurSAB: sab }, [port2]);
+</code></pre>
+<p>And inside <code>worker.js</code>, replace the initial reception code with:</p>
+<pre><code class="language-js">const { port, sab } = await new Promise((resolve, reject) =&gt; {
+  self.addEventListener(
+    &quot;message&quot;,
+    (e) =&gt; {
+      const port = e.data.hereIsYourPort;
+      if (!(port instanceof MessagePort)) {
+        reject(new Error(&quot;I'm expecting a dedicated port&quot;));
+        return;
+      }
+      const sab = e.data.andHereIsOurSAB;
+      if (!(sab instanceof SharedArrayBuffer)) {
+        reject(new Error(&quot;I'm expecting a shared array buffer&quot;));
+        return;
+      }
+      resolve({ port, sab });
+    },
+    { once: true },
+  );
+});
+</code></pre>
+<p>To verify that this setup works, try coordinating a short write-read exchange using a message. The worker immediately updates the <code>SharedArrayBuffer</code> and posts a message to the main thread. The main thread receives that message and reads the new value. We'll talk about more efficient communications later.</p>
+<pre><code class="language-js">// -- main.js --
+const int8 = new Int8Array(sab);
+
+port1.addEventListener(&quot;message&quot;, (e) =&gt; {
+  console.log(int8[0]); // 63
+});
+</code></pre>
+<pre><code class="language-js">// -- worker.js --
+const int8 = new Int8Array(sab);
+int8[0] = 63;
+port.postMessage(&quot;I've modified the memory. Please check&quot;);
+</code></pre>
+<h2 id="accessing_shared_memory_with_atomics">Accessing shared memory with Atomics</h2>
+<p>In the example above, we use a message to force the following order:</p>
+<ol>
+<li>Worker writes to memory</li>
+<li>Worker posts message</li>
+<li>Main agent receives message and runs event listener</li>
+<li>Main agent reads memory</li>
+</ol>
+<p>The problem with event-based coordination is that events are asynchronous: the time between steps 2 and 3 is dependent on the browser's event loop. In this case, you might as well pass values back and forth without relying on shared memory. The advantage of shared memory is exactly that you can (mostly) communicate synchronously, without yielding the job queue to other async tasks.</p>
+<p>In a single agent, the <a href="../../reference/execution_model/index.html#run-to-completion">run-to-completion</a> semantics ensure well-behaved effect ordering with respect to multiple synchronous jobs:</p>
+<pre><code class="language-js">const promise = Promise.resolve();
+let i = 0;
+promise.then(() =&gt; {
+  i += 1;
+  console.log(i);
+});
+promise.then(() =&gt; {
+  i += 1;
+  console.log(i);
+});
+</code></pre>
+<p>Here, the overall order is always <code>i += 1; console.log(i); i += 1; console.log(i);</code> and never <code>i += 1; i += 1; console.log(i); console.log(i);</code>.</p>
+<p>There aren't such guarantees when the synchronous jobs belong to different agents. In the example below, the worker sends the main agent a <code>started</code> message and immediately starts incrementing the shared integer in a loop. Upon receipt of the message, the main agent runs the same loop at the same time. When the worker finishes, it sends a <code>finished</code> message, and the main agent logs the final value.</p>
+<pre><code class="language-js">// -- main.js --
+const i = new Int32Array(sab, 0, 1);
+
+port1.addEventListener(&quot;message&quot;, ({ data }) =&gt; {
+  if (data === &quot;started&quot;) {
+    for (let n = 0; n &lt; 10_000_000; n++) {
+      i[0] += 1;
+    }
+  } else if (data === &quot;finished&quot;) {
+    console.log(i[0]); // Usually less than 20000000
+  }
+});
+</code></pre>
+<pre><code class="language-js">// -- worker.js --
+const i = new Int32Array(sab, 0, 1);
+
+port.postMessage(&quot;started&quot;);
+for (let n = 0; n &lt; 10_000_000; n++) {
+  i[0] += 1;
+}
+port.postMessage(&quot;finished&quot;);
+</code></pre>
+<p>Because messages to a port are delivered in order, the <code>finished</code> handler always runs after the main agent's own loop has completed, so both agents have finished counting by the time the value is logged. Still, the logged value is probably less than <code>20000000</code>, and it differs between runs. This is because <code>i[0] += 1</code> is not a single step: it reads <code>i[0]</code>, adds 1, and writes the result back. There are at least two orders possible; the first one, which doesn't lose an increment, is:</p>
+<ol>
+<li><code>main.js</code> reads <code>i[0]</code> as <code>currentI</code></li>
+<li><code>main.js</code> writes <code>i[0] = currentI + 1</code></li>
+<li><code>worker.js</code> reads <code>i[0]</code> as <code>currentI + 1</code></li>
+<li><code>worker.js</code> writes <code>i[0] = currentI + 2</code></li>
+</ol>
+<p>The second one, which loses an increment, is:</p>
+<ol>
+<li><code>main.js</code> reads <code>i[0]</code> as <code>currentI</code></li>
+<li><code>worker.js</code> reads <code>i[0]</code> as <code>currentI</code></li>
+<li><code>main.js</code> writes <code>i[0] = currentI + 1</code></li>
+<li><code>worker.js</code> writes <code>i[0] = currentI + 1</code></li>
+</ol>
+<p>To solve this problem, we must use a mechanism to ensure execution order across agents, so a statement in <code>worker.js</code> cannot execute until a statement in <code>main.js</code> finishes and its effect becomes observable, and vice versa. Methods from the <a href="../../reference/global_objects/atomics/index.html"><code>Atomics</code></a> namespace provide this capability.</p>
+<h3 id="reading_and_writing">Reading and writing</h3>
+<p>The most basic <code>Atomics</code> primitives are <a href="../../reference/global_objects/atomics/load/index.html"><code>Atomics.load()</code></a> and <a href="../../reference/global_objects/atomics/store/index.html"><code>Atomics.store()</code></a>, which read and write at a particular index, respectively. They can be used with any signed or unsigned integer arrays (except <code>Uint8ClampedArray</code>).</p>
+<p>The problem with the index read/write syntax is that the effect of a write is not required to be observable immediately to other agents. Consider the following indexed read/write:</p>
+<pre><code class="language-js">// -- main.js --
+const a = new Int32Array(sab);
+a[0] = 63;
+console.log(&quot;Main:&quot;, a[1]);
+</code></pre>
+<pre><code class="language-js">// -- worker.js --
+const a = new Int32Array(sab);
+a[1] = 15;
+console.log(&quot;Worker:&quot;, a[0]);
+</code></pre>
+<p>Theoretically, no matter how these operations are ordered, as long as each agent executes its code in order, at least one log entry must be non-<code>0</code> (try listing all possible orderings of the four statements, with the constraint that <code>a[0] = 63</code> is before <code>console.log(a[1])</code>, and <code>a[1] = 15</code> is before <code>console.log(a[0])</code>!). However, in reality, both logs may print 0. This may arise from the following order:</p>
+<ol>
+<li><code>main.js</code> reads <code>a[1]</code> as <code>0</code>.</li>
+<li><code>worker.js</code> reads <code>a[0]</code> as <code>0</code>.</li>
+<li><code>main.js</code> writes <code>a[0] = 63</code>.</li>
+<li><code>worker.js</code> writes <code>a[1] = 15</code>.</li>
+<li><code>main.js</code> and <code>worker.js</code> execute their <code>console.log</code> using already-retrieved <code>a[1]</code> and <code>a[0]</code> values, respectively.</li>
+</ol>
+<p>Note how the expressions that read <code>a[1]</code> and <code>a[0]</code>, which come towards the end of the source code, are reordered to be executed before the <code>a[0] = 63</code> and <code>a[1] = 15</code> statements. This kind of instruction reordering can happen in both the JavaScript compiler and the CPU in order to optimize consecutive memory operations. Within each single agent, this ordering perfectly preserves the sequential-execution guarantees you would expect. For example, for <code>main.js</code>, the <code>a[0] = 63</code> write is never read back, so it's perfectly fine to reorder it after the <code>a[1]</code> read. However, this causes problems with multiple agents.</p>
+<p>With <code>Atomics.load()</code> and <code>Atomics.store()</code>, you explicitly tell the compiler and the CPU that such reordering is not permitted, and the order of memory read/write must be consistent with the order of JavaScript code execution.</p>
+<pre><code class="language-js">// -- main.js --
+const a = new Int32Array(sab);
+Atomics.store(a, 0, 63);
+console.log(&quot;Main:&quot;, Atomics.load(a, 1));
+</code></pre>
+<pre><code class="language-js">// -- worker.js --
+const a = new Int32Array(sab);
+Atomics.store(a, 1, 15);
+console.log(&quot;Worker:&quot;, Atomics.load(a, 0));
+</code></pre>
+<p>Here, although you may still see <code>0</code> in one of the logs (for example, because the main <code>load</code> happens before the worker <code>store</code>), they are guaranteed to never both be <code>0</code>.</p>
+<blockquote>
+<p><strong>Note:</strong>
+If you want to go further and guarantee that both new values are observed, you need to make both agents <a href="#waiting_and_notifying">wait</a> before the <code>Atomics.load()</code> call, such as using a <code>while (Atomics.load(a, 1) === 0);</code> loop.</p>
+</blockquote>
+<p>Furthermore, atomic load/store operations establish a partial ordering for other <em>non-atomic</em> read/write operations. Specifically, if agent A runs <code>Atomics.store()</code>, and then agent B reads the same value with <code>Atomics.load()</code>, then all non-atomic writes executed by A before the atomic store must also become observable to all non-atomic reads executed by B after the atomic load. This essentially create a &quot;synchronization point&quot; between two threads, much like a <code>message</code> event. For example:</p>
+<pre><code class="language-js">// -- main.js --
+a[0] = 63;
+// Set a &quot;Ready&quot; flag in a[1]; assume initially it's not 1.
+Atomics.store(a, 1, 1);
+</code></pre>
+<pre><code class="language-js">// -- worker.js --
+// Spin until a[1] receives the &quot;Ready&quot; flag
+while (Atomics.load(a, 1) !== 1);
+console.log(a[0]); // 63
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+Within a single agent, the <code>worker.js</code> code would definitely be a bug because it's not possible for <code>a[1]</code> to have changed in the loop if the loop is never updating the value. Many synchronous infinite loops only make sense with shared memory!</p>
+<p>In <a href="#waiting_and_notifying">Waiting and notifying</a>, we'll see how to make this code slightly more performant and less like a bug.</p>
+</blockquote>
+<p>The only possible order is the following:</p>
+<ol>
+<li><code>main.js</code> writes <code>a[0] = 63</code>. <code>worker.js</code> keeps spinning in the <code>while</code> loop because <code>a[1]</code> isn't the right value.</li>
+<li><code>main.js</code> stores <code>a[1]</code> as <code>1</code>.</li>
+<li><code>worker.js</code> loads the new <code>a[1]</code> value and exits the <code>while</code> loop.</li>
+<li><code>worker.js</code> reads <code>a[0]</code> as <code>63</code>.</li>
+</ol>
+<p>We have successfully established an ordering from 1 to 4 with the help of the store/load pair, so <code>worker.js</code> can observe the new value of <code>a[0]</code> written by <code>main.js</code>, despite not using atomic operations.</p>
+<h3 id="atomic_updates">Atomic updates</h3>
+<p>The next set of operations directly replace several <a href="../../reference/operators/index.html#assignment_operators">compound assignment</a> operators. As we already demonstrated, the <code>+=</code> operator is not atomic: other instructions may execute between the read and the write, causing the final write to not write the value you expect. To fix this, you can replace it with <a href="../../reference/global_objects/atomics/add/index.html"><code>Atomics.add()</code></a>:</p>
+<pre><code class="language-js">// -- main.js --
+const i = new Int32Array(sab, 0, 1);
+
+port1.addEventListener(&quot;message&quot;, ({ data }) =&gt; {
+  if (data === &quot;started&quot;) {
+    for (let n = 0; n &lt; 10_000_000; n++) {
+      Atomics.add(i, 0, 1);
+    }
+  } else if (data === &quot;finished&quot;) {
+    console.log(i[0]); // Guaranteed 20000000
+  }
+});
+</code></pre>
+<pre><code class="language-js">// -- worker.js --
+const i = new Int32Array(sab, 0, 1);
+
+port.postMessage(&quot;started&quot;);
+for (let n = 0; n &lt; 10_000_000; n++) {
+  Atomics.add(i, 0, 1);
+}
+port.postMessage(&quot;finished&quot;);
+</code></pre>
+<p>The only difference from the previous data-race example is that we've replaced both <code>i[0] += 1</code> statements with <code>Atomics.add(i, 0, 1)</code>. But now, not only does it have the same &quot;sequentially consistent&quot; guarantee of <code>load</code>/<code>store</code>, but each block of read-modify-write sequence is also guaranteed to be atomic, so there are two atomic blocks that can be freely ordered but never interleaved:</p>
+<ol>
+<li>Atomic block:
+<ol>
+<li><code>main.js</code> reads <code>i[0]</code> as <code>currentI</code></li>
+<li><code>main.js</code> writes <code>i[0] = currentI + 1</code></li>
+</ol>
+</li>
+<li>Atomic block:
+<ol>
+<li><code>worker.js</code> reads <code>i[0]</code> as <code>currentI + 1</code></li>
+<li><code>worker.js</code> writes <code>i[0] = currentI + 2</code></li>
+</ol>
+</li>
+</ol>
+<p>A few other compound assignment operators have their respective <code>Atomics</code> methods:</p>
+<table>
+<thead>
+<tr>
+<th>Operator</th>
+<th>Method</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../reference/operators/addition_assignment/index.html"><code>+=</code></a></td>
+<td><a href="../../reference/global_objects/atomics/add/index.html"><code>Atomics.add()</code></a></td>
+</tr>
+<tr>
+<td><a href="../../reference/operators/subtraction_assignment/index.html"><code>-=</code></a></td>
+<td><a href="../../reference/global_objects/atomics/sub/index.html"><code>Atomics.sub()</code></a></td>
+</tr>
+<tr>
+<td><a href="../../reference/operators/bitwise_and_assignment/index.html"><code>&amp;=</code></a></td>
+<td><a href="../../reference/global_objects/atomics/and/index.html"><code>Atomics.and()</code></a></td>
+</tr>
+<tr>
+<td><a href="../../reference/operators/bitwise_or_assignment/index.html"><code>|=</code></a></td>
+<td><a href="../../reference/global_objects/atomics/or/index.html"><code>Atomics.or()</code></a></td>
+</tr>
+<tr>
+<td><a href="../../reference/operators/bitwise_xor_assignment/index.html"><code>^=</code></a></td>
+<td><a href="../../reference/global_objects/atomics/xor/index.html"><code>Atomics.xor()</code></a></td>
+</tr>
+</tbody>
+</table>
+<p>If your operation does not correspond to one of the methods above, you can still use the general <a href="../../reference/global_objects/atomics/compareexchange/index.html"><code>Atomics.compareExchange()</code></a> method instead. This method is a replacement for the following sequence:</p>
+<pre><code class="language-js">const oldValue = array[index];
+if (oldValue === expectedValue) {
+  array[index] = newValue;
+}
+return oldValue;
+</code></pre>
+<p>For example, if you have an operation <code>array[index] *= multiplier</code>, you can make it atomic using the following:</p>
+<pre><code class="language-js">function atomicMultiply(array, index, multiplier) {
+  let oldValue = Atomics.load(array, index);
+
+  while (true) {
+    const observed = Atomics.compareExchange(
+      array,
+      index,
+      oldValue,
+      oldValue * multiplier,
+    );
+
+    if (observed === oldValue) {
+      return oldValue;
+    }
+
+    oldValue = observed;
+  }
+}
+</code></pre>
+<p>This function spins in a loop. Each time, it tries to write <code>oldValue * multiplier</code>, on the condition that at the time of its atomic block, the value at that index is still <code>oldValue</code>. If the value has changed, it re-attempts with the new <code>oldValue</code>.</p>
+<p>There's also an unconditional exchange method, <a href="../../reference/global_objects/atomics/exchange/index.html"><code>Atomics.exchange()</code></a>. This method is a replacement for the following sequence:</p>
+<pre><code class="language-js">const oldValue = array[index];
+array[index] = newValue;
+return oldValue;
+</code></pre>
+<p>Use this method when you want to reset some memory while obtaining its value at the time of reset. For example, it can be used for a clock:</p>
+<pre><code class="language-js">// -- worker.js --
+while (true) {
+  Atomics.add(a, 0, 1);
+}
+</code></pre>
+<pre><code class="language-js">// -- main.js --
+const ticksSinceLastCheck = Atomics.exchange(a, 0, 0);
+// ticksSinceLastCheck records how many times the worker has spun.
+</code></pre>
+<p>If you split this into a <code>load</code> and a <code>store</code> operation, then the worker may have performed another <code>add</code> in the meantime, which is silently dropped.</p>
+<h2 id="waiting_and_notifying">Waiting and notifying</h2>
+<p>In the examples above, wherever an agent is waiting on another agent to complete its operation, we use an infinite loop, like the <code>while (Atomics.load(a, 1) !== 1);</code> example. This is called <a href="https://en.wikipedia.org/wiki/Busy_waiting">busy waiting</a>. Essentially, it blocks the entire thread from executing other jobs, until some other thread writes the value it expects. You can make this slightly more efficient by calling <a href="../../reference/global_objects/atomics/pause/index.html"><code>Atomics.pause()</code></a> inside the <code>while</code> loop. This method may tell the CPU to allocate fewer resources because it's just waiting and not actually doing computation, without asking the CPU to be immediately yielded to other threads.</p>
+<pre><code class="language-js">// -- worker.js --
+while (Atomics.load(a, 1) !== 1) {
+  Atomics.pause();
+}
+</code></pre>
+<p>Alternatively, you can change it to an explicit notification-based system while still keeping it sync. The <a href="../../reference/global_objects/atomics/wait/index.html"><code>Atomics.wait()</code></a> and <a href="../../reference/global_objects/atomics/notify/index.html"><code>Atomics.notify()</code></a> methods allow you to do so—the waiting thread doesn't have to keep checking the value; the writing thread notifies it whenever the writing is done.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Unlike the previously-introduced methods, <code>wait()</code>, <code>waitAsync()</code>, and <code>notify()</code> can only operate on <code>Int32Array</code> and <code>BigInt64Array</code> views.</p>
+</blockquote>
+<p>Here, the <code>worker.js</code> thread is halted if <code>a[1] === 0</code>.</p>
+<pre><code class="language-js">// -- worker.js --
+Atomics.wait(a, 1, 0);
+console.log(a[0]);
+</code></pre>
+<p>It stays halted until another thread—in our case, <code>main.js</code>—notifies it:</p>
+<pre><code class="language-js">// -- main.js --
+a[0] = 63;
+Atomics.store(a, 1, 1);
+Atomics.notify(a, 1);
+</code></pre>
+<p>Some important notes to call out:</p>
+<ul>
+<li><code>Atomics.wait()</code> also blocks the thread from executing other jobs. On the web, the main thread cannot be blocked, so calling <code>Atomics.wait()</code> throws an error there.</li>
+<li><code>Atomics.wait()</code> returns whenever it has been notified, regardless of whether <code>a[1]</code> has actually changed.</li>
+<li>Other than checking the initial value, the memory index that <code>store</code> and <code>wait</code> operate on is entirely arbitrary: they do not care what that value actually represents. The index serves as the ID of the list of waiting agents. The initial flag check ensures that if the worker <code>wait</code> happens after <code>notify</code> is already called, the <code>wait</code> continues immediately instead of sleeping forever, so you should set and only set <code>a[1]</code> to <code>1</code> (representing &quot;Ready&quot; in our case) immediately before calling <code>notify</code>.</li>
+</ul>
+<p>You can also specify a <code>timeout</code>, after which the thread resumes despite not receiving a notification:</p>
+<pre><code class="language-js">// -- worker.js --
+const result = Atomics.wait(a, 1, 0, 100); // Wait about 100ms
+if (result === &quot;timed-out&quot;) {
+  // Decide what to do here: wait again? Throw an error?
+  // Change to an asynchronous wait instead?
+} else {
+  // result can be either &quot;not-equal&quot; - i.e., a[1] is already &quot;Ready&quot;
+  // without waiting or &quot;ok&quot; - i.e., some other thread notified it
+  console.log(a[0]);
+}
+</code></pre>
+<p>The <a href="../../reference/global_objects/atomics/waitasync/index.html"><code>Atomics.waitAsync()</code></a> method provides the same functionality as <code>wait()</code>, but in the form of a promise, thus allowing other asynchronous jobs to proceed in the meantime.</p>
+<pre><code class="language-js">// -- main.js --
+const result = Atomics.waitAsync(a, 1, 0, 100); // Wait about 100ms
+if (!result.async) {
+  // Already ready
+  // (Note: because timeout is not 0, result.value is always &quot;not-equal&quot;)
+  console.log(a[0]);
+} else {
+  const resultValue = await result.value;
+  if (resultValue === &quot;ok&quot;) {
+    console.log(a[0]);
+  } else {
+    // resultValue is &quot;timed-out&quot; here; decide what to do
+  }
+}
+</code></pre>
+<p>You must carefully weigh the impacts of the three waiting mechanisms:</p>
+<ul>
+<li>Busy waiting blocks the thread without yielding the CPU. When it finishes, the CPU can immediately resume without <a href="https://en.wikipedia.org/wiki/Context_switch">context switching</a>, but while it's spinning, this core is occupied and cannot take other jobs (although the operating system may decide to schedule in some other thread if the current thread has used the CPU for too long). This is the fastest mechanism when you expect the wait to be very short, even shorter than the time taken by two context switches.</li>
+<li>Synchronous <code>Atomics.wait()</code> blocks the thread but yields the CPU. The CPU core can take other threads and may need to context switch when this thread continues. This is the most efficient mechanism when you expect the wait to be longer than two context switches and it might be better to let other threads use the CPU in the meantime, but you prefer to keep the code synchronous.</li>
+<li>Asynchronous <code>Atomics.waitAsync()</code> uses normal promise semantics: the code that waits for its completion comes back as another job in the agent, but other code in the same thread keeps executing. This is useful when the current thread has other jobs that are equally important and must proceed in the meantime, such as the main thread, which needs to render the page and respond to user interactions.</li>
+</ul>
+<h2 id="useful_shared_memory_patterns">Useful shared memory patterns</h2>
+<p>Let's look at a few common techniques and concepts for ensuring the performance and correctness of multi-threading.</p>
+<p>A shared memory protocol needs to answer these questions:</p>
+<ul>
+<li>Who may access each part of the memory?</li>
+<li>Which operations must happen together without interleaving operations from other threads?</li>
+<li>How does an agent know that data is ready to read or safe to overwrite?</li>
+<li>How much work does the protocol require when an agent is working alone, and what happens when many agents compete for access?</li>
+</ul>
+<h3 id="locks_and_mutexes">Locks and mutexes</h3>
+<p>A <a href="https://en.wikipedia.org/wiki/Lock_(computer_science)"><em>lock</em></a>, also called a <em>mutex</em> (for &quot;mutual exclusion&quot;), is a mechanism that ensures that while a thread has access to a particular resource, no other thread can have access to the same resource. Each thread acquires the lock before accessing protected data and releases it afterwards. The code between acquisition and release is called a <em>critical section</em>.</p>
+<blockquote>
+<p><strong>Note:</strong>
+A <a href="https://en.wikipedia.org/wiki/Futex"><em>futex</em></a> is short for a &quot;fast user-space mutex&quot;, but somewhat confusingly, it is not a mutex—it is a waiting mechanism that can be used to implement a mutex. In JavaScript, futexes are the only built-in waiting mechanism, provided by <code>Atomics.wait()</code>/<code>Atomics.waitAsync()</code> and <code>Atomics.notify()</code>; our mutex examples build upon this mechanism.</p>
+</blockquote>
+<p>A mutex is merely a protocol and does not physically prevent another thread from accessing the memory. As long as the protocol is upheld, different threads will never have overlapping critical sections, thus protecting a whole sequence of operations without making each individual read and write atomic.</p>
+<p>For example, create a buffer with space for a lock and a value. In our protocol, each participating agent will create an <code>Int32Array</code> view where the first element represents the lock (<code>1</code> means unlocked, <code>0</code> means locked) and the second holds the protected data.</p>
+<pre><code class="language-js">const sab = new SharedArrayBuffer(8);
+const shared = new Int32Array(sab);
+shared[0] = 1;
+</code></pre>
+<p>Here's how one participating agent may implement that protocol. When an agent calls <code>lock()</code> to try to acquire the lock:</p>
+<ul>
+<li><code>Atomics.compareExchange()</code> is called, attempting to set the first element to <code>0</code> (locked), but only if it's currently <code>1</code> (available).</li>
+<li>If that fails—i.e., when it's already <code>0</code> because another agent is holding the lock—<code>Atomics.wait()</code> puts the caller to sleep, provided the lock still contains <code>0</code> (the lock may have been released between <code>compareExchange()</code> and <code>wait()</code>).</li>
+<li>The agent will only wake up when the agent currently holding the lock calls <code>unlock()</code>, which both resets the lock element to <code>1</code> and wakes the earliest waiting agent in the queue with <code>Atomics.notify()</code>.</li>
+<li>After waking, the agent tries to acquire the lock again, but it may still fail if there's a newcomer (for example, if the releasing agent immediately calls <code>lock()</code> again) who got the lock first, in which case this agent goes back to sleep again due to the <code>while()</code> loop.</li>
+<li>The loop only exits when lock acquisition succeeds.</li>
+</ul>
+<pre><code class="language-js">function lock() {
+  while (Atomics.compareExchange(shared, 0, 1, 0) !== 1) {
+    Atomics.wait(shared, 0, 0);
+  }
+}
+
+function unlock() {
+  Atomics.store(shared, 0, 1);
+  Atomics.notify(shared, 0, 1);
+}
+</code></pre>
+<p>Here's how the lock-unlock pair can be called. The critical section must be wrapped in a <a href="../../reference/statements/try...catch/index.html"><code>try...finally</code></a> block, with <code>unlock()</code> called in <code>finally</code>, so the lock is released even if the critical section throws an exception:</p>
+<pre><code class="language-js">lock();
+try {
+  shared[1] *= 2;
+  shared[1] += 1;
+} finally {
+  unlock();
+}
+</code></pre>
+<p>Although the critical section uses ordinary indexed read/write, other agents will never observe stale values, because the atomic operations in <code>lock()</code>/<code>unlock()</code> establish a sequentially-consistent ordering.</p>
+<p>One mutex around all shared data is a straightforward starting point, but it serializes all protected work. If agents can operate on independent regions, giving those regions separate locks—or assigning each region to a single writer—can allow more concurrency.</p>
+<p>This simple mutex has multiple opportunities for improvement:</p>
+<ul>
+<li>
+<p>What if an agent accidentally calls <code>unlock()</code> when the lock wasn't actually held by it?</p>
+<ul>
+<li class="def">We can solve this by replacing the boolean flag with a unique ID for each agent, so <code>unlock()</code> only proceeds if the ID in the lock matches the agent ID.</li>
+</ul>
+</li>
+<li>
+<p>What if an agent accidentally calls <code>lock()</code> when it's already holding the lock (this is called <em>re-entry</em>)? This would cause it to wait on itself indefinitely, and all other agents waiting for the lock will also never get it.</p>
+<ul>
+<li class="def">
+<p>We can solve this by making <code>lock()</code> only wait if the owner ID in the lock doesn't match the current ID.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Re-entry is commonly seen in nested function calls; for example if a critical section calls another function that also tries to establish a critical section using the same lock. If the lock is non-reentrant (it doesn't implement this mechanism), then each agent must ensure that the critical section is never re-entered.</p>
+</blockquote>
+</li>
+</ul>
+</li>
+<li>
+<p>What if the agent that re-enters the lock calls <code>unlock()</code>? This would cause the lock to be released early, despite there being another <code>lock()</code> call that expects the lock to still be held.</p>
+<ul>
+<li class="def">We need to add a counter that increments on each <code>lock()</code> and decrements on each <code>unlock()</code>, and only actually release the lock when the counter reaches zero.</li>
+</ul>
+</li>
+<li>
+<p>What if the waiting agent always loses to a newcomer and never gets the lock?</p>
+<ul>
+<li class="def">We need some scheduling mechanism to ensure that the newcomer doesn't jump the queue.</li>
+</ul>
+</li>
+</ul>
+<h3 id="spinlocks">Spinlocks</h3>
+<p>In the example above, an agent waiting for the lock goes to sleep and requires the other agent to notify it with <code>unlock()</code>. This is efficient when contention is high, because the lock may not be acquired quickly and it's best to yield the CPU to other processes not needing the lock. But when contention is low, scheduling the thread in and out of the CPU creates extra overhead compared to just occupying the CPU while waiting.</p>
+<p>A <em>spinlock</em> uses busy waiting instead of putting contenders to sleep. To turn the previous mutex into a spinlock, replace its functions with:</p>
+<pre><code class="language-js">function lock() {
+  while (Atomics.compareExchange(shared, 0, 1, 0) !== 1) {
+    Atomics.pause();
+  }
+}
+
+function unlock() {
+  Atomics.store(shared, 0, 1);
+}
+</code></pre>
+<p>The <code>Atomics.pause()</code> here is just a performance hint to the CPU. You can remove it and still keep the same functionality.</p>
+<blockquote>
+<p><strong>Warning:</strong>
+Using spinlocking on the main thread is not recommended, as it will freeze the entire page. In general, unless designed very carefully, spinlocks may not actually be more performant than a regular wait.</p>
+</blockquote>
+<p>Sometimes, whether contention is high or low is not for you to decide while writing the code. The same code may run when there are only two contenders and busy-waiting is more efficient, or when there are a thousand contenders and it must use a regular wait. In this case, you can use a hybrid approach, which is to first spin for a little while (say, 10 iterations), and if the lock is still not acquired, then call <code>Atomics.wait()</code>. There's an example on the <a href="../../reference/global_objects/atomics/pause/index.html"><code>Atomics.pause()</code></a> page.</p>
+<h3 id="semaphores">Semaphores</h3>
+<p>A mutex only allows one agent to access the resource at a time; a <a href="https://en.wikipedia.org/wiki/Semaphore_(programming)"><em>semaphore</em></a>, on the other hand, generalizes that to allow up to a specified number of simultaneous agents.</p>
+<p>To implement this, the shared memory maintains a count of available <em>permits</em>: acquiring a permit decrements the count, releasing one increments it, and an agent waits if no permits are available.</p>
+<pre><code class="language-js">const sab = new SharedArrayBuffer(4);
+const permits = new Int32Array(sab);
+permits[0] = 3;
+</code></pre>
+<p>Each worker creates its own view of that buffer and uses the following functions:</p>
+<pre><code class="language-js">const permits = new Int32Array(sab);
+
+function acquire() {
+  while (true) {
+    const available = Atomics.load(permits, 0);
+    if (available === 0) {
+      Atomics.wait(permits, 0, 0);
+    } else if (
+      Atomics.compareExchange(permits, 0, available, available - 1) ===
+      available
+    ) {
+      return;
+    }
+  }
+}
+
+function release() {
+  Atomics.add(permits, 0, 1);
+  Atomics.notify(permits, 0, 1);
+}
+
+acquire();
+try {
+  // Perform a task that requires one permit.
+} finally {
+  release();
+}
+</code></pre>
+<p>You might notice that if we set the maximum number of permits to <code>1</code>, we arrive at essentially the same code as the mutex example—indeed, our simple mutex is just a <em>binary semaphore</em> (at most 1 permit).</p>
+<p>A semaphore with multiple permits (called a <em>counting semaphore</em>) still runs into problems when the concurrent agents try to access the same resource. The goal of a semaphore is to moderate access to a limited resource pool (for example, if there are only 4 available buffers). You still need a separate mechanism to assign these resources to the agents to avoid simultaneous access.</p>
+<h3 id="avoiding_deadlocks">Avoiding deadlocks</h3>
+<p>A <em>deadlock</em> occurs when agents wait on each other in a cycle, so none can make progress. For example:</p>
+<ol>
+<li>Agent A acquires lock X.</li>
+<li>Agent B acquires lock Y.</li>
+<li>Agent A waits to acquire Y, while still holding X.</li>
+<li>Agent B waits to acquire X, while still holding Y.</li>
+</ol>
+<pre><code class="language-js">// -- a.js --
+lockX.lock();
+try {
+  lockY.lock(); // Waiting for lockY.unlock() in b.js...
+  try {
+    // Work requiring both locks
+  } finally {
+    lockY.unlock();
+  }
+} finally {
+  lockX.unlock();
+}
+</code></pre>
+<pre><code class="language-js">// -- b.js --
+lockY.lock();
+try {
+  lockX.lock(); // Waiting for lockX.unlock() in a.js...
+  try {
+    // Work requiring both locks
+  } finally {
+    lockX.unlock();
+  }
+} finally {
+  lockY.unlock();
+}
+</code></pre>
+<p>Neither agent can reach the code that releases its lock.</p>
+<p>Waiting on a lock is just one way to enter a deadlock: two agents may also wait on a message from the other agent, etc.</p>
+<p>Preventing deadlocks requires very high discipline within each agent. For example, when an operation needs multiple locks, the protocol must specify the order in which these locks are acquired. Each agent must make sure that locks are eventually released, especially in case of errors (by using <code>try...finally</code>). How such protocols can be enforced at the compiler or static checker level is an active area of research.</p>
+<h3 id="lock-free_algorithms">Lock-free algorithms</h3>
+<p>Locks are powerful and convenient (when implemented correctly), but they are also a bit heavyweight, especially when there's no contention. For every critical section—which may be as short as a single read/write operation—the mutex above incurs the overhead of an <code>Atomics.compareExchange()</code>, an <code>Atomics.store()</code>, and—except when using spinlocks—an <code>Atomics.notify()</code>.</p>
+<p>In fact, even something as simple as <code>Atomics.load(uint16, 0)</code> might need an internal lock! If you think about it, an element in a <code>Uint16Array</code> is comprised of two bytes. If an extremely simple CPU only allows reading memory byte-by-byte, it would look like the following (assuming little-endian byte order):</p>
+<pre><code class="language-js">const firstByte = uint8[0]; // uint8 is the same memory span viewed as Uint8Array
+const secondByte = uint8[1];
+
+const value = firstByte + (secondByte &lt;&lt; 8);
+</code></pre>
+<p>If another agent writes a new two-byte value between the first and second statements, the final read may combine bytes from the old and new values, rather than being a coherent <code>uint16</code> value. This is called a <em>torn read</em>. Atomic reads and writes of the same element never tear, because the engine either puts a lock on the bytes of interest or uses native CPU instructions that provide the required atomicity. Locking involves two extra steps (acquisition and release) and can be much slower than a lock-free implementation; whether the former or the latter is used depends on the operating system, CPU architecture, JavaScript engine, etc., as well as the byte size of the operation. To know if atomic operations on a specific byte size in your current environment are implemented without locks, use <a href="../../reference/global_objects/atomics/islockfree/index.html"><code>Atomics.isLockFree()</code></a>.</p>
+<pre><code class="language-js">Atomics.isLockFree(4); // true: required for 4-byte atomic operations
+Atomics.isLockFree(7); // false: not a supported atomic element size
+</code></pre>
+<p>Not all operations are <em>tear-free</em>. Read/write on <code>Int16</code>, <code>Uint16</code>, <code>Int32</code>, <code>Uint32</code> types never tear, whether using <code>Atomics</code> or indexed access. Other data types may tear if you use indexed access, so you need to use <code>Atomics</code> to avoid tears, or—for unsupported types like floating point—implement a lock yourself. <code>Atomics.isLockFree</code> tells you whether such tear-free guarantee comes from a lock or a native instruction.</p>
+<p>You can also avoid locks in your own code. Recall the atomic multiplication code from above:</p>
+<pre><code class="language-js">function atomicMultiply(array, index, multiplier) {
+  let oldValue = Atomics.load(array, index);
+
+  while (true) {
+    const observed = Atomics.compareExchange(
+      array,
+      index,
+      oldValue,
+      oldValue * multiplier,
+    );
+
+    if (observed === oldValue) {
+      return oldValue;
+    }
+
+    oldValue = observed;
+  }
+}
+</code></pre>
+<p>There's no explicit lock here. The agent doesn't actively enforce a critical section; it just repeatedly retries the read-write sequence until there turns out to be no contender in between. This makes the no-contender case as fast as possible, but may retry many times when contention is high.</p>
+<h3 id="producerconsumer_handoff">Producer–consumer handoff</h3>
+<p>A common case where two threads need to access the same memory is when one is a <em>producer</em> and the other is a <em>consumer</em>. With a normal lock, each time, both agents compete for the lock, and if the data isn't ready yet (for example, the producer finds that the consumer hasn't read it, or the consumer finds that the producer hasn't written it; you also need a separate readiness flag to track this), that agent goes back to sleep and lets the other agent take the lock; this is inefficient. The <em>handoff</em> pattern lets two agents take turns, coalescing the lock and the readiness flag into the same protocol.</p>
+<p>Again, we start with a 2-element shared memory. The first element is a state flag: <code>0</code> means empty and <code>1</code> means full. The second element holds one value.</p>
+<pre><code class="language-js">const sab = new SharedArrayBuffer(8);
+const shared = new Int32Array(sab);
+</code></pre>
+<p>The producer waits while the value slot is &quot;full&quot; (i.e., the consumer has not read it). When the slot is &quot;empty&quot;, it writes the new value and notifies the consumer.</p>
+<pre><code class="language-js">// -- producer.js --
+function produce(value) {
+  while (Atomics.load(shared, 0) !== 0) {
+    Atomics.wait(shared, 0, 1);
+  }
+
+  shared[1] = value;
+  Atomics.store(shared, 0, 1);
+  Atomics.notify(shared, 0, 1);
+}
+
+produce(63);
+produce(64);
+</code></pre>
+<p>Conversely, the consumer waits while the value slot is &quot;empty&quot;, and reads the new value when it becomes &quot;full&quot;.</p>
+<pre><code class="language-js">// -- consumer.js --
+function consume() {
+  while (Atomics.load(shared, 0) !== 1) {
+    Atomics.wait(shared, 0, 0);
+  }
+
+  const value = shared[1];
+  Atomics.store(shared, 0, 0);
+  Atomics.notify(shared, 0, 1);
+  return value;
+}
+
+console.log(consume()); // 63
+console.log(consume()); // 64
+</code></pre>
+<p>This protocol depends on having exactly one producer and one consumer. With multiple producers, two agents could both see an empty slot and overwrite each other's data, so you would still need a mutex among the producers. The same goes for consumers. This is still an improvement over a shared lock among all producers and consumers though: it lets control alternate between the <em>groups</em> of producers and consumers without competition.</p>
+<h2 id="number-guessing_game_using_shared_memory">Number-guessing game using shared memory</h2>
+<p>To close off this guide, let's re-implement our <a href="#communication_via_messages">number-guessing game</a> with this handoff pattern. Both agents alternate between producing and consuming: the worker produces a guess, and the main thread consumes it and produces feedback. They share two integers:</p>
+<ul>
+<li><code>shared[0]</code> indicates whose turn it is: <code>0</code> for the worker and <code>1</code> for the main thread.</li>
+<li><code>shared[1]</code> holds either the guess or the feedback, depending on whose turn it is. Feedback is <code>-1</code> for &quot;Too low&quot;, <code>1</code> for &quot;Too high&quot;, and <code>0</code> for &quot;Correct&quot;.</li>
+</ul>
+<pre><code class="language-js">// -- main.js --
+const worker = new Worker(&quot;./worker.js&quot;, { type: &quot;module&quot; });
+const sab = new SharedArrayBuffer(8);
+const shared = new Int32Array(sab);
+const secretNumber = 63;
+
+// The turn flag is initially 0, so the worker takes the first turn
+worker.postMessage(sab);
+
+// Wait until the worker has started. The browser may not start the
+// worker until the main thread returns to the event loop.
+await new Promise((resolve) =&gt; {
+  worker.addEventListener(&quot;message&quot;, resolve, { once: true });
+});
+
+while (true) {
+  // Wait until the worker finishes its turn
+  while (Atomics.load(shared, 0) !== 1) {
+    // We use busy waiting here because we expect the worker to come
+    // back very quickly and the main thread can't use Atomics.wait().
+    // In more complex scenarios, you probably want to use Atomics.waitAsync()
+    // to avoid blocking the main thread.
+    Atomics.pause();
+  }
+
+  const workerGuess = shared[1];
+  console.log(&quot;Worker guessed:&quot;, workerGuess);
+  const feedback =
+    workerGuess &lt; secretNumber ? -1 : workerGuess &gt; secretNumber ? 1 : 0;
+
+  shared[1] = feedback;
+  Atomics.store(shared, 0, 0);
+  Atomics.notify(shared, 0, 1);
+
+  if (feedback === 0) {
+    console.log(&quot;Worker successfully guessed the secret number!&quot;);
+    break;
+  }
+}
+</code></pre>
+<pre><code class="language-js">// -- worker.js --
+const sab = await new Promise((resolve) =&gt; {
+  self.addEventListener(&quot;message&quot;, (e) =&gt; resolve(e.data), { once: true });
+});
+const shared = new Int32Array(sab);
+let low = 0;
+let high = 100;
+
+// Tell the main thread that the worker has started
+self.postMessage(&quot;ready&quot;);
+
+while (true) {
+  const lastGuess = Math.floor((low + high) / 2);
+  // Worker initiates the handoff here by making a guess
+  shared[1] = lastGuess;
+  Atomics.store(shared, 0, 1);
+  Atomics.notify(shared, 0, 1);
+
+  // Wait until the main agent writes the feedback
+  while (Atomics.load(shared, 0) !== 0) {
+    Atomics.wait(shared, 0, 1);
+  }
+
+  const feedback = shared[1];
+  if (feedback === 0) {
+    console.log(&quot;Yay&quot;);
+    break;
+  }
+  if (feedback === -1) {
+    low = lastGuess + 1;
+  } else if (feedback === 1) {
+    high = lastGuess - 1;
+  }
+  if (low &gt; high) {
+    throw new Error(
+      &quot;Sorry, the feedback from main.js is inconsistent and I suspect main is cheating&quot;,
+    );
+  }
+}
+</code></pre>
+<p>This implements the same functionality, and note how both loops are synchronous—this should be much more efficient than passing messages back and forth!</p>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../../reference/execution_model/index.html">JavaScript execution model</a></li>
+<li><a href="../../../browser/web_workers_api/index.html">Web workers API</a></li>
+<li><a href="../../reference/global_objects/sharedarraybuffer/index.html"><code>SharedArrayBuffer</code></a></li>
+<li><a href="../../reference/global_objects/atomics/index.html"><code>Atomics</code></a></li>
+<li><a href="../../../browser/worker/postmessage/index.html"><code>Worker.postMessage()</code></a></li>
+</ul>
+<hr><p class="meta">“Agent communication and coordination” by <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Agent_communication_and_coordination/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Agent_communication_and_coordination">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-javascript.js"></script><script src="../../../../site.js"></script></body></html>

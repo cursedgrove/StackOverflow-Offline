@@ -1,0 +1,225 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Accessing CSS media query rules via JavaScript/DOM</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/phones-and-screen-sizes.html">Phones and screen sizes</a> · <a href="../css.html">CSS</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Accessing CSS media query rules via JavaScript/DOM</h1>
+<p class="meta"><b>18 votes</b> · asked 2013-03-28 by nickhar · <span class="tag">javascript</span><span class="tag">css</span><span class="tag">dom</span><span class="tag">media-queries</span> · <a href="https://stackoverflow.com/questions/15696124/accessing-css-media-query-rules-via-javascript-dom">original on Stack Overflow</a></p>
+<p>I've been using a number of libraries (including my own) to dynamically load assets based upon media queries I've outlined in CSS files. For example:</p>
+
+<p>In CSS:</p>
+
+<pre><code>  @media screen and (max-width: 480px) {
+    .foo {
+      display: none;
+    }
+  }
+</code></pre>
+
+<p><strong>And</strong> using an asset loader; <a href="http://requirejs.org/" rel="noreferrer">require.js</a>, <a href="http://modernizr.com/" rel="noreferrer">modernizr.js</a> etc or using <code>window.matchMedia</code> and associated <code>addListener()</code> functions:</p>
+
+<pre><code>  if (function("screen and (max-width: 480px)")){
+    // Load several files
+    load(['mobile.js','mobile.css']);
+  }
+</code></pre>
+
+<p>Declaring them twice is awkward/silly and as far as I can find, all JS helper libraries and asset loaders require you to repeat the media queries rather than locating them <strong>programmatically</strong> from JS/DOM.</p>
+
+<p>So, I've been exploring the ability to access the values programmatically via <code>document.stylesheets</code>, but I'm not sure if they're accessible and there seems very little documentation to suggest they are. </p>
+
+<p>The furthest I've got is looking for <code>CSSMediaRule</code> and using <code>console.dir(document.stylesheets)</code> amongst others to explore the stylesheet object.</p>
+
+<p>But no references are made (within <code>document.stylesheets</code>) to the actual media query rules used in CSS - only the classes to be applied as a result of the media queries... What I'm trying to locate, programmatically, is:</p>
+
+<blockquote>
+  <p>"screen and (max-width: 480px)"</p>
+</blockquote>
+
+<p>Is there any way of accessing such CSS Media query <strong>rules</strong> via JavaScript/DOM?</p>
+
+<div class="ans acc"><p class="meta"><b>14 votes</b> · ✔ accepted answer · by Mihail H. · 2013-03-28 · <a href="https://stackoverflow.com/a/15696298">original</a></p><p>For get rules use cross browser variant:</p>
+
+<pre><code>var styleSheet = document.styleSheets[0];
+var rules = styleSheet.cssRules || styleSheet.rules; // IE &lt;= 8 use "rules" property
+</code></pre>
+
+<p>For detect CSSMediaRule object in rules list use (not work in IE &lt;= 8, because "CSSMediaRule" class available only in IE >= 9):</p>
+
+<pre><code>var i = 0;
+if (rules[i].type == 4)
+{
+    // Do something
+}
+</code></pre>
+
+<p>Some functions for get styles from current DOM (not works in IE &lt;= 8):</p>
+
+<pre><code>function getCssRulesFromDocumentStyleSheets(media)
+{
+    var resultCssRules = '';
+    for (var i = 0; i &lt; document.styleSheets.length; i++)
+    {
+        var styleSheet = document.styleSheets[i];
+
+        if (isRuleFromMedia(styleSheet, media))
+            resultCssRules += getCssRulesFromRuleList(styleSheet.cssRules || styleSheet.rules, media);
+    }
+
+    return resultCssRules;
+}
+
+function getCssRulesFromRuleList(rules, media)
+{
+    var resultCssRules = '';
+    for (var i = 0; i &lt; rules.length; i++)
+    {
+        var rule = rules[i];
+        if (rule.type == 1) // CSSStyleRule
+        {
+            resultCssRules += rule.cssText + "\r\n";
+        }
+        else if (rule.type == 3) // CSSImportRule
+        {
+            if (isRuleFromMedia(rule, media))
+                resultCssRules += getCssRulesFromRuleList(rule.styleSheet.cssRules || rule.styleSheet.rules, media);
+        }
+        else if (rule.type == 4) // CSSMediaRule
+        {
+            if (isRuleFromMedia(rule, media))
+                resultCssRules += getCssRulesFromRuleList(rule.cssRules || rule.rules, media);
+        }
+    }
+
+    return resultCssRules;
+}
+
+function isRuleFromMedia(ruleOrStyleSheet, media)
+{
+    while (ruleOrStyleSheet)
+    {
+        var mediaList = ruleOrStyleSheet.media;
+        if (mediaList)
+        {
+            if (!isMediaListContainsValue(mediaList, media) &amp;&amp; !isMediaListContainsValue(mediaList, 'all') &amp;&amp; mediaList.length &gt; 0)
+                return false;
+        }
+
+        ruleOrStyleSheet = ruleOrStyleSheet.ownerRule || ruleOrStyleSheet.parentRule || ruleOrStyleSheet.parentStyleSheet;
+    }
+
+    return true;
+}
+
+function isMediaListContainsValue(mediaList, media)
+{
+    media = String(media).toLowerCase();
+
+    for (var i = 0; i &lt; mediaList.length; i++)
+    {
+        // Access to mediaList by "[index]" notation now work in IE (tested in versions 7, 8, 9)
+        if (String(mediaList.item(i)).toLowerCase() == media)
+            return true;
+    }
+
+    return false;
+}
+</code></pre>
+
+<p>Functions usage example:</p>
+
+<pre><code>&lt;style type="text/css"&gt;
+    @media screen and (max-width: 480px) {
+        p { margin: 10px; }
+    }
+
+    @media screen and (max-width: 500px) {
+        p { margin: 15px; }
+    }
+
+    @media print {
+        p { margin: 20px; }
+    }
+&lt;/style&gt;
+
+&lt;!-- ... --&gt;
+
+&lt;script type="text/javascript"&gt;
+    alert(getCssRulesFromDocumentStyleSheets('print'));
+    alert(getCssRulesFromDocumentStyleSheets('screen and (max-width: 480px)'));
+    // For IE (no space after colon), you can add fix to "isMediaListContainsValue" function
+    alert(getCssRulesFromDocumentStyleSheets('screen and (max-width:480px)'));
+&lt;/script&gt;
+</code></pre>
+
+<p>Here is a JS Fiddle for it: <a href="https://jsfiddle.net/luisperezphd/hyentcqc/" rel="noreferrer">https://jsfiddle.net/luisperezphd/hyentcqc/</a></p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Dom Latham · 2013-11-20 · <a href="https://stackoverflow.com/a/20093744">original</a></p><p>This is how I do it:</p>
+
+<p>In css create classes to expose or hide content at various breakpoints.
+This is a handy utility anyway. These are already available in Twitter Bootstrap for example.</p>
+
+<pre><code>&lt;style type="text/css"&gt;
+  .visible-sm, .visible-md, .visible-lg{
+    display:none;
+  }
+  @media (max-width: 480px) {
+     .visible-sm{
+       display: block;
+     }
+  }
+  @media (min-width: 481px) and (max-width: 960px) {
+     .visible-md{
+       display: block;
+     }
+  }
+  @media (min-width: 961px) {
+     .visible-lg{
+       display: block;
+     }
+  }
+&lt;/style&gt;
+</code></pre>
+
+<p>In all your documents add empty spans with these classes.
+They won't show up on the page if you keep the spans inline.</p>
+
+<pre><code>&lt;span id="media_test"&gt;
+  &lt;span class="visible-sm"&gt;&lt;/span&gt;
+  &lt;span class="visible-md"&gt;&lt;/span&gt;
+  &lt;span class="visible-lg"&gt;&lt;/span&gt;
+&lt;/span&gt;
+</code></pre>
+
+<p>Add this short jquery extension to your script file.
+This sets a new class in the body tag that matches the current media query.</p>
+
+<pre><code>(function ($) { 
+  $.fn.media_size = function () {
+    //the default port size
+    var size = 'lg';
+    //the sizes used in the css
+    var sizes = ['sm','md','lg'];
+    //loop over to find which is not hidden
+    for (var i = sizes.length - 1; i &gt;= 0; i--) {
+     if($('#media_test .visible-'+sizes[i]).css("display").indexOf('none') == -1){
+      size = sizes[i];
+      break;
+     };
+    };
+    //add a new class to the body tag
+    $('body').removeClass(sizes.join(' ')).addClass(size);
+  }
+}(jQuery));
+$(document).media_size();
+</code></pre>
+
+<p>Now you have an automatic integration with your css media queries Modernizr style. </p>
+
+<p>You can write javascript (jquery) that is conditional on based on your media queries:</p>
+
+<pre><code>&lt;a href="#"&gt;how big is this viewport?&lt;/a&gt;
+
+&lt;script type="text/javascript"&gt;
+  $('.sm a').click(function(e){ alert('Media queries say I\'m a small viewport');});
+  $('.lg a').click(function(e){ alert('Media queries say I\'m a large viewport');});
+&lt;/script&gt;
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

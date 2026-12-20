@@ -1,0 +1,160 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to update an &quot;array of objects&quot; with Firestore?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to update an &quot;array of objects&quot; with Firestore?</h1>
+<p class="meta"><b>196 votes</b> · asked 2017-10-15 by charnould · <span class="tag">javascript</span><span class="tag">arrays</span><span class="tag">object</span><span class="tag">firebase</span><span class="tag">google-cloud-firestore</span> · <a href="https://stackoverflow.com/questions/46757614/how-to-update-an-array-of-objects-with-firestore">original on Stack Overflow</a></p>
+<p>I'm currently trying Firestore, and I'm stuck at something very simple: "updating an array (aka a subdocument)".</p>
+
+<p>My DB structure is super simple. For example:</p>
+
+<pre><code>proprietary: "John Doe",
+sharedWith:
+  [
+    {who: "first@test.com", when:timestamp},
+    {who: "another@test.com", when:timestamp},
+  ],
+</code></pre>
+
+<p>I'm trying (without success) to push new records into <code>shareWith</code> array of objects.</p>
+
+<p>I've tried:</p>
+
+<pre><code>// With SET
+firebase.firestore()
+.collection('proprietary')
+.doc(docID)
+.set(
+  { sharedWith: [{ who: "third@test.com", when: new Date() }] },
+  { merge: true }
+)
+
+// With UPDATE
+firebase.firestore()
+.collection('proprietary')
+.doc(docID)
+.update({ sharedWith: [{ who: "third@test.com", when: new Date() }] })
+</code></pre>
+
+<p>None works. These queries overwrite my array.</p>
+
+<p>The answer might be simple, but I could'nt find it...</p>
+
+<div class="ans acc"><p class="meta"><b>117 votes</b> · ✔ accepted answer · by Sam Stern · 2017-10-16 · <a href="https://stackoverflow.com/a/46773121">original</a></p><p><strong>Edit 08/13/2018</strong>: There is now support for native array operations in Cloud Firestore. See <a href="https://stackoverflow.com/a/51794212/324977">Doug's answer</a> below.</p>
+
+<hr />
+
+<p>There is currently no way to update a single array element (or add/remove a single element) in Cloud Firestore.  </p>
+
+<p>This code here:</p>
+
+<pre><code>firebase.firestore()
+.collection('proprietary')
+.doc(docID)
+.set(
+  { sharedWith: [{ who: "third@test.com", when: new Date() }] },
+  { merge: true }
+)
+</code></pre>
+
+<p>This says to set the document at <code>proprietary/docID</code> such that <code>sharedWith = [{ who: "third@test.com", when: new Date() }</code> but to not affect any existing document properties.  It's very similar to the <code>update()</code> call you provided however the <code>set()</code> call with create the document if it does not exist while the <code>update()</code> call will fail.</p>
+
+<p>So you have two options to achieve what you want.</p>
+
+<p><strong>Option 1 - Set the whole array</strong></p>
+
+<p>Call <code>set()</code> with the entire contents of the array, which will require reading the current data from the DB first.  If you're concerned about concurrent updates you can do all of this in a transaction.</p>
+
+<p><strong>Option 2 - Use a subcollection</strong></p>
+
+<p>You could make <code>sharedWith</code> a subcollection of the main document. Then
+adding a single item would look like this:</p>
+
+<pre><code>firebase.firestore()
+  .collection('proprietary')
+  .doc(docID)
+  .collection('sharedWith')
+  .add({ who: "third@test.com", when: new Date() })
+</code></pre>
+
+<p>Of course this comes with new limitations. You would not be able to query
+documents based on who they are shared with, nor would you be able to
+get the doc and all of the <code>sharedWith</code> data in a single operation.</p>
+</div>
+<div class="ans"><p class="meta"><b>229 votes</b> · by Doug Galante · 2018-08-10 · <a href="https://stackoverflow.com/a/51794212">original</a></p><p>Firestore now has two functions that allow you to update an array without re-writing the entire thing.</p>
+<p>Link: <a href="https://firebase.google.com/docs/firestore/manage-data/add-data" rel="noreferrer">https://firebase.google.com/docs/firestore/manage-data/add-data</a>, specifically <a href="https://firebase.google.com/docs/firestore/manage-data/add-data#update_elements_in_an_array" rel="noreferrer">https://firebase.google.com/docs/firestore/manage-data/add-data#update_elements_in_an_array</a></p>
+<blockquote>
+<p>Update elements in an array</p>
+<p>If your document contains an array field, you can use <code>arrayUnion()</code> and
+<code>arrayRemove()</code> to add and remove elements. <code>arrayUnion()</code> adds elements
+to an array but only elements not already present. <code>arrayRemove()</code>
+removes all instances of each given element.</p>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>40 votes</b> · by Veeresh Devireddy · 2020-04-07 · <a href="https://stackoverflow.com/a/61094026">original</a></p><p>Here is the latest example from the Firestore documentation:</p>
+
+<p><em>firebase.firestore.FieldValue.</em><a href="https://firebase.google.com/docs/reference/js/firebase.firestore.FieldValue#static-arrayunion" rel="noreferrer">ArrayUnion</a></p>
+
+<pre class="lang-js prettyprint-override"><code>var washingtonRef = db.collection("cities").doc("DC");
+
+// Atomically add a new region to the "regions" array field.
+washingtonRef.update({
+    regions: firebase.firestore.FieldValue.arrayUnion("greater_virginia")
+});
+
+// Atomically remove a region from the "regions" array field.
+washingtonRef.update({
+    regions: firebase.firestore.FieldValue.arrayRemove("east_coast")
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>24 votes</b> · by Gabriel McCallin · 2018-03-01 · <a href="https://stackoverflow.com/a/49058665">original</a></p><p>You can use a transaction (<a href="https://firebase.google.com/docs/firestore/manage-data/transactions" rel="noreferrer">https://firebase.google.com/docs/firestore/manage-data/transactions</a>) to get the array, push onto it and then update the document:</p>
+
+<pre><code>    const booking = { some: "data" };
+    const userRef = this.db.collection("users").doc(userId);
+
+    this.db.runTransaction(transaction =&gt; {
+        // This code may get re-run multiple times if there are conflicts.
+        return transaction.get(userRef).then(doc =&gt; {
+            if (!doc.data().bookings) {
+                transaction.set({
+                    bookings: [booking]
+                });
+            } else {
+                const bookings = doc.data().bookings;
+                bookings.push(booking);
+                transaction.update(userRef, { bookings: bookings });
+            }
+        });
+    }).then(function () {
+        console.log("Transaction successfully committed!");
+    }).catch(function (error) {
+        console.log("Transaction failed: ", error);
+    });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Guru · 2019-03-31 · <a href="https://stackoverflow.com/a/55440082">original</a></p><p>Sorry Late to party but Firestore solved it way back in aug 2018 so If you still looking for that here it is all issues solved with regards to arrays.</p>
+
+<p><a href="https://firebase.googleblog.com/2018/08/better-arrays-in-cloud-firestore.html" rel="noreferrer">https://firebase.googleblog.com/2018/08/better-arrays-in-cloud-firestore.html</a><a href="https://firebase.googleblog.com/2018/08/better-arrays-in-cloud-firestore.html" rel="noreferrer">Official blog post</a></p>
+
+<p>array-contains, arrayRemove, arrayUnion for checking, removing and updating arrays. Hope it helps.</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by Benyam · 2020-11-29 · <a href="https://stackoverflow.com/a/65065000">original</a></p><p>#Edit (add explanation :) )
+say you have an array you want to update your existing firestore document field with. You can use <code>set(yourData, {merge: true} )</code> passing setOptions(second param in set function) with <code>{merge: true}</code> is must in order to merge the changes instead of overwriting. here is what the official documentation says about it</p>
+<blockquote>
+<p>An options object that configures the behavior of set() calls in DocumentReference, WriteBatch, and Transaction. These calls can be configured to perform granular merges instead of overwriting the target documents in their entirety by providing a SetOptions with merge: true.</p>
+</blockquote>
+<p>you can use this</p>
+<pre><code>const yourNewArray = [{who: &quot;first@test.com&quot;, when:timestamp}
+{who: &quot;another@test.com&quot;, when:timestamp}]    
+
+
+collectionRef.doc(docId).set(
+  {
+    proprietary: &quot;jhon&quot;,
+    sharedWith: firebase.firestore.FieldValue.arrayUnion(...yourNewArray),
+  },
+  { merge: true },
+);
+</code></pre>
+<p>hope this helps :)</p>
+</div>
+<p class="meta">Showing 6 of 18 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

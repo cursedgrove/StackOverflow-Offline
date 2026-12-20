@@ -1,0 +1,191 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Restart animation in CSS3: any better way than removing the element?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../css.html">CSS</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Restart animation in CSS3: any better way than removing the element?</h1>
+<p class="meta"><b>132 votes</b> · asked 2011-06-07 by Leo · <span class="tag">javascript</span><span class="tag">css</span> · <a href="https://stackoverflow.com/questions/6268508/restart-animation-in-css3-any-better-way-than-removing-the-element">original on Stack Overflow</a></p>
+<p>I have a CSS3 animation that needs to be restarted on a click. It's a bar showing how much time is left. I'm using the scaleY(0) transform to create the effect.</p>
+
+<p>Now I need to restart the animation by restoring the bar to scaleY(1) and let it go to scaleY(0) again.
+My first attempt to set scaleY(1) failed because it takes the same 15 seconds to bring it back to full length. Even if I change the duration to 0.1 second, I would need to delay or chain the assignment of scaleY(0) to let the bar replenishment complete.
+It feels too complicated for such a simple task.</p>
+
+<p>I also found an interesting tip to restart the animation by removing the element from the document, and then re-inserting a clone of it:
+<a href="http://css-tricks.com/restart-css-animation/">http://css-tricks.com/restart-css-animation/</a></p>
+
+<p>It works, but is there a better way to restart a CSS animation?
+I'm using Prototype and <a href="http://visionmedia.github.com/move.js/">Move.js</a>, but I'm not restricted to them.</p>
+
+<div class="ans acc"><p class="meta"><b>99 votes</b> · ✔ accepted answer · by Lea Verou · 2011-06-10 · <a href="https://stackoverflow.com/a/6303311">original</a></p><p>Just set the <code>animation</code> property via JavaScript to <code>"none"</code> and then set a timeout that changes the property to <code>""</code>, so it inherits from the CSS again.</p>
+
+<p>Demo for Webkit here: <a href="http://jsfiddle.net/leaverou/xK6sa/" rel="noreferrer">http://jsfiddle.net/leaverou/xK6sa/</a>
+However, keep in mind that in real world usage, you should also include -moz- (at least).</p>
+</div>
+<div class="ans"><p class="meta"><b>164 votes</b> · by user · 2017-07-11 · <a href="https://stackoverflow.com/a/45036752">original</a></p><p>No need in timeout, use <a href="27637184.html">reflow</a> to apply the change:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function reset_animation() {
+  var el = document.getElementById('animated');
+  el.style.animation = 'none';
+  el.offsetHeight; /* trigger reflow */
+  el.style.animation = null; 
+}</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>#animated {
+  position: absolute;
+  top: 70px;
+  width: 50px; height: 50px;
+  background-color: black;
+  animation: bounce 3s ease-in-out infinite;
+}
+@keyframes bounce {
+  0% { left: 0; }
+  50% { left: calc( 100% - 50px ); }
+  100% { left: 0; }
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div id="animated"&gt;&lt;/div&gt;
+&lt;button onclick="reset_animation()"&gt;Reset&lt;/button&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>33 votes</b> · by V. Rubinetti · 2021-04-20 · <a href="https://stackoverflow.com/a/67183414">original</a></p><p><a href="https://stackoverflow.com/a/64758985/2750743">@ZachB</a>'s answer about the Web Animation API seems like &quot;right&quot;™ way to do this, but unfortunately seems to require that you define your animations through JavaScript. However it caught my eye and I found something related that's useful:</p>
+<p><a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/getAnimations" rel="noreferrer"><code>Element.getAnimations()</code></a> and <a href="https://developer.mozilla.org/en-US/docs/Web/API/Document/getAnimations" rel="noreferrer"><code>Document.getAnimations()</code></a></p>
+<p>The support for them is pretty good as of 2021.</p>
+<p>In my case, I wanted to restart all the animations on the page at the same time, so all I had to do was this:</p>
+<pre class="lang-js prettyprint-override"><code>const replayAnimations = () =&gt; {
+  document.getAnimations().forEach((anim) =&gt; {
+    anim.cancel();
+    anim.play();
+  });
+};
+</code></pre>
+<p>But in most cases people will probably want to select which animation they restart...</p>
+<p><code>getAnimations</code> returns a bunch of <code>CSSAnimation</code> and <code>CSSTransition</code> objects that look like this:</p>
+<pre class="lang-yaml prettyprint-override"><code>animationName: &quot;fade&quot;
+currentTime: 1500
+effect: KeyframeEffect
+  composite: &quot;replace&quot;
+  pseudoElement: null
+  target: path.line.yellow
+finished: Promise {&lt;fulfilled&gt;: CSSAnimation}
+playState: &quot;finished&quot;
+ready: Promise {&lt;fulfilled&gt;: CSSAnimation}
+replaceState: &quot;active&quot;
+timeline: DocumentTimeline {currentTime: 135640.502}
+
+# ...etc
+</code></pre>
+<p>So you could use the <code>animationName</code> and <code>target</code> properties to select just the animations you want (albeit a little circuitously).</p>
+<hr />
+<p><strong>EDIT</strong></p>
+<p>Here's a handy function that might be more compatible using just <code>Document.getAnimations</code>, with TypeScript thrown in for demonstration:</p>
+<pre class="lang-js prettyprint-override"><code>// restart animations on a given dom element
+export const restartAnimations = (element: Element): void =&gt; {
+  for (const animation of document.getAnimations()) {
+    if (
+      animation.effect instanceof KeyframeEffect &amp;&amp;
+      element.contains(animation.effect.target)
+    ) {
+      animation.cancel();
+      animation.play();
+    }
+  }
+};
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by bigjosh · 2018-08-18 · <a href="https://stackoverflow.com/a/51913832">original</a></p><ol>
+<li>Implement the animation as a CSS descriptor</li>
+<li>Add the descriptor to an element to start the animation</li>
+<li>Use a <code>animationend</code> event handler function to remove the descriptor when the animation completes so that it will be ready to be added again next time you want to restart the animation.</li>
+</ol>
+<pre class="lang-css prettyprint-override"><code>    
+</code></pre>
+<p>Try it here: <a href="https://jsfiddle.net/bigjosh/avp9Lk6r/50/" rel="nofollow noreferrer">jsfiddle</a></p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function startanimation(element) {
+  element.classList.add("animateDescriptor");
+  element.addEventListener("animationend", function() {
+    element.classList.remove("animateDescriptor");
+  });
+}</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>@keyframes fadeinout {
+  from {
+    color: #000000;
+  }
+
+  25% {
+    color: #0000FF;
+  }
+
+  50% {
+    color: #00FF00;
+  }
+
+  75% {
+    color: #FF0000;
+  }
+
+  to {
+    color: #000000;
+  }
+}
+
+.animateDescriptor {
+  animation: fadeinout 1.0s;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div id="animatedText"&gt;
+  Animation happens here
+&lt;/div&gt;
+
+
+
+&lt;button onclick="startanimation(document.getElementById('animatedText'))"&gt;
+    Click to animate above text
+&lt;/button&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Usama Majid · 2020-05-01 · <a href="https://stackoverflow.com/a/61555404">original</a></p><p>You can also use display property, just set the display to none.</p>
+<pre><code>display:none;
+</code></pre>
+<p>and the change backs it to block (or any other property you want).</p>
+<pre><code>display:block;
+</code></pre>
+<p>using JavaScript.</p>
+<p>and it will work amazingly.</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by 12Me21 · 2022-06-06 · <a href="https://stackoverflow.com/a/72525340">original</a></p><p>If you create two identical sets of keyframes, you can &quot;restart&quot; the animation by swapping between them:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function restart_animation(element) {
+  element.classList.toggle('alt')
+}</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>@keyframes spin1 {
+  to { transform: rotateY(360deg); }
+}
+@keyframes spin2 {
+  to { transform: rotateY(360deg); }
+}
+.spin {
+  animation-name: spin1;
+  animation-duration: 2s;
+}
+.alt {
+  animation-name: spin2;
+}
+
+div {
+  width: 100px;
+  background: #8CF;
+  padding: 5px;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div id=_square class=spin&gt;
+  &lt;button onclick="restart_animation(_square)"&gt;
+    Click to restart animation
+  &lt;/button&gt;
+&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<p class="meta">Showing 6 of 15 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,283 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How do I create a GUID / UUID?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How do I create a GUID / UUID?</h1>
+<p class="meta"><b>5502 votes</b> · asked 2008-09-19 by Jason Cohen · <span class="tag">javascript</span><span class="tag">guid</span><span class="tag">uuid</span> · <a href="https://stackoverflow.com/questions/105034/how-do-i-create-a-guid-uuid">original on Stack Overflow</a></p>
+<p>How do I create GUIDs (globally-unique identifiers) in JavaScript? The GUID / UUID should be at least 32 characters and should stay in the ASCII range to avoid trouble when passing them around.</p>
+<p>I'm not sure what routines are available on all browsers, how &quot;random&quot; and seeded the built-in random number generator is, etc.</p>
+
+<div class="ans acc"><p class="meta"><b>2643 votes</b> · ✔ accepted answer · by John Millikin · 2008-09-19 · <a href="https://stackoverflow.com/a/105074">original</a></p><p>UUIDs (Universally Unique IDentifier), also known as GUIDs (Globally Unique IDentifier), according to <a href="https://www.ietf.org/rfc/rfc4122.txt" rel="noreferrer">RFC 4122</a>, are identifiers designed to provide certain uniqueness guarantees.</p>
+<p>While it is possible to implement RFC-compliant UUIDs in a few lines of JavaScript code (e.g., see <a href="https://stackoverflow.com/a/2117523/109538">@broofa's answer</a>, below) there are several common pitfalls:</p>
+<ul>
+<li>Invalid id format (UUIDs must be of the form &quot;<code>xxxxxxxx-xxxx-Mxxx-Nxxx-xxxxxxxxxxxx</code>&quot;, where x is one of [0-9, a-f] <em>M</em> is one of [1-5], and <em>N</em> is [8, 9, a, or b]</li>
+<li>Use of a low-quality source of randomness (such as <code>Math.random</code>)</li>
+</ul>
+<p>Thus, developers writing code for production environments are encouraged to use a rigorous, well-maintained implementation such as the <a href="https://github.com/uuidjs/uuid" rel="noreferrer">uuid</a> module.</p>
+</div>
+<div class="ans"><p class="meta"><b>5768 votes</b> · by broofa · 2010-01-22 · <a href="https://stackoverflow.com/a/2117523">original</a></p><p><em>[Edited 2023-03-05 to reflect latest best-practices for producing RFC4122-compliant UUIDs]</em></p>
+<p><a href="https://developer.mozilla.org/en-US/docs/Web/API/Crypto/randomUUID" rel="noreferrer"><code>crypto.randomUUID()</code></a> is now standard on all modern browsers and JS runtimes.  However, because <a href="https://blog.mozilla.org/security/2018/01/15/secure-contexts-everywhere/" rel="noreferrer">new browser APIs are restricted to secure contexts</a>, this method is only available to pages served locally (<code>localhost</code> or <code>127.0.0.1</code>) or over HTTPS.</p>
+<p>For readers interested in other UUID versions, generating UUIDs on legacy platforms or in non-secure contexts, there is <a href="https://www.npmjs.com/package/uuid" rel="noreferrer">the <code>uuid</code> module</a>.  It is well-tested and supported.</p>
+<p>Failing the above, there is this method (based on the original answer to this question):
+<div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function uuidv4() {
+  return "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c =&gt;
+    (+c ^ crypto.getRandomValues(new Uint8Array(1))[0] &amp; 15 &gt;&gt; +c / 4).toString(16)
+  );
+}
+
+console.log(uuidv4());</code></pre>
+</div>
+</div>
+</p>
+<p>Note: <strong>The use of <em>any</em> UUID generator that relies on <code>Math.random()</code> is strongly discouraged</strong> (including snippets featured in previous versions of this answer) for <a href="https://bocoup.com/blog/random-numbers" rel="noreferrer">reasons best explained here</a>. <em>TL;DR:</em> solutions based on <code>Math.random()</code> do not provide good uniqueness guarantees.</p>
+</div>
+<div class="ans"><p class="meta"><b>1033 votes</b> · by Briguy37 · 2012-01-10 · <a href="https://stackoverflow.com/a/8809472">original</a></p><p>I really like how clean <a href="https://stackoverflow.com/a/2117523/508537">Broofa's answer</a> is, but it's unfortunate that <a href="https://stackoverflow.com/q/6906916/508537">poor implementations of <code>Math.random</code></a> leave the chance for collision.</p>
+<p>Here's a similar <a href="http://www.ietf.org/rfc/rfc4122.txt" rel="noreferrer">RFC4122</a> version 4 compliant solution that solves that issue by offsetting the first 13 hex numbers by a hex portion of the timestamp, and once depleted offsets by a hex portion of the microseconds since pageload.  That way, even if <code>Math.random</code> is on the same seed, both clients would have to generate the UUID the exact same number of microseconds since pageload (if high-perfomance time is supported) AND at the exact same millisecond (or 10,000+ years later) to get the same UUID:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function generateUUID() { // Public Domain/MIT
+    var d = new Date().getTime();//Timestamp
+    var d2 = ((typeof performance !== 'undefined') &amp;&amp; performance.now &amp;&amp; (performance.now()*1000)) || 0;//Time in microseconds since page-load or 0 if unsupported
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+        var r = Math.random() * 16;//random number between 0 and 16
+        if(d &gt; 0){//Use timestamp until depleted
+            r = (d + r)%16 | 0;
+            d = Math.floor(d/16);
+        } else {//Use microseconds since page-load if supported
+            r = (d2 + r)%16 | 0;
+            d2 = Math.floor(d2/16);
+        }
+        return (c === 'x' ? r : (r &amp; 0x3 | 0x8)).toString(16);
+    });
+}
+
+var onClick = function(){
+    document.getElementById('uuid').textContent = generateUUID();
+}
+onClick();</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>#uuid { font-family: monospace; font-size: 1.5em; }</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;p id="uuid"&gt;&lt;/p&gt;
+&lt;button id="generateUUID" onclick="onClick();"&gt;Generate UUID&lt;/button&gt;</code></pre>
+</div>
+</div>
+</p>
+<p><a href="https://jsfiddle.net/briguy37/8eacgpnq/" rel="noreferrer">Here's a fiddle to test.</a></p>
+<hr />
+<h3>Modernized snippet for ES6</h3>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const generateUUID = () =&gt; {
+  let
+    d = new Date().getTime(),
+    d2 = ((typeof performance !== 'undefined') &amp;&amp; performance.now &amp;&amp; (performance.now() * 1000)) || 0;
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c =&gt; {
+    let r = Math.random() * 16;
+    if (d &gt; 0) {
+      r = (d + r) % 16 | 0;
+      d = Math.floor(d / 16);
+    } else {
+      r = (d2 + r) % 16 | 0;
+      d2 = Math.floor(d2 / 16);
+    }
+    return (c == 'x' ? r : (r &amp; 0x3 | 0x8)).toString(16);
+  });
+};
+
+const onClick = (e) =&gt; document.getElementById('uuid').textContent = generateUUID();
+
+document.getElementById('generateUUID').addEventListener('click', onClick);
+
+onClick();</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>#uuid { font-family: monospace; font-size: 1.5em; }</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;p id="uuid"&gt;&lt;/p&gt;
+&lt;button id="generateUUID"&gt;Generate UUID&lt;/button&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>565 votes</b> · by Jeff Ward · 2014-02-22 · <a href="https://stackoverflow.com/a/21963136">original</a></p><p><a href="105034.html">broofa's answer</a> is pretty slick, indeed - impressively clever, really...  RFC4122 compliant, somewhat readable, and compact. Awesome!</p>
+<p>But if you're looking at that regular expression, those many <code>replace()</code> callbacks, <code>toString()</code>'s and <code>Math.random()</code> function calls (where he's only using four bits of the result and wasting the rest), you may start to wonder about performance. Indeed, joelpt even decided to toss out an RFC for generic GUID speed with <code>generateQuickGUID</code>.</p>
+<p><strong>But, can we get speed <em>and</em> RFC compliance? I say, YES!</strong> Can we maintain readability? Well... Not really, but it's easy if you follow along.</p>
+<p>But first, my results, compared to broofa, <code>guid</code> (the accepted answer), and the non-rfc-compliant <code>generateQuickGuid</code>:</p>
+<pre><code>                  Desktop   Android
+           broofa: 1617ms   12869ms
+               e1:  636ms    5778ms
+               e2:  606ms    4754ms
+               e3:  364ms    3003ms
+               e4:  329ms    2015ms
+               e5:  147ms    1156ms
+               e6:  146ms    1035ms
+               e7:  105ms     726ms
+             guid:  962ms   10762ms
+generateQuickGuid:  292ms    2961ms
+  - Note: 500k iterations, results will vary by browser/CPU.
+</code></pre>
+<p>So by my 6th iteration of optimizations, I beat the most popular answer by over <strong>12 times</strong>, the accepted answer by over <strong>9 times</strong>, and the fast-non-compliant answer by <strong>2-3 times</strong>. And I'm still RFC 4122 compliant.</p>
+<p>Interested in how? I've put the full source on <a href="http://jsfiddle.net/jcward/7hyaC/3/" rel="noreferrer">http://jsfiddle.net/jcward/7hyaC/3/</a> and on <a href="https://jsben.ch/xczxS" rel="noreferrer">https://jsben.ch/xczxS</a></p>
+<p>For an explanation, let's start with broofa's code:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function broofa() {
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+        var r = Math.random()*16|0, v = c == 'x' ? r : (r&amp;0x3|0x8);
+        return v.toString(16);
+    });
+}
+
+console.log(broofa())</code></pre>
+</div>
+</div>
+</p>
+<p>So it replaces <code>x</code> with any random hexadecimal digit, <code>y</code> with random data (except forcing the top two bits to <code>10</code> per the RFC spec), and the regex doesn't match the <code>-</code> or <code>4</code> characters, so he doesn't have to deal with them.  Very, very slick.</p>
+<p>The first thing to know is that function calls are expensive, as are regular expressions (though he only uses 1, it has 32 callbacks, one for each match, and in each of the 32 callbacks it calls Math.random() and v.toString(16)).</p>
+<p>The first step toward performance is to eliminate the RegEx and its callback functions and use a simple loop instead.  This means we have to deal with the <code>-</code> and <code>4</code> characters whereas broofa did not.  Also, note that we can use String Array indexing to keep his slick String template architecture:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function e1() {
+    var u='',i=0;
+    while(i++&lt;36) {
+        var c='xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'[i-1],r=Math.random()*16|0,v=c=='x'?r:(r&amp;0x3|0x8);
+        u+=(c=='-'||c=='4')?c:v.toString(16)
+    }
+    return u;
+}
+
+console.log(e1())</code></pre>
+</div>
+</div>
+</p>
+<p>Basically, the same inner logic, except we check for <code>-</code> or <code>4</code>, and using a while loop (instead of <code>replace()</code> callbacks) gets us an almost 3X improvement!</p>
+<p>The next step is a small one on the desktop but makes a decent difference on mobile.  Let's make fewer Math.random() calls and utilize all those random bits instead of throwing 87% of them away with a random buffer that gets shifted out each iteration.  Let's also move that template definition out of the loop, just in case it helps:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function e2() {
+    var u='',m='xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx',i=0,rb=Math.random()*0xffffffff|0;
+    while(i++&lt;36) {
+        var c=m[i-1],r=rb&amp;0xf,v=c=='x'?r:(r&amp;0x3|0x8);
+        u+=(c=='-'||c=='4')?c:v.toString(16);rb=i%8==0?Math.random()*0xffffffff|0:rb&gt;&gt;4
+    }
+    return u
+}
+
+console.log(e2())</code></pre>
+</div>
+</div>
+</p>
+<p>This saves us 10-30% depending on platform.  Not bad.  But the next big step gets rid of the toString function calls altogether with an optimization classic - the look-up table.  A simple 16-element lookup table will perform the job of toString(16) in much less time:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function e3() {
+    var h='0123456789abcdef';
+    var k='xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx';
+    /* same as e4() below */
+}
+function e4() {
+    var h=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f'];
+    var k=['x','x','x','x','x','x','x','x','-','x','x','x','x','-','4','x','x','x','-','y','x','x','x','-','x','x','x','x','x','x','x','x','x','x','x','x'];
+    var u='',i=0,rb=Math.random()*0xffffffff|0;
+    while(i++&lt;36) {
+        var c=k[i-1],r=rb&amp;0xf,v=c=='x'?r:(r&amp;0x3|0x8);
+        u+=(c=='-'||c=='4')?c:h[v];rb=i%8==0?Math.random()*0xffffffff|0:rb&gt;&gt;4
+    }
+    return u
+}
+
+console.log(e4())</code></pre>
+</div>
+</div>
+</p>
+<p>The next optimization is another classic.  Since we're only handling four bits of output in each loop iteration, let's cut the number of loops in half and process eight bits in each iteration.  This is tricky since we still have to handle the RFC compliant bit positions, but it's not too hard.  We then have to make a larger lookup table (16x16, or 256) to store 0x00 - 0xFF, and we build it only once, outside the e5() function.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var lut = []; for (var i=0; i&lt;256; i++) { lut[i] = (i&lt;16?'0':'')+(i).toString(16); }
+function e5() {
+    var k=['x','x','x','x','-','x','x','-','4','x','-','y','x','-','x','x','x','x','x','x'];
+    var u='',i=0,rb=Math.random()*0xffffffff|0;
+    while(i++&lt;20) {
+        var c=k[i-1],r=rb&amp;0xff,v=c=='x'?r:(c=='y'?(r&amp;0x3f|0x80):(r&amp;0xf|0x40));
+        u+=(c=='-')?c:lut[v];rb=i%4==0?Math.random()*0xffffffff|0:rb&gt;&gt;8
+    }
+    return u
+}
+
+console.log(e5())</code></pre>
+</div>
+</div>
+</p>
+<p>I tried an e6() that processes 16-bits at a time, still using the 256-element <a href="https://en.wikipedia.org/wiki/Lookup_table" rel="noreferrer">LUT</a>, and it showed the diminishing returns of optimization.  Though it had fewer iterations, the inner logic was complicated by the increased processing, and it performed the same on desktop, and only ~10% faster on mobile.</p>
+<p>The final optimization technique to apply - unroll the loop.  Since we're looping a fixed number of times, we can technically write this all out by hand.  I tried this once with a single random variable, <code>r</code>, that I kept reassigning, and performance tanked.  But with four variables assigned random data up front, then using the lookup table, and applying the proper RFC bits, this version smokes them all:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var lut = []; for (var i=0; i&lt;256; i++) { lut[i] = (i&lt;16?'0':'')+(i).toString(16); }
+function e7()
+{
+    var d0 = Math.random()*0xffffffff|0;
+    var d1 = Math.random()*0xffffffff|0;
+    var d2 = Math.random()*0xffffffff|0;
+    var d3 = Math.random()*0xffffffff|0;
+    return lut[d0&amp;0xff]+lut[d0&gt;&gt;8&amp;0xff]+lut[d0&gt;&gt;16&amp;0xff]+lut[d0&gt;&gt;24&amp;0xff]+'-'+
+    lut[d1&amp;0xff]+lut[d1&gt;&gt;8&amp;0xff]+'-'+lut[d1&gt;&gt;16&amp;0x0f|0x40]+lut[d1&gt;&gt;24&amp;0xff]+'-'+
+    lut[d2&amp;0x3f|0x80]+lut[d2&gt;&gt;8&amp;0xff]+'-'+lut[d2&gt;&gt;16&amp;0xff]+lut[d2&gt;&gt;24&amp;0xff]+
+    lut[d3&amp;0xff]+lut[d3&gt;&gt;8&amp;0xff]+lut[d3&gt;&gt;16&amp;0xff]+lut[d3&gt;&gt;24&amp;0xff];
+}
+
+console.log(e7())</code></pre>
+</div>
+</div>
+</p>
+<p>Modualized:  <a href="http://jcward.com/UUID.js" rel="noreferrer">http://jcward.com/UUID.js</a> - <code>UUID.generate()</code></p>
+<p>The funny thing is, generating 16 bytes of random data is the easy part.  The whole trick is expressing it in <em>string</em> format with RFC compliance, and it's most tightly accomplished with 16 bytes of random data, an unrolled loop and lookup table.</p>
+<p>I hope my logic is correct -- it's very easy to make a mistake in this kind of tedious bit work. But the outputs look good to me. I hope you enjoyed this mad ride through code optimization!</p>
+<p><strong>Be advised:</strong> my primary goal was to show and teach potential optimization strategies.  Other answers cover important topics such as collisions and truly random numbers, which are important for generating good UUIDs.</p>
+</div>
+<div class="ans"><p class="meta"><b>235 votes</b> · by Simon Rigét · 2017-05-19 · <a href="https://stackoverflow.com/a/44078785">original</a></p><p>Use:</p>
+<pre><code>let uniqueId = Date.now().toString(36) + Math.random().toString(36).substring(2);
+</code></pre>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="false" data-babel="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>document.getElementById("unique").innerHTML =
+  Math.random().toString(36).substring(2) + (new Date()).getTime().toString(36);</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div id="unique"&gt;
+&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+<p>If IDs are generated more than 1 millisecond apart, they are 100% unique.</p>
+<p>If two IDs are generated at shorter intervals, and assuming that the random method is truly random, this would generate IDs that are 99.99999999999999% likely to be globally unique (collision in 1 of 10^15).</p>
+<p>You can increase this number by adding more digits, but to generate 100% unique IDs you will need to use a global counter.</p>
+<p>If you need RFC compatibility, this formatting will pass as a valid version 4 GUID:</p>
+<pre><code>let u = Date.now().toString(16) + Math.random().toString(16) + '0'.repeat(16);
+let guid = [u.substr(0,8), u.substr(8,4), '4000-8' + u.substr(13,3), u.substr(16,12)].join('-');
+</code></pre>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="false" data-babel="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>let u = Date.now().toString(16)+Math.random().toString(16)+'0'.repeat(16);
+let guid = [u.substr(0,8), u.substr(8,4), '4000-8' + u.substr(13,3), u.substr(16,12)].join('-');
+document.getElementById("unique").innerHTML = guid;</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div id="unique"&gt;
+&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+<p>The above code follow the intention, but not the letter of the RFC. Among other discrepancies it's a few random digits short. (Add more random digits if you need it) The upside is that this is really fast :)
+You can <a href="https://www.freecodeformat.com/validate-uuid-guid.php" rel="noreferrer">test validity of your GUID here</a></p>
+</div>
+<div class="ans"><p class="meta"><b>195 votes</b> · by Kevin Hakanson · 2009-05-16 · <a href="https://stackoverflow.com/a/873856">original</a></p><p>Here's some code based on <a href="http://www.ietf.org/rfc/rfc4122.txt" rel="noreferrer">RFC 4122</a>, section 4.4 (Algorithms for Creating a UUID from Truly Random or Pseudo-Random Number).</p>
+
+<pre><code>function createUUID() {
+    // http://www.ietf.org/rfc/rfc4122.txt
+    var s = [];
+    var hexDigits = "0123456789abcdef";
+    for (var i = 0; i &lt; 36; i++) {
+        s[i] = hexDigits.substr(Math.floor(Math.random() * 0x10), 1);
+    }
+    s[14] = "4";  // bits 12-15 of the time_hi_and_version field to 0010
+    s[19] = hexDigits.substr((s[19] &amp; 0x3) | 0x8, 1);  // bits 6-7 of the clock_seq_hi_and_reserved to 01
+    s[8] = s[13] = s[18] = s[23] = "-";
+
+    var uuid = s.join("");
+    return uuid;
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 77 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

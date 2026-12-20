@@ -1,0 +1,145 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PaymentResponse: retry() method</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="paymentresponse/retry"><main><h1>PaymentResponse: retry() method</h1><p class="meta"><b>Needs a secure page:</b> works on <code>https://</code> sites and on <code>localhost</code>.</p>
+<p>The <a href="../index.html"><code>PaymentResponse</code></a> interface's
+<strong><code>retry()</code></strong> method makes it possible to ask the user to
+retry a payment after an error occurs during processing.</p>
+<p>This lets your app
+gracefully deal with situations such as invalid shipping addresses or declined credit
+cards.</p>
+<h2 id="syntax">Syntax</h2>
+<pre><code class="language-js-nolint">retry(errorFields)
+</code></pre>
+<h3 id="parameters">Parameters</h3>
+<ul>
+<li><code>errorFields</code>
+<ul>
+<li class="def">An object, with the following properties:
+<ul>
+<li><code>error</code> <em>(optional)</em>
+<ul>
+<li class="def">A general description of a payment error from which the user may attempt to recover by retrying the payment, possibly after correcting mistakes in the payment information. <code>error</code> can be provided all by itself to provide only a generic error message, or in concert with the other properties to serve as an overview while other properties' values guide the user to errors in specific fields in the payment form.</li>
+</ul>
+</li>
+<li><code>paymentMethod</code> <em>(optional)</em>
+<ul>
+<li class="def">Any payment-method-specific errors which may have occurred. This object's contents will vary depending on the payment method used.</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<h3 id="return_value">Return value</h3>
+<p>A <a href="../../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a> which is resolved when the payment is successfully completed.
+The promise is rejected with an appropriate exception value if the payment fails again.</p>
+<p>Typically you will use this by calling <a href="../../paymentrequest/show/index.html"><code>show()</code></a>,
+then entering a loop or recursive function that checks the
+<a href="../index.html"><code>PaymentResponse</code></a> for errors or other reasons to retry the payment request.
+If a retry is needed, the loop calls <code>retry()</code>, then loops back to check the
+response when it comes in. The loop exits only when the user either cancels the payment
+request or the request is successful.</p>
+<p>See the <a href="#examples">example</a> below for a thorough example, but the basic
+concept, in outline form, is:</p>
+<ol>
+<li>
+<p>Create a new <a href="../../paymentrequest/index.html"><code>PaymentRequest</code></a>
+(<code>new</code> <a href="../../paymentrequest/paymentrequest/index.html"><code>PaymentRequest()</code></a>)</p>
+</li>
+<li>
+<p>Display the payment request (<a href="../../paymentrequest/show/index.html"><code>PaymentRequest.show()</code></a>)</p>
+</li>
+<li>
+<p>If <code>show()</code> resolves, the returned <a href="../index.html"><code>PaymentResponse</code></a>
+describes the requested payment and the options chosen by the user. Continue with the following steps:</p>
+<ol>
+<li>Validate the returned response; if there are any fields whose values are not
+acceptable, call the response's <a href="../complete/index.html"><code>complete()</code></a> method with a value of <code>&quot;fail&quot;</code> to indicate failure.</li>
+<li>If the response's data is valid and acceptable, call
+<code>complete(&quot;success&quot;)</code> to finalize the payment and process it.</li>
+</ol>
+</li>
+<li>
+<p>If <code>show()</code> is rejected, the payment request failed, usually because
+either there's already one being processed, because the <a href="https://developer.mozilla.org/en-US/docs/Glossary/user_agent">user agent</a>
+doesn't support any of the specified payment methods, or because of a security issue.
+See the <a href="../../paymentrequest/show/index.html#exceptions">list of exceptions</a> for <code>show()</code> for further details. Call
+<code>complete(&quot;fail&quot;)</code> to close the payment request.</p>
+</li>
+</ol>
+<pre><code class="language-js">async function handlePayment() {
+  const payRequest = new PaymentRequest(methodData, details, options);
+
+  try {
+    let payResponse = await payRequest.show();
+
+    while (validate(payResponse)) {
+      /* let the user edit the payment information,
+         wait until they submit */
+      await response.retry();
+    }
+    await payResponse.complete(&quot;success&quot;);
+  } catch (err) {
+    /* handle the exception */
+  }
+}
+</code></pre>
+<h2 id="examples">Examples</h2>
+<pre><code class="language-js">async function doPaymentRequest() {
+  const request = new PaymentRequest(methodData, details, options);
+  const response = await request.show();
+  await recursiveValidate(request, response);
+  await response.complete(&quot;success&quot;);
+}
+
+// Keep validating until the data looks good!
+async function recursiveValidate(request, response) {
+  const promisesToFixThings = [];
+  const errors = await validate(request, response);
+  if (!errors) {
+    return;
+  }
+  if (errors.shippingAddress) {
+    // &quot;shippingaddresschange&quot; fired at request object
+    const promise = fixField(
+      request,
+      &quot;shippingaddresschange&quot;,
+      shippingValidator,
+    );
+    promisesToFixThings.push(promise);
+  }
+  if (errors.payer) {
+    // &quot;payerdetailchange&quot; fired at response object
+    const promise = fixField(response, &quot;payerdetailchange&quot;, payerValidator);
+    promisesToFixThings.push(promise);
+  }
+  await Promise.all([response.retry(errors), ...promisesToFixThings]);
+  await recursiveValidate(request, response);
+}
+
+function fixField(requestOrResponse, event, validator) {
+  return new Promise((resolve) =&gt; {
+    // Browser keeps calling this until promise resolves.
+    requestOrResponse.addEventListener(event, async function listener(ev) {
+      const promiseToValidate = validator(requestOrResponse);
+      ev.updateWith(promiseToValidate);
+      const errors = await promiseToValidate;
+      if (!errors) {
+        // yay! fixed!
+        event.removeEventListener(event, listener);
+        resolve();
+      }
+    });
+  });
+}
+
+doPaymentRequest();
+</code></pre>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://w3c.github.io/payment-request/#dom-paymentresponse-retry">w3c.github.io/payment-request/#dom-paymentresponse-retry</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>retry</code></th><td class="yes">✔ Since 78</td><td class="yes">✔ Since 79</td><td class="no">✘ Off by default</td><td class="yes">✔ Since 12.1</td><td class="yes">✔ Since 78</td><td class="yes">✔ Since 11.3</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../index.html"><code>PaymentResponse</code></a> interface.</li>
+</ul>
+<hr><p class="meta">“PaymentResponse: retry() method” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/PaymentResponse/retry/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/PaymentResponse/retry">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

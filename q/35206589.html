@@ -1,0 +1,403 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to download fetch response in react as file</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to download fetch response in react as file</h1>
+<p class="meta"><b>80 votes</b> · asked 2016-02-04 by Rafael Korbas · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">flux</span><span class="tag">reactjs-flux</span> · <a href="https://stackoverflow.com/questions/35206589/how-to-download-fetch-response-in-react-as-file">original on Stack Overflow</a></p>
+<p>Here is the code in <code>actions.js</code></p>
+<pre><code>export function exportRecordToExcel(record) {
+    return ({fetch}) =&gt; ({
+        type: EXPORT_RECORD_TO_EXCEL,
+        payload: {
+            promise: fetch('/records/export', {
+                credentials: 'same-origin',
+                method: 'post',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(data)
+            }).then(function(response) {
+                return response;
+            })
+        }
+    });
+}
+</code></pre>
+<p>The returned response is an <code>.xlsx</code> file. I want the user to be able to save it as a file, but nothing happens. I assume the server is returning the right type of response because in the console it says</p>
+<pre><code>Content-Disposition:attachment; filename=&quot;report.xlsx&quot;
+</code></pre>
+<p>What am I missing? What should I do in the reducer?</p>
+
+<div class="ans acc"><p class="meta"><b>61 votes</b> · ✔ accepted answer · by Nate · 2016-03-17 · <a href="https://stackoverflow.com/a/36075562">original</a></p><p>Browser technology currently doesn't support downloading a file directly from an Ajax request. The work around is to add a hidden form and submit it behind the scenes to get the browser to trigger the Save dialog.</p>
+
+<p>I'm running a standard Flux implementation so I'm not sure what the exact Redux (Reducer) code should be, but the workflow I just created for a file download goes like this...</p>
+
+<ol>
+<li>I have a React component called <code>FileDownload</code>. All this component does is render a hidden form and then, inside <code>componentDidMount</code>, immediately submit the form and call it's <code>onDownloadComplete</code> prop.</li>
+<li>I have another React component, we'll call it <code>Widget</code>, with a download button/icon (many actually... one for each item in a table). <code>Widget</code> has corresponding action and store files. <code>Widget</code> imports <code>FileDownload</code>.</li>
+<li><code>Widget</code> has two methods related to the download: <code>handleDownload</code> and <code>handleDownloadComplete</code>.</li>
+<li><code>Widget</code> store has a property called <code>downloadPath</code>. It's set to <code>null</code> by default. When it's value is set to <code>null</code>, there is no file download in progress and the <code>Widget</code> component does not render the <code>FileDownload</code> component.</li>
+<li>Clicking the button/icon in <code>Widget</code> calls the <code>handleDownload</code> method which triggers a <code>downloadFile</code> action. The <code>downloadFile</code> action does NOT make an Ajax request. It dispatches a <code>DOWNLOAD_FILE</code> event to the store sending along with it the <code>downloadPath</code> for the file to download. The store saves the <code>downloadPath</code> and emits a change event.</li>
+<li>Since there is now a <code>downloadPath</code>, <code>Widget</code> will render <code>FileDownload</code> passing in the necessary props including <code>downloadPath</code> as well as the <code>handleDownloadComplete</code> method as the value for <code>onDownloadComplete</code>.</li>
+<li>When <code>FileDownload</code> is rendered and the form is submitted with <code>method="GET"</code> (POST should work too) and <code>action={downloadPath}</code>, the server response will now trigger the browser's Save dialog for the target download file (tested in IE 9/10, latest Firefox and Chrome).</li>
+<li>Immediately following the form submit, <code>onDownloadComplete</code>/<code>handleDownloadComplete</code> is called. This triggers another action that dispatches a <code>DOWNLOAD_FILE</code> event. However, this time <code>downloadPath</code> is set to <code>null</code>. The store saves the <code>downloadPath</code> as <code>null</code> and emits a change event.</li>
+<li>Since there is no longer a <code>downloadPath</code> the <code>FileDownload</code> component is not rendered in <code>Widget</code> and the world is a happy place.</li>
+</ol>
+
+<p>Widget.js - partial code only</p>
+
+<pre><code>import FileDownload from './FileDownload';
+
+export default class Widget extends Component {
+    constructor(props) {
+        super(props);
+        this.state = widgetStore.getState().toJS();
+    }
+
+    handleDownload(data) {
+        widgetActions.downloadFile(data);
+    }
+
+    handleDownloadComplete() {
+        widgetActions.downloadFile();
+    }
+
+    render() {
+        const downloadPath = this.state.downloadPath;
+
+        return (
+
+            // button/icon with click bound to this.handleDownload goes here
+
+            {downloadPath &amp;&amp;
+                &lt;FileDownload
+                    actionPath={downloadPath}
+                    onDownloadComplete={this.handleDownloadComplete}
+                /&gt;
+            }
+        );
+    }
+</code></pre>
+
+<p>widgetActions.js - partial code only</p>
+
+<pre><code>export function downloadFile(data) {
+    let downloadPath = null;
+
+    if (data) {
+        downloadPath = `${apiResource}/${data.fileName}`;
+    }
+
+    appDispatcher.dispatch({
+        actionType: actionTypes.DOWNLOAD_FILE,
+        downloadPath
+    });
+}
+</code></pre>
+
+<p>widgetStore.js - partial code only</p>
+
+<pre><code>let store = Map({
+    downloadPath: null,
+    isLoading: false,
+    // other store properties
+});
+
+class WidgetStore extends Store {
+    constructor() {
+        super();
+        this.dispatchToken = appDispatcher.register(action =&gt; {
+            switch (action.actionType) {
+                case actionTypes.DOWNLOAD_FILE:
+                    store = store.merge({
+                        downloadPath: action.downloadPath,
+                        isLoading: !!action.downloadPath
+                    });
+                    this.emitChange();
+                    break;
+</code></pre>
+
+<p>FileDownload.js<br>
+- complete, fully functional code ready for copy and paste<br>
+- React 0.14.7 with Babel 6.x ["es2015", "react", "stage-0"]<br>
+- form needs to be <code>display: none</code> which is what the "hidden" <code>className</code> is for </p>
+
+<pre><code>import React, {Component, PropTypes} from 'react';
+import ReactDOM from 'react-dom';
+
+function getFormInputs() {
+    const {queryParams} = this.props;
+
+    if (queryParams === undefined) {
+        return null;
+    }
+
+    return Object.keys(queryParams).map((name, index) =&gt; {
+        return (
+            &lt;input
+                key={index}
+                name={name}
+                type="hidden"
+                value={queryParams[name]}
+            /&gt;
+        );
+    });
+}
+
+export default class FileDownload extends Component {
+
+    static propTypes = {
+        actionPath: PropTypes.string.isRequired,
+        method: PropTypes.string,
+        onDownloadComplete: PropTypes.func.isRequired,
+        queryParams: PropTypes.object
+    };
+
+    static defaultProps = {
+        method: 'GET'
+    };
+
+    componentDidMount() {
+        ReactDOM.findDOMNode(this).submit();
+        this.props.onDownloadComplete();
+    }
+
+    render() {
+        const {actionPath, method} = this.props;
+
+        return (
+            &lt;form
+                action={actionPath}
+                className="hidden"
+                method={method}
+            &gt;
+                {getFormInputs.call(this)}
+            &lt;/form&gt;
+        );
+    }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>45 votes</b> · by Anton Philin · 2016-12-26 · <a href="https://stackoverflow.com/a/41332894">original</a></p><p>You can use these two libs to download files <a href="http://danml.com/download.html" rel="noreferrer">http://danml.com/download.html</a> <a href="https://github.com/eligrey/FileSaver.js/#filesaverjs" rel="noreferrer">https://github.com/eligrey/FileSaver.js/#filesaverjs</a></p>
+
+<p>example</p>
+
+<pre><code>//  for FileSaver
+import FileSaver from 'file-saver';
+export function exportRecordToExcel(record) {
+      return ({fetch}) =&gt; ({
+        type: EXPORT_RECORD_TO_EXCEL,
+        payload: {
+          promise: fetch('/records/export', {
+            credentials: 'same-origin',
+            method: 'post',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(data)
+          }).then(function(response) {
+            return response.blob();
+          }).then(function(blob) {
+            FileSaver.saveAs(blob, 'nameFile.zip');
+          })
+        }
+      });
+
+//  for download 
+let download = require('./download.min');
+export function exportRecordToExcel(record) {
+      return ({fetch}) =&gt; ({
+        type: EXPORT_RECORD_TO_EXCEL,
+        payload: {
+          promise: fetch('/records/export', {
+            credentials: 'same-origin',
+            method: 'post',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(data)
+          }).then(function(response) {
+            return response.blob();
+          }).then(function(blob) {
+            download (blob);
+          })
+        }
+      });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by sharath shankar · 2021-01-07 · <a href="https://stackoverflow.com/a/65609170">original</a></p><p>This worked for me.</p>
+<pre><code>const requestOptions = {
+method: 'GET',
+headers: { 'Content-Type': 'application/json' }
+};
+
+fetch(`${url}`, requestOptions)
+.then((res) =&gt; {
+    return res.blob();
+})
+.then((blob) =&gt; {
+    const href = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = href;
+    link.setAttribute('download', 'config.json'); //or any other extension
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+})
+.catch((err) =&gt; {
+    return Promise.reject({ Error: 'Something Went Wrong', err });
+})
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by Stan · 2019-01-25 · <a href="https://stackoverflow.com/a/54373308">original</a></p><p>I have faced the same problem once too.
+I have solved it by creating on empty link with a ref to it like so:</p>
+
+<pre><code>linkRef = React.createRef();
+render() {
+    return (
+        &lt;a ref={this.linkRef}/&gt;
+    );
+}
+</code></pre>
+
+<p>and in my fetch function i have done something like this:</p>
+
+<pre><code>fetch(/*your params*/)
+    }).then(res =&gt; {
+        return res.blob();
+    }).then(blob =&gt; {
+        const href = window.URL.createObjectURL(blob);
+        const a = this.linkRef.current;
+        a.download = 'Lebenslauf.pdf';
+        a.href = href;
+        a.click();
+        a.href = '';
+    }).catch(err =&gt; console.error(err));
+</code></pre>
+
+<p>basically i have assigned the blobs url(href) to the link, set the download attribute and enforce one click on the link.
+As far as i understand this is the "basic" idea of the answer provided by @Nate.
+I dont know if this is a good idea to do it this way... I did.</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Raluca Popa · 2020-08-14 · <a href="https://stackoverflow.com/a/63416935">original</a></p><p>I managed to download the file generated by the rest API URL much easier with this kind of code which worked just fine on my local:</p>
+<pre><code>    import React, {Component} from &quot;react&quot;;
+    import {saveAs} from &quot;file-saver&quot;;
+
+    class MyForm extends Component {
+
+    constructor(props) {
+        super(props);
+        this.handleSubmit = this.handleSubmit.bind(this);
+    }
+
+    handleSubmit(event) {
+        event.preventDefault();
+        const form = event.target;
+        let queryParam = buildQueryParams(form.elements);
+
+        let url = 'http://localhost:8080/...whatever?' + queryParam;
+
+        fetch(url, {
+            method: 'GET',
+            headers: {
+                // whatever
+            },
+        })
+            .then(function (response) {
+                    return response.blob();
+                }
+            )
+            .then(function(blob) {
+                saveAs(blob, &quot;yourFilename.xlsx&quot;);
+            })
+            .catch(error =&gt; {
+                //whatever
+            })
+    }
+
+    render() {
+        return (
+            &lt;form onSubmit={this.handleSubmit} id=&quot;whateverFormId&quot;&gt;
+                &lt;table&gt;
+                    &lt;tbody&gt;
+                    &lt;tr&gt;
+                        &lt;td&gt;
+                            &lt;input type=&quot;text&quot; key=&quot;myText&quot; name=&quot;myText&quot; id=&quot;myText&quot;/&gt;
+                        &lt;/td&gt;
+                        &lt;td&gt;&lt;input key=&quot;startDate&quot; name=&quot;from&quot; id=&quot;startDate&quot; type=&quot;date&quot;/&gt;&lt;/td&gt;
+                        &lt;td&gt;&lt;input key=&quot;endDate&quot; name=&quot;to&quot; id=&quot;endDate&quot; type=&quot;date&quot;/&gt;&lt;/td&gt;
+                    &lt;/tr&gt;
+                    &lt;tr&gt;
+                        &lt;td colSpan=&quot;3&quot; align=&quot;right&quot;&gt;
+                            &lt;button&gt;Export&lt;/button&gt;
+                        &lt;/td&gt;
+                    &lt;/tr&gt;
+
+                    &lt;/tbody&gt;
+                &lt;/table&gt;
+            &lt;/form&gt;
+        );
+    }
+}
+
+function buildQueryParams(formElements) {
+    let queryParam = &quot;&quot;;
+
+    //do code here
+    
+    return queryParam;
+}
+
+export default MyForm;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by NSjonas · 2022-07-14 · <a href="https://stackoverflow.com/a/72989485">original</a></p><p>I think this solution is maybe a bit more &quot;reactive&quot; than others:</p>
+<pre><code>import React, { forwardRef, useImperativeHandle, useLayoutEffect, useState } from 'react';
+
+export interface DownloadHandle {
+  download: (params: { title: string; data?: Blob }) =&gt; void;
+}
+
+export const Download = forwardRef&lt;DownloadHandle, {}&gt;((props, ref) =&gt; {
+  const linkRef = React.useRef&lt;HTMLAnchorElement&gt;(null);
+  const [download, setDownload] = useState&lt;{ title: string; data: Blob }&gt;();
+  useImperativeHandle(ref, () =&gt; ({
+    download: (params) =&gt; {
+      if (params.data) {
+        setDownload(params as typeof download);
+      }
+    },
+  }));
+
+  //trigger download and clear data
+  useLayoutEffect(() =&gt; {
+    if (download) {
+      linkRef?.current?.click();
+    }
+    setDownload(undefined);
+  }, [download]);
+
+  if (!download) {
+    return null;
+  }
+  const { title, data } = download;
+  return &lt;a href={window.URL.createObjectURL(data)} download={title} ref={linkRef} /&gt;;
+});
+
+export type DownloadElement = React.ElementRef&lt;typeof Download&gt;;
+</code></pre>
+<p><strong>Usage</strong></p>
+<pre><code>const App = () =&gt; {
+
+  const downloadRef = useRef&lt;DownloadElement&gt;(null);
+
+  const handleDownload = () =&gt; {
+    fetch(url, requestOptions)
+    .then((res) =&gt; res.blob())
+    .then((data) =&gt; {
+      downloadRef.current?.download({ title: `myFile.txt`, data});
+    });
+  }
+
+  return (
+    &lt;div&gt;
+      &lt;Download ref={downloadRef} /&gt;
+      &lt;button onClick={}&gt;Download&lt;/button&gt;
+    &lt;/div&gt;
+  )
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 7 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

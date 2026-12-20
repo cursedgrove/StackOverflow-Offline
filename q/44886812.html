@@ -1,0 +1,229 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to display a &quot;loading&quot; animation while a lazy-loaded route component is being loaded?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to display a &quot;loading&quot; animation while a lazy-loaded route component is being loaded?</h1>
+<p class="meta"><b>48 votes</b> · asked 2017-07-03 by Decade Moon · <span class="tag">javascript</span><span class="tag">webpack</span><span class="tag">vue.js</span><span class="tag">vue-router</span> · <a href="https://stackoverflow.com/questions/44886812/how-to-display-a-loading-animation-while-a-lazy-loaded-route-component-is-bein">original on Stack Overflow</a></p>
+<p>I have split my app into multiple chunks with webpack's code splitting feature so that the entire application bundle isn't downloaded when the user visits my webpage.</p>
+<p>The chunks that some routes require can be reasonably large and may take a noticeable amount of time to download. This is fine, except the user is not aware that the page is actually loading when they click an internal link, so I need to somehow display a loading animation or something.</p>
+<p>My router is configured like this:</p>
+<pre><code>[
+  {
+    path: '/',
+    component: () =&gt; import(/* webpackChunkName: 'landing' */ './landing.vue'),
+  },
+  {
+    path: '/foo',
+    component: () =&gt; import(/* webpackChunkName: 'main' */ './foo.vue'),
+  },
+  {
+    path: '/bar',
+    component: () =&gt; import(/* webpackChunkName: 'main' */ './bar.vue'),
+  },
+]
+</code></pre>
+<p><a href="https://v2.vuejs.org/v2/guide/components.html#Advanced-Async-Components" rel="noreferrer">Advanced Async Components</a> in the Vue.js guide shows how to display a particular &quot;loading&quot; component while the component is being resolved -- this is exactly what I need, however it also says:</p>
+<blockquote>
+<p>Note that when used as a route component in vue-router, these properties will be ignored because async components are resolved upfront before the route navigation happens.</p>
+</blockquote>
+<p>How can I achieve this in vue-router? If this is not possible, lazily-loaded components would be pretty much useless to me because it would provide a poor experience to the user.</p>
+
+<div class="ans acc"><p class="meta"><b>68 votes</b> · ✔ accepted answer · by Linus Borg · 2017-07-03 · <a href="https://stackoverflow.com/a/44887358">original</a></p><p>You can use navigation guards to activate/deactivate a loading state that shows/hides a loading component:</p>
+<p>If you would like to use something like &quot;nprogress&quot; you can do it like this:</p>
+<p><a href="http://jsfiddle.net/xgrjzsup/2669/" rel="noreferrer">http://jsfiddle.net/xgrjzsup/2669/</a></p>
+<pre><code>const router = new VueRouter({
+  routes
+})
+
+router.beforeEach((to, from, next) =&gt; {
+  NProgress.start()
+  next()
+})
+router.afterEach(() =&gt; {
+  NProgress.done()
+})
+</code></pre>
+<p>Alternatively, if you want to show someting in-place:</p>
+<p><a href="http://jsfiddle.net/h4x8ebye/1/" rel="noreferrer">http://jsfiddle.net/h4x8ebye/1/</a></p>
+<pre><code>Vue.component('loading',{ template: '&lt;div&gt;Loading!&lt;/div&gt;'})
+
+const router = new VueRouter({
+  routes
+})
+
+const app = new Vue({
+  data: { loading: false },
+  router
+}).$mount('#app')
+
+router.beforeEach((to, from, next) =&gt; {
+  app.loading = true
+    next()
+})
+
+router.afterEach(() =&gt; {
+  setTimeout(() =&gt; app.loading = false, 1500) // timeout for demo purposes
+})
+</code></pre>
+<p>Then in the template:</p>
+<pre><code>&lt;loading v-if=&quot;$root.loading&quot;&gt;&lt;/loading&gt;
+  &lt;router-view v-else&gt;&lt;/router-view&gt;
+</code></pre>
+<p>That could also be easily encapsulated in a very small component instead of using the <code>$root</code> component for the loading state.</p>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by Decade Moon · 2019-05-11 · <a href="https://stackoverflow.com/a/56090061">original</a></p><p>For what it's worth, I'll share what I ended up doing for my situation.</p>
+
+<p>I'm using Vuex so it was easy to create an app-wide "loading" state which any component can access, but you can use whatever mechanism you want to share this state.</p>
+
+<p>Simplified, it works like this:</p>
+
+<pre class="lang-js prettyprint-override"><code>function componentLoader(store, fn) {
+  return () =&gt; {
+    // (Vuex) Loading begins now
+    store.commit('LOADING_BAR_TASK_BEGIN');
+
+    // (Vuex) Call when loading is done
+    const done = () =&gt; store.commit('LOADING_BAR_TASK_END');
+
+    const promise = fn();
+    promise.then(done, done);
+    return promise;
+  };
+}
+
+function createRoutes(store) {
+  const load = fn =&gt; componentLoader(store, fn);
+
+  return [
+    {
+      path: '/foo',
+      component: load(() =&gt; import('./components/foo.vue')),
+    },
+    {
+      path: '/bar',
+      component: load(() =&gt; import('./components/bar.vue')),
+    },
+  ];
+}
+</code></pre>
+
+<p>So all I have to do is wrap every <code>() =&gt; import()</code> by my <code>load()</code> function which takes care of setting the loading state. Loading is determined by observing the promise directly instead of relying on router-specific before/after hooks.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by The Jared Wilcurt · 2024-05-04 · <a href="https://stackoverflow.com/a/78429258">original</a></p><p>The top answer links to JSFiddles that don't work because they use @latest (loads Vue 3) but uses Vue 2's API. I've corrected these:</p>
+<ul>
+<li><strong>NProgress + Vue 2 + Vue-Router 3:</strong> <a href="https://jsfiddle.net/8f32yrL9" rel="nofollow noreferrer">https://jsfiddle.net/8f32yrL9</a></li>
+<li><strong>NProgress + Vue 3 + Vue-Router 4:</strong> <a href="https://jsfiddle.net/8f32yrL9/1" rel="nofollow noreferrer">https://jsfiddle.net/8f32yrL9/1</a></li>
+</ul>
+<p>The main difference is the router definition now requires a history option because Vue-Router 3 auto-picked the most logical one for you, where as Vue-Router 4 is more annoying and doesn't. Also I added a scroll behavior function because it isn't well documented that you need a Promise/Resolve when using lazy loading, which I assume is why most people are on this SO page. Also the <code>createRouter</code> API is new in Vue-Router 4 to match the new Vue 3 <code>createApp</code> API change.</p>
+<pre class="lang-js prettyprint-override"><code>const router = VueRouter.createRouter({
+  history: VueRouter.createWebHashHistory(),
+  routes,
+  scrollBehavior: function () {
+    return new Promise((resolve) =&gt; {
+      resolve({ left: 0, top: 0 });
+    });
+  }
+});
+</code></pre>
+<p>Other than that, it's just how you mount with the new API.</p>
+<pre class="lang-js prettyprint-override"><code>const app = Vue.createApp();
+app.use(router);
+app.mount('#app');
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Rahman Rezaee · 2020-07-11 · <a href="https://stackoverflow.com/a/62857962">original</a></p><p>you can use this code for gobel route in one project of vuejs</p>
+<pre><code>const router = new Router({
+  routes: [
+      { path: '/', name: 'home', component: Home },
+      { path: '/about', name: 'about', component: About }
+  ]
+})
+
+router.beforeResolve((to, from, next) =&gt; {
+  // If this isn't an initial page load.
+  if (to.name) {
+      // Start the route progress bar.
+      NProgress.start()
+  }
+  next()
+})
+
+router.afterEach((to, from) =&gt; {
+  // Complete the animation of the route progress bar.
+  NProgress.done()
+})
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by rogyvoje · 2024-04-09 · <a href="https://stackoverflow.com/a/78301104">original</a></p><p>Accepted answer is excellent solution if you are showing loading indicator on one place for any pages even the nested ones.</p>
+<p>But if someone is looking for a way to wait for <code>RouterView</code> to finish with lazy loading components and show some loading indicator here is a code that you can use.</p>
+<pre><code>&lt;script setup lang=&quot;ts&quot;&gt;
+import Spinner from '@lib/components/spinner/Spinner.vue';
+import { routerViewWithSuspenseService } from './router-view-with-suspense';
+
+routerViewWithSuspenseService.register();
+const { isCurrentIndexLoading } = routerViewWithSuspenseService.use();
+&lt;/script&gt;
+
+&lt;template&gt;
+    &lt;template v-if=&quot;isCurrentIndexLoading&quot;&gt;
+        &lt;slot&gt;
+            &lt;div class=&quot;grid size-full place-items-center&quot;&gt;
+                &lt;Spinner class=&quot;size-10&quot;&gt;&lt;/Spinner&gt;
+            &lt;/div&gt;
+        &lt;/slot&gt;
+    &lt;/template&gt;
+    &lt;RouterView v-else&gt;&lt;/RouterView&gt;
+&lt;/template&gt;
+</code></pre>
+<pre><code>import { useTimeoutFn } from '@vueuse/core';
+import { computed, shallowRef } from 'vue';
+import { onBeforeRouteLeave, useRouter } from 'vue-router';
+
+function createRouterViewWithSuspenseService() {
+    const registered = shallowRef(false);
+    const index = shallowRef(0);
+    const isLoading = shallowRef(false);
+    const { start, stop } = useTimeoutFn(() =&gt; (isLoading.value = true), 100, { immediate: false });
+
+    function register() {
+        if (registered.value) {
+            return;
+        }
+
+        registered.value = true;
+
+        const router = useRouter();
+
+        router.beforeEach(() =&gt; {
+            start();
+        });
+
+        router.afterEach(() =&gt; {
+            stop();
+            isLoading.value = false;
+        });
+    }
+
+    function use() {
+        index.value += 1;
+        const currentIndex = index.value;
+
+        onBeforeRouteLeave(() =&gt; {
+            index.value -= 1;
+        });
+
+        return {
+            isCurrentIndexLoading: computed(() =&gt; currentIndex === index.value &amp;&amp; isLoading.value),
+        };
+    }
+
+    return {
+        register,
+        use,
+    };
+}
+
+export const routerViewWithSuspenseService = createRouterViewWithSuspenseService();
+</code></pre>
+<p>Basically I replaced all <code>RouterView</code> code withh <code>RouterViewWithSuspense</code> and you can get the loading indicator showing.</p>
+<p>Hope I save someone a lot of headache :D</p>
+<p>P.S. I'm still not sure why native <code>Suspense</code> does not work well with dynamic components used with vue-router.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

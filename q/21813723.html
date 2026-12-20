@@ -1,0 +1,575 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Change and transition dataset in chord diagram with D3</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Change and transition dataset in chord diagram with D3</h1>
+<p class="meta"><b>19 votes</b> · asked 2014-02-16 by shaunjacobsen · <span class="tag">javascript</span><span class="tag">d3.js</span><span class="tag">transition</span><span class="tag">chord-diagram</span> · <a href="https://stackoverflow.com/questions/21813723/change-and-transition-dataset-in-chord-diagram-with-d3">original on Stack Overflow</a></p>
+<p>I'm working on a chord diagram using D3.</p>
+
+<p>I am trying to make it so that when a user clicks on a link the dataset will change to another predefined dataset. I've looked at both <a href="http://exposedata.com/tutorial/chord/latest.html">http://exposedata.com/tutorial/chord/latest.html</a> and <a href="http://fleetinbeing.net/d3e/chord.html">http://fleetinbeing.net/d3e/chord.html</a>, and have tried to use some elements in there to get it to work.</p>
+
+<p>Here is the JavaScript to create the "default" diagram:</p>
+
+<pre><code>var dataset = "data/all_trips.json";
+
+var width = 650,
+    height = 600,
+    outerRadius = Math.min(width, height) / 2 - 25,
+    innerRadius = outerRadius - 18;
+
+var formatPercent = d3.format("%");
+
+var arc = d3.svg.arc()
+    .innerRadius(innerRadius)
+    .outerRadius(outerRadius);
+
+var layout = d3.layout.chord()
+    .padding(.03)
+    .sortSubgroups(d3.descending)
+    .sortChords(d3.ascending);
+
+var path = d3.svg.chord()
+    .radius(innerRadius);
+
+var svg = d3.select("#chart_placeholder").append("svg")
+    .attr("width", width)
+    .attr("height", height)
+  .append("g")
+    .attr("id", "circle")
+    .attr("transform", "translate(" + width / 1.5 + "," + height / 1.75 + ")");
+
+svg.append("circle")
+    .attr("r", outerRadius);
+
+d3.csv("data/neighborhoods.csv", function(neighborhoods) {
+  d3.json(dataset, function(matrix) {
+
+    // Compute chord layout.
+    layout.matrix(matrix);
+
+    // Add a group per neighborhood.
+    var group = svg.selectAll(".group")
+        .data(layout.groups)
+      .enter().append("g")
+        .attr("class", "group")
+        .on("mouseover", mouseover);
+
+    // Add a mouseover title.
+    group.append("title").text(function(d, i) {
+      return numberWithCommas(d.value) + " trips started in " + neighborhoods[i].name;
+    });
+
+    // Add the group arc.
+    var groupPath = group.append("path")
+        .attr("id", function(d, i) { return "group" + i; })
+        .attr("d", arc)
+        .style("fill", function(d, i) { return neighborhoods[i].color; });
+
+    var rootGroup = d3.layout.chord().groups()[0];
+
+    // Text label radiating outward from the group.
+    var groupText = group.append("text");
+
+   group.append("svg:text")
+        .each(function(d) { d.angle = (d.startAngle + d.endAngle) / 2; })
+        .attr("xlink:href", function(d, i) { return "#group" + i; })
+        .attr("dy", ".35em")
+        .attr("color", "#fff")
+        .attr("text-anchor", function(d) { return d.angle &gt; Math.PI ? "end" : null; })
+        .attr("transform", function(d) {
+          return "rotate(" + (d.angle * 180 / Math.PI - 90) + ")" +
+            " translate(" + (innerRadius + 26) + ")" +
+            (d.angle &gt; Math.PI ? "rotate(180)" : "");
+        })
+        .text(function(d, i) { return neighborhoods[i].name; });
+
+    // Add the chords.
+    var chord = svg.selectAll(".chord")
+        .data(layout.chords)
+      .enter().append("path")
+        .attr("class", "chord")
+        .style("fill", function(d) { return neighborhoods[d.source.index].color; })
+        .attr("d", path);
+
+    // Add mouseover for each chord.
+    chord.append("title").text(function(d) {
+      if (!(neighborhoods[d.target.index].name === neighborhoods[d.source.index].name)) {
+      return numberWithCommas(d.source.value) + " trips from " + neighborhoods[d.source.index].name + " to " + neighborhoods[d.target.index].name + "\n" +
+        numberWithCommas(d.target.value) + " trips from " + neighborhoods[d.target.index].name + " to " + neighborhoods[d.source.index].name;
+      } else {
+        return numberWithCommas(d.source.value) + " trips started and ended in " + neighborhoods[d.source.index].name;
+      }
+    });
+
+    function mouseover(d, i) {
+      chord.classed("fade", function(p) {
+        return p.source.index != i
+            &amp;&amp; p.target.index != i;
+      });
+      var selectedOrigin = d.value;
+      var selectedOriginName = neighborhoods[i].name;
+    }
+  });
+});
+</code></pre>
+
+<p>And here's what I'm trying to do to make it re-render the chart with the new data (there is an image element with the <code>id</code> "female".</p>
+
+<pre><code>d3.select("#female").on("click", function () {
+  var new_data = "data/women_trips.json";
+  reRender(new_data);
+});
+
+function reRender(data) {
+  var layout = d3.layout.chord()
+  .padding(.03)
+  .sortSubgroups(d3.descending)
+  .matrix(data);
+
+  // Update arcs
+
+  svg.selectAll(".group")
+  .data(layout.groups)
+  .transition()
+  .duration(1500)
+  .attrTween("d", arcTween(last_chord));
+
+  // Update chords
+
+  svg.select(".chord")
+     .selectAll("path")
+     .data(layout.chords)
+     .transition()
+     .duration(1500)
+     .attrTween("d", chordTween(last_chord))
+
+};
+
+var arc =  d3.svg.arc()
+      .startAngle(function(d) { return d.startAngle })
+      .endAngle(function(d) { return d.endAngle })
+      .innerRadius(r0)
+      .outerRadius(r1);
+
+var chordl = d3.svg.chord().radius(r0);
+
+function arcTween(layout) {
+  return function(d,i) {
+    var i = d3.interpolate(layout.groups()[i], d);
+
+    return function(t) {
+      return arc(i(t));
+    }
+  }
+}
+
+function chordTween(layout) {
+  return function(d,i) {
+    var i = d3.interpolate(layout.chords()[i], d);
+
+    return function(t) {
+      return chordl(i(t));
+    }
+  }
+}
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>65 votes</b> · ✔ accepted answer · by AmeliaBR · 2014-02-20 · <a href="https://stackoverflow.com/a/21923560">original</a></p><h1>Creating a chord diagram</h1>
+
+<p>There are a number of layers to creating a <a href="http://bl.ocks.org/mbostock/4062006" rel="noreferrer">chord diagram</a> with d3, corresponding to d3's careful separation of <em>data manipulation</em> from <em>data visualization</em>.  If you're going to not only create a chord diagram, but also update it smoothly, you'll need to clearly understand what each piece of the program does and how they interact.</p>
+
+<p><img src="https://d3js.org/ex/chord.png" alt="Sample Chord Diagram, from the example linked above" title="Sample Chord Diagram, from the example linked above"></p>
+
+<p><strong>First, the data-manipulation aspect.</strong>  The d3 <a href="https://github.com/mbostock/d3/wiki/Chord-Layout" rel="noreferrer">Chord Layout tool</a> takes your data about the interactions between different groups and creates a set of data objects which contain the original data but are also assigned angle measurements .  In this way, it is similar to the <a href="https://github.com/mbostock/d3/wiki/Pie-Layout" rel="noreferrer">pie layout tool</a>, but there are some important differences related to the increased complexity of the chord layout.</p>
+
+<p>Like the other d3 layout tools, you create a chord layout object by calling a function (<code>d3.layout.chord()</code>), and then you call additional methods on the layout object to change the default settings.  Unlike the pie layout tool and most of the other layouts, however, the chord layout object isn't a function that takes your data as input and outputs the calculated array of data objects with layout attributes (angles) set.  </p>
+
+<p>Instead, your data is another setting for the layout, which you define with the <a href="https://github.com/mbostock/d3/wiki/Chord-Layout#wiki-matrix" rel="noreferrer"><code>.matrix()</code></a> method, and which is stored within the layout object.  The data has to be stored within the object because there are <em>two different</em> arrays of data objects with layout attributes, one for the chords (connections between different groups), and one for the groups themselves.  The fact that the layout object stores the data is important when dealing with updates, as you have to be careful not to over-write old data with new if you still need the old data for transitions.</p>
+
+<pre><code>var chordLayout = d3.layout.chord() //create layout object
+                  .sortChords( d3.ascending ) //set a property
+                  .padding( 0.01 ); //property-setting methods can be chained
+
+chordLayout.matrix( data );  //set the data matrix
+</code></pre>
+
+<p>The group data objects are accessed by calling <code>.groups()</code> on the chord layout after the data matrix has been set. Each group is equivalent to a row in your data matrix (i.e., each subarray in an array of arrays).  The group data objects have been assigned start angle and end angle values representing a section of the circle.  This much is just like a pie graph, with the difference being that the values for each group (and for the circle as a whole) are calculated by summing up values for the entire row (subarray).  The group data objects <a href="https://github.com/mbostock/d3/wiki/Chord-Layout#wiki-groups" rel="noreferrer">also have properties</a> representing their index in the original matrix (important because they might be sorted into a different order) and their total value.</p>
+
+<p>The chord data objects are accessed by calling <code>.chords()</code> on the chord layout after the data matrix has been set.  Each chord represents <em>two</em> values in the data matrix, equivalent to the two possible relationships between two groups.  For example, in @latortue09's example, the relationships are bicycle trips between neighbourhoods, so the chord that represents trips between Neighbourhood A and Neighbourhood B represents the number of trips from A to B as well as the number from B to A.  If Neighbourhood A is in row <code>a</code> of your data matrix and Neighbourhood B is in row <code>b</code>, then these values should be at <code>data[a][b]</code> and <code>data[b][a]</code>, respectively.  (Of course, sometimes the relationships you're drawing won't have this type of direction to them, in which case your data matrix should be <em>symmetric</em>, meaning that those two values should be equal.) </p>
+
+<p>Each chord data object has two properties, <code>source</code> and <code>target</code>, each of which is its own data object.  Both the source and target data object <a href="https://github.com/mbostock/d3/wiki/Chord-Layout#wiki-chords" rel="noreferrer">have the same structure</a> with information about the <em>one-way</em> relationship from one group to the other, including the original indexes of the groups and the value of that relationship, and start and end angles representing a section of one group's segment of the circle.</p>
+
+<p>The source/target naming is kind of confusing, since as I mentioned above, the chord object represents <em>both</em> directions of the relationship between two groups.  The direction that has the larger value determines which group is called <code>source</code> and which is called <code>target</code>.  So if there are 200 trips from Neighbourhood A to Neighbourhood B, but 500 trips from B to A, then the <code>source</code> for that chord object will represent a section of Neighbourhood B's segment of the circle, and the <code>target</code> will represent part of Neighbourhood A's segment of the circle.  For the relationship between a group and itself (in this example, trips that start and end in the same neighbourhood), the source and target objects are the same.  </p>
+
+<p>One final important aspect of the chord data object array is that it only contains objects where relationships between two groups exist.  If there are no trips between Neighbourhood A and Neighbourhood B in either direction, then there will be no chord data object for those groups.  This becomes important when updating from one dataset to another.  </p>
+
+<p><strong>Second, the data-visualization aspect.</strong>  The Chord Layout tool creates arrays of data objects, converting information from the data matrix into angles of a circle.  But it doesn't draw anything.  To create the standard SVG representation of a chord diagram, you use <a href="http://bost.ocks.org/mike/selection/" rel="noreferrer">d3 selections</a> to create elements joined to an array of layout data objects.  Because there are two different arrays of layout data objects in the chord diagram, one for the chords and one for the groups, there are two different d3 selections.</p>
+
+<p>In the simplest case, both selections would contain <code>&lt;path&gt;</code> elements (and the two types of paths would be distinguished by class).  The <code>&lt;path&gt;</code>s that are joined to the data array for the chord diagram groups become the arcs around the outside of the circle, while the <code>&lt;path&gt;</code>s that are joined to the data for the chords themselves become the bands across the circle.</p>
+
+<p>The shape of a <code>&lt;path&gt;</code> is determined by its <a href="http://codepen.io/AmeliaBR/full/pIder" rel="noreferrer"><code>"d"</code> (path data or directions)</a> attribute.  D3 has a variety of <a href="https://github.com/mbostock/d3/wiki/SVG-Shapes#wiki-path-data-generators" rel="noreferrer">path data generators</a>, which are functions that take a data object and create a string that can be used for a path's <code>"d"</code> attribute.  Each path generator is created by calling a d3 method, and each can be modified by calling it's own methods.  </p>
+
+<p>The groups in a standard chord diagram are drawn using the <a href="https://github.com/mbostock/d3/wiki/SVG-Shapes#wiki-arc" rel="noreferrer"><code>d3.svg.arc()</code> path data generator</a>.  This arc generator is the same one used by pie and donut graphs.  After all, if you remove the chords from a chord diagram, you essentially just have a donut diagram made up of the group arcs.  The default arc generator expects to be passed data objects with <code>startAngle</code> and <code>endAngle</code> properties; the group data objects created by the chord layout works with this default.  The arc generator also needs to know the inside and outside radius for the arc.  These can be specified as functions of the data or as constants; for the chord diagram they will be constants, the same for every arc.</p>
+
+<pre><code>var arcFunction = d3.svg.arc() //create the arc path generator
+                               //with default angle accessors
+                  .innerRadius( radius )
+                  .outerRadius( radius + bandWidth); 
+                               //set constant radius values
+
+var groupPaths = d3.selectAll("path.group")
+                 .data( chordLayout.groups() ); 
+    //join the selection to the appropriate data object array 
+    //from the chord layout 
+
+groupPaths.enter().append("path") //create paths if this isn't an update
+          .attr("class", "group"); //set the class
+          /* also set any other attributes that are independent of the data */
+
+groupPaths.attr("fill", groupColourFunction )
+          //set attributes that are functions of the data
+          .attr("d", arcFunction ); //create the shape
+   //d3 will pass the data object for each path to the arcFunction
+   //which will create the string for the path "d" attribute
+</code></pre>
+
+<p>The chords in a chord diagram have a shape unique to this type of diagram.  Their shapes are defined using the <a href="https://github.com/mbostock/d3/wiki/SVG-Shapes#wiki-chord" rel="noreferrer"><code>d3.svg.chord()</code> path data generator</a>.  The default chord generator expects data of the form created by the chord layout object, the only thing that needs to be specified is the radius of the circle (which will usually be the same as the inner radius of the arc groups).</p>
+
+<pre><code>var chordFunction = d3.svg.chord() //create the chord path generator
+                                   //with default accessors
+                    .radius( radius );  //set constant radius
+
+var chordPaths = d3.selectAll("path.chord")
+                 .data( chordLayout.chords() ); 
+    //join the selection to the appropriate data object array 
+    //from the chord layout 
+
+chordPaths.enter().append("path") //create paths if this isn't an update
+          .attr("class", "chord"); //set the class
+          /* also set any other attributes that are independent of the data */
+
+chordPaths.attr("fill", chordColourFunction )
+          //set attributes that are functions of the data
+          .attr("d", chordFunction ); //create the shape
+   //d3 will pass the data object for each path to the chordFunction
+   //which will create the string for the path "d" attribute
+</code></pre>
+
+<p>That's the simple case, with <code>&lt;path&gt;</code> elements only.  If you want to also have text labels associated with your groups or chords, then your data is joined to <code>&lt;g&gt;</code> elements, and the <code>&lt;path&gt;</code> elements and the <code>&lt;text&gt;</code> elements for the labels (and any other elements, like the tick mark lines in the hair-colour example) are children of the  that inherit it's data object.  When you update the graph, you'll need to update all the sub-components that are affected by the data.  </p>
+
+<h1>Updating a chord diagram</h1>
+
+<p>With all that information in mind, how should you approach creating a chord diagram that can be updated with new data?</p>
+
+<p>First, to minimize the total amount of code, I usually recommend making your <em>update</em> method double as your <em>initialization</em> method.  Yes, you'll still need some initialization steps for things that never change in the update, but for actually drawing the shapes that are based on the data you should only need one function regardless of whether this is an update or a new visualization.</p>
+
+<p>For this example, the initialization steps will include creating the <code>&lt;svg&gt;</code> and the centered <code>&lt;g&gt;</code> element, as well as reading in the array of information about the different neighbourhoods.  Then the initialization method will call the update method with a default data matrix.  The buttons that switch to a different data matrix will call the same method.</p>
+
+<pre><code>/*** Initialize the visualization ***/
+var g = d3.select("#chart_placeholder").append("svg")
+        .attr("width", width)
+        .attr("height", height)
+    .append("g")
+        .attr("id", "circle")
+        .attr("transform", 
+              "translate(" + width / 2 + "," + height / 2 + ")");
+//the entire graphic will be drawn within this &lt;g&gt; element,
+//so all coordinates will be relative to the center of the circle
+
+g.append("circle")
+    .attr("r", outerRadius);
+
+d3.csv("data/neighborhoods.csv", function(error, neighborhoodData) {
+
+    if (error) {alert("Error reading file: ", error.statusText); return; }
+
+    neighborhoods = neighborhoodData; 
+        //store in variable accessible by other functions
+    updateChords(dataset); 
+    //call the update method with the default dataset url
+
+} ); //end of d3.csv function
+
+/* example of an update trigger */
+d3.select("#MenOnlyButton").on("click", function() {
+    updateChords( "/data/men_trips.json" );
+    disableButton(this);
+});
+</code></pre>
+
+<p>I'm just passing a data url to the update function, which means that the first line of that function will be a data-parsing function call.  The resulting data matrix is used as the matrix for a <em>new</em> data layout object.  We need a new layout object in order to keep a copy of the old layout for the transition functions.  (If you weren't going to transition the changes, you could just call the <code>matrix</code> method on the same layout to create the new one.)  To minimize code duplication, I use a function to create the new layout object and to set all its options:</p>
+
+<pre><code>/* Create OR update a chord layout from a data matrix */
+function updateChords( datasetURL ) {
+
+  d3.json(datasetURL, function(error, matrix) {
+
+    if (error) {alert("Error reading file: ", error.statusText); return; }
+
+    /* Compute chord layout. */
+    layout = getDefaultLayout(); //create a new layout object
+    layout.matrix(matrix);
+
+    /* main part of update method goes here */
+
+  }); //end of d3.json
+}
+</code></pre>
+
+<p>Then on to the main part of the update-or-create drawing funcion: you're going to need to break down all your <a href="https://stackoverflow.com/a/20754006/3128209">method chains into four parts</a> for data join, enter, exit and update.  This way, you can handle the creation new elements during an update (e.g., new chords for groups that didn't have a relationship in the previous data set) with the same code that you use to handle the original creation of the visualization.  </p>
+
+<p><strong>First, the data join chain.</strong>  One for the groups and one for the chords.<br>
+To maintain <a href="http://bost.ocks.org/mike/constancy/" rel="noreferrer">object constancy</a> through transitions -- and to reduce the number of graphical properties you have to set on update -- you'll want to set a key function within your data join.  By default, d3 matches data to elements within a selection based only on their order in the page/array.  Because our chord layout's <code>.chords()</code> array doesn't include chords were there is zero relationship in this data set, the order of the chords can be inconsistent between update rounds.  The <code>.groups()</code> array could also be re-sorted into orders that don't match the original data matrix, so we also add a key function for that to be safe.  In both cases, the key functions are based on the <code>.index</code> properties that the chord layout stored in the data objects.</p>
+
+<pre><code>/* Create/update "group" elements */
+var groupG = g.selectAll("g.group")
+    .data(layout.groups(), function (d) {
+        return d.index; 
+        //use a key function in case the 
+        //groups are sorted differently between updates
+    });
+
+/* Create/update the chord paths */
+var chordPaths = g.selectAll("path.chord")
+    .data(layout.chords(), chordKey );
+        //specify a key function to match chords
+        //between updates
+
+/* Elsewhere, chordKey is defined as: */
+
+function chordKey(data) {
+    return (data.source.index &lt; data.target.index) ?
+        data.source.index  + "-" + data.target.index:
+        data.target.index  + "-" + data.source.index;
+
+    //create a key that will represent the relationship
+    //between these two groups *regardless*
+    //of which group is called 'source' and which 'target'
+}
+</code></pre>
+
+<p>Note that the chords are <code>&lt;path&gt;</code> elements, but the groups are <code>&lt;g&gt;</code> elements, which will contain both a <code>&lt;path&gt;</code> and a <code>&lt;text&gt;</code>.</p>
+
+<p>The variables created in this step are data-join selections; they will contain all the existing elements (if any) that matched the selector <em>and</em> matched a data value, and they will contain null pointers for any data values which did not match an existing element.  They also have the <code>.enter()</code> and <code>.exit()</code> methods to access those chains.</p>
+
+<p><strong>Second, the enter chain.</strong>  For all the data objects which didn't match an element (which is all of them if this is the first time the visualization is drawn), we need to create the element and its child components.  At this time, you want to also set any attributes that are constant for all elements (regardless of the data), or which are based on the data values that you use in the key function, and therefore won't change on update.</p>
+
+<pre><code>var newGroups = groupG.enter().append("g")
+    .attr("class", "group");
+//the enter selection is stored in a variable so we can
+//enter the &lt;path&gt;, &lt;text&gt;, and &lt;title&gt; elements as well
+
+//Create the title tooltip for the new groups
+newGroups.append("title");
+
+//create the arc paths and set the constant attributes
+//(those based on the group index, not on the value)
+newGroups.append("path")
+    .attr("id", function (d) {
+        return "group" + d.index;
+        //using d.index and not i to maintain consistency
+        //even if groups are sorted
+    })
+    .style("fill", function (d) {
+        return neighborhoods[d.index].color;
+    });
+
+//create the group labels
+newGroups.append("svg:text")
+    .attr("dy", ".35em")
+    .attr("color", "#fff")
+    .text(function (d) {
+        return neighborhoods[d.index].name;
+    });
+
+
+//create the new chord paths
+var newChords = chordPaths.enter()
+    .append("path")
+    .attr("class", "chord");
+
+// Add title tooltip for each new chord.
+newChords.append("title");
+</code></pre>
+
+<p>Note that the fill colours for the group arcs is set on enter, but not the fill colours for the chords.  That's because the chord colour is going to change depending on which group (of the two the chord connects) is called 'source' and which is 'target', i.e., depending on which direction of the relationship is stronger (has more trips).</p>
+
+<p><strong>Third, the update chain.</strong>  When you append an element to an <code>.enter()</code> selection, that new element replaces the null place holder in the original data-join selection.  After that, if you manipulate the original selection, the settings get applied to both the new and the updating elements.  So this is where you set any properties that depend on the data.</p>
+
+<pre><code>//Update the (tooltip) title text based on the data
+groupG.select("title")
+    .text(function(d, i) {
+        return numberWithCommas(d.value) 
+            + " trips started in " 
+            + neighborhoods[i].name;
+    });
+
+//update the paths to match the layout
+groupG.select("path") 
+    .transition()
+        .duration(1500)
+        .attr("opacity", 0.5) //optional, just to observe the transition
+    .attrTween("d", arcTween( last_layout ) )
+        .transition().duration(10).attr("opacity", 1) //reset opacity
+    ;
+
+//position group labels to match layout
+groupG.select("text")
+    .transition()
+        .duration(1500)
+        .attr("transform", function(d) {
+            d.angle = (d.startAngle + d.endAngle) / 2;
+            //store the midpoint angle in the data object
+
+            return "rotate(" + (d.angle * 180 / Math.PI - 90) + ")" +
+                " translate(" + (innerRadius + 26) + ")" + 
+                (d.angle &gt; Math.PI ? " rotate(180)" : " rotate(0)"); 
+            //include the rotate zero so that transforms can be interpolated
+        })
+        .attr("text-anchor", function (d) {
+            return d.angle &gt; Math.PI ? "end" : "begin";
+        });
+
+// Update all chord title texts
+chordPaths.select("title")
+    .text(function(d) {
+        if (neighborhoods[d.target.index].name !== 
+                neighborhoods[d.source.index].name) {
+
+            return [numberWithCommas(d.source.value),
+                    " trips from ",
+                    neighborhoods[d.source.index].name,
+                    " to ",
+                    neighborhoods[d.target.index].name,
+                    "\n",
+                    numberWithCommas(d.target.value),
+                    " trips from ",
+                    neighborhoods[d.target.index].name,
+                    " to ",
+                    neighborhoods[d.source.index].name
+                    ].join(""); 
+                //joining an array of many strings is faster than
+                //repeated calls to the '+' operator, 
+                //and makes for neater code!
+        } 
+        else { //source and target are the same
+            return numberWithCommas(d.source.value) 
+                + " trips started and ended in " 
+                + neighborhoods[d.source.index].name;
+        }
+    });
+
+//update the path shape
+chordPaths.transition()
+    .duration(1500)
+    .attr("opacity", 0.5) //optional, just to observe the transition
+    .style("fill", function (d) {
+        return neighborhoods[d.source.index].color;
+    })
+    .attrTween("d", chordTween(last_layout))
+    .transition().duration(10).attr("opacity", 1) //reset opacity
+;
+
+//add the mouseover/fade out behaviour to the groups
+//this is reset on every update, so it will use the latest
+//chordPaths selection
+groupG.on("mouseover", function(d) {
+    chordPaths.classed("fade", function (p) {
+        //returns true if *neither* the source or target of the chord
+        //matches the group that has been moused-over
+        return ((p.source.index != d.index) &amp;&amp; (p.target.index != d.index));
+    });
+});
+//the "unfade" is handled with CSS :hover class on g#circle
+//you could also do it using a mouseout event on the g#circle
+</code></pre>
+
+<p>The changes are done using <a href="http://bost.ocks.org/mike/transition/" rel="noreferrer">d3 transitions</a> to create a smooth shift from one diagram to another.  For the changes to the path shapes, custom functions are used to do the transition while maintaining the overall shape.  More about those below.</p>
+
+<p><strong>Fourth, the exit() chain.</strong>  If any elements from the previous diagram no longer have a match in the new data -- for example, if a chord doesn't exist because there are no relationships between those two groups (e.g., no trips between those two neighbourhoods) in this data set -- then you have to remove that element from the visualization.  You can either remove them immediately, so they disappear to make room for transitioning data, or you can use a transition them out and then remove.  (Calling <code>.remove()</code> on a transition-selection will remove the element when that transition completes.)</p>
+
+<p>You could create a custom transition to make shapes shrink into nothing, but I just use a fade-out to zero opacity:</p>
+
+<pre><code>//handle exiting groups, if any, and all their sub-components:
+groupG.exit()
+    .transition()
+        .duration(1500)
+        .attr("opacity", 0)
+        .remove(); //remove after transitions are complete
+
+
+//handle exiting paths:
+chordPaths.exit().transition()
+    .duration(1500)
+    .attr("opacity", 0)
+    .remove();
+</code></pre>
+
+<p><strong>About the custom tween functions:</strong></p>
+
+<p>If you just used a default tween to switch from one path shape to another, <a href="http://jsfiddle.net/KjrGF/11/" rel="noreferrer">the results can look kind of strange</a>.  Try switching from "Men Only" to "Women Only" and you'll see that the chords get disconnected from the edge of the circle.  If the arc positions had changed more significantly, you would see them crossing the circle to reach their new position instead of sliding around the ring.</p>
+
+<p>That's because the default transition from one path shape to another just matches up points on the path and transitions each point in a straight line from one to the other.  It works for any type of shape without any extra code, but it doesn't necessarily maintain that shape throughout the transition.</p>
+
+<p>The custom tween function lets you define how the path should be shaped at every step of the transition.  I've written up comments about tween functions <a href="https://stackoverflow.com/a/21569459/3128209">here</a> and <a href="https://stackoverflow.com/a/21228701/3128209">here</a>, so I'm not going to rehash it.  But the short description is that the tween function you pass to <code>.attrTween(attribute, tween)</code> has to be a function that gets called once per element, and must itself return a function that will be called at every "tick" of the transition to return the attribute value at that point in the transition.  </p>
+
+<p>To get smooth transitions of path shapes, we use the two path data generator functions -- the arc generator and the chord generator -- to create the path data at each step of the transition.  That way, the arcs will always look like arcs and the chords will always look like chords.  The part that is <em>transitioning</em> is the start and end angle values.  Given two different data objects that describe the same type of shape, but with different angle values, you can use <a href="https://github.com/mbostock/d3/wiki/Transitions#wiki-d3_interpolateObject" rel="noreferrer"><code>d3.interpolateObject(a,b)</code></a> to create a function that will give you an object at each stage of the transition that with appropriately transitioned angle properties.  So if you have the data object from the old layout and the matching data object from the new layout, you can smoothly shift the arcs or chords from one position to the other.</p>
+
+<p>However, what should you do if you don't have an old data object?  Either because this chord didn't have a match in the old layout, or because this is the first time the visualization is drawn and there <em>is</em> no old layout.  If you pass an empty object as the first parameter to <code>d3.interpolateObject</code>, the transitioned object will always be exactly the final value.  In combination with other transitions, such as opacity, this could be acceptable.  However, I decided to make the transition such that it starts with a zero-width shape -- that is, a shape where the start angles match the end angles -- and then expands to the final shape:</p>
+
+<pre><code>function chordTween(oldLayout) {
+    //this function will be called once per update cycle
+
+    //Create a key:value version of the old layout's chords array
+    //so we can easily find the matching chord 
+    //(which may not have a matching index)
+
+    var oldChords = {};
+
+    if (oldLayout) {
+        oldLayout.chords().forEach( function(chordData) {
+            oldChords[ chordKey(chordData) ] = chordData;
+        });
+    }
+
+    return function (d, i) {
+        //this function will be called for each active chord
+
+        var tween;
+        var old = oldChords[ chordKey(d) ];
+        if (old) {
+            //old is not undefined, i.e.
+            //there is a matching old chord value
+
+            //check whether source and target have been switched:
+            if (d.source.index != old.source.index ){
+                //swap source and target to match the new data
+                old = {
+                    source: old.target,
+                    target: old.source
+                };
+            }
+
+            tween = d3.interpolate(old, d);
+        }
+        else {
+            //create a zero-width chord object
+            var emptyChord = {
+                source: { startAngle: d.source.startAngle,
+                         endAngle: d.source.startAngle},
+                target: { startAngle: d.target.startAngle,
+                         endAngle: d.target.startAngle}
+            };
+            tween = d3.interpolate( emptyChord, d );
+        }
+
+        return function (t) {
+            //this function calculates the intermediary shapes
+            return path(tween(t));
+        };
+    };
+}
+</code></pre>
+
+<p><em>(Check the fiddle for the arc tween code, which is slightly simpler)</em></p>
+
+<p><strong>Live version altogether:</strong> <a href="http://jsfiddle.net/KjrGF/12/" rel="noreferrer">http://jsfiddle.net/KjrGF/12/</a></p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,257 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to know scroll to element is done in Javascript?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to know scroll to element is done in Javascript?</h1>
+<p class="meta"><b>93 votes</b> · asked 2017-10-17 by Sushant Gupta · <span class="tag">javascript</span><span class="tag">scroll</span><span class="tag">js-scrollintoview</span> · <a href="https://stackoverflow.com/questions/46795955/how-to-know-scroll-to-element-is-done-in-javascript">original on Stack Overflow</a></p>
+<p>I am using Javascript method <code>Element.scrollIntoView()</code><br>
+<a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/scrollIntoView" rel="noreferrer">https://developer.mozilla.org/en-US/docs/Web/API/Element/scrollIntoView</a></p>
+
+<p>Is there any way I can get to know when the scroll is over. Say there was an animation, or I have set <code>{behavior: smooth}</code>.</p>
+
+<p>I am assuming scrolling is async and want to know if there is any callback like mechanism to it.</p>
+
+<div class="ans"><p class="meta"><b>58 votes</b> · by niutech · 2018-07-02 · <a href="https://stackoverflow.com/a/51142522">original</a></p><p>There is no <code>scrollEnd</code> event, but you can listen for the <code>scroll</code> event and check if it is still scrolling the window:</p>
+
+<pre><code>var scrollTimeout;
+addEventListener('scroll', function(e) {
+    clearTimeout(scrollTimeout);
+    scrollTimeout = setTimeout(function() {
+        console.log('Scroll ended');
+    }, 100);
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>45 votes</b> · by Kaiido · 2019-09-10 · <a href="https://stackoverflow.com/a/57867348">original</a></p><h3>2022 Update:</h3>
+<p>The CSS specs recently included the <a href="https://github.com/WICG/overscroll-scrollend-events" rel="noreferrer">overscroll and scrollend proposal</a>, this proposal adds a few <a href="https://drafts.csswg.org/css-overscroll/" rel="noreferrer">CSS overscroll attributes</a>, and more importantly to us, a <a href="https://drafts.csswg.org/cssom-view/#eventdef-document-scrollend" rel="noreferrer"><code>scrollend</code></a> event.<br />
+Browsers are still working on implementing it. (It's already available in Chromium under the <em>Web Platforms Experiments</em> flag.)<br />
+We can feature-detect it by simply looking for</p>
+<pre><code>if (window.onscrollend !== undefined) {
+  // we have a scrollend event
+}
+</code></pre>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>if (window.onscrollend !== undefined) {
+  document.querySelector("button").onclick = (evt) =&gt; {
+    addEventListener(
+      "scrollend",
+      (evt) =&gt; console.log("done scrolling"),
+      { once: true }
+    );
+    document.querySelector(".target").scrollIntoView({
+      behavior: "smooth",
+      block: "center"
+    });
+  };
+}
+else {
+  console.warn("Your browser doesn't support the scrollend event");
+}</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>.obstacle {
+  background: repeating-linear-gradient(black, black 20px, white 20px, white 40px);
+  height: 800vh;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;button&gt;focus target&lt;/button&gt;
+&lt;div class=obstacle&gt;&lt;/div&gt;
+&lt;div class=target&gt;Scrolled to me&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+<p>While waiting for implementations everywhere, the remaining of this answer is still useful if you want to build a polyfill:</p>
+<hr />
+<p>For this &quot;smooth&quot; behavior, all <a href="https://drafts.csswg.org/cssom-view/#concept-smooth-scroll" rel="noreferrer">the specs</a> <s>say</s>[said] is</p>
+<blockquote>
+<p>When a user agent is to perform a smooth scroll of a scrolling box box to position, it must update the scroll position of box <strong>in a user-agent-defined fashion</strong> over a <strong>user-agent-defined amount of time</strong>.</p>
+</blockquote>
+<p><sup>(emphasis mine)</sup></p>
+<p>So not only is there no single event that will fire once it's completed, but we can't even assume any stabilized behavior between different browsers.</p>
+<p>And indeed, current Firefox and Chrome already differ in their behavior:</p>
+<ul>
+<li>Firefox seems to have a fixed duration set, and whatever the distance to scroll is, it will do it in this fixed duration ( ~500ms )</li>
+<li><a href="https://bugs.chromium.org/p/chromium/issues/detail?id=852549" rel="noreferrer">Chrome</a> on the other hand will use a speed, that is, the duration of the operation will vary based on the distance to scroll, with an hard-limit of 3s.</li>
+</ul>
+<p>So this already disqualifies all the timeout based solutions for this problem.</p>
+<p>Now, one of the answers here has proposed to use an IntersectionObserver, which is not a too bad solution, but which is not too portable, and doesn't take the <code>inline</code> and <code>block</code> options into account.</p>
+<p>So the best might actually be to check regularly if we did stop scrolling.  To do this in a non-invasive way, we can start a <code>requestAnimationFrame</code> powered loop, so that our checks are performed only once per frame.</p>
+<p>Here one such implementation, which will return a Promise that will get resolved once the scroll operation has finished.<br />
+<em>Note:</em> This code misses a way to check if the operation succeeded, since if an other scroll operation happens on the page, all current ones are cancelled, but I'll leave this as an exercise for the reader.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const buttons = [ ...document.querySelectorAll( 'button' ) ];
+
+document.addEventListener( 'click', ({ target }) =&gt; {
+  // handle delegated event
+  target = target.closest('button');
+  if( !target ) { return; }
+  // find where to go next
+  const next_index =  (buttons.indexOf(target) + 1) % buttons.length;
+  const next_btn = buttons[next_index];
+  const block_type = target.dataset.block;
+
+  // make it red
+  document.body.classList.add( 'scrolling' );
+  
+  smoothScroll( next_btn, { block: block_type })
+    .then( () =&gt; {
+      // remove the red
+      document.body.classList.remove( 'scrolling' );
+    } )
+});
+
+
+/* 
+ *
+ * Promised based scrollIntoView( { behavior: 'smooth' } )
+ * @param { Element } elem
+ **  ::An Element on which we'll call scrollIntoView
+ * @param { object } [options]
+ **  ::An optional scrollIntoViewOptions dictionary
+ * @return { Promise } (void)
+ **  ::Resolves when the scrolling ends
+ *
+ */
+function smoothScroll( elem, options ) {
+  return new Promise( (resolve) =&gt; {
+    if( !( elem instanceof Element ) ) {
+      throw new TypeError( 'Argument 1 must be an Element' );
+    }
+    let same = 0; // a counter
+    let lastPos = null; // last known Y position
+    // pass the user defined options along with our default
+    const scrollOptions = Object.assign( { behavior: 'smooth' }, options );
+
+    // let's begin
+    elem.scrollIntoView( scrollOptions );
+    requestAnimationFrame( check );
+    
+    // this function will be called every painting frame
+    // for the duration of the smooth scroll operation
+    function check() {
+      // check our current position
+      const newPos = elem.getBoundingClientRect().top;
+      
+      if( newPos === lastPos ) { // same as previous
+        if(same ++ &gt; 2) { // if it's more than two frames
+          /* @todo: verify it succeeded
+          * if(isAtCorrectPosition(elem, options) {
+          *   resolve();
+          * } else {
+          *   reject();
+          * }
+          * return;
+          */
+          return resolve(); // we've come to an halt
+        }
+      }
+      else {
+        same = 0; // reset our counter
+        lastPos = newPos; // remember our current position
+      }
+      // check again next painting frame
+      requestAnimationFrame(check);
+    }
+  });
+}</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>p {
+  height: 400vh;
+  width: 5px;
+  background: repeat 0 0 / 5px 10px
+    linear-gradient(to bottom, black 50%, white 50%);
+}
+body.scrolling {
+  background: red;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;button data-block="center"&gt;scroll to next button &lt;code&gt;block:center&lt;/code&gt;&lt;/button&gt;
+&lt;p&gt;&lt;/p&gt;
+&lt;button data-block="start"&gt;scroll to next button &lt;code&gt;block:start&lt;/code&gt;&lt;/button&gt;
+&lt;p&gt;&lt;/p&gt;
+&lt;button data-block="nearest"&gt;scroll to next button &lt;code&gt;block:nearest&lt;/code&gt;&lt;/button&gt;
+&lt;p&gt;&lt;/p&gt;
+&lt;button&gt;scroll to top&lt;/button&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>28 votes</b> · by guest271314 · 2017-10-17 · <a href="https://stackoverflow.com/a/46796291">original</a></p><p>You can use <a href="https://developer.mozilla.org/en-US/docs/Web/API/IntersectionObserver" rel="nofollow noreferrer"><code>IntersectionObserver</code></a>, check if element <a href="https://developer.mozilla.org/en-US/docs/Web/API/IntersectionObserverEntry/isIntersecting" rel="nofollow noreferrer"><code>.isIntersecting</code></a> at <code>IntersectionObserver</code> callback function</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const element = document.getElementById("box");
+
+const intersectionObserver = new IntersectionObserver((entries) =&gt; {
+  let [entry] = entries;
+  if (entry.isIntersecting) {
+    setTimeout(() =&gt; alert(`${entry.target.id} is visible`), 100)
+  }
+});
+// start observing
+intersectionObserver.observe(element);
+
+element.scrollIntoView({behavior: "smooth"});</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>body {
+  height: calc(100vh * 2);
+}
+
+#box {
+  position: relative;
+  top:500px;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div id="box"&gt;
+box
+&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by Herobrine · 2021-10-12 · <a href="https://stackoverflow.com/a/69540317">original</a></p><p>I stumbled across this question as <strong>I wanted to focus a particular input after the scrolling</strong> is done (so that I keep the smooth scrolling).</p>
+<p>If you have the same usecase as me, you don't actually need to wait for the scroll to be finished to focus your input, <strong>you can simply disable the scrolling of focus</strong>.</p>
+<p>Here is how it's done:</p>
+<pre class="lang-js prettyprint-override"><code>window.scrollTo({ top: 0, behavior: &quot;smooth&quot; });
+myInput.focus({ preventScroll: true });
+</code></pre>
+<p>cf: <a href="https://github.com/w3c/csswg-drafts/issues/3744#issuecomment-685683932" rel="noreferrer">https://github.com/w3c/csswg-drafts/issues/3744#issuecomment-685683932</a></p>
+<p>Btw this particular issue (of waiting for scroll to finish before executing an action) is discussed in CSSWG GitHub here: <a href="https://github.com/w3c/csswg-drafts/issues/3744" rel="noreferrer">https://github.com/w3c/csswg-drafts/issues/3744</a></p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Krzysztof Podlaski · 2020-04-18 · <a href="https://stackoverflow.com/a/61297826">original</a></p><p>Solution that work for me with rxjs</p>
+
+<p>lang: Typescript</p>
+
+<pre><code>scrollToElementRef(
+    element: HTMLElement,
+    options?: ScrollIntoViewOptions,
+    emitFinish = false,
+  ): void | Promise&lt;boolean&gt; {
+    element.scrollIntoView(options);
+    if (emitFinish) {
+      return fromEvent(window, 'scroll')
+        .pipe(debounceTime(100), first(), mapTo(true)).toPromise();
+    }
+  }
+</code></pre>
+
+<p>Usage:</p>
+
+<pre><code>const element = document.getElementById('ELEM_ID');
+scrollToElementRef(elment, {behavior: 'smooth'}, true).then(() =&gt; {
+  // scroll finished do something
+})
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by EoghanM · 2023-05-15 · <a href="https://stackoverflow.com/a/76256228">original</a></p><p>The accepted answer is great but I nearly didn't use it because of it's verbosity.  Here's a simpler vanillajs version that should speak for itself:</p>
+<pre><code>    scrollTarget.scrollIntoView({
+        behavior: &quot;smooth&quot;,
+        block: &quot;center&quot;,
+    });
+    let lastPos = null;
+    requestAnimationFrame(checkPos);
+    function checkPos() {
+        const newPos = scrollTarget.getBoundingClientRect().top;
+        if (newPos === lastPos) {
+            console.log('scroll finished on', scrollTarget);
+        } else {
+            lastPos = newPos;
+            requestAnimationFrame(checkPos);
+        }
+    }
+</code></pre>
+<p>I've omitted the check where OP was worried that the raf would fire twice in quick succession without the scroll changing; maybe that's a valid fear but I've not come across that problem.</p>
+</div>
+<p class="meta">Showing 6 of 13 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

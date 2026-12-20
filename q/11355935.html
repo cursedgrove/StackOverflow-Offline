@@ -1,0 +1,337 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MVC4 StyleBundle not resolving images</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/images-and-galleries.html">Images and galleries</a> · <a href="../css.html">CSS</a></p>
+<h1>MVC4 StyleBundle not resolving images</h1>
+<p class="meta"><b>298 votes</b> · asked 2012-07-05 by Tom W Hall · <span class="tag">css</span><span class="tag">jquery-ui</span><span class="tag">asp.net-mvc-4</span><span class="tag">bundle</span><span class="tag">asp.net-optimization</span> · <a href="https://stackoverflow.com/questions/11355935/mvc4-stylebundle-not-resolving-images">original on Stack Overflow</a></p>
+<p>My question is similar to this:</p>
+
+<blockquote>
+  <p><a href="https://stackoverflow.com/questions/9780099/asp-net-mvc-4-minification-background-images">ASP.NET MVC 4 Minification &amp; Background Images</a></p>
+</blockquote>
+
+<p>Except that I want to stick with MVC's own bundling if I can. I'm having a brain crash trying to figure out what the correct pattern is for specifying style bundles such that standalone css and image sets such as jQuery UI work.</p>
+
+<p>I have a typical MVC site structure with <code>/Content/css/</code> which contains my base CSS such as <code>styles.css</code>. Within that css folder I also have subfolders such as <code>/jquery-ui</code> which contains its CSS file plus an <code>/images</code> folder. Image paths in the jQuery UI CSS are relative to that folder and I don't want to mess with them.</p>
+
+<p>As I understand it, when I specify a <code>StyleBundle</code> I need to specify a virtual path which does not also match a real content path, because (assuming I'm ignoring routes to Content) IIS would then try to resolve that path as a physical file. So I'm specifying:</p>
+
+<pre><code>bundles.Add(new StyleBundle("~/Content/styles/jquery-ui")
+       .Include("~/Content/css/jquery-ui/*.css"));
+</code></pre>
+
+<p>rendered using:</p>
+
+<pre><code>@Styles.Render("~/Content/styles/jquery-ui")
+</code></pre>
+
+<p>I can see the request going out to:</p>
+
+<pre><code>http://localhost/MySite/Content/styles/jquery-ui?v=nL_6HPFtzoqrts9nwrtjq0VQFYnhMjY5EopXsK8cxmg1
+</code></pre>
+
+<p>This is returning the correct, minified CSS response. 
+But then the browser sends a request for a relatively linked image as:</p>
+
+<pre><code>http://localhost/MySite/Content/styles/images/ui-bg_highlight-soft_100_eeeeee_1x100.png
+</code></pre>
+
+<p>Which is a <code>404</code>.</p>
+
+<p>I understand that the last part of my URL <code>jquery-ui</code> is an extensionless URL, a handler for my bundle, so I can see why the relative request for the image is simply <code>/styles/images/</code>. </p>
+
+<p>So my question is <strong>what is the correct way</strong> of handling this situation? </p>
+
+<div class="ans acc"><p class="meta"><b>364 votes</b> · ✔ accepted answer · by Chris Baxter · 2012-07-08 · <a href="https://stackoverflow.com/a/11386982">original</a></p><p>According to this thread on <a href="https://forums.asp.net/t/1774324.aspx" rel="noreferrer">MVC4 css bundling and image references</a>, if you define your bundle as:</p>
+
+<pre><code>bundles.Add(new StyleBundle("~/Content/css/jquery-ui/bundle")
+                   .Include("~/Content/css/jquery-ui/*.css"));
+</code></pre>
+
+<p>Where you define the bundle on the same path as the source files that made up the bundle, the relative image paths will still work. The last part of the bundle path is really the <code>file name</code> for that specific bundle (i.e., <code>/bundle</code> can be any name you like).</p>
+
+<p>This will only work if you are bundling together CSS from the same folder (which I think makes sense from a bundling perspective).</p>
+
+<p><strong>Update</strong></p>
+
+<p>As per the comment below by @Hao Kung, alternatively this may now be achieved by applying a <code>CssRewriteUrlTransformation</code> (<a href="https://web.archive.org/web/20140331115330/http://aspnetoptimization.codeplex.com/workitem/30" rel="noreferrer">Change relative URL references to CSS files when bundled</a>). </p>
+
+<p><em>NOTE: I have not confirmed comments regarding issues with rewriting to absolute paths within a virtual directory, so this may not work for everyone (?).</em></p>
+
+<pre><code>bundles.Add(new StyleBundle("~/Content/css/jquery-ui/bundle")
+                   .Include("~/Content/css/jquery-ui/*.css",
+                    new CssRewriteUrlTransform()));
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>34 votes</b> · by AcidPAT · 2012-10-22 · <a href="https://stackoverflow.com/a/13019337">original</a></p><p>Grinn / ThePirat solution works well. </p>
+
+<p>I did not like that it new'd the Include method on bundle, and that it created temporary files in the content directory.  (they ended up getting checked in, deployed, then the service wouldn't start!)</p>
+
+<p>So to follow the design of Bundling, I elected to perform essentially the same code, but in an IBundleTransform implementation::</p>
+
+<pre><code>class StyleRelativePathTransform
+    : IBundleTransform
+{
+    public StyleRelativePathTransform()
+    {
+    }
+
+    public void Process(BundleContext context, BundleResponse response)
+    {
+        response.Content = String.Empty;
+
+        Regex pattern = new Regex(@"url\s*\(\s*([""']?)([^:)]+)\1\s*\)", RegexOptions.IgnoreCase);
+        // open each of the files
+        foreach (FileInfo cssFileInfo in response.Files)
+        {
+            if (cssFileInfo.Exists)
+            {
+                // apply the RegEx to the file (to change relative paths)
+                string contents = File.ReadAllText(cssFileInfo.FullName);
+                MatchCollection matches = pattern.Matches(contents);
+                // Ignore the file if no match 
+                if (matches.Count &gt; 0)
+                {
+                    string cssFilePath = cssFileInfo.DirectoryName;
+                    string cssVirtualPath = context.HttpContext.RelativeFromAbsolutePath(cssFilePath);
+                    foreach (Match match in matches)
+                    {
+                        // this is a path that is relative to the CSS file
+                        string relativeToCSS = match.Groups[2].Value;
+                        // combine the relative path to the cssAbsolute
+                        string absoluteToUrl = Path.GetFullPath(Path.Combine(cssFilePath, relativeToCSS));
+
+                        // make this server relative
+                        string serverRelativeUrl = context.HttpContext.RelativeFromAbsolutePath(absoluteToUrl);
+
+                        string quote = match.Groups[1].Value;
+                        string replace = String.Format("url({0}{1}{0})", quote, serverRelativeUrl);
+                        contents = contents.Replace(match.Groups[0].Value, replace);
+                    }
+                }
+                // copy the result into the response.
+                response.Content = String.Format("{0}\r\n{1}", response.Content, contents);
+            }
+        }
+    }
+}
+</code></pre>
+
+<p>And then wrapped this up in a Bundle Implemetation:</p>
+
+<pre><code>public class StyleImagePathBundle 
+    : Bundle
+{
+    public StyleImagePathBundle(string virtualPath)
+        : base(virtualPath)
+    {
+        base.Transforms.Add(new StyleRelativePathTransform());
+        base.Transforms.Add(new CssMinify());
+    }
+
+    public StyleImagePathBundle(string virtualPath, string cdnPath)
+        : base(virtualPath, cdnPath)
+    {
+        base.Transforms.Add(new StyleRelativePathTransform());
+        base.Transforms.Add(new CssMinify());
+    }
+}
+</code></pre>
+
+<p>Sample Usage:</p>
+
+<pre><code>static void RegisterBundles(BundleCollection bundles)
+{
+...
+    bundles.Add(new StyleImagePathBundle("~/bundles/Bootstrap")
+            .Include(
+                "~/Content/css/bootstrap.css",
+                "~/Content/css/bootstrap-responsive.css",
+                "~/Content/css/jquery.fancybox.css",
+                "~/Content/css/style.css",
+                "~/Content/css/error.css",
+                "~/Content/validation.css"
+            ));
+</code></pre>
+
+<p>Here is my extension method for RelativeFromAbsolutePath:</p>
+
+<pre><code>   public static string RelativeFromAbsolutePath(this HttpContextBase context, string path)
+    {
+        var request = context.Request;
+        var applicationPath = request.PhysicalApplicationPath;
+        var virtualDir = request.ApplicationPath;
+        virtualDir = virtualDir == "/" ? virtualDir : (virtualDir + "/");
+        return path.Replace(applicationPath, virtualDir).Replace(@"\", "/");
+    }
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>20 votes</b> · by Grinn · 2012-10-02 · <a href="https://stackoverflow.com/a/12696253">original</a></p><p>Better yet (IMHO) implement a custom Bundle that fixes the image paths. I wrote one for my app. </p>
+
+<pre><code>using System;
+using System.Collections.Generic;
+using IO = System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Web;
+using System.Web.Optimization;
+</code></pre>
+
+<p>...</p>
+
+<pre><code>public class StyleImagePathBundle : Bundle
+{
+    public StyleImagePathBundle(string virtualPath)
+        : base(virtualPath, new IBundleTransform[1]
+      {
+        (IBundleTransform) new CssMinify()
+      })
+    {
+    }
+
+    public StyleImagePathBundle(string virtualPath, string cdnPath)
+        : base(virtualPath, cdnPath, new IBundleTransform[1]
+      {
+        (IBundleTransform) new CssMinify()
+      })
+    {
+    }
+
+    public new Bundle Include(params string[] virtualPaths)
+    {
+        if (HttpContext.Current.IsDebuggingEnabled)
+        {
+            // Debugging. Bundling will not occur so act normal and no one gets hurt.
+            base.Include(virtualPaths.ToArray());
+            return this;
+        }
+
+        // In production mode so CSS will be bundled. Correct image paths.
+        var bundlePaths = new List&lt;string&gt;();
+        var svr = HttpContext.Current.Server;
+        foreach (var path in virtualPaths)
+        {
+            var pattern = new Regex(@"url\s*\(\s*([""']?)([^:)]+)\1\s*\)", RegexOptions.IgnoreCase);
+            var contents = IO.File.ReadAllText(svr.MapPath(path));
+            if(!pattern.IsMatch(contents))
+            {
+                bundlePaths.Add(path);
+                continue;
+            }
+
+
+            var bundlePath = (IO.Path.GetDirectoryName(path) ?? string.Empty).Replace(@"\", "/") + "/";
+            var bundleUrlPath = VirtualPathUtility.ToAbsolute(bundlePath);
+            var bundleFilePath = String.Format("{0}{1}.bundle{2}",
+                                               bundlePath,
+                                               IO.Path.GetFileNameWithoutExtension(path),
+                                               IO.Path.GetExtension(path));
+            contents = pattern.Replace(contents, "url($1" + bundleUrlPath + "$2$1)");
+            IO.File.WriteAllText(svr.MapPath(bundleFilePath), contents);
+            bundlePaths.Add(bundleFilePath);
+        }
+        base.Include(bundlePaths.ToArray());
+        return this;
+    }
+
+}
+</code></pre>
+
+<p>To use it, do:</p>
+
+<pre><code>bundles.Add(new StyleImagePathBundle("~/bundles/css").Include(
+  "~/This/Is/Some/Folder/Path/layout.css"));
+</code></pre>
+
+<p>...instead of...</p>
+
+<pre><code>bundles.Add(new StyleBundle("~/bundles/css").Include(
+  "~/This/Is/Some/Folder/Path/layout.css"));
+</code></pre>
+
+<p>What it does is (when not in debug mode) looks for <code>url(&lt;something&gt;)</code> and replaces it with <code>url(&lt;absolute\path\to\something&gt;)</code>. I wrote the thing about 10 seconds ago so it might need a little tweaking. I've taken into account fully-qualified URLs and base64 DataURIs by making sure there's no colons (:) in the URL path. In our environment, images normally reside in the same folder as their css files, but I've tested it with both parent folders (<code>url(../someFile.png)</code>) and child folders (<code>url(someFolder/someFile.png</code>).</p>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by Tony Wall · 2014-06-12 · <a href="https://stackoverflow.com/a/24189608">original</a></p><p>It is not necessary to specify a transform or have crazy subdirectory paths. After much troubleshooting I isolated it to this "simple" rule (is it a bug?)...</p>
+
+<p>If your bundle path does not start with relative root of the items being included, then the web application root will not be taken into account.</p>
+
+<p>Sounds like more of a bug to me, but anyway that's how you fix it with the current .NET 4.51 version. Perhaps the other answers were necessary on older ASP.NET builds, can't say don't have time to retrospectively test all that.</p>
+
+<p>To clarify, here is an example:</p>
+
+<p>I have these files...</p>
+
+<pre><code>~/Content/Images/Backgrounds/Some_Background_Tile.gif
+~/Content/Site.css  - references the background image relatively, i.e. background: url('Images/...')
+</code></pre>
+
+<p>Then setup the bundle like...</p>
+
+<pre><code>BundleTable.Add(new StyleBundle("~/Bundles/Styles").Include("~/Content/Site.css"));
+</code></pre>
+
+<p>And render it like...</p>
+
+<pre><code>@Styles.Render("~/Bundles/Styles")
+</code></pre>
+
+<p>And get the "behaviour" (bug), the CSS files themselves have the application root (e.g. "http://localhost:1234/MySite/Content/Site.css") but the CSS image within all start "/Content/Images/..." or "/Images/..." depending on whether I add the transform or not.</p>
+
+<p>Even tried creating the "Bundles" folder to see if it was to do with the path existing or not, but that didn't change anything. The solution to the problem is really the requirement that the name of the bundle must start with the path root.</p>
+
+<p>Meaning this example is fixed by registering and rendering the bundle path like..</p>
+
+<pre><code>BundleTable.Add(new StyleBundle("~/Content/StylesBundle").Include("~/Content/Site.css"));
+...
+@Styles.Render("~/Content/StylesBundle")
+</code></pre>
+
+<p>So of course you could say this is RTFM, but I am quite sure me and others picked-up this "~/Bundles/..." path from the default template or somewhere in documentation at MSDN or ASP.NET web site, or just stumbled upon it because actually it's a quite logical name for a virtual path and makes sense to choose such virtual paths which do not conflict with real directories.</p>
+
+<p>Anyway, that's the way it is. Microsoft see no bug. I don't agree with this, either it should work as expected or some exception should be thrown, or an additional override to adding the bundle path which opts to include the application root or not. I can't imagine why anyone would not want the application root included when there was one (normally unless you installed your web site with a DNS alias/default web site root). So actually that should be the default anyway.</p>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by SimonGates · 2015-06-16 · <a href="https://stackoverflow.com/a/30870953">original</a></p><p>Maybe I am biased, but I quite like my solution as it doesn't do any transforming, regex's etc and it's has the least amount of code :)</p>
+
+<p>This works for a site hosted as a <strong>Virtual Directory in a IIS Web Site and as a root website on IIS</strong></p>
+
+<p>So I created an Implentation of <code>IItemTransform</code> encapsulated the <code>CssRewriteUrlTransform</code> and used <code>VirtualPathUtility</code> to fix the path and call the existing code:</p>
+
+<pre><code>/// &lt;summary&gt;
+/// Is a wrapper class over CssRewriteUrlTransform to fix url's in css files for sites on IIS within Virutal Directories
+/// and sites at the Root level
+/// &lt;/summary&gt;
+public class CssUrlTransformWrapper : IItemTransform
+{
+    private readonly CssRewriteUrlTransform _cssRewriteUrlTransform;
+
+    public CssUrlTransformWrapper()
+    {
+        _cssRewriteUrlTransform = new CssRewriteUrlTransform();
+    }
+
+    public string Process(string includedVirtualPath, string input)
+    {
+        return _cssRewriteUrlTransform.Process("~" + VirtualPathUtility.ToAbsolute(includedVirtualPath), input);
+    }
+}
+
+
+//App_Start.cs
+public static void Start()
+{
+      BundleTable.Bundles.Add(new StyleBundle("~/bundles/fontawesome")
+                         .Include("~/content/font-awesome.css", new CssUrlTransformWrapper()));
+}
+</code></pre>
+
+<p>Seems to work fine for me?</p>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by ajbeaven · 2014-12-11 · <a href="https://stackoverflow.com/a/27434867">original</a></p><p>I found that CssRewriteUrlTransform fails to run if you're referencing a <code>*.css</code> file and you have the associated <code>*.min.css</code> file in the same folder. </p>
+
+<p>To fix this, either delete the <code>*.min.css</code> file or reference it directly in your bundle:</p>
+
+<pre><code>bundles.Add(new Bundle("~/bundles/bootstrap")
+    .Include("~/Libs/bootstrap3/css/bootstrap.min.css", new CssRewriteUrlTransform()));
+</code></pre>
+
+<p>After that you do that, your URLs will be transformed correctly and your images should be correctly resolved.</p>
+</div>
+<p class="meta">Showing 6 of 16 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

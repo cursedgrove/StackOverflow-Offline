@@ -1,0 +1,97 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RTCRtpScriptTransformer: generateKeyFrame() method</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="rtcrtpscripttransformer/generatekeyframe"><main><h1>RTCRtpScriptTransformer: generateKeyFrame() method</h1><p>The <strong><code>generateKeyFrame()</code></strong> method of the <a href="../index.html"><code>RTCRtpScriptTransformer</code></a> interface causes a video encoder to generate a key frame.</p>
+<h2 id="syntax">Syntax</h2>
+<pre><code class="language-js-nolint">generateKeyFrame()
+generateKeyFrame(rid)
+</code></pre>
+<h3 id="parameters">Parameters</h3>
+<ul>
+<li><code>rid</code> <em>(optional)</em>
+<ul>
+<li class="def">
+<p>A string containing the &quot;restriction identifier&quot; (&quot;RID&quot;) of the stream/encoder that must generate the new key frame.</p>
+<p>The value must have between 1 and 255 characters (inclusive), and contain only the alphanumeric characters, underscore, and hyphen (<code>A-Z</code>, <code>a-z</code>, <code>0-9</code>, <code>-</code>, <code>_</code>).
+RIDs are case sensitive and must be unique for the peer communication channel.</p>
+<!-- RFC8851 allows '-' and '_' and unlimited length. RFC 8852 disagrees (https://www.rfc-editor.org/errata/eid7132) -->
+<p>The first encoder that matches the specified <code>rid</code> is used.
+If no encoder matches the <code>rid</code> then the first encoder is used, and <code>rid</code> is set to the encoder's restrictions.</p>
+</li>
+</ul>
+</li>
+</ul>
+<h3 id="return_value">Return value</h3>
+<p>A <a href="../../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a> that fulfills with the timestamp of the frame, or rejects with an exception value.</p>
+<h3 id="exceptions">Exceptions</h3>
+<ul>
+<li><code>InvalidStateError</code> <a href="../../domexception/index.html"><code>DOMException</code></a>
+<ul>
+<li class="def">The encoder is not processing video frames, or is <code>undefined</code>.</li>
+</ul>
+</li>
+<li><a href="../../../javascript/reference/global_objects/typeerror/index.html"><code>TypeError</code></a>
+<ul>
+<li class="def">The provided <code>rid</code> but does not conform to the grammar requirements.</li>
+</ul>
+</li>
+<li><code>NotFoundError</code> <a href="../../domexception/index.html"><code>DOMException</code></a>
+<ul>
+<li class="def">There are no video encoders. This might be raised if the corresponding <code>RTCRtpSender</code> is not active or its track is ended.</li>
+</ul>
+</li>
+</ul>
+<h2 id="description">Description</h2>
+<p>This method can be called by a transformer that is processing outgoing encoded video frames to force a new complete (key) frame to be sent.
+It might be needed by a <a href="../../webrtc_api/using_encoded_transforms/index.html">WebRTC Encoded Transform</a> that encrypts frames, to ensure that if a new encryption key is added, a key frame encrypted with that key is sent as soon as possible.</p>
+<p>The sender can specify a RID (also referred to as a &quot;restriction identifier&quot; or &quot;RTP stream ID&quot;) to control what codec generates the new key frame.
+A stream might contain (simulcast) multiple versions of the same source, each with different properties such as resolution and frame rate.
+The RID is used to indicate a specific RTP stream, and hence the encoder that needs to generate a new frame.
+Note that the available RID values are set when the transceiver used by the connection is created.
+The RID values being used can be queried by calling <a href="../../rtcrtpsender/getparameters/index.html"><code>RTCRtpSender.getParameters()</code></a> and inspecting the <a href="../../rtcrtpsender/getparameters/index.html#encodings"><code>encodings</code></a> property of the returned value.</p>
+<p>The promise returned by the method will resolve just before enqueuing the corresponding key frame in a <code>RTCRtpScriptTransformer</code> readable.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Sending multiple streams (RID) at a time is called &quot;simulcast&quot;.
+This feature provides a <a href="https://en.wikipedia.org/wiki/Middlebox">middlebox</a> with the same stream in multiple levels of video quality, allowing it to manage bandwidth by selectively transmitting appropriate levels to participants and switch resolution rapidly on the fly (i.e., switching to forward low-quality video for everyone except the active speaker).
+The recipient only ever gets one stream, which is why the comparable receiver method <a href="../sendkeyframerequest/index.html"><code>RTCRtpScriptTransformer.sendKeyFrameRequest()</code></a> does not require that an RID is specified.</p>
+</blockquote>
+<h2 id="examples">Examples</h2>
+<h3 id="sending_a_key_frame">Sending a key frame</h3>
+<p>The example below shows how the main thread might pass an encryption key to a sender transform, and trigger the codec to generate a key frame.</p>
+<p>Note that the main thread doesn't have direct access to the <a href="../index.html"><code>RTCRtpScriptTransformer</code></a> object, so it needs to pass the key and RID to the worker.
+Here we do that with a <code>MessageChannel</code>, transferring the second port to the transformer code running in the worker.
+The code assumes there is already a peer connection, and <code>videoSender</code> is an <a href="../../rtcrtpsender/index.html"><code>RTCRtpSender</code></a>.</p>
+<pre><code class="language-js">const worker = new Worker(&quot;worker.js&quot;);
+const channel = new MessageChannel();
+
+videoSender.transform = new RTCRtpScriptTransform(
+  worker,
+  { name: &quot;senderTransform&quot;, port: channel.port2 },
+  [channel.port2],
+);
+
+// Post RID and new key to the sender
+channel.port1.start();
+channel.port1.postMessage({
+  rid: &quot;1&quot;,
+  key: &quot;93ae0927a4f8e527f1gce6d10bc6ab6c&quot;,
+});
+</code></pre>
+<p>The <a href="../../dedicatedworkerglobalscope/rtctransform_event/index.html"><code>rtctransform</code></a> event handler in the worker gets the port and uses it to listen for <code>message</code> events.
+If an event is received it gets the <code>rid</code> and <code>key</code>, and then calls <code>generateKeyFrame()</code>.</p>
+<pre><code class="language-js">event.transformer.options.port.onmessage = (event) =&gt; {
+  const { rid, key } = event.data;
+  // key is used by the transformer to encrypt frames (not shown)
+
+  // Get codec to generate a new key frame using the rid
+  // Here 'rcEvent' is the rtctransform event.
+  rcEvent.transformer.generateKeyFrame(rid);
+};
+</code></pre>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://w3c.github.io/webrtc-encoded-transform/#dom-rtcrtpscripttransformer-generatekeyframe">w3c.github.io/webrtc-encoded-transform/#dom-rtcrtpscripttransformer-generatekeyframe</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>generateKeyFrame</code></th><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 117</td><td class="yes">✔ Since 15.4</td><td class="no">✘ No</td><td class="yes">✔ Since 15.4</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../../webrtc_api/using_encoded_transforms/index.html">Using WebRTC Encoded Transforms</a></li>
+</ul>
+<hr><p class="meta">“RTCRtpScriptTransformer: generateKeyFrame() method” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransformer/generateKeyFrame/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransformer/generateKeyFrame">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

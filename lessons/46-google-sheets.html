@@ -1,0 +1,184 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Live data from Google Sheets</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="lessons" data-tree="lessons" data-path="46-google-sheets"><main><h1>Live data from Google Sheets</h1>
+<p>Show a Google Sheet on your page, and update the page by itself when the sheet changes.</p>
+<h2 id="what_youll_learn">What you'll learn</h2>
+<ul>
+<li>Sharing a sheet so your page can read it</li>
+<li>Loading its rows with JavaScript</li>
+<li>Checking for changes every few seconds</li>
+</ul>
+<h2 id="step_1_make_the_sheet">Step 1: Make the sheet</h2>
+<p>Put names in the first row and data below it:</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Score</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ana</td>
+<td>12</td>
+</tr>
+<tr>
+<td>Sam</td>
+<td>9</td>
+</tr>
+</tbody>
+</table>
+<h2 id="step_2_share_it">Step 2: Share it</h2>
+<ol>
+<li>In the sheet, click <strong>Share</strong>.</li>
+<li>Under <strong>General access</strong>, choose <strong>Anyone with the link</strong> and <strong>Viewer</strong>.</li>
+<li>Click <strong>Copy link</strong>.</li>
+</ol>
+<p><strong>Careful:</strong> anyone who opens your page can find this link and read the whole sheet, including its other tabs. Never do this with private information.</p>
+<h2 id="step_3_ask_google_for_the_rows">Step 3: Ask Google for the rows</h2>
+<p>Google can send a sheet as a small script that calls a function you choose. The address looks like this:</p>
+<pre><code>https://docs.google.com/spreadsheets/d/SHEET-ID/gviz/tq?headers=1&amp;gid=0&amp;tqx=out:json;responseHandler:myFunction
+</code></pre>
+<ul>
+<li><code>SHEET-ID</code> is the long code in your link, between <code>/d/</code> and <code>/edit</code>.</li>
+<li><code>gid</code> is the tab. It's at the end of the address when you open that tab.</li>
+<li><code>headers=1</code> says the first row holds the names.</li>
+<li><code>responseHandler</code> is the function that gets the data.</li>
+</ul>
+<p><strong>Why not <code>fetch</code>?</strong> Google refuses <code>fetch</code> from a page you opened by double-clicking. A script works there and on a real website.</p>
+<h2 id="step_4_keep_it_up_to_date">Step 4: Keep it up to date</h2>
+<p>Google doesn't tell your page when the sheet changes, so the page asks again every few seconds:</p>
+<pre><code class="language-js">async function update() {
+  // load the sheet and show it
+  setTimeout(update, 5000); // then do it again in 5 seconds
+}
+update();
+</code></pre>
+<p>Starting the timer <strong>after</strong> loading means a slow connection never causes two loads at once.</p>
+<h2 id="try_it">Try it</h2>
+<p>Without a link, this shows made-up scores that change every 5 seconds, so it works offline. To use your own sheet, paste its link between the quotes in <code>sheetLink</code>. Then change a cell in the sheet and watch the page. Changed cells flash yellow.</p>
+<div class="play"><textarea spellcheck="false" aria-label="Code editor">
+&lt;!DOCTYPE html&gt;
+&lt;html lang=&quot;en&quot;&gt;
+&lt;head&gt;
+&lt;meta charset=&quot;utf-8&quot;&gt;
+&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1&quot;&gt;
+&lt;title&gt;Live sheet&lt;/title&gt;
+&lt;style&gt;
+  body { margin: 0; padding: 20px; font-family: system-ui, sans-serif; }
+  table { border-collapse: collapse; }
+  th, td { padding: 8px 14px; border: 1px solid #ccc; text-align: left; }
+  th { background: #1f3a5f; color: white; }
+  .changed { animation: flash 2s; }
+  @keyframes flash { from { background: gold; } }
+&lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;h1&gt;Scores&lt;/h1&gt;
+  &lt;table&gt;
+    &lt;thead&gt;&lt;tr id=&quot;names&quot;&gt;&lt;/tr&gt;&lt;/thead&gt;
+    &lt;tbody id=&quot;rows&quot;&gt;&lt;/tbody&gt;
+  &lt;/table&gt;
+  &lt;p id=&quot;status&quot;&gt;Loading…&lt;/p&gt;
+
+  &lt;script&gt;
+    const sheetLink = &quot;&quot;; // paste your sheet&#x27;s link here
+    const seconds = 5;    // how often to check
+
+    const names = document.querySelector(&quot;#names&quot;);
+    const rows = document.querySelector(&quot;#rows&quot;);
+    const status = document.querySelector(&quot;#status&quot;);
+
+    // Load a sheet. Gives back { names: [...], rows: [[...], ...] }
+    function readSheet(link) {
+      return new Promise((resolve, reject) =&gt; {
+        const id = link.match(/\/d\/([\w-]{20,})/)?.[1];
+        const tab = link.match(/gid=(\d+)/)?.[1];
+        if (!id) throw new Error(&quot;that isn&#x27;t a Google Sheets link&quot;);
+
+        const script = document.createElement(&quot;script&quot;);
+        const finish = () =&gt; { clearTimeout(timer); script.remove(); };
+        const fail = (message) =&gt; { finish(); reject(new Error(message)); };
+        const timer = setTimeout(() =&gt; fail(&quot;Google took too long&quot;), 15000);
+
+        // Google&#x27;s script calls this function with the data
+        window.gotSheet = (answer) =&gt; {
+          if (answer.status === &quot;error&quot;) return fail(answer.errors[0].detailed_message || answer.errors[0].message);
+          finish();
+          // Keep only the columns that have a name in the first row
+          const used = answer.table.cols.map((col, i) =&gt; i).filter((i) =&gt; answer.table.cols[i].label);
+          resolve({
+            names: used.map((i) =&gt; answer.table.cols[i].label),
+            rows: answer.table.rows.map((row) =&gt; used.map((i) =&gt; String(row.c[i]?.f ?? row.c[i]?.v ?? &quot;&quot;))),
+          });
+        };
+        script.onerror = () =&gt; fail(&quot;check your internet, and that anyone with the link can view the sheet&quot;);
+        script.src = `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?headers=1` +
+          (tab ? `&amp;gid=${tab}` : &quot;&quot;) + `&amp;tqx=out:json;responseHandler:gotSheet&amp;time=${Date.now()}`;
+        document.head.append(script);
+      });
+    }
+
+    // Made-up data, used until you add a link
+    const sample = { names: [&quot;Name&quot;, &quot;Score&quot;], rows: [[&quot;Ana&quot;, &quot;12&quot;], [&quot;Sam&quot;, &quot;9&quot;], [&quot;Lee&quot;, &quot;15&quot;]] };
+    function readSample() {
+      const row = sample.rows[Math.floor(Math.random() * sample.rows.length)];
+      row[1] = String(Number(row[1]) + 1);
+      return structuredClone(sample);
+    }
+
+    let before = null;
+    function show(sheet) {
+      names.replaceChildren(...sheet.names.map((name) =&gt; {
+        const th = document.createElement(&quot;th&quot;);
+        th.textContent = name;
+        return th;
+      }));
+      rows.replaceChildren(...sheet.rows.map((row, r) =&gt; {
+        const tr = document.createElement(&quot;tr&quot;);
+        row.forEach((text, c) =&gt; {
+          const td = document.createElement(&quot;td&quot;);
+          td.textContent = text;
+          if (before &amp;&amp; before.rows[r]?.[c] !== text) td.className = &quot;changed&quot;;
+          tr.append(td);
+        });
+        return tr;
+      }));
+      before = sheet;
+    }
+
+    async function update() {
+      try {
+        const sheet = sheetLink ? await readSheet(sheetLink) : readSample();
+        // Only redraw when something is different
+        if (JSON.stringify(sheet) !== JSON.stringify(before)) show(sheet);
+        status.textContent = `${sheetLink ? &quot;Live&quot; : &quot;Sample data&quot;}. Last checked ${new Date().toLocaleTimeString()}`;
+      } catch (error) {
+        status.textContent = `Couldn&#x27;t load the sheet: ${error.message}. Trying again…`;
+      }
+      setTimeout(update, seconds * 1000);
+    }
+    update();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;
+</textarea><iframe title="Preview"></iframe></div>
+<h2 id="practice">Practice</h2>
+<ol>
+<li>Add a third column to your sheet. The page picks it up without new code.</li>
+<li>Check every 30 seconds instead. That's kinder to Google if many people visit.</li>
+<li>Show the scores as bars, using the <a href="44-charts.html">Charts</a> lesson.</li>
+</ol>
+<details>
+<summary>Show a hint for 3</summary>
+<p>Inside <code>show</code>, each row is a list, so <code>Number(row[1])</code> is the score. Set each bar's height from it, as the Charts lesson does.</p>
+</details>
+<h2 id="if_something_goes_wrong">If something goes wrong</h2>
+<ul>
+<li><strong>&quot;Couldn't load the sheet&quot;:</strong> open your sheet's link in a private window. If it asks you to sign in, repeat step 2.</li>
+<li><strong>&quot;that isn't a Google Sheets link&quot;:</strong> use the link from <strong>Share</strong>. The one from <strong>File &gt; Publish to web</strong> (it has <code>/d/e/</code> in it) is a different kind.</li>
+<li><strong>The wrong tab shows:</strong> open the right tab and copy the address from the top of the browser. It must include <code>gid=</code>.</li>
+<li><strong>A column is missing:</strong> give it a name in the first row.</li>
+<li><strong>Some cells are empty:</strong> Google expects each column to hold one kind of thing. In a column of numbers, words are left out. Select the column and choose <strong>Format &gt; Number &gt; Plain text</strong>.</li>
+<li><strong>It stopped updating:</strong> very frequent checks can make Google refuse for a while. Use a bigger number for <code>seconds</code>.</li>
+<li><strong>You want to keep the sheet private, or write to it:</strong> a page alone can't do that safely. You need a small server, or Google Apps Script.</li>
+</ul>
+</main><script src="../nav-lessons.js"></script><script src="../site.js"></script></body></html>

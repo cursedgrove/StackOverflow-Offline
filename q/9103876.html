@@ -1,0 +1,83 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CORS cookie credentials from mobile WebView loaded locally with file://</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/phones-and-screen-sizes.html">Phones and screen sizes</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>CORS cookie credentials from mobile WebView loaded locally with file://</h1>
+<p class="meta"><b>31 votes</b> · asked 2012-02-01 by Tom Spencer · <span class="tag">javascript</span><span class="tag">ajax</span><span class="tag">web-services</span><span class="tag">cookies</span><span class="tag">cors</span> · <a href="https://stackoverflow.com/questions/9103876/cors-cookie-credentials-from-mobile-webview-loaded-locally-with-file">original on Stack Overflow</a></p>
+<p>Bear with me, this one needs a bit of explanation.</p>
+<p>I am helping to build a hybrid mobile web app. The main codebase is HTML5 and JavaScript, which will be wrapped in a native mobile Web View (a la Phonegap).</p>
+<p>Part of the functionality requires the app to post information to a web service controlled by one of our clients. There is very little scope to change this web service as it is being used by others. We send JSON using an HTTP POST and receive responses from the server. Part of this response is a JSESSIONID cookie which manages our session with the server. After the initial <code>initSession()</code> call, we need to send the JSESSIONID cookie with every (AJAX) request.</p>
+<p>When deployed on a mobile device, the web app is wrapped in the native Web View, which starts the web app by browsing to <code>file:///path/to/app/index.html</code>.</p>
+<p>The first thing we tried was asking our client to set <code>Access-Control-Allow-Origin: *</code> in their response header to allow CORS. We then tried posting to the server:</p>
+<pre><code>$.ajax({
+  url: 'http://thirdparty.com/ws',
+  data: data,
+  type: &quot;POST&quot;,
+  dataType: &quot;JSON&quot;,
+  success: successCallback,
+  error: failedCallback
+});
+</code></pre>
+<p>Monitoring the requests, it was apparent that the cookies were not being included. On closer inspection there is a <a href="https://developer.mozilla.org/en/HTTP_access_control#Requests_with_credentials" rel="noreferrer">special section in the CORS spec for dealing with user credentials</a>, which includes session cookies. So I modified the AJAX call to include this:</p>
+<pre><code>$.ajax({
+  url: 'http://thirdparty.com/ws',
+  data: data,
+  type: &quot;POST&quot;,
+  dataType: &quot;JSON&quot;,
+  success: successCallback,
+  error: failedCallback,
+  xhrFields { withCredentials: true }
+});
+</code></pre>
+<p>Another error, this time from the Browser. More reading yielded the following:</p>
+<blockquote>
+<p>If the third party server did not respond with an <code>Access-Control-Allow-Credentials: true</code> header the response would be ignored and not made available to web content.</p>
+<p>Important note: when responding to a credentialed request, the server must specify a domain in the <code>Access-Control-Allow-Origin</code> header, and cannot use wild carding.</p>
+</blockquote>
+<p>So we need to change the server's headers to include <code>Access-Control-Allow-Credentials: true</code> and <code>Access-Control-Allow-Origin</code> to our Origin.</p>
+<p>Here we finally come to my problem: <a href="3595515.html">when loading a web page using the file:// protocol</a>, the <code>Origin</code> request header sent from the Web View is set to <code>null</code>. It therefore can't be parsed by the server and so the server can't set it in <code>Access-Control-Allow-Origin</code>. But if the server can't set <code>Access-Control-Allow-Origin</code> to something other than <code>*</code> we can't send credentials, including cookies.</p>
+<p>So I'm stuck. What to do? <a href="https://stackoverflow.com/questions/5138057/cross-origin-resource-sharing-and-file">I saw a similar question posted here</a> but I don't really understand the proposed answer. Any help would be much appreciated!</p>
+
+<div class="ans"><p class="meta"><b>8 votes</b> · by J.Wells · 2014-04-13 · <a href="https://stackoverflow.com/a/23051298">original</a></p><p>I realize this question is old, but I figured I'd throw in on it anyhow. In the case of CORS requests, the browser preflights them. What this means is - in spite of whatever <code>$.ajax()</code> method you are using, an <code>OPTIONS</code> request is sent to the server.</p>
+
+<p>What this preflighted <code>OPTIONS</code> request is actually doing is saying: </p>
+
+<blockquote>
+  <p>"Hey there, foreign-server-from-some-other-domain, I want to send you a not-simple request (simple req's are not preflighted). My not-simple request going to have these kinds of headers and content type and so on. Can you let me know if this is okay?"</p>
+</blockquote>
+
+<p>Then the server will do whatever it does (probably check some configuration or database) and respond with the allowable origin(s), the allowable header(s), and/or the allowable method(s).</p>
+
+<p>Finally - if that preflight <code>OPTIONS</code> request has received response that allows the actual <code>$.ajax()</code> method to go - it goes.</p>
+
+<p>CORS is not the same as JSONP.</p>
+
+<p>All that said - while <code>withCredentials</code> preflight success requires the response to carry a <code>Access-Control-Allow-Credentials</code> header (as stated in the question), that is IN ADDITION to <code>Access-Control-Allow-Origins</code> AND <code>Access-Control-Allow-Methods</code> values, which must include the facets of the intended request.</p>
+
+<p>For example - if you are making a CORS <code>POST</code> request from origin <code>http://foo-domain.com</code> with headers <code>somevalue</code> to <code>http://bar-domain.com</code>, a preflight <code>OPTIONS</code> request would go out and in order for the actual post request to be made to <code>http://bar-domain.com</code>, the <code>OPTIONS</code> request would need to receive a response with an <code>Access-Control-Allow-Origins</code> value that included <code>http://foo-domain.com</code>. This could be the origin name itself or <code>*</code>. The response would also need to have an <code>Access-Control-Allow-Methods</code> value that included <code>POST</code>. This may also be <code>*</code>. And Finally if we want our <code>somevalue</code> header to be allowed, the response must contain a <code>Access-Control-Allow-Headers</code> value that includes our <code>somevalue</code> header key or <code>*</code>.</p>
+
+<p>To circle back - if you can't control the server, or have no way to allow the server to allow your CORS requests, you could always use JSONP or some urlEncoded datatype and/or make simple requests without custom headers. <code>GET</code>, <code>HEAD</code>, and full <code>POST</code> requests are usually simple requests.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Jorge Enrique Reyes Salas · 2014-03-12 · <a href="https://stackoverflow.com/a/22365353">original</a></p><p>I imagine that if you are creating a hybrid application you are using cordova. If that is the case you don't need CORS you just need to white list the domains you are going to access.</p>
+
+<p><a href="http://docs.phonegap.com/en/3.0.0/guide_appdev_whitelist_index.md.html" rel="nofollow">http://docs.phonegap.com/en/3.0.0/guide_appdev_whitelist_index.md.html</a></p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Ace · 2015-04-22 · <a href="https://stackoverflow.com/a/29813369">original</a></p><p>My suggestion is set  <code>ACCESS-CONTROL-ALLOW-ORIGIN</code> to <code>null</code> on server side</p>
+<p>Yes, This question bothers me for a little bit.</p>
+<p>Regarding to <a href="http://www.w3.org/TR/cors/#access-control-allow-origin-response-header" rel="nofollow noreferrer">CORS spec</a>, <code>null</code> can cater the situation where a CORS request from a <code>file://</code> scheme</p>
+<p>And a pratical recommendation on that spec is to set it as <a href="https://www.rfc-editor.org/rfc/rfc6454#section-7.1" rel="nofollow noreferrer">origin-list-or-null</a>, which is either a list of space-separated origins or simply &quot;null&quot; (by the way, the string <code>%x6E %x75 %x6C %x6C</code> from the definition for <code>origin-list-or-null</code> is literally <code>null</code> hex- encoded)</p>
+<p>Finally you will ask, wont that equal to <code>*</code> if we set <code>ACCESS-CONTROL-ALLOW-ORIGIN</code> to <code>null</code> since every request from scheme <code>file://</code> is valid (which means every hybrid app can access your endpoint if it knows about your uri)?</p>
+<p>Well, given <code>Access-Control-Allow-Credentials: true</code>, I believe you've got a whole auth mechanism working on the server. It should have filtered those requests without the correct auth</p>
+<p>Hope it will help</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Tim King · 2012-02-19 · <a href="https://stackoverflow.com/a/9350367">original</a></p><p>Try looking at www.5app.co.uk. Avoids use of XHR calls altogether and works reliably on mobile when data connections comes and goes. Gateway then interfaces with your client.</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by ksivamuthu · 2014-03-18 · <a href="https://stackoverflow.com/a/22495213">original</a></p><p>Use JsonP request. JsonP request enables you to do cross domain request. <a href="http://www.jquery4u.com/json/jsonp-examples/" rel="nofollow">Here</a> is an example.</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Onimo · 2018-07-18 · <a href="https://stackoverflow.com/a/51396338">original</a></p><p>On php side for example you need set this:</p>
+
+<pre><code>header('Access-Control-Allow-Origin: *');
+header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+header('Access-Control-Allow-Headers: Origin, Content-Type, Accept, Authorization, X-Request-With, Set-Cookie, Cookie, Bearer');
+header('Access-Control-Allow-Credentials: true');
+// header('Cookie: PHPSESSID='.$_COOKIE['PHPSESSID']);
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

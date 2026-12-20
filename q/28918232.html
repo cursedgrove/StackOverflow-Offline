@@ -1,0 +1,185 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How do I persist a ES6 Map in localstorage (or elsewhere)?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How do I persist a ES6 Map in localstorage (or elsewhere)?</h1>
+<p class="meta"><b>104 votes</b> · asked 2015-03-07 by Letharion · <span class="tag">javascript</span><span class="tag">json</span><span class="tag">dictionary</span><span class="tag">ecmascript-6</span> · <a href="https://stackoverflow.com/questions/28918232/how-do-i-persist-a-es6-map-in-localstorage-or-elsewhere">original on Stack Overflow</a></p>
+<pre><code>var a = new Map([[ 'a', 1 ]]);
+a.get('a') // 1
+
+var forStorageSomewhere = JSON.stringify(a);
+// Store, in my case, in localStorage.
+
+// Later:
+var a = JSON.parse(forStorageSomewhere);
+a.get('a') // TypeError: undefined is not a function
+</code></pre>
+<p>Unfortunately <code>JSON.stringify(a);</code> simply returns '{}', which means <code>a</code> becomes an empty object when restored.</p>
+<p>I found <a href="https://www.npmjs.com/package/es6-mapify" rel="nofollow noreferrer">es6-mapify</a> which allows up/down-casting between a Map and a plain object, so that might be one solution, but I was hoping I wouldn't need to resort to an external dependency simply to persist my map.</p>
+
+<div class="ans acc"><p class="meta"><b>136 votes</b> · ✔ accepted answer · by Bergi · 2015-03-07 · <a href="https://stackoverflow.com/a/28918362">original</a></p><p>Assuming that both your keys and your values are serialisable,</p>
+
+<pre><code>localStorage.myMap = JSON.stringify(Array.from(map.entries()));
+</code></pre>
+
+<p>should work. For the reverse, use</p>
+
+<pre><code>map = new Map(JSON.parse(localStorage.myMap));
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>52 votes</b> · by Oded Breiner · 2018-01-09 · <a href="https://stackoverflow.com/a/48169704">original</a></p><p>Clean as a whistle:</p>
+
+<pre><code>JSON.stringify([...myMap])
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by Oriol · 2016-01-28 · <a href="https://stackoverflow.com/a/35078054">original</a></p><p>Usually, serialization is only useful if this property holds</p>
+
+<pre><code>deserialize(serialize(data)).get(key) ≈ data.get(key)
+</code></pre>
+
+<p>where <code>a ≈ b</code> could be defined as <code>serialize(a) === serialize(b)</code>.</p>
+
+<p>This is satisfied when serializing an object to JSON:</p>
+
+<pre><code>var obj1 = {foo: [1,2]},
+    obj2 = JSON.parse(JSON.stringify(obj1));
+obj1.foo; // [1,2]
+obj2.foo; // [1,2] :)
+JSON.stringify(obj1.foo) === JSON.stringify(obj2.foo); // true :)
+</code></pre>
+
+<p>And this works because properties can only be strings, which can be losslessly serialized into strings.</p>
+
+<p>However, ES6 maps allow arbitrary values as keys. This is problematic because, objects are uniquely identified by their reference, not their data. And when serializing objects, you lose the references.</p>
+
+<pre><code>var key = {},
+    map1 = new Map([ [1,2], [key,3] ]),
+    map2 = new Map(JSON.parse(JSON.stringify([...map1.entries()])));
+map1.get(1); // 2
+map2.get(1); // 2 :)
+map1.get(key); // 3
+map2.get(key); // undefined :(
+</code></pre>
+
+<p>So I would say <strong>in general it's not possible</strong> to do it in an useful way.</p>
+
+<p>And for those cases where it would work, most probably you can <strong>use a plain object instead of a map</strong>. This will also have these advantages:</p>
+
+<ul>
+<li>It will be able to be stringified to JSON without losing key information.</li>
+<li>It will work on older browsers.</li>
+<li>It might be faster.</li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by jgawrych · 2016-06-29 · <a href="https://stackoverflow.com/a/38110857">original</a></p><p>Building off of <a href="https://stackoverflow.com/users/1529630/oriol">Oriol's</a> <a href="https://stackoverflow.com/a/35078054/1248889">answer</a>, we can do a little better. We can still use object references for keys as long as the there is primitive root or entrance into the map, and each object key can be transitively found from that root key.</p>
+
+<p>Modifying Oriol's example to use Douglas Crockford's <a href="https://github.com/douglascrockford/JSON-js/blob/master/cycle.js" rel="noreferrer">JSON.decycle and JSON.retrocycle</a> we can create a map that handles this case:</p>
+
+<pre><code>var key = {},
+    map1 = new Map([ [1, key], [key, 3] ]),
+    map2 = new Map(JSON.parse(JSON.stringify([...map1.entries()]))),
+    map3 = new Map(JSON.retrocycle(JSON.parse(JSON.stringify(JSON.decycle([...map1.entries()])))));
+map1.get(1); // key
+map2.get(1); // key
+map3.get(1); // key
+map1.get(map1.get(1)); // 3 :)
+map2.get(map2.get(1)); // undefined :(
+map3.get(map3.get(1)); // 3 :)
+</code></pre>
+
+<p>Decycle and retrocycle make it possible to encode cyclical structures and dags in JSON. This is useful if we want to build relations between objects without creating additional properties on those objects themselves, or want to interchangeably relate primitives to objects and visa-versa, by using an ES6 Map.</p>
+
+<p>The one pitfall is that we <em>cannot</em> use the original key object for the new map (<code>map3.get(key);</code> would return undefined). However, holding the original key reference, but a newly parsed JSON map seems like a very unlikely case to ever have.</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Hashbrown · 2018-07-07 · <a href="https://stackoverflow.com/a/51221692">original</a></p><p>If you implement your own <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/stringify#toJSON()_behavior" rel="noreferrer"><code>toJSON()</code></a> function for any <code>class</code> objects you have then <strong>just regular old <code>JSON.stringify()</code> will just work!</strong></p>
+
+<p><code>Map</code>s with <code>Array</code>s for keys? <code>Map</code>s with other <code>Map</code> as values? A <code>Map</code> inside a regular <code>Object</code>? Maybe even your own custom class; easy.</p>
+
+
+
+<pre><code>Map.prototype.toJSON = function() {
+    return Array.from(this.entries());
+};
+</code></pre>
+
+<p>That's it!
+<sub>prototype manipulation is required here. You could go around adding <code>toJSON()</code> manually to all your non-standard stuff, but really you're just avoiding the power of JS</sub></p>
+
+<p><a href="http://jsfiddle.net/jk23dhxg/14/" rel="noreferrer">DEMO</a></p>
+
+<pre><code>test = {
+    regular : 'object',
+    map     : new Map([
+        [['array', 'key'], 7],
+        ['stringKey'     , new Map([
+            ['innerMap'    , 'supported'],
+            ['anotherValue', 8]
+        ])]
+    ])
+};
+console.log(JSON.stringify(test));
+</code></pre>
+
+<p>outputs:</p>
+
+<pre><code>{"regular":"object","map":[[["array","key"],7],["stringKey",[["innerMap","supported"],["anotherValue",8]]]]}
+</code></pre>
+
+<hr>
+
+<p>Deserialising all the way back to real <code>Map</code>s isn't as automatic, though. Using the above resultant string, I'll remake the maps to pull out a value:</p>
+
+<pre><code>test2 = JSON.parse(JSON.stringify(test));
+console.log((new Map((new Map(test2.map)).get('stringKey'))).get('innerMap'));
+</code></pre>
+
+<p><sub>outputs</sub></p>
+
+<pre><code>"supported"
+</code></pre>
+
+<p>That's a bit messy, but with a little <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/parse#Using_the_reviver_parameter" rel="noreferrer">magic sauce</a> <strong>you can make deserialisation automagic too</strong>.</p>
+
+<pre><code>Map.prototype.toJSON = function() {
+    return ['window.Map', Array.from(this.entries())];
+};
+Map.fromJSON = function(key, value) {
+    return (value instanceof Array &amp;&amp; value[0] == 'window.Map') ?
+        new Map(value[1]) :
+        value
+    ;
+};
+</code></pre>
+
+<p>Now the JSON is</p>
+
+<pre><code>{"regular":"object","test":["window.Map",[[["array","key"],7],["stringKey",["window.Map",[["innerMap","supported"],["anotherValue",8]]]]]]}
+</code></pre>
+
+<p>And deserialising and use is dead simple with our <code>Map.fromJSON</code></p>
+
+<pre><code>test2 = JSON.parse(JSON.stringify(test), Map.fromJSON);
+console.log(test2.map.get('stringKey').get('innerMap'));
+</code></pre>
+
+<p><sub>outputs (and no <code>new Map()</code>s used)</sub></p>
+
+<pre><code>"supported"
+</code></pre>
+
+<p><a href="http://jsfiddle.net/n6ag3mcd/" rel="noreferrer">DEMO</a></p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Redu · 2017-04-08 · <a href="https://stackoverflow.com/a/43294507">original</a></p><p>The accepted answer will fail when you have multi dimentional Maps. One should always keep in mind that, a Map object can take another Map object as a key or value.</p>
+
+<p>So a better and safer way of handling this job could be as follows;</p>
+
+<pre><code>function arrayifyMap(m){
+  return m.constructor === Map ? [...m].map(([v,k]) =&gt; [arrayifyMap(v),arrayifyMap(k)])
+                               : m;
+}
+</code></pre>
+
+<p>Once you have this tool then you can always do like;</p>
+
+<pre><code>localStorage.myMap = JSON.stringify(arrayifyMap(myMap))
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 11 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

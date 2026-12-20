@@ -1,0 +1,181 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Retrieve data from a ReadableStream object?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Retrieve data from a ReadableStream object?</h1>
+<p class="meta"><b>455 votes</b> · asked 2016-11-02 by noob · <span class="tag">javascript</span><span class="tag">fetch-api</span> · <a href="https://stackoverflow.com/questions/40385133/retrieve-data-from-a-readablestream-object">original on Stack Overflow</a></p>
+<p>How may I get information from a <code>ReadableStream</code> object?</p>
+<p>I am using the Fetch API and I don't see this to be clear from the documentation.</p>
+<p>The body is being returned as a <code>ReadableStream</code> and I would simply like to access a property within this stream. Under Response in the browser dev tools, I appear to have this information organised into properties, in the form of a JavaScript object.</p>
+<pre><code>fetch('http://192.168.5.6:2000/api/car', obj)
+    .then((res) =&gt; {
+        if(!res.ok) {
+            console.log(&quot;Failure:&quot; + res.statusText);
+            throw new Error('HTTP ' + res.status);
+        } else {
+            console.log(&quot;Success :&quot; + res.statusText);
+            return res.body // what gives?
+        }
+    })
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>553 votes</b> · ✔ accepted answer · by Ashley &#x27;CptLemming&#x27; Wilson · 2016-11-03 · <a href="https://stackoverflow.com/a/40403285">original</a></p><p>In order to access the data from a <code>ReadableStream</code> you need to call one of the conversion methods (docs available <a href="https://developer.mozilla.org/en-US/docs/Web/API/Response/body" rel="noreferrer">here</a>).</p>
+<p>As an example:</p>
+<pre><code>fetch('https://jsonplaceholder.typicode.com/posts/1')
+  .then(function(response) {
+    // The response is a Response instance.
+    // You parse the data into a useable format using `.json()`
+    return response.json();
+  }).then(function(data) {
+    // `data` is the parsed version of the JSON returned from the above endpoint.
+    console.log(data);  // { &quot;userId&quot;: 1, &quot;id&quot;: 1, &quot;title&quot;: &quot;...&quot;, &quot;body&quot;: &quot;...&quot; }
+  });
+</code></pre>
+<hr />
+<p><strong>EDIT:</strong> If your data return type is not JSON or you don't want JSON then use <code>text()</code></p>
+<p>As an example:</p>
+<pre><code>fetch('https://jsonplaceholder.typicode.com/posts/1')
+  .then(function(response) {
+    return response.text();
+  }).then(function(data) {
+    console.log(data); // this will be a string
+  });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>134 votes</b> · by Noel · 2017-10-24 · <a href="https://stackoverflow.com/a/46912009">original</a></p><p>Some people may find an <code>async</code> example useful:</p>
+<pre><code>var response = await fetch(&quot;https://httpbin.org/ip&quot;);
+var body = await response.json(); // .json() is asynchronous and therefore must be awaited
+</code></pre>
+<p><code>json()</code> converts the response's body from a <code>Response</code> to a json object.</p>
+<p>The <code>await</code> statements must be wrapped in an <code>async</code> function, however you can run <code>await</code> statements directly in the console of Chrome (as of version 62).</p>
+</div>
+<div class="ans"><p class="meta"><b>62 votes</b> · by cdauth · 2022-06-22 · <a href="https://stackoverflow.com/a/72718732">original</a></p><p>You may have asked the wrong question to solve your problem, but here is an answer to your actual question. An inspiration may be the source code of the Node.js <a href="https://github.com/nodejs/node/blob/main/lib/stream/consumers.js" rel="noreferrer"><code>stream/consumers</code> module</a>.</p>
+<p><code>res.body</code> is a <a href="https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream" rel="noreferrer"><code>ReadableStream</code></a> that emits chunks as <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Uint8Array" rel="noreferrer"><code>Uint8Array</code>s</a>. Note that <code>ReadableStream</code> objects created elsewhere may emit other data types than <code>Uint8Array</code>, and the methods outlined in this answer need to be adjusted in those cases.</p>
+<p>There are multiple ways to consume such a stream:</p>
+<h1>Convert a stream to a <code>Uint8Array</code></h1>
+<h2>Using <code>new Response(stream).arrayBuffer()</code></h2>
+<p>If you want to retrieve the whole content of the stream in one go, the easiest way would is to wrap it in a <a href="https://developer.mozilla.org/en-US/docs/Web/API/Response" rel="noreferrer"><code>Response</code></a> object. You can then use one of the several <a href="https://developer.mozilla.org/en-US/docs/Web/API/Response#instance_methods" rel="noreferrer">methods</a> to retrieve the object as a string, a JSON object, an array buffer or something else. For example, to retrieve it as an array buffer:</p>
+<pre class="lang-js prettyprint-override"><code>export async function streamToArrayBuffer(stream: ReadableStream&lt;Uint8Array&gt;): Promise&lt;Uint8Array&gt; {
+   return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+</code></pre>
+<p>Note that <code>new Response(stream)</code> only works for <code>Uint8Array</code> streams. If the stream emits any other type (such as strings), it will result in a <code>TypeError: Received non-Uint8Array chunk</code> error.</p>
+<p>Also note that if an error occurs in the stream, this method will throw a <code>TypeError: Failed to fetch</code> error <em>without a stack trace</em>! If you want proper error handling, use one of the other methods.</p>
+<h2>Using <code>stream.getReader()</code></h2>
+<p>The following function will collect all the chunks in a single <code>Uint8Array</code>:</p>
+<pre class="lang-js prettyprint-override"><code>function concatArrayBuffers(chunks: Uint8Array[]): Uint8Array {
+    const result = new Uint8Array(chunks.reduce((a, c) =&gt; a + c.length, 0));
+    let offset = 0;
+    for (const chunk of chunks) {
+        result.set(chunk, offset);
+        offset += chunk.length;
+    }
+    return result;
+}
+
+export async function streamToArrayBuffer(stream: ReadableStream&lt;Uint8Array&gt;): Promise&lt;Uint8Array&gt; {
+    const chunks: Uint8Array[] = [];
+    const reader = stream.getReader();
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+            break;
+        } else {
+            chunks.push(value);
+        }
+    }
+    return concatArrayBuffers(chunks);
+}
+</code></pre>
+<h2>Using async iterator</h2>
+<p><code>ReadableStream</code> implements the <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Iteration_protocols#the_async_iterator_and_async_iterable_protocols" rel="noreferrer">async iterator protocol</a>. However, this is <a href="https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream#browser_compatibility" rel="noreferrer">not supported</a> by most browsers yet, but in Node.js you can already use it (using TypeScript, you will have to use the <code>NodeJS.ReadableStream</code> interface, see <a href="https://github.com/DefinitelyTyped/DefinitelyTyped/discussions/65542#discussioncomment-6071004" rel="noreferrer">this discussion</a>).</p>
+<p>The following code will collect all the chunks into a single <code>Uint8Array</code>:</p>
+<pre class="lang-js prettyprint-override"><code>export async function streamToArrayBuffer(stream: ReadableStream&lt;Uint8Array&gt;): Promise&lt;Uint8Array&gt; {
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of stream) {
+        chunks.push(chunk);
+    }
+    return concatArrayBuffers(chunks);
+}
+</code></pre>
+<p>In the future when browser support <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/fromAsync" rel="noreferrer"><code>Array.fromAsync()</code></a>, this can be shortened to:</p>
+<pre class="lang-js prettyprint-override"><code>export async function streamToArrayBuffer(stream: ReadableStream&lt;Uint8Array&gt;): Promise&lt;Uint8Array&gt; {
+    return concatArrayBuffers(await Array.fromAsync(stream));
+}
+</code></pre>
+<h1>Convert a stream to a <code>string</code></h1>
+<h2>Using <code>new Response(stream).text()</code></h2>
+<p>Just like described above for an array buffer, a stream of <code>Uint8Array</code> can be converted to a string by using <code>Response.text()</code>:</p>
+<pre class="lang-js prettyprint-override"><code>export async function streamToString(stream: ReadableStream&lt;Uint8Array&gt;): Promise&lt;string&gt; {
+   return await new Response(stream).text();
+}
+</code></pre>
+<p>Here again, note that this will fail with a generic exception when an error occurs on the stream, making debugging difficult.</p>
+<h2>Using <code>TextDecoderStream</code></h2>
+<p><a href="https://developer.mozilla.org/en-US/docs/Web/API/TextDecoderStream" rel="noreferrer"><code>TextDecoderStream</code></a> will convert the stream of <code>Uint8Array</code> chunks into a stream of <code>string</code> chunks. This way you can collect the contents of a stream as a string directly. Note that browser support in Firefox has only been added in September 2022, so you might not want to use this in production just yet.</p>
+<pre class="lang-js prettyprint-override"><code>export async function streamToText(stream: ReadableStream&lt;Uint8Array&gt;): Promise&lt;string&gt; {
+    let result = '';
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+            break;
+        }
+
+        result += value;
+    }
+    return result;
+}
+</code></pre>
+<p>In browsers that support it, you can also consume this stream of strings using the async iterator protocol:</p>
+<pre class="lang-js prettyprint-override"><code>export async function streamToText(stream: ReadableStream&lt;Uint8Array&gt;): Promise&lt;string&gt; {
+    let result = '';
+    for (const chunk of stream.pipeThrough(new TextDecoderStream()).getReader())
+        result += chunk;
+    }
+    return result;
+}
+</code></pre>
+<p>Or in browsers that support <code>Array.fromAsync()</code>, even shorter:</p>
+<pre class="lang-js prettyprint-override"><code>export async function streamToText(stream: ReadableStream&lt;Uint8Array&gt;): Promise&lt;string&gt; {
+    const chunks = await Array.fromAsync(stream.pipeThrough(new TextDecoderStream()).getReader()));
+    return chunks.join(&quot;&quot;);
+}
+</code></pre>
+<h2>Using <code>TextDecoder</code></h2>
+<p>To convert the <code>Uint8Array</code>s generated by some of the functions above to a string, you can then use <a href="https://developer.mozilla.org/en-US/docs/Web/API/TextDecoder" rel="noreferrer"><code>TextDecoder</code></a>:</p>
+<pre class="lang-js prettyprint-override"><code>const buffer = await streamToArrayBuffer(res.body);
+const text = new TextDecoder().decode(buffer);
+</code></pre>
+<p>Note that this should only been used on the whole content, not on individual <code>Uint8Array</code> chunks, as some characters may consist of multiple bytes and might be split up between chunks.</p>
+<h1>Convert a stream to a JSON object</h1>
+<h2>Using <code>new Response(stream).json()</code></h2>
+<p>Just like described above for an array buffer and a string, a stream of <code>Uint8Array</code> can be parsed as JSON by using <code>Response.json()</code>:</p>
+<pre class="lang-js prettyprint-override"><code>export async function streamToJson(stream: ReadableStream&lt;Uint8Array&gt;): Promise&lt;unknown&gt; {
+   return await new Response(stream).json();
+}
+</code></pre>
+<h2>Using <code>JSON.parse()</code></h2>
+<p>Use any of the methods above to convert the stream to a string and then use <code>JSON.parse()</code> to parse that string.</p>
+</div>
+<div class="ans"><p class="meta"><b>51 votes</b> · by pinoyyid · 2016-11-27 · <a href="https://stackoverflow.com/a/40832692">original</a></p><p><code>response.json()</code> returns a Promise. Try ...</p>
+<pre><code>res.json().then(body =&gt; console.log(body));
+</code></pre>
+<p>where <code>response</code> is the result of the <code>fetch(...)</code></p>
+</div>
+<div class="ans"><p class="meta"><b>39 votes</b> · by joe · 2022-10-28 · <a href="https://stackoverflow.com/a/74237249">original</a></p><p>For those who have a <code>ReadableStream</code> and want to get the text out of it, a short hack is to wrap it in a new <code>Response</code> (or <code>Request</code>) and then use the <code>text</code> method:</p>
+<pre class="lang-js prettyprint-override"><code>let text = await new Response(yourReadableStream).text();
+// or:
+let json = await new Response(yourReadableStream).json();
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by Chris Halcrow · 2020-05-07 · <a href="https://stackoverflow.com/a/61669923">original</a></p><p>Note that you can only read a stream once, so in some cases, you may need to clone the response in order to repeatedly read it:</p>
+
+<pre><code>fetch('example.json')
+  .then(res=&gt;res.clone().json())
+  .then( json =&gt; console.log(json))
+
+fetch('url_that_returns_text')
+  .then(res=&gt;res.clone().text())
+  .then( text =&gt; console.log(text))
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 13 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

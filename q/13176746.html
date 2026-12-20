@@ -1,0 +1,201 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CSS keyframe animation CPU usage is high, should it be this way?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../css.html">CSS</a></p>
+<h1>CSS keyframe animation CPU usage is high, should it be this way?</h1>
+<p class="meta"><b>92 votes</b> · asked 2012-11-01 by Ilya Tsuryev · <span class="tag">css</span> · <a href="https://stackoverflow.com/questions/13176746/css-keyframe-animation-cpu-usage-is-high-should-it-be-this-way">original on Stack Overflow</a></p>
+<p>I use following keyframe animation on several elements:</p>
+
+<pre><code>@keyframes redPulse {
+    from { background-color: #bc330d; box-shadow: 0 0 9px #333; }
+    50% { background-color: #e33100; box-shadow: 0 0 18px #e33100; }
+    to { background-color: #bc330d; box-shadow: 0 0 9px #333; }
+}
+@-webkit-keyframes redPulse {
+    from { background-color: #bc330d; box-shadow: 0 0 9px #333; }
+    50% { background-color: #e33100; box-shadow: 0 0 18px #e33100; }
+    to { background-color: #bc330d; box-shadow: 0 0 9px #333; }
+}
+.event_indicator {
+    display: inline-block;
+    background-color: red;
+    width: 5px;
+    margin-right: 5px;
+
+    -webkit-animation-name: redPulse;
+    -webkit-animation-duration: 1s;
+    -webkit-animation-iteration-count: infinite;
+
+    animation-name: redPulse;
+    animation-duration: 1s;
+    animation-iteration-count: infinite;
+}
+</code></pre>
+
+<p>On my computer I am getting around 40% CPU usage both in Chrome and Firefox. 
+Is it the current state of animations (nice but not usable for now) or am I missing some magic property?</p>
+
+<p>You can check the following sample with the same animation:
+<a href="http://jsfiddle.net/Nrp6Q/" rel="noreferrer">http://jsfiddle.net/Nrp6Q/</a></p>
+
+<div class="ans acc"><p class="meta"><b>109 votes</b> · ✔ accepted answer · by skyline3000 · 2012-11-08 · <a href="https://stackoverflow.com/a/13293044">original</a></p><p>Yes, this is normal because you have several infinite-loop animations on the page. The CPU is therefore continually doing work while these elements are rendered. There is a "magic" property that will significantly cut-down the CPU usage and that is:</p>
+
+<pre><code>transform: translateZ(0);
+</code></pre>
+
+<p>This will composite the elements into their own layers (by tricking the browser into thinking it will be doing 3D transforms) and the browser should, in most cases, take advantage of GPU acceleration, lessening the burden on the CPU. For me this cut it down by about 20% (almost half).</p>
+
+<p>To read more about this technique take a look at: <a href="http://ariya.blogspot.com/2011/07/fluid-animation-with-accelerated.html" rel="noreferrer">http://ariya.blogspot.com/2011/07/fluid-animation-with-accelerated.html</a></p>
+
+<p>Additionally, the more keyframes you have in the animation, the more taxing it will be as well. Just try the animation with the middle keyframe cut out and you will see another substantial (~10-12%) drop in CPU usage.</p>
+
+<p>Lastly, not all properties are equal -- box-shadow is much harder for the browser to animate smoothly than, say, background-color. Leaving all of the keyframes intact but dropping the box-shadow property, using the translateZ(0) trick had my CPU usage hovered at only 10-11%.</p>
+
+<p>As much as it pains me to say this, for infinite-loop animations an animated .gif is going to perform much, much better than CSS3 in the current state of browser animation, especially if you plan for many of them to remain rendered on the page for some time.</p>
+
+<p><strong>Update 2017:</strong></p>
+
+<p>For those still finding their way to this question and answer, <code>translate3d(0, 0, 0)</code> provides the same benefit as <code>translateZ(0)</code>, you're just also setting <code>translateX()</code> and <code>translateY()</code> at the same time. Please ignore the comment by <a href="https://stackoverflow.com/users/4354249/farside">@Farside</a> as he uses <code>translate3d(X, Y, Z)</code> in his demo but does not compare it to <code>translate(X, Y)</code>, which would show that using this technique still makes a significant difference.</p>
+
+<p>According to <a href="10814178.html">this question</a>, some people have found better performance across all browsers, especially Chrome, with <code>transform: rotateZ(360deg)</code>.</p>
+</div>
+<div class="ans"><p class="meta"><b>24 votes</b> · by Farside · 2017-01-22 · <a href="https://stackoverflow.com/a/41797773">original</a></p><p>One of the possible ways to reduce the load on CPU, is to use a so called <code>null transform hack</code>, which is often hailed as something of a <em>silver bullet</em>. In many cases it will drastically improve rendering performance in WebKit and Blink browsers like Chrome, Opera and Safari.</p>
+
+<h2>Usage of the "Null transform hack" (a hardware compositing mode)</h2>
+
+<p>The null transform hack basically does two things:</p>
+
+<ol>
+<li>It switches on the <em>hardware compositing mode</em> (assuming it's supported for the platform)</li>
+<li>It creates a new layer with its own <em>backing surface</em></li>
+</ol>
+
+<p>To "force" a browser, simply add one of these CSS properties to the element:</p>
+
+<pre><code>transform: translateZ(0);
+
+/* or its friend: */
+transform: translate3d(0, 0, 0);
+</code></pre>
+
+<p>When working with 3D transforms, it's good to have these properties as well <a href="https://stackoverflow.com/a/10133679/4354249">to improve the performance</a>:</p>
+
+<pre><code>backface-visibility: hidden;
+perspective: 1000;
+</code></pre>
+
+<h2>Caveats of the "null transform hack"</h2>
+
+<p><strong>Enabling a hardware acceleration in CSS3 for a lot of objects may slow down performance!</strong>
+Apparently, each null 3D transform creates a new layer. However, force-hacking layer creation may not always be the solution to certain performance bottlenecks on a page. Layer creation techniques can boost page speed, but they come with a cost: they take up memory in system RAM and on the GPU. So even if the GPU does a good job, the transfer of many objects might be a problem so that using GPU acceleration might not be worth it. The cite from <a href="https://drafts.csswg.org/css-will-change/" rel="noreferrer">W3C</a>:</p>
+
+<blockquote>
+  <p>However, setting up the element in a fresh layer is a relatively expensive operation, which can delay the start of a transform animation by a noticeable fraction of a second.</p>
+</blockquote>
+
+<p>Moving a few big objects has a higher performance, than moving lots of small items when using 3D-acceleration. So <strong>they must be used wisely</strong> and you need to make sure that hardware-accelerating your operation will really help the performance of your page, and that a performance bottleneck is not being caused by another operation on your page.</p>
+
+<p>Moreover, a GPU is designed specifically for performing the complex mathematical/geometric calculations, and offloading operations onto the <strong>GPU can yield massive power consumption</strong>. Obviously, when hardware kicks in, so does the battery of the target device. </p>
+
+<h2>The modern way: the <code>will-change</code> property</h2>
+
+<p>The progress is not standing on the one place... W3C introduced the <a href="https://www.w3.org/TR/css-will-change/" rel="noreferrer"><code>will-change</code></a> CSS property. To cut the long story short, the <code>will-change</code> property allows you to inform the browser ahead of time of what kinds of changes you are likely to make to an element, so that it can set up the appropriate optimizations before they're needed.</p>
+
+<p>Here's what they say in the the <a href="https://drafts.csswg.org/css-will-change/" rel="noreferrer">draft</a>:</p>
+
+<blockquote>
+  <p>The <code>will-change</code> property defined in this specification allows an author to declare ahead-of-time what properties are likely to change in the future, so the UA can set up the appropriate optimizations some time before they’re needed. This way, when the actual change happens, the page updates in a snappy manner.</p>
+</blockquote>
+
+<p>Using <code>will-change</code>, hinting to the browser about an upcoming transformation can be as simple as adding this rule to the element that you’re expecting to be transformed:</p>
+
+<pre><code>will-change: transform;
+</code></pre>
+
+<p>When developing for mobile, developers are forced to take the wide array of device constraints into consideration while writing mobile web apps. Browsers are becoming smarter, and sometimes, it's better to leave the decision to the platform itself, instead of overlapping acceleration and forcing the behavior in a hacky-way.</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by konrad_pe · 2013-05-02 · <a href="https://stackoverflow.com/a/16336571">original</a></p><p>I had a similar case of high CPU usage when animating some elements with CSS3. I was animating the "left"-property of ~7 elements, with some opacity- and shadow-properties used in my whole page. I decided to switch to jQuery.animate, which sadly didn't improve the performance at all. My CPU (i7) was still at ~9-15% while displaying the page, several tricks (translateZ, etc) didn't really improve the performance either - while having my layout messed up (some absolute-positioned elements were involved, ouch!).</p>
+
+<p>Then I stumbled upon this wonderful extension: <a href="http://playground.benbarnett.net/jquery-animate-enhanced/" rel="noreferrer">http://playground.benbarnett.net/jquery-animate-enhanced/</a></p>
+
+<p>I simply referenced the .js-file, didn't make a single change at the jQuery transitions, and my CPU usage is now 1-2% on the very same page.</p>
+
+<p>My recommendation: when facing CPU issues using CSS3 transitions, switch to jQuery + the animate-enhanced-plugin.</p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by user1467439 · 2016-04-07 · <a href="https://stackoverflow.com/a/36489909">original</a></p><p>You can also use this on any of the following class elements where you want to use GPU instead of CPU</p>
+
+<pre><code>.no-cpu {
+    transform: translateZ(0);
+    -webkit-transform: translateZ(0);
+    -ms-transform: translateZ(0);
+}
+
+&lt;element class="event_indicator no-cpu"&gt;animation...&lt;/element &gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Xha · 2022-06-20 · <a href="https://stackoverflow.com/a/72683500">original</a></p><p>Besides all these answers, I've found another way to optimize it. The answer is simply to change <code>animation Xs inifinite linear</code> to <code>animation Xs inifinite steps(20,end).</code> Or even steps(60,end).</p>
+<p>The rationale is that the web is doing very advanced calculation to calculate the animation from one state to another endlessly (and they try to smooth things out). By applying a step function, it cuts a (close to) continuous transition to 20 or 60 different separate states. Theoretically it will provide less smooth result compared with linear, but however, if you get a step function to 60, human eyes could tell no difference among a lot of animations.</p>
+<p>I hope this helps!</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Oleg K · 2019-10-09 · <a href="https://stackoverflow.com/a/58308866">original</a></p><p>To a particular case of 'pulsing' background animation, reported here, I've come up with a css+js solution.</p>
+
+<p>In my case the background animation was on background-position property rather than on the background-color, but the principle is the same.</p>
+
+<p>Ok, let's say you have a block with a particular background:</p>
+
+<pre><code>&lt;div class="nice-block"&gt;...&lt;/div&gt;
+</code></pre>
+
+<p>Let's style it: (scss)</p>
+
+<pre><code>.nice-block {
+  background-color: red;
+  //or it can be: background: linear-gradient(45deg, #red, #white, #red);
+  //and:          background-size: 600% 600%;
+
+  //the transform and will-change properties
+  //are here to only enable GPU
+  transform: translateZ(0);
+  -webkit-transform: translateZ(0);
+  -ms-transform: translateZ(0);
+  will-change: transform;
+
+  transition: background-color 5s ease;
+  //if you want to add a pulsing effect 
+  //to a gradient, see the following two lines:
+  // background-position: 0% 50%!important;
+  // transition: background-position 5s ease;
+
+  &amp;.animated {
+    background-color: white;
+    //and in case of gradient animation:
+    // background-position: 100% 50%!important;
+  }
+}
+</code></pre>
+
+<p>Now it's time to make the effect happen by adding a class 'animated' to the block with some JavaScript:</p>
+
+<pre><code>var bgAnimateTimer;
+function animateBg () {
+  clearTimeout(bgAnimateTimer);
+  bgAnimateTimer = setTimeout(function () {
+    clearTimeout(bgAnimateTimer);
+    bgAnimateTimer = setTimeout(function () {
+
+      document.querySelector('.nice-block').classList.toggle('animated');
+
+      //jQuery alternative is:
+      // $('.nice-block').toggleClass('animated');
+
+      animateBg ();
+    }, 5000); //5 seconds for the animation effect
+  }, 2500); //2.5 seconds between each animation
+}
+
+animateBg ();
+</code></pre>
+
+<p>This improved performace in my case by ~15 times.</p>
+
+<p>(i) Note to calculate seconds for transition and timeouts correctly both in css and js if you want values different from 5 seconds.</p>
+</div>
+<p class="meta">Showing 6 of 7 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

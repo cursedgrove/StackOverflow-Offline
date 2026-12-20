@@ -1,0 +1,270 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How can I unescape HTML character entities in Java?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>How can I unescape HTML character entities in Java?</h1>
+<p class="meta"><b>193 votes</b> · asked 2009-06-14 by yinyueyouge · <span class="tag">java</span><span class="tag">html</span><span class="tag">string</span><span class="tag">eclipse</span><span class="tag">decode</span> · <a href="https://stackoverflow.com/questions/994331/how-can-i-unescape-html-character-entities-in-java">original on Stack Overflow</a></p>
+<p>Basically, I would like to decode a given HTML document, and replace all special characters, such as <code>&quot;&amp;nbsp;&quot;</code> → <code>&quot; &quot;</code> and <code>&quot;&amp;gt;&quot;</code> → <code>&quot;&gt;&quot;</code>.</p>
+<p>In <a href="https://en.wikipedia.org/wiki/.NET_Framework" rel="noreferrer">.NET</a>, we can make use of the <a href="https://learn.microsoft.com/en-us/dotnet/api/system.web.httputility.htmldecode" rel="noreferrer">HttpUtility.HtmlDecode</a> method.</p>
+<p>What's the equivalent function in Java?</p>
+
+<div class="ans acc"><p class="meta"><b>227 votes</b> · ✔ accepted answer · by Kevin Hakanson · 2009-06-14 · <a href="https://stackoverflow.com/a/994339">original</a></p><p>I have used the Apache Commons <a href="https://commons.apache.org/proper/commons-text/javadocs/api-release/org/apache/commons/text/StringEscapeUtils.html#escapeHtml4-java.lang.String-" rel="noreferrer">StringEscapeUtils.unescapeHtml4()</a> for this:</p>
+
+<blockquote>
+  <p>Unescapes a string containing entity
+  escapes to a string containing the
+  actual Unicode characters
+  corresponding to the escapes. Supports
+  HTML 4.0 entities.</p>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>70 votes</b> · by Dale · 2016-05-17 · <a href="https://stackoverflow.com/a/37277534">original</a></p><p>The libraries mentioned in other answers would be fine solutions, but if you already happen to be digging through real-world HTML content in your project, the <a href="http://jsoup.org" rel="noreferrer"><code>Jsoup</code></a> project has a lot more to offer than just managing <em>&quot;ampersand pound FFFF semicolon&quot;</em> things.</p>
+<pre><code>// textValue: &lt;p&gt;This is a&amp;nbsp;sample. \&quot;Granny\&quot; Smith &amp;#8211;.&lt;\/p&gt;\r\n
+// becomes this: This is a sample. &quot;Granny&quot; Smith –.
+// with one line of code:
+// Jsoup.parse(textValue).getText(); // for older versions of Jsoup
+Jsoup.parse(textValue).text();
+
+// Another possibility may be the static unescapeEntities method:
+boolean strictMode = true;
+String unescapedString = org.jsoup.parser.Parser.unescapeEntities(textValue, strictMode);
+</code></pre>
+<p>And you also get the convenient API for extracting and manipulating data, using the best of DOM, CSS, and <a href="https://en.wikipedia.org/wiki/JQuery" rel="noreferrer">jQuery</a>-like methods.  It's open source and <a href="https://en.wikipedia.org/wiki/MIT_License" rel="noreferrer">MIT License</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>46 votes</b> · by Nick Frolov · 2014-07-04 · <a href="https://stackoverflow.com/a/24575417">original</a></p><p>I tried <a href="https://en.wikipedia.org/wiki/Apache_Commons" rel="nofollow noreferrer">Apache Commons</a>' <a href="https://commons.apache.org/proper/commons-lang/apidocs/org/apache/commons/lang3/StringEscapeUtils.html#unescapeHtml3-java.lang.String-" rel="nofollow noreferrer">StringEscapeUtils.unescapeHtml3()</a> in my project, but I wasn't satisfied with its performance. It turns out, it does a lot of unnecessary operations. For one, it allocates a StringWriter for every call, even if there's nothing to unescape in the string.  I've rewritten that code differently, and now it works much faster.</p>
+<p>The following code unescapes all <a href="https://en.wikipedia.org/wiki/HTML#HTML_3" rel="nofollow noreferrer">HTML 3</a> symbols and numeric escapes (equivalent to Apache <em>unescapeHtml3</em>). You can just add more entries to the map if you need <a href="https://en.wikipedia.org/wiki/HTML#HTML_4" rel="nofollow noreferrer">HTML 4</a>.</p>
+<pre><code>package com.example;
+
+import java.io.StringWriter;
+import java.util.HashMap;
+
+public class StringUtils {
+
+    public static final String unescapeHtml3(final String input) {
+        StringWriter writer = null;
+        int len = input.length();
+        int i = 1;
+        int st = 0;
+        while (true) {
+            // Look for '&amp;'
+            while (i &lt; len &amp;&amp; input.charAt(i-1) != '&amp;')
+                i++;
+            if (i &gt;= len)
+                break;
+
+            // Found '&amp;', look for ';'
+            int j = i;
+            while (j &lt; len &amp;&amp; j &lt; i + MAX_ESCAPE + 1 &amp;&amp; input.charAt(j) != ';')
+                j++;
+            if (j == len || j &lt; i + MIN_ESCAPE || j == i + MAX_ESCAPE + 1) {
+                i++;
+                continue;
+            }
+
+            // Found escape
+            if (input.charAt(i) == '#') {
+                // Numeric escape
+                int k = i + 1;
+                int radix = 10;
+
+                final char firstChar = input.charAt(k);
+                if (firstChar == 'x' || firstChar == 'X') {
+                    k++;
+                    radix = 16;
+                }
+
+                try {
+                    int entityValue = Integer.parseInt(input.substring(k, j), radix);
+
+                    if (writer == null)
+                        writer = new StringWriter(input.length());
+                    writer.append(input.substring(st, i - 1));
+
+                    if (entityValue &gt; 0xFFFF) {
+                        final char[] chrs = Character.toChars(entityValue);
+                        writer.write(chrs[0]);
+                        writer.write(chrs[1]);
+                    } else {
+                        writer.write(entityValue);
+                    }
+
+                } catch (NumberFormatException ex) {
+                    i++;
+                    continue;
+                }
+            }
+            else {
+                // Named escape
+                CharSequence value = lookupMap.get(input.substring(i, j));
+                if (value == null) {
+                    i++;
+                    continue;
+                }
+
+                if (writer == null)
+                    writer = new StringWriter(input.length());
+                writer.append(input.substring(st, i - 1));
+
+                writer.append(value);
+            }
+
+            // Skip escape
+            st = j + 1;
+            i = st;
+        }
+
+        if (writer != null) {
+            writer.append(input.substring(st, len));
+            return writer.toString();
+        }
+        return input;
+    }
+
+    private static final String[][] ESCAPES = {
+        {&quot;\&quot;&quot;,     &quot;quot&quot;}, // &quot; - double-quote
+        {&quot;&amp;&quot;,      &quot;amp&quot;}, // &amp; - ampersand
+        {&quot;&lt;&quot;,      &quot;lt&quot;}, // &lt; - less-than
+        {&quot;&gt;&quot;,      &quot;gt&quot;}, // &gt; - greater-than
+
+        // Mapping to escape ISO-8859-1 characters to their named HTML 3.x equivalents.
+        {&quot;\u00A0&quot;, &quot;nbsp&quot;},   // Non-breaking space
+        {&quot;\u00A1&quot;, &quot;iexcl&quot;},  // Inverted exclamation mark
+        {&quot;\u00A2&quot;, &quot;cent&quot;},   // Cent sign
+        {&quot;\u00A3&quot;, &quot;pound&quot;},  // Pound sign
+        {&quot;\u00A4&quot;, &quot;curren&quot;}, // Currency sign
+        {&quot;\u00A5&quot;, &quot;yen&quot;},    // Yen sign = yuan sign
+        {&quot;\u00A6&quot;, &quot;brvbar&quot;}, // Broken bar = broken vertical bar
+        {&quot;\u00A7&quot;, &quot;sect&quot;},   // Section sign
+        {&quot;\u00A8&quot;, &quot;uml&quot;},    // Diaeresis = spacing diaeresis
+        {&quot;\u00A9&quot;, &quot;copy&quot;},   // © - copyright sign
+        {&quot;\u00AA&quot;, &quot;ordf&quot;},   // Feminine ordinal indicator
+        {&quot;\u00AB&quot;, &quot;laquo&quot;},  // Left-pointing double angle quotation mark = left pointing guillemet
+        {&quot;\u00AC&quot;, &quot;not&quot;},    // Not sign
+        {&quot;\u00AD&quot;, &quot;shy&quot;},    // Soft hyphen = discretionary hyphen
+        {&quot;\u00AE&quot;, &quot;reg&quot;},    // ® - registered trademark sign
+        {&quot;\u00AF&quot;, &quot;macr&quot;},   // Macron = spacing macron = overline = APL overbar
+        {&quot;\u00B0&quot;, &quot;deg&quot;},    // Degree sign
+        {&quot;\u00B1&quot;, &quot;plusmn&quot;}, // Plus-minus sign = plus-or-minus sign
+        {&quot;\u00B2&quot;, &quot;sup2&quot;},   // Superscript two = superscript digit two = squared
+        {&quot;\u00B3&quot;, &quot;sup3&quot;},   // Superscript three = superscript digit three = cubed
+        {&quot;\u00B4&quot;, &quot;acute&quot;},  // Acute accent = spacing acute
+        {&quot;\u00B5&quot;, &quot;micro&quot;},  // Micro sign
+        {&quot;\u00B6&quot;, &quot;para&quot;},   // Pilcrow sign = paragraph sign
+        {&quot;\u00B7&quot;, &quot;middot&quot;}, // Middle dot = Georgian comma = Greek middle dot
+        {&quot;\u00B8&quot;, &quot;cedil&quot;},  // Cedilla = spacing cedilla
+        {&quot;\u00B9&quot;, &quot;sup1&quot;},   // Superscript one = superscript digit one
+        {&quot;\u00BA&quot;, &quot;ordm&quot;},   // Masculine ordinal indicator
+        {&quot;\u00BB&quot;, &quot;raquo&quot;},  // Right-pointing double angle quotation mark = right pointing guillemet
+        {&quot;\u00BC&quot;, &quot;frac14&quot;}, // Vulgar fraction one quarter = fraction one quarter
+        {&quot;\u00BD&quot;, &quot;frac12&quot;}, // Vulgar fraction one half = fraction one half
+        {&quot;\u00BE&quot;, &quot;frac34&quot;}, // Vulgar fraction three quarters = fraction three quarters
+        {&quot;\u00BF&quot;, &quot;iquest&quot;}, // Inverted question mark = turned question mark
+        {&quot;\u00C0&quot;, &quot;Agrave&quot;}, // А - uppercase A, grave accent
+        {&quot;\u00C1&quot;, &quot;Aacute&quot;}, // Б - uppercase A, acute accent
+        {&quot;\u00C2&quot;, &quot;Acirc&quot;},  // В - uppercase A, circumflex accent
+        {&quot;\u00C3&quot;, &quot;Atilde&quot;}, // Г - uppercase A, tilde
+        {&quot;\u00C4&quot;, &quot;Auml&quot;},   // Д - uppercase A, umlaut
+        {&quot;\u00C5&quot;, &quot;Aring&quot;},  // Е - uppercase A, ring
+        {&quot;\u00C6&quot;, &quot;AElig&quot;},  // Ж - uppercase AE
+        {&quot;\u00C7&quot;, &quot;Ccedil&quot;}, // З - uppercase C, cedilla
+        {&quot;\u00C8&quot;, &quot;Egrave&quot;}, // И - uppercase E, grave accent
+        {&quot;\u00C9&quot;, &quot;Eacute&quot;}, // Й - uppercase E, acute accent
+        {&quot;\u00CA&quot;, &quot;Ecirc&quot;},  // К - uppercase E, circumflex accent
+        {&quot;\u00CB&quot;, &quot;Euml&quot;},   // Л - uppercase E, umlaut
+        {&quot;\u00CC&quot;, &quot;Igrave&quot;}, // М - uppercase I, grave accent
+        {&quot;\u00CD&quot;, &quot;Iacute&quot;}, // Н - uppercase I, acute accent
+        {&quot;\u00CE&quot;, &quot;Icirc&quot;},  // О - uppercase I, circumflex accent
+        {&quot;\u00CF&quot;, &quot;Iuml&quot;},   // П - uppercase I, umlaut
+        {&quot;\u00D0&quot;, &quot;ETH&quot;},    // Р - uppercase Eth, Icelandic
+        {&quot;\u00D1&quot;, &quot;Ntilde&quot;}, // С - uppercase N, tilde
+        {&quot;\u00D2&quot;, &quot;Ograve&quot;}, // Т - uppercase O, grave accent
+        {&quot;\u00D3&quot;, &quot;Oacute&quot;}, // У - uppercase O, acute accent
+        {&quot;\u00D4&quot;, &quot;Ocirc&quot;},  // Ф - uppercase O, circumflex accent
+        {&quot;\u00D5&quot;, &quot;Otilde&quot;}, // Х - uppercase O, tilde
+        {&quot;\u00D6&quot;, &quot;Ouml&quot;},   // Ц - uppercase O, umlaut
+        {&quot;\u00D7&quot;, &quot;times&quot;},  // Multiplication sign
+        {&quot;\u00D8&quot;, &quot;Oslash&quot;}, // Ш - uppercase O, slash
+        {&quot;\u00D9&quot;, &quot;Ugrave&quot;}, // Щ - uppercase U, grave accent
+        {&quot;\u00DA&quot;, &quot;Uacute&quot;}, // Ъ - uppercase U, acute accent
+        {&quot;\u00DB&quot;, &quot;Ucirc&quot;},  // Ы - uppercase U, circumflex accent
+        {&quot;\u00DC&quot;, &quot;Uuml&quot;},   // Ь - uppercase U, umlaut
+        {&quot;\u00DD&quot;, &quot;Yacute&quot;}, // Э - uppercase Y, acute accent
+        {&quot;\u00DE&quot;, &quot;THORN&quot;},  // Ю - uppercase THORN, Icelandic
+        {&quot;\u00DF&quot;, &quot;szlig&quot;},  // Я - lowercase sharps, German
+        {&quot;\u00E0&quot;, &quot;agrave&quot;}, // а - lowercase a, grave accent
+        {&quot;\u00E1&quot;, &quot;aacute&quot;}, // б - lowercase a, acute accent
+        {&quot;\u00E2&quot;, &quot;acirc&quot;},  // в - lowercase a, circumflex accent
+        {&quot;\u00E3&quot;, &quot;atilde&quot;}, // г - lowercase a, tilde
+        {&quot;\u00E4&quot;, &quot;auml&quot;},   // д - lowercase a, umlaut
+        {&quot;\u00E5&quot;, &quot;aring&quot;},  // е - lowercase a, ring
+        {&quot;\u00E6&quot;, &quot;aelig&quot;},  // ж - lowercase ae
+        {&quot;\u00E7&quot;, &quot;ccedil&quot;}, // з - lowercase c, cedilla
+        {&quot;\u00E8&quot;, &quot;egrave&quot;}, // и - lowercase e, grave accent
+        {&quot;\u00E9&quot;, &quot;eacute&quot;}, // й - lowercase e, acute accent
+        {&quot;\u00EA&quot;, &quot;ecirc&quot;},  // к - lowercase e, circumflex accent
+        {&quot;\u00EB&quot;, &quot;euml&quot;},   // л - lowercase e, umlaut
+        {&quot;\u00EC&quot;, &quot;igrave&quot;}, // м - lowercase i, grave accent
+        {&quot;\u00ED&quot;, &quot;iacute&quot;}, // н - lowercase i, acute accent
+        {&quot;\u00EE&quot;, &quot;icirc&quot;},  // о - lowercase i, circumflex accent
+        {&quot;\u00EF&quot;, &quot;iuml&quot;},   // п - lowercase i, umlaut
+        {&quot;\u00F0&quot;, &quot;eth&quot;},    // р - lowercase eth, Icelandic
+        {&quot;\u00F1&quot;, &quot;ntilde&quot;}, // с - lowercase n, tilde
+        {&quot;\u00F2&quot;, &quot;ograve&quot;}, // т - lowercase o, grave accent
+        {&quot;\u00F3&quot;, &quot;oacute&quot;}, // у - lowercase o, acute accent
+        {&quot;\u00F4&quot;, &quot;ocirc&quot;},  // ф - lowercase o, circumflex accent
+        {&quot;\u00F5&quot;, &quot;otilde&quot;}, // х - lowercase o, tilde
+        {&quot;\u00F6&quot;, &quot;ouml&quot;},   // ц - lowercase o, umlaut
+        {&quot;\u00F7&quot;, &quot;divide&quot;}, // Division sign
+        {&quot;\u00F8&quot;, &quot;oslash&quot;}, // ш - lowercase o, slash
+        {&quot;\u00F9&quot;, &quot;ugrave&quot;}, // щ - lowercase u, grave accent
+        {&quot;\u00FA&quot;, &quot;uacute&quot;}, // ъ - lowercase u, acute accent
+        {&quot;\u00FB&quot;, &quot;ucirc&quot;},  // ы - lowercase u, circumflex accent
+        {&quot;\u00FC&quot;, &quot;uuml&quot;},   // ь - lowercase u, umlaut
+        {&quot;\u00FD&quot;, &quot;yacute&quot;}, // э - lowercase y, acute accent
+        {&quot;\u00FE&quot;, &quot;thorn&quot;},  // ю - lowercase thorn, Icelandic
+        {&quot;\u00FF&quot;, &quot;yuml&quot;},   // я - lowercase y, umlaut
+    };
+
+    private static final int MIN_ESCAPE = 2;
+    private static final int MAX_ESCAPE = 6;
+
+    private static final HashMap&lt;String, CharSequence&gt; lookupMap;
+    static {
+        lookupMap = new HashMap&lt;String, CharSequence&gt;();
+        for (final CharSequence[] seq : ESCAPES)
+            lookupMap.put(seq[1].toString(), seq[0]);
+    }
+
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by Herman Bovens · 2020-05-14 · <a href="https://stackoverflow.com/a/61793532">original</a></p><h1>Spring Framework HtmlUtils</h1>
+
+<p>If you're using Spring framework already, use the following method:</p>
+
+<pre><code>import static org.springframework.web.util.HtmlUtils.htmlUnescape;
+
+...
+
+String result = htmlUnescape(source);
+
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>17 votes</b> · by Stephan · 2014-07-13 · <a href="https://stackoverflow.com/a/24727673">original</a></p><p>The following library can also be used for HTML escaping in Java: <a href="http://www.unbescape.org/" rel="noreferrer">unbescape</a>.</p>
+
+<p>HTML can be unescaped this way:</p>
+
+<pre><code>final String unescapedText = HtmlEscape.unescapeHtml(escapedText); 
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by tk_ · 2017-04-18 · <a href="https://stackoverflow.com/a/43485312">original</a></p><p>This did the job for me,</p>
+<pre><code>import org.apache.commons.lang.StringEscapeUtils;
+...
+String decodedXML = StringEscapeUtils.unescapeHtml(encodedXML);
+</code></pre>
+<p>Or</p>
+<pre><code>import org.apache.commons.lang3.StringEscapeUtils;
+...
+String decodedXML = StringEscapeUtils.unescapeHtml4(encodedXML);
+</code></pre>
+<p>I guess it’s always better to use the <code>lang3</code> for obvious reasons.</p>
+</div>
+<p class="meta">Showing 6 of 12 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

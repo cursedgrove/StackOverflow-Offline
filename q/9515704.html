@@ -1,0 +1,416 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Access variables and functions defined in page context from an extension</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Access variables and functions defined in page context from an extension</h1>
+<p class="meta"><b>643 votes</b> · asked 2012-03-01 by André Alves · <span class="tag">javascript</span><span class="tag">google-chrome</span><span class="tag">google-chrome-extension</span><span class="tag">content-script</span> · <a href="https://stackoverflow.com/questions/9515704/access-variables-and-functions-defined-in-page-context-from-an-extension">original on Stack Overflow</a></p>
+<p>I want to control youtube.com's player in my extension:</p>
+<p><strong>manifest.json:</strong></p>
+<pre><code>{
+    &quot;name&quot;: &quot;MyExtension&quot;,
+    &quot;version&quot;: &quot;1.0&quot;,
+    &quot;description&quot;: &quot;Gotta catch Youtube events!&quot;,
+    &quot;permissions&quot;: [&quot;tabs&quot;, &quot;http://*/*&quot;],
+    &quot;content_scripts&quot; : [{
+        &quot;matches&quot; : [ &quot;www.youtube.com/*&quot;],
+        &quot;js&quot; : [&quot;myScript.js&quot;]
+    }]
+}
+</code></pre>
+<p><strong>myScript.js:</strong></p>
+<pre><code>function state() { console.log(&quot;State Changed!&quot;); }
+var player = document.getElementById(&quot;movie_player&quot;);
+player.addEventListener(&quot;onStateChange&quot;, &quot;state&quot;);
+console.log(&quot;Started!&quot;);
+</code></pre>
+<p>The problem is that the console gives me the <em>&quot;Started!&quot;</em>, but there is no <em>&quot;State Changed!&quot;</em> when I play/pause YouTube videos.</p>
+<p>When this code is put in the console, it worked. What am I doing wrong?</p>
+
+<div class="ans acc"><p class="meta"><b>1324 votes</b> · ✔ accepted answer · by Rob W · 2012-03-01 · <a href="https://stackoverflow.com/a/9517879">original</a></p><p><strong>Underlying cause:</strong><br />
+A content script is executed in an <a href="https://developer.chrome.com/extensions/content_scripts#isolated_world" rel="noreferrer"><code>ISOLATED</code> &quot;world&quot;</a> environment, meaning it can't access JS functions and variables in the <code>MAIN</code> &quot;world&quot; (the page context), and can't expose its own JS stuff, like the <code>state()</code> method in your case.</p>
+<p><strong>Solution:</strong><br />
+Inject the code into the JS context of the page (<code>MAIN</code> &quot;world&quot;) using methods shown below.</p>
+<p><strong>On using <code>chrome</code> API:</strong><br />
+ • via <a href="https://developer.chrome.com/docs/extensions/mv3/messaging/#external-webpage" rel="noreferrer"><code>externally_connectable</code> messaging</a> on <code>&lt;all_urls&gt;</code> allowed <a href="https://chromiumdash.appspot.com/commit/e9175bad7214b362b2f098db233a338c92dc513b" rel="noreferrer">since Chrome 107</a>.<br />
+ • via <code>CustomEvent</code> messaging with the normal content script, see the next paragraph.</p>
+<p><strong>On messaging with the normal content script:</strong><br />
+Use <code>CustomEvent</code> as shown <a href="https://stackoverflow.com/a/9636008">here</a>, or <a href="https://stackoverflow.com/a/19312198/">here</a>, or <a href="https://stackoverflow.com/a/46870005">here</a>. In short, the injected script sends a message to the normal content script, which calls <code>chrome.storage</code> or <code>chrome.runtime.sendMessage</code>, then sends the result to the injected script via another CustomEvent message. Don't use <code>window.postMessage</code> as your data may break sites that have a listener expecting a certain format of the message.</p>
+<p><strong>Caution!</strong><br />
+The page may redefine a built-in prototype or a global and exfiltrate data from your private communication or make your injected code fail. Guarding against this is complicated (see Tampermonkey's or Violentmonkey's &quot;vault&quot;), so make sure to verify all the received data.</p>
+<h1>Table of contents</h1>
+<p>So, what's best? For ManifestV3 use the declarative method (#5) if the code should always run, or use <code>chrome.scripting</code> (#4) for conditional injection from an extension script like the popup or service worker, or use the content script-based methods (#1 and #3) otherwise.</p>
+<ul>
+<li><p><strong>Content script</strong> controls injection:</p>
+<ul>
+<li>Method 1: Inject another file - ManifestV3 compatible</li>
+<li>Method 2: Inject embedded code - MV2</li>
+<li>Method 2b: Using a function - MV2</li>
+<li>Method 3: Using an inline event - ManifestV3 compatible</li>
+</ul>
+</li>
+<li><p><strong>Extension script</strong> controls injection (e.g. background service worker or the popup script):</p>
+<ul>
+<li>Method 4: Using executeScript's world - ManifestV3 only</li>
+</ul>
+</li>
+<li><p><strong>Declarative</strong> injection:</p>
+<ul>
+<li>Method 5: Using <code>world</code> in manifest.json - ManifestV3 only, Chrome 111+</li>
+</ul>
+</li>
+<li><p>Dynamic values in the injected code</p>
+</li>
+</ul>
+<h2>Method 1: Inject another file (ManifestV3/MV2)</h2>
+<p>Particularly good when you have lots of code. Put the code in a file within your extension, say <code>script.js</code>. Then load it in your <a href="https://stackoverflow.com/a/9310273">content script</a> like this:</p>
+<pre><code>var s = document.createElement('script');
+s.src = chrome.runtime.getURL('script.js');
+s.onload = function() { this.remove(); };
+// see also &quot;Dynamic values in the injected code&quot; section in this answer
+(document.head || document.documentElement).appendChild(s);
+</code></pre>
+<p><strong>The js file must be exposed in <a href="https://developer.chrome.com/extensions/manifest/web_accessible_resources.html" rel="noreferrer"><code>web_accessible_resources</code></a></strong>:</p>
+<ul>
+<li><p>manifest.json example for ManifestV2</p>
+<pre class="lang-json prettyprint-override"><code>&quot;web_accessible_resources&quot;: [&quot;script.js&quot;],
+</code></pre>
+</li>
+<li><p>manifest.json example for ManifestV3</p>
+<pre class="lang-json prettyprint-override"><code>&quot;web_accessible_resources&quot;: [{
+  &quot;resources&quot;: [&quot;script.js&quot;],
+  &quot;matches&quot;: [&quot;&lt;all_urls&gt;&quot;]
+}]
+</code></pre>
+</li>
+</ul>
+<p>If not, the following error will appear in the console:</p>
+<blockquote>
+<p>Denying load of chrome-extension://[EXTENSIONID]/script.js. Resources must be listed in the web_accessible_resources manifest key in order to be loaded by pages outside the extension.</p>
+</blockquote>
+<h2>Method 2: Inject embedded code (MV2)</h2>
+<p>This method is useful when you want to quickly run a small piece of code. (See also: <a href="https://stackoverflow.com/a/8994454/938089?how-to-disable-facebook-hotkeys-with-chrome-extension">How to disable facebook hotkeys with Chrome extension?</a>).</p>
+<pre><code>var actualCode = `// Code here.
+// If you want to use a variable, use $ and curly braces.
+// For example, to use a fixed random number:
+var someFixedRandomValue = ${ Math.random() };
+// NOTE: Do not insert unsafe variables in this way, see below
+// at &quot;Dynamic values in the injected code&quot;
+`;
+
+var script = document.createElement('script');
+script.textContent = actualCode;
+(document.head||document.documentElement).appendChild(script);
+script.remove();
+</code></pre>
+<p>Note: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Template_literals" rel="noreferrer">template literals</a> are only supported in Chrome 41 and above. If you want the extension to work in Chrome 40-, use:</p>
+<pre><code>var actualCode = ['/* Code here. Example: */' + 'alert(0);',
+                  '// Beware! This array have to be joined',
+                  '// using a newline. Otherwise, missing semicolons',
+                  '// or single-line comments (//) will mess up your',
+                  '// code -----&gt;'].join('\n');
+</code></pre>
+<h2>Method 2b: Using a function (MV2)</h2>
+<p>For a big chunk of code, quoting the string is not feasible. Instead of using an array, a function can be used, and stringified:</p>
+<pre><code>var actualCode = '(' + function() {
+    // All code is executed in a local scope.
+    // For example, the following does NOT overwrite the global `alert` method
+    var alert = null;
+    // To overwrite a global variable, prefix `window`:
+    window.alert = null;
+} + ')();';
+var script = document.createElement('script');
+script.textContent = actualCode;
+(document.head||document.documentElement).appendChild(script);
+script.remove();
+</code></pre>
+<p>This method works, because the <code>+</code> operator on strings and a function converts all objects to a string. If you intend on using the code more than once, it's wise to create a function to avoid code repetition. An implementation might look like:</p>
+<pre><code>function injectScript(func) {
+    var actualCode = '(' + func + ')();'
+    ...
+}
+injectScript(function() {
+   alert(&quot;Injected script&quot;);
+});
+</code></pre>
+<p>Note: Since the function is serialized, the original scope, and all bound properties are lost!</p>
+<pre><code>var scriptToInject = function() {
+    console.log(typeof scriptToInject);
+};
+injectScript(scriptToInject);
+// Console output:  &quot;undefined&quot;
+</code></pre>
+<h2>Method 3: Using an inline event (ManifestV3/MV2)</h2>
+<p>Sometimes, you want to run some code immediately, e.g. to run some code before the <code>&lt;head&gt;</code> element is created. This can be done by inserting a <code>&lt;script&gt;</code> tag with <code>textContent</code> (see method 2/2b).</p>
+<p>An alternative, <strong>but not recommended</strong> is to use inline events. It is not recommended because if the page defines a Content Security policy that forbids inline scripts, then inline event listeners are blocked. Inline scripts injected by the extension, on the other hand, still run.
+If you still want to use inline events, this is how:</p>
+<pre><code>var actualCode = '// Some code example \n' + 
+                 'console.log(document.documentElement.outerHTML);';
+
+document.documentElement.setAttribute('onreset', actualCode);
+document.documentElement.dispatchEvent(new CustomEvent('reset'));
+document.documentElement.removeAttribute('onreset');
+</code></pre>
+<p>Note: This method assumes that there are no other global event listeners that handle the <code>reset</code> event. If there is, you can also pick one of the other global events. Just open the JavaScript console (F12), type <code>document.documentElement.on</code>, and pick on of the available events.</p>
+<h2>Method 4: Using chrome.scripting API <code>world</code> (ManifestV3 only)</h2>
+<ul>
+<li>Chrome 95 or newer, <code>chrome.scripting.executeScript</code> with <code>world: 'MAIN'</code></li>
+<li>Chrome 102 or newer, <code>chrome.scripting.registerContentScripts</code> with <code>world: 'MAIN'</code>, also allows <code>runAt: 'document_start'</code> to guarantee early execution of the page script.</li>
+</ul>
+<p>Unlike the other methods, this one is for the background script or the popup script, not for the content script. See the <a href="https://developer.chrome.com/docs/extensions/reference/scripting/" rel="noreferrer">documentation</a> and <a href="https://stackoverflow.com/search?q=%5Bgoogle-chrome-extension%5D%20chrome.scripting.executeScript%20world%20MAIN%20is%3Aanswer">examples</a>.</p>
+<h2>Method 5: Using <code>world</code> in manifest.json (ManifestV3 only)</h2>
+<p>In Chrome 111 or newer you can add <code>&quot;world&quot;: &quot;MAIN&quot;</code> to <code>content_scripts</code> declaration in manifest.json to override the default value which is <code>ISOLATED</code>. The scripts run in the listed order.</p>
+<pre class="lang-json prettyprint-override"><code>  &quot;content_scripts&quot;: [{
+    &quot;world&quot;: &quot;MAIN&quot;,
+    &quot;js&quot;: [&quot;page.js&quot;],
+    &quot;matches&quot;: [&quot;&lt;all_urls&gt;&quot;],
+    &quot;run_at&quot;: &quot;document_start&quot;
+  }, {
+    &quot;js&quot;: [&quot;content.js&quot;],
+    &quot;matches&quot;: [&quot;&lt;all_urls&gt;&quot;],
+    &quot;run_at&quot;: &quot;document_start&quot;
+  }],
+</code></pre>
+<h2>Dynamic values in the injected code (MV2)</h2>
+<p>Occasionally, you need to pass an arbitrary variable to the injected function. For example:</p>
+<pre><code>var GREETING = &quot;Hi, I'm &quot;;
+var NAME = &quot;Rob&quot;;
+var scriptToInject = function() {
+    alert(GREETING + NAME);
+};
+</code></pre>
+<p>To inject this code, you need to pass the variables as arguments to the anonymous function. Be sure to implement it correctly! The following will <strong>not</strong> work:</p>
+<pre><code>var scriptToInject = function (GREETING, NAME) { ... };
+var actualCode = '(' + scriptToInject + ')(' + GREETING + ',' + NAME + ')';
+// The previous will work for numbers and booleans, but not strings.
+// To see why, have a look at the resulting string:
+var actualCode = &quot;(function(GREETING, NAME) {...})(Hi, I'm ,Rob)&quot;;
+//                                                 ^^^^^^^^ ^^^ No string literals!
+</code></pre>
+<p>The solution is to use <a href="https://developer.mozilla.org/en-US/docs/JavaScript/Reference/Global_Objects/JSON/stringify" rel="noreferrer"><code>JSON.stringify</code></a> before passing the argument. Example:</p>
+<pre><code>var actualCode = '(' + function(greeting, name) { ...
+} + ')(' + JSON.stringify(GREETING) + ',' + JSON.stringify(NAME) + ')';
+</code></pre>
+<p>If you have many variables, it's worthwhile to use <code>JSON.stringify</code> once, to improve readability, as follows:</p>
+<pre><code>...
+} + ')(' + JSON.stringify([arg1, arg2, arg3, arg4]).slice(1, -1) + ')';
+</code></pre>
+<h2>Dynamic values in the injected code (ManifestV3)</h2>
+<ul>
+<li><p>Use method 1 and add the following line:</p>
+<pre class="lang-js prettyprint-override"><code>s.dataset.params = JSON.stringify({foo: 'bar'});
+</code></pre>
+<p>Then the injected script.js can read it:</p>
+<pre class="lang-js prettyprint-override"><code>(() =&gt; {
+  const params = JSON.parse(document.currentScript.dataset.params);
+  console.log('injected params', params);
+})();
+</code></pre>
+<p>To hide the params from the page scripts you can put the script element inside a <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_components/Using_shadow_DOM" rel="noreferrer">closed ShadowDOM</a>.</p>
+</li>
+<li><p>Method 4 executeScript has <code>args</code> parameter, registerContentScripts currently doesn't (hopefully it'll be added in the future).</p>
+</li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>118 votes</b> · by laktak · 2013-10-11 · <a href="https://stackoverflow.com/a/19312198">original</a></p><h1>Exchanging data between the JS &quot;worlds&quot;</h1>
+<p>The script that wants to receive the data adds an event listener:</p>
+<pre><code>document.addEventListener('yourCustomEvent', function (e) {
+  var data = e.detail;
+  console.log('received', data);
+});
+</code></pre>
+<p>The other script sends the event:</p>
+<pre><code>var data = {
+  allowedTypes: 'those supported by structured cloning, see the list below',
+  inShort: 'no DOM elements or classes/functions',
+};
+document.dispatchEvent(new CustomEvent('yourCustomEvent', { detail: data }));
+</code></pre>
+<p>Notes:</p>
+<ul>
+<li><p>This is synchronous and safer than the asynchronous window.postMessage, which can break some sites that already use it to receive data in a specific format that differs from yours.</p>
+</li>
+<li><p>CustomEvent uses structured cloning algorithm, which can transfer only <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm" rel="noreferrer">some types of data</a> in addition to primitive values. It can't send class instances or functions or DOM elements (see &quot;DOM nodes&quot; section below).</p>
+</li>
+<li><p>In Firefox, to send an object (i.e. not a primitive value) from the content script to the page context you have to explicitly clone it into the target using <code>cloneInto</code> (a built-in function), otherwise it'll fail with a security violation error.</p>
+<pre><code>document.dispatchEvent(new CustomEvent('yourCustomEvent', {
+  detail: cloneInto(data, document.defaultView),
+}));
+</code></pre>
+</li>
+<li><p>In Firefox you can also <a href="https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Sharing_objects_with_page_scripts" rel="noreferrer">use <code>wrappedJSObject</code> directly</a> without messages.</p>
+</li>
+</ul>
+<h2>Sending DOM nodes</h2>
+<p>Use <code>MouseEvent</code>:</p>
+<p>// receiver</p>
+<pre class="lang-js prettyprint-override"><code>addEventListener('foo', e =&gt; {
+  let data = e.detail, node;
+  if (data.cmd === 'node') { // these messages are synchronous
+    addEventListener('foo2', e2 =&gt; { node = e2.relatedTarget; }, { once: true });
+  }
+  console.log('received', data, node);
+});
+</code></pre>
+<p>// sender</p>
+<pre class="lang-js prettyprint-override"><code>dispatchEvent(new CustomEvent('foo', { detail: { cmd: 'node' } }));
+dispatchEvent(new MouseEvent('foo2', { relatedTarget: myElem }));
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by Dmitry Ginzburg · 2015-05-17 · <a href="https://stackoverflow.com/a/30289669">original</a></p><p>I've also faced the problem of ordering of loaded scripts, which was solved through sequential loading of scripts. The loading is based on <a href="https://stackoverflow.com/a/9517879/1828937">Rob W's answer</a>.</p>
+
+<pre><code>function scriptFromFile(file) {
+    var script = document.createElement("script");
+    script.src = chrome.extension.getURL(file);
+    return script;
+}
+
+function scriptFromSource(source) {
+    var script = document.createElement("script");
+    script.textContent = source;
+    return script;
+}
+
+function inject(scripts) {
+    if (scripts.length === 0)
+        return;
+    var otherScripts = scripts.slice(1);
+    var script = scripts[0];
+    var onload = function() {
+        script.parentNode.removeChild(script);
+        inject(otherScripts);
+    };
+    if (script.src != "") {
+        script.onload = onload;
+        document.head.appendChild(script);
+    } else {
+        document.head.appendChild(script);
+        onload();
+    }
+}
+</code></pre>
+
+<p>The example of usage would be:</p>
+
+<pre><code>var formulaImageUrl = chrome.extension.getURL("formula.png");
+var codeImageUrl = chrome.extension.getURL("code.png");
+
+inject([
+    scriptFromSource("var formulaImageUrl = '" + formulaImageUrl + "';"),
+    scriptFromSource("var codeImageUrl = '" + codeImageUrl + "';"),
+    scriptFromFile("EqEditor/eq_editor-lite-17.js"),
+    scriptFromFile("EqEditor/eq_config.js"),
+    scriptFromFile("highlight/highlight.pack.js"),
+    scriptFromFile("injected.js")
+]);
+</code></pre>
+
+<p>Actually, I'm kinda new to JS, so feel free to ping me to the better ways.</p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by doron aviguy · 2016-01-11 · <a href="https://stackoverflow.com/a/34716987">original</a></p><p>in Content script , i add script tag to the head which binds a 'onmessage' handler, inside the handler i use , eval to execute code.
+In booth content script i use onmessage handler as well , so i get two way communication. 
+<a href="https://developer.chrome.com/extensions/content_scripts#host-page-communication" rel="noreferrer" title="Official Docs">Chrome Docs</a></p>
+
+<pre><code>//Content Script
+
+var pmsgUrl = chrome.extension.getURL('pmListener.js');
+$("head").first().append("&lt;script src='"+pmsgUrl+"' type='text/javascript'&gt;&lt;/script&gt;");
+
+
+//Listening to messages from DOM
+window.addEventListener("message", function(event) {
+  console.log('CS :: message in from DOM', event);
+  if(event.data.hasOwnProperty('cmdClient')) {
+    var obj = JSON.parse(event.data.cmdClient);
+    DoSomthingInContentScript(obj);
+ }
+});
+</code></pre>
+
+<p>pmListener.js is a post message url listener </p>
+
+<pre><code>//pmListener.js
+
+//Listen to messages from Content Script and Execute Them
+window.addEventListener("message", function (msg) {
+  console.log("im in REAL DOM");
+  if (msg.data.cmnd) {
+    eval(msg.data.cmnd);
+  }
+});
+
+console.log("injected To Real Dom");
+</code></pre>
+
+<p>This way , I can have 2 way communication between CS to Real Dom.
+Its very usefull for example if you need to listen webscoket events ,
+or to any in memory variables or events.</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Arik · 2020-04-04 · <a href="https://stackoverflow.com/a/61035410">original</a></p><p>You can use a utility function I've created for the purpose of running code in the page context and getting back the returned value.</p>
+
+<p>This is done by serializing a function to a string and injecting it to the web page.</p>
+
+<p>The utility is <a href="https://github.com/arikw/extension-page-context" rel="noreferrer">available here on GitHub</a>.</p>
+
+<p>Usage examples -</p>
+
+<pre class="lang-js prettyprint-override"><code>
+
+// Some code that exists only in the page context -
+window.someProperty = 'property';
+function someFunction(name = 'test') {
+    return new Promise(res =&gt; setTimeout(()=&gt;res('resolved ' + name), 1200));
+}
+/////////////////
+
+// Content script examples -
+
+await runInPageContext(() =&gt; someProperty); // returns 'property'
+
+await runInPageContext(() =&gt; someFunction()); // returns 'resolved test'
+
+await runInPageContext(async (name) =&gt; someFunction(name), 'with name' ); // 'resolved with name'
+
+await runInPageContext(async (...args) =&gt; someFunction(...args), 'with spread operator and rest parameters' ); // returns 'resolved with spread operator and rest parameters'
+
+await runInPageContext({
+    func: (name) =&gt; someFunction(name),
+    args: ['with params object'],
+    doc: document,
+    timeout: 10000
+} ); // returns 'resolved with params object'
+
+
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Tarmo Saluste · 2018-04-05 · <a href="https://stackoverflow.com/a/49671193">original</a></p><p>If you wish to inject pure function, instead of text, you can use this method:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-html lang-html prettyprint-override"><code>function inject(){
+    document.body.style.backgroundColor = 'blue';
+}
+
+// this includes the function as text and the barentheses make it run itself.
+var actualCode = "("+inject+")()"; 
+
+document.documentElement.setAttribute('onreset', actualCode);
+document.documentElement.dispatchEvent(new CustomEvent('reset'));
+document.documentElement.removeAttribute('onreset');</code></pre>
+</div>
+</div>
+</p>
+
+<p>And you can pass parameters (unfortunatelly no objects and arrays can be stringifyed) to the functions. Add it into the baretheses, like so:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-html lang-html prettyprint-override"><code>function inject(color){
+    document.body.style.backgroundColor = color;
+}
+
+// this includes the function as text and the barentheses make it run itself.
+var color = 'yellow';
+var actualCode = "("+inject+")("+color+")"; </code></pre>
+</div>
+</div>
+</p>
+</div>
+<p class="meta">Showing 6 of 8 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

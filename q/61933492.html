@@ -1,0 +1,239 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Playwright error (Target closed) after navigation</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/navbars-and-menus.html">Navbars and menus</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Playwright error (Target closed) after navigation</h1>
+<p class="meta"><b>31 votes</b> · asked 2020-05-21 by Daniel Hernández Alcojor · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">playwright</span> · <a href="https://stackoverflow.com/questions/61933492/playwright-error-target-closed-after-navigation">original on Stack Overflow</a></p>
+<p>I'm trying something really simple:</p>
+
+<ul>
+<li>Navigate to google.com</li>
+<li>Fill the search box with "cheese"</li>
+<li>Press enter on the search box</li>
+<li>Print the text for the title of the first result</li>
+</ul>
+
+<p>So simple, but I can't get it to work. This is the code:</p>
+
+<pre class="lang-js prettyprint-override"><code>const playwright = require('playwright');
+
+(async () =&gt; {
+  for (const browserType of ['chromium', 'firefox', 'webkit']) {
+    const browser = await playwright[browserType].launch();
+    try {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      await page.goto('https://google.com');
+      await page.fill('input[name=q]', 'cheese');
+      await page.press('input[name=q]', 'Enter');
+      await page.waitForNavigation();
+
+      page.waitForSelector('div#rso h3')
+          .then(firstResult =&gt; console.log(`${browserType}: ${firstResult.textContent()}`))
+          .catch(error =&gt; console.error(`Waiting for result: ${error}`));
+    } catch(error) {
+      console.error(`Trying to run test on ${browserType}: ${error}`);
+    } finally {
+      await browser.close();
+    }
+  }
+})();
+</code></pre>
+
+<p>At first I tried to get the first result with a <code>page.$()</code> but it didn't work. After investigating the issue a little bit I discovered that <code>page.waitForNavigation()</code> that I thought would be the solution, but it isn't.</p>
+
+<p>I'm using the latest playwright version: 1.0.2.</p>
+
+<div class="ans"><p class="meta"><b>13 votes</b> · by theDavidBarton · 2020-08-30 · <a href="https://stackoverflow.com/a/63657498">original</a></p><p>It seems to me that the only problem was with your initial promise composition, I've just refactored the promise to async/await and using <a href="https://playwright.dev/#version=v1.3.0&amp;path=docs%2Fapi.md&amp;q=pageevalselector-pagefunction-arg" rel="noreferrer"><code>page.$eval</code></a> to retrieve the <code>textContent</code> it works perfectly, there are no <em>target closed</em> errors anymore.</p>
+<pre class="lang-js prettyprint-override"><code>try {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      await page.goto('https://google.com');
+      await page.fill('input[name=q]', 'cheese');
+      await page.press('input[name=q]', 'Enter');
+      await page.waitForNavigation();
+
+      // page.waitForSelector('div#rso h3').then(firstResult =&gt; console.log(`${browserType}: ${firstResult.textContent()}`)).catch(error =&gt; console.error(`Waiting for result: ${error}`));
+
+      await page.waitForSelector('div#rso h3');
+      const firstResult = await page.$eval('div#rso h3', firstRes =&gt; firstRes.textContent);
+      console.log(`${browserType}: ${firstResult}`)
+    } catch(error) {
+      console.error(`Trying to run test on ${browserType}: ${error}`);
+    } finally {
+      await browser.close();
+    }
+  }
+</code></pre>
+<p>Output:</p>
+<pre><code>chrome: Cheese – Wikipedia
+firefox: Cheese – Wikipedia
+webkit: Cheese – Wikipedia
+</code></pre>
+<p><em>Note:</em> chrome and webkit works, firefox fails on <code>waitForNavigation</code> for me. If I replaced it with <code>await page.waitForTimeout(5000);</code> firefox worked as well. It might be an issue with playwright's Firefox support for the navigation promise.</p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by hardkoded · 2020-05-21 · <a href="https://stackoverflow.com/a/61937324">original</a></p><p>If you await the <code>page.press('input[name=q]', 'Enter');</code> it might be too late for <code>waitForNavigation</code> to work.</p>
+
+<p>You could remove the <code>await</code> on the press call. You can need to wait for the navigation, not the press action.</p>
+
+<pre><code>const context = await browser.newContext();
+const page = await context.newPage();
+await page.goto('https://google.com');
+await page.fill('input[name=q]', 'cheese');
+page.press('input[name=q]', 'Enter');
+await page.waitForNavigation();
+
+var firstResult = await page.waitForSelector('div#rso h3');
+console.log(`${browserType}: ${await firstResult.textContent()}`);
+</code></pre>
+
+<p>Also notice that you need to <code>await</code> for <code>textContent()</code>.</p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Artur Ampilogov · 2022-02-05 · <a href="https://stackoverflow.com/a/71001034">original</a></p><ol>
+<li><p>In my case the Playwright error <code>Target closed</code> appeared at the first attempt to retrieve a text from the page.
+The error is inaccurate, the actual reason was that the Basic Auth was enabled in the target site.
+Playwright could not open a page and just stuck with &quot;Target closed&quot;.</p>
+<pre><code>const options = { 
+   httpCredentials = { username: 'user', password: 'password'}
+};
+const context = await browser.newContext(options);
+</code></pre>
+</li>
+<li><p>One more issue was that local tests were running without a problem, including docker containers, while Github CI was failing with Playwright without any details except the above error.<br />
+The reason was with a special symbol in a Github Secret. For example, the dollar sign <code>$</code> will be just removed from the secret in Github Actions. To correct it, either use <code>env:</code> section</p>
+<pre><code>env:
+  XXX: ${ secrets.SUPER_SECRET }
+</code></pre>
+<p>or wrap the secret in single quotes:</p>
+<pre><code>run: |
+  export XXX='${{ secrets.YYY}}'
+</code></pre>
+<p>A similar escaping specificity exists in Kubernetes, Docker and Gitlub; <code>$$</code> becomes <code>$</code> and <code>z$abc</code> becomes <code>z</code>.</p>
+</li>
+<li><p>Use <code>mcr.microsoft.com/playwright</code> docker hub image from Microsoft with pre-installed node, npm and playwright. Alternatively during the playwright installation do not forget to install system package dependencies by running <code>npx playwright install-deps</code>.</p>
+</li>
+<li><p>A VM should have enough resources to handle browser tests. A common problem in CI/CD worfklows.</p>
+</li>
+</ol>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by ggorlen · 2023-03-11 · <a href="https://stackoverflow.com/a/75706010">original</a></p><p><em>Note that since this answer was posted, Google has massively increased their antibotting efforts. See <a href="https://stackoverflow.com/a/67523645/6243352">this answer</a> for an update.</em></p>
+<hr />
+<p>Be sure to <code>await</code> all promises and <a href="https://stackoverflow.com/questions/55019621/using-async-await-and-then-together">avoid combining <code>then</code> with <code>await</code></a>.</p>
+<pre class="lang-js prettyprint-override"><code>//vvv
+await page.waitForSelector('div#rso h3')
+//^^^
+</code></pre>
+<p>Note that <code>await page.waitForNavigation();</code> can cause a race condition if called after the event that triggers the navigation. I generally avoid <code>waitForNavigation</code> in favor of waiting for a selector or condition that appears on the next page. This typically results in faster, shorter, more reliable code.</p>
+<p>If you do use <code>waitForNavigation</code>, set it alongside with <code>Promise.all</code> or before the nav trigger event, in this case <code>press</code>.</p>
+<hr />
+<p>After these adjustments, if your goal is to get the data as quickly and reliably as possible rather than test the steps along the way, there's room for improvement.</p>
+<p>It's often unnecessary to navigate to a landing page, then type into a box in order to run a search. It's typically faster and less error-prone to navigate directly to the results page with your query encoded into the URL. In this case, your code can be reduced to</p>
+<pre class="lang-js prettyprint-override"><code>const url = &quot;https://www.google.com/search?q=cheese&quot;;
+await page.goto(url, {waitUntil: &quot;networkidle&quot;});
+console.log(await page.textContent(&quot;.fP1Qef h3&quot;));
+</code></pre>
+<p>If you notice that the text you want is in the static HTML as is the case here, you can go a step further and block JS and external resources:</p>
+<pre class="lang-js prettyprint-override"><code>const playwright = require(&quot;playwright&quot;); // ^1.30.1
+
+let browser;
+let context;
+(async () =&gt; {
+  browser = await playwright.chromium.launch();
+  context = await browser.newContext({javaScriptEnabled: false});
+  const page = await context.newPage();
+  const url = &quot;https://www.google.com/search?q=cheese&quot;;
+  await page.route(&quot;**&quot;, route =&gt; {
+    if (route.request().url().startsWith(url)) {
+      route.continue();
+    }
+    else {
+      route.abort();
+    }
+  });
+
+  // networkidle is a suboptimal way to handle redirection
+  await page.goto(url, {waitUntil: &quot;networkidle&quot;});
+  console.log(await page.locator(&quot;.fP1Qef h3&quot;).allTextContents());
+})()
+  .catch(err =&gt; console.error(err))
+  .finally(async () =&gt; {
+    await context?.close();
+    await browser?.close();
+  });
+</code></pre>
+<p>Once you block JS and all external resources, you can often go all the way to the holy grail of web scraping: skip browser automation entirely and use a HTTP request and lightweight HTML parser instead:</p>
+<pre class="lang-js prettyprint-override"><code>const cheerio = require(&quot;cheerio&quot;); // 1.0.0-rc.12
+
+const query = &quot;cheese&quot;;
+const url = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+
+fetch(url, { // Node 18 or install node-fetch
+  headers: {
+    &quot;User-Agent&quot;: &quot;Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/69.0.3497.100 Safari/537.36&quot;,
+  }
+})
+  .then(res =&gt; res.text())
+  .then(html =&gt; {
+    const $ = cheerio.load(html);
+    console.log($(&quot;.fP1Qef h3&quot;).first().text()); // first result
+    console.log([...$(&quot;.fP1Qef h3&quot;)].map(e =&gt; $(e).text())); // all results
+  });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Petr Tripolsky · 2024-06-03 · <a href="https://stackoverflow.com/a/78571275">original</a></p><p>Looks like the problem appear when using <code>page.evaluate</code> or <code>page.exposeFunction</code> to communicate with the page content. I successfully solved that by using <a href="https://github.com/react-declarative/react-declarative-e2e" rel="nofollow noreferrer">the next method</a></p>
+<blockquote>
+<p>Link to <a href="https://github.com/react-declarative/react-declarative-e2e" rel="nofollow noreferrer">the github repo</a> with full example</p>
+</blockquote>
+<h2>1. Wrap locator with assertion</h2>
+<pre class="lang-js prettyprint-override"><code>export const renderFields = async (page: Page) =&gt; {
+    let isOk = true;
+    try {
+        // ...
+        const component = await page.getByTestId(READY_CLASS);
+        await component.waitFor({ state: &quot;visible&quot; });
+        return component;
+    } catch (error) {
+        console.log('Browser context stuck. Another attempt');
+        isOk = false;
+    } finally {
+        expect(isOk).toBeTruthy();
+    }
+    return await page.locator('div');
+};
+
+</code></pre>
+<h2>2.Wrap each test with separate browser instance</h2>
+<pre class="lang-js prettyprint-override"><code>test.describe('Unit', () =&gt; {
+
+    let browser: Browser;
+    let page: Page;
+
+    test.beforeAll(async () =&gt; {
+        browser = await chromium.launch();
+    });
+
+    test.beforeEach(async () =&gt; {
+        page = await browser.newPage();
+    });
+
+    test.afterEach(async () =&gt; {
+        await page.close();
+    });
+
+    test.afterAll(async () =&gt; {
+        await browser.close();
+    });
+
+    test.describe.configure({ retries: 3 }); // The important part
+
+    test(&quot;Will show disabled state&quot;, async () =&gt; {
+        const componentGroup = await renderFields(page, fields);
+        const isDisabled = await componentGroup.getByLabel('Test').isDisabled();
+        await expect(isDisabled).toBeTruthy();
+    });
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by trilogen · 2024-09-18 · <a href="https://stackoverflow.com/a/79000819">original</a></p><p>add this before where it fails helps to some degree pair with other waits assertions/expect on elements</p>
+<pre><code>//add expect for elements before can help too    
+await page.waitForLoadState('networkidle');
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

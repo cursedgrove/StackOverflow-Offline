@@ -1,0 +1,143 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to reject in async/await syntax?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to reject in async/await syntax?</h1>
+<p class="meta"><b>499 votes</b> · asked 2017-02-25 by Phoenix · <span class="tag">javascript</span><span class="tag">typescript</span><span class="tag">asynchronous</span><span class="tag">es6-promise</span><span class="tag">ecmascript-2017</span> · <a href="https://stackoverflow.com/questions/42453683/how-to-reject-in-async-await-syntax">original on Stack Overflow</a></p>
+<p>How can I reject a promise that returned by an <code>async</code>/<code>await</code> function?</p>
+<p>e.g. Originally:</p>
+<pre class="lang-js prettyprint-override"><code>foo(id: string): Promise&lt;A&gt; {
+  return new Promise((resolve, reject) =&gt; {
+    someAsyncPromise().then((value)=&gt;resolve(200)).catch((err)=&gt;reject(400))
+  });
+}
+</code></pre>
+<p>Translate into <code>async</code>/<code>await</code>:</p>
+<pre class="lang-js prettyprint-override"><code>async foo(id: string): Promise&lt;A&gt; {
+  try{
+    await someAsyncPromise();
+    return 200;
+  } catch(error) {//here goes if someAsyncPromise() rejected}
+    return 400; //this will result in a resolved promise.
+  });
+}
+</code></pre>
+<p>So, how could I properly reject this promise in this case?</p>
+
+<div class="ans acc"><p class="meta"><b>525 votes</b> · ✔ accepted answer · by T.J. Crowder · 2017-02-25 · <a href="https://stackoverflow.com/a/42453705">original</a></p><p>Your best bet is to <code>throw</code> an <code>Error</code> wrapping the value, which results in a rejected promise with an <code>Error</code> wrapping the value:</p>
+<pre><code>} catch (error) {
+    throw new Error(400);
+}
+</code></pre>
+<p>You can also just <code>throw</code> the value, but then there's no stack trace information:</p>
+<pre><code>} catch (error) {
+    throw 400;
+}
+</code></pre>
+<p>Alternately, return a rejected promise with an <code>Error</code> wrapping the value, but it's not idiomatic:</p>
+<pre><code>} catch (error) {
+    return Promise.reject(new Error(400));
+}
+</code></pre>
+<p>(Or just <code>return Promise.reject(400);</code>, but again, then there's no context information.)</p>
+<p>In your case, as you're using <code>TypeScript</code> and <code>foo</code>'s return value is <code>Promise&lt;A&gt;</code>, you'd use this:</p>
+<pre><code>return Promise.reject&lt;A&gt;(400 /*or Error*/ );
+</code></pre>
+<p>In an <code>async</code>/<code>await</code> situation, that last is probably a bit of a semantic mis-match, but it does work.</p>
+<p>If you throw an <code>Error</code>, that plays well with anything consuming your <code>foo</code>'s result with <code>await</code> syntax:</p>
+<pre><code>try {
+    await foo();
+} catch (error) {
+    // Here, `error` would be an `Error` (with stack trace, etc.).
+    // Whereas if you used `throw 400`, it would just be `400`.
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>212 votes</b> · by David · 2017-10-12 · <a href="https://stackoverflow.com/a/46706452">original</a></p><p>It should probably also be mentioned that you can simply chain a <code>catch()</code> function after the call of your async operation because under the hood still a promise is returned.</p>
+
+<pre><code>await foo().catch(error =&gt; console.log(error));
+</code></pre>
+
+<p>This way you can avoid the <code>try/catch</code> syntax if you do not like it.</p>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Andrew · 2018-02-08 · <a href="https://stackoverflow.com/a/48696411">original</a></p><p>You can create a <strong>wrapper function</strong> that takes in a <strong>promise</strong> and returns an array with data if no error and the error if there was an error.</p>
+
+<pre><code>function safePromise(promise) {
+  return promise.then(data =&gt; [ data ]).catch(error =&gt; [ null, error ]);
+}
+</code></pre>
+
+<p>Use it like this in <strong>ES7</strong> and in an <strong>async</strong> function:</p>
+
+<pre><code>async function checkItem() {
+  const [ item, error ] = await safePromise(getItem(id));
+  if (error) { return null; } // handle error and return
+  return item; // no error so safe to use item
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by OzzyTheGiant · 2017-12-27 · <a href="https://stackoverflow.com/a/47995824">original</a></p><p>A better way to write the async function would be by returning a pending Promise from the start and then handling both rejections and resolutions within the callback of the promise, rather than just spitting out a rejected promise on error. Example:</p>
+
+<pre><code>async foo(id: string): Promise&lt;A&gt; {
+    return new Promise(function(resolve, reject) {
+        // execute some code here
+        if (success) { // let's say this is a boolean value from line above
+            return resolve(success);
+        } else {
+            return reject(error); // this can be anything, preferably an Error object to catch the stacktrace from this function
+        }
+    });
+}
+</code></pre>
+
+<p>Then you just chain methods on the returned promise:</p>
+
+<pre><code>async function bar () {
+    try {
+        var result = await foo("someID")
+        // use the result here
+    } catch (error) {
+        // handle error here
+    }
+}
+
+bar()
+</code></pre>
+
+<p>Source - this tutorial: </p>
+
+<p><a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise" rel="noreferrer">https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise</a></p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by unional · 2017-02-25 · <a href="https://stackoverflow.com/a/42453798">original</a></p><p>This is not an answer over @T.J. Crowder's one. Just an comment responding to the comment "And actually, if the exception is going to be converted to a rejection, I'm not sure whether I am actually bothered if it's an Error. My reasons for throwing only Error probably don't apply."</p>
+
+<p>if your code is using <code>async</code>/<code>await</code>, then it is still a good practice to reject with an <code>Error</code> instead of <code>400</code>:</p>
+
+<pre><code>try {
+  await foo('a');
+}
+catch (e) {
+  // you would still want `e` to be an `Error` instead of `400`
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Pedro Lourenço · 2018-12-08 · <a href="https://stackoverflow.com/a/53689892">original</a></p><p>I have a suggestion to properly <strong>handle rejects</strong> in a novel approach, without having multiple try-catch blocks.
+The advantage is that it doesn't break the control flow, preventing jumps from the try block to the catch block and making it easier to locate the source of the error other than navigating a stack trace.</p>
+<pre><code>import to from './to';
+
+async foo(id: string): Promise&lt;A&gt; {
+    let err, result;
+    [err, result] = await to(someAsyncPromise()); // notice the to() here
+    if (err) {
+        return 400;
+    }
+    return 200;
+}
+</code></pre>
+<p>Where the <strong>to.ts</strong> function should be imported from:</p>
+<pre><code>export default function to(promise: Promise&lt;any&gt;): Promise&lt;any&gt; {
+    return promise.then(data =&gt; {
+        return [null, data];
+    }).catch(err =&gt; [err]);
+}
+</code></pre>
+<p>Credits go to Dima Grossman in the following <a href="https://blog.grossman.io/how-to-write-async-await-without-try-catch-blocks-in-javascript/" rel="nofollow noreferrer">link</a>.</p>
+</div>
+<p class="meta">Showing 6 of 8 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,329 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Google maps Places API V3 autocomplete - select first option on enter</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Google maps Places API V3 autocomplete - select first option on enter</h1>
+<p class="meta"><b>77 votes</b> · asked 2011-10-23 by Daniel Grezo · <span class="tag">javascript</span><span class="tag">google-maps</span><span class="tag">autocomplete</span><span class="tag">google-maps-api-3</span> · <a href="https://stackoverflow.com/questions/7865446/google-maps-places-api-v3-autocomplete-select-first-option-on-enter">original on Stack Overflow</a></p>
+<p>I have successfuly implemented Google Maps Places V3 autocomplete feature on my input box as per <a href="http://web.archive.org/web/20120225114154/http://code.google.com:80/intl/sk-SK/apis/maps/documentation/javascript/places.html" rel="nofollow noreferrer">http://web.archive.org/web/20120225114154/http://code.google.com:80/intl/sk-SK/apis/maps/documentation/javascript/places.html</a>. It works nicely, however I would love to know how can I make it select the first option from the suggestions when a user presses enter. I guess I would need some JS magic, but I am very much new to JS and don't know where to start.</p>
+
+<div class="ans acc"><p class="meta"><b>47 votes</b> · ✔ accepted answer · by dodger · 2011-11-16 · <a href="https://stackoverflow.com/a/8157180">original</a></p><p>I had the same issue when implementing autocomplete on a site I worked on recently.  This is the solution I came up with:</p>
+
+<pre><code>$("input").focusin(function () {
+    $(document).keypress(function (e) {
+        if (e.which == 13) {
+            var firstResult = $(".pac-container .pac-item:first").text();
+
+            var geocoder = new google.maps.Geocoder();
+            geocoder.geocode({"address":firstResult }, function(results, status) {
+                if (status == google.maps.GeocoderStatus.OK) {
+                    var lat = results[0].geometry.location.lat(),
+                        lng = results[0].geometry.location.lng(),
+                        placeName = results[0].address_components[0].long_name,
+                        latlng = new google.maps.LatLng(lat, lng);
+
+                        $(".pac-container .pac-item:first").addClass("pac-selected");
+                        $(".pac-container").css("display","none");
+                        $("#searchTextField").val(firstResult);
+                        $(".pac-container").css("visibility","hidden");
+
+                    moveMarker(placeName, latlng);
+
+                }
+            });
+        } else {
+            $(".pac-container").css("visibility","visible");
+        }
+
+    });
+});
+</code></pre>
+
+<p><a href="http://jsfiddle.net/dodger/pbbhH/">http://jsfiddle.net/dodger/pbbhH/</a></p>
+</div>
+<div class="ans"><p class="meta"><b>179 votes</b> · by Amir Nissim · 2012-07-28 · <a href="https://stackoverflow.com/a/11703018">original</a></p><p>Here is a solution that does not make a geocoding request that may return an incorrect result: <a href="http://jsfiddle.net/amirnissim/2D6HW/">http://jsfiddle.net/amirnissim/2D6HW/</a> <br/></p>
+
+<p>It simulates a <code>down-arrow</code> keypress whenever the user hits <code>return</code> inside the autocomplete field. The <kbd>↓</kbd> event is triggered before the <kbd>return</kbd> event so it simulates the user selecting the first suggestion using the keyboard.<br/></p>
+
+<p>Here is the code (tested on Chrome and Firefox) :<br/></p>
+
+<pre><code>&lt;script src='https://ajax.googleapis.com/ajax/libs/jquery/1.7.2/jquery.min.js'&gt;&lt;/script&gt;
+&lt;script src="https://maps.googleapis.com/maps/api/js?sensor=false&amp;libraries=places"&gt;&lt;/script&gt;
+&lt;script&gt;
+    var pac_input = document.getElementById('searchTextField');
+
+    (function pacSelectFirst(input) {
+        // store the original event binding function
+        var _addEventListener = (input.addEventListener) ? input.addEventListener : input.attachEvent;
+
+        function addEventListenerWrapper(type, listener) {
+            // Simulate a 'down arrow' keypress on hitting 'return' when no pac suggestion is selected,
+            // and then trigger the original listener.
+            if (type == "keydown") {
+                var orig_listener = listener;
+                listener = function(event) {
+                    var suggestion_selected = $(".pac-item-selected").length &gt; 0;
+                    if (event.which == 13 &amp;&amp; !suggestion_selected) {
+                        var simulated_downarrow = $.Event("keydown", {
+                            keyCode: 40,
+                            which: 40
+                        });
+                        orig_listener.apply(input, [simulated_downarrow]);
+                    }
+
+                    orig_listener.apply(input, [event]);
+                };
+            }
+
+            _addEventListener.apply(input, [type, listener]);
+        }
+
+        input.addEventListener = addEventListenerWrapper;
+        input.attachEvent = addEventListenerWrapper;
+
+        var autocomplete = new google.maps.places.Autocomplete(input);
+
+    })(pac_input);
+&lt;/script&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>42 votes</b> · by Tony Brasunas · 2018-04-02 · <a href="https://stackoverflow.com/a/49620828">original</a></p><p><strong>A working answer for 2020.</strong></p>
+<p>I've combined the best answers on this page and written it in straightforward ES6. No jQuery, 2nd API request, or IIFE needed.</p>
+<p>Basically, we simulate a  ↓  (<code>down-arrow</code>) keypress whenever the user hits return inside the autocomplete field.</p>
+<p>First, assuming in your HTML you have something like <code>&lt;input id=&quot;address-field&quot;&gt;</code>, set up the identification of your address field like this:</p>
+<pre><code>const field = document.getElementById('address-field') 
+
+const autoComplete = new google.maps.places.Autocomplete(field)
+
+autoComplete.setTypes(['address'])
+</code></pre>
+<p>Then add this on the next line:</p>
+<pre><code>enableEnterKey(field)
+</code></pre>
+<p>And then elsewhere in your script, to keep this functionality separate in your code if you'd like to, add the function:</p>
+<pre><code>  function enableEnterKey(input) {
+
+    /* Store original event listener */
+    const _addEventListener = input.addEventListener
+
+    const addEventListenerWrapper = (type, listener) =&gt; {
+      if (type === 'keydown') {
+        /* Store existing listener function */
+        const _listener = listener
+        listener = (event) =&gt; {
+          /* Simulate a 'down arrow' keypress if no address has been selected */
+          const suggestionSelected = document.getElementsByClassName('pac-item-selected').length
+          if (event.key === 'Enter' &amp;&amp; !suggestionSelected) {
+            const e = new KeyboardEvent('keydown', { 
+              key: 'ArrowDown', 
+              code: 'ArrowDown', 
+              keyCode: 40, 
+            })
+            _listener.apply(input, [e])
+          }
+          _listener.apply(input, [event])
+        }
+      }
+      _addEventListener.apply(input, [type, listener])
+    }
+
+    input.addEventListener = addEventListenerWrapper
+  }
+</code></pre>
+<p>You should be good to go. Essentially, the function captures each keypress in the <code>input</code> field and if it's an <code>enter</code>, simulates instead a <code>down-arrow</code> keypress. It also stores and rebinds listeners and events to maintain all functionality of your Google Maps <code>Autocomplete()</code>.</p>
+<p>With thanks to earlier answers for much of this code, particular amirnissim and Alexander Schwarzman.</p>
+</div>
+<div class="ans"><p class="meta"><b>23 votes</b> · by Tomasz Matuszczyk · 2013-07-06 · <a href="https://stackoverflow.com/a/17505006">original</a></p><p>Here is an example of a real, non-hacky, solution. It doesn't use any browser hacks etc, just methods from the public API provided by Google and documented here: <a href="https://developers.google.com/maps/documentation/javascript/reference" rel="nofollow noreferrer">Google Maps API</a></p>
+<p>The only downside is that additional requests to Google are required if the user doesn't select an item from the list. The upside is that the result will always be correct as the query is performed identically to the query inside the AutoComplete. Second upside is that by only using public API methods and not relying on the internal HTML structure of the AutoComplete widget, we can be sure that our product won't break if Google maps changes.</p>
+<pre><code>var input = /** @type {HTMLInputElement} */(document.getElementById('searchTextField'));
+var autocomplete = new google.maps.places.Autocomplete(input);  
+// These are my options for the AutoComplete
+autocomplete.setTypes(['(cities)']);
+autocomplete.setComponentRestrictions({'country': 'es'});
+
+google.maps.event.addListener(autocomplete, 'place_changed', function() {
+    result = autocomplete.getPlace();
+    if(typeof result.address_components == 'undefined') {
+        // The user pressed enter in the input 
+        // without selecting a result from the list
+        // Let's get the list from the Google API so that
+        // we can retrieve the details about the first result
+        // and use it (just as if the user had actually selected it)
+        autocompleteService = new google.maps.places.AutocompleteService();
+        autocompleteService.getPlacePredictions(
+            {
+                'input': result.name,
+                'offset': result.name.length,
+                // I repeat the options for my AutoComplete here to get
+                // the same results from this query as I got in the 
+                // AutoComplete widget
+                'componentRestrictions': {'country': 'es'},
+                'types': ['(cities)']
+            },
+            function listentoresult(list, status) {
+                if(list == null || list.length == 0) {
+                    // There are no suggestions available.
+                    // The user saw an empty list and hit enter.
+                    console.log(&quot;No results&quot;);
+                } else {
+                    // Here's the first result that the user saw
+                    // in the list. We can use it and it'll be just
+                    // as if the user actually selected it
+                    // themselves. But first we need to get its details
+                    // to receive the result on the same format as we
+                    // do in the AutoComplete.
+                    placesService = new google.maps.places.PlacesService(document.getElementById('placesAttribution'));
+                    placesService.getDetails(
+                        {'reference': list[0].reference},
+                        function detailsresult(detailsResult, placesServiceStatus) {
+                            // Here's the first result in the AutoComplete with the exact
+                            // same data format as you get from the AutoComplete.
+                            console.log(&quot;We selected the first item from the list automatically because the user didn't select anything&quot;);
+                            console.log(detailsResult);
+                        }
+                    );
+                }
+            }
+        );
+    } else {
+        // The user selected a result from the list, we can 
+        // proceed and use it right away
+        console.log(&quot;User selected an item from the list&quot;);
+        console.log(result);
+    }
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by MapTiler · 2014-01-13 · <a href="https://stackoverflow.com/a/21101687">original</a></p><p>It seems there is a much better and clean solution: To use <code>google.maps.places.SearchBox</code> instead of <code>google.maps.places.Autocomplete</code>.
+A code is almost the same, just getting the first from multiple places. On pressing the Enter the the correct list is returned - so it runs out of the box and there is no need for hacks.</p>
+
+<p>See the example HTML page:</p>
+
+<p><a href="http://rawgithub.com/klokan/8408394/raw/5ab795fb36c67ad73c215269f61c7648633ae53e/places-enter-first-item.html">http://rawgithub.com/klokan/8408394/raw/5ab795fb36c67ad73c215269f61c7648633ae53e/places-enter-first-item.html</a></p>
+
+<p>The relevant code snippet is:</p>
+
+<pre><code>var searchBox = new google.maps.places.SearchBox(document.getElementById('searchinput'));
+
+google.maps.event.addListener(searchBox, 'places_changed', function() {
+  var place = searchBox.getPlaces()[0];
+
+  if (!place.geometry) return;
+
+  if (place.geometry.viewport) {
+    map.fitBounds(place.geometry.viewport);
+  } else {
+    map.setCenter(place.geometry.location);
+    map.setZoom(16);
+  }
+});
+</code></pre>
+
+<p>The complete source code of the example is at: <a href="https://gist.github.com/klokan/8408394">https://gist.github.com/klokan/8408394</a></p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by AdamSchuld · 2015-01-22 · <a href="https://stackoverflow.com/a/28100636">original</a></p><p><strong>For Google Places Autocomplete V3, the best solution for this is two API requests.</strong>  </p>
+
+<p>Here is the <a href="http://jsfiddle.net/elGrecode/x4utt1tL/3/" rel="noreferrer">fiddle</a></p>
+
+<p>The reason why none of the other answers sufficed is because they either used jquery to mimic events (hacky) or used either Geocoder or Google Places Search box <em>which does not always match autocomplete results</em>. Instead, what we will do is is uses Google's Autocomplete Service as detailed here with only javascript (no jquery)</p>
+
+<p>Below is detailed the most cross browser compatible solution using native Google APIs to generate the autocomplete box and then rerun the query to select the first option.</p>
+
+<pre><code>&lt;script type="text/javascript" src="https://maps.googleapis.com/maps/api/js?libraries=places&amp;language=en"&gt;&lt;/script&gt;
+</code></pre>
+
+<p>Javascript</p>
+
+<pre><code>// For convenience, although if you are supporting IE8 and below
+// bind() is not supported
+var $ = document.querySelector.bind(document);
+
+function autoCallback(predictions, status) {
+    // *Callback from async google places call
+    if (status != google.maps.places.PlacesServiceStatus.OK) {
+        // show that this address is an error
+        pacInput.className = 'error';
+        return;
+    }
+
+    // Show a successful return
+    pacInput.className = 'success';
+    pacInput.value = predictions[0].description;
+}
+
+
+function queryAutocomplete(input) {
+    // *Uses Google's autocomplete service to select an address
+    var service = new google.maps.places.AutocompleteService();
+    service.getPlacePredictions({
+        input: input,
+        componentRestrictions: {
+            country: 'us'
+        }
+    }, autoCallback);
+}
+
+function handleTabbingOnInput(evt) {
+    // *Handles Tab event on delivery-location input
+    if (evt.target.id == "pac-input") {
+        // Remove active class
+        evt.target.className = '';
+
+        // Check if a tab was pressed
+        if (evt.which == 9 || evt.keyCode == 9) {
+            queryAutocomplete(evt.target.value);
+        }
+    }
+}
+
+// ***** Initializations ***** //
+// initialize pac search field //
+var pacInput = $('#pac-input');
+pacInput.focus();
+
+// Initialize Autocomplete
+var options = {
+    componentRestrictions: {
+        country: 'us'
+    }
+};
+var autocomplete = new google.maps.places.Autocomplete(pacInput, options);
+// ***** End Initializations ***** //
+
+// ***** Event Listeners ***** //
+google.maps.event.addListener(autocomplete, 'place_changed', function () {
+    var result = autocomplete.getPlace();
+    if (typeof result.address_components == 'undefined') {
+        queryAutocomplete(result.name);
+    } else {
+        // returns native functionality and place object
+        console.log(result.address_components);
+    }
+});
+
+// Tabbing Event Listener
+if (document.addEventListener) {
+    document.addEventListener('keydown', handleTabbingOnInput, false);
+} else if (document.attachEvent) { // IE8 and below
+    document.attachEvent("onsubmit", handleTabbingOnInput);
+}
+
+// search form listener
+var standardForm = $('#search-shop-form');
+if (standardForm.addEventListener) {
+    standardForm.addEventListener("submit", preventStandardForm, false);
+} else if (standardForm.attachEvent) { // IE8 and below
+    standardForm.attachEvent("onsubmit", preventStandardForm);
+}
+// ***** End Event Listeners ***** //
+</code></pre>
+
+<p>HTML</p>
+
+<pre><code>&lt;form id="search-shop-form" class="search-form" name="searchShopForm" action="/impl_custom/index/search/" method="post"&gt;
+    &lt;label for="pac-input"&gt;Delivery Location&lt;/label&gt;
+        &lt;input id="pac-input" type="text" placeholder="Los Angeles, Manhattan, Houston" autocomplete="off" /&gt;
+        &lt;button class="search-btn btn-success" type="submit"&gt;Search&lt;/button&gt;
+&lt;/form&gt;
+</code></pre>
+
+<p>The only gripe is that the native implementation returns a different data structure although the information is the same. Adjust accordingly. </p>
+</div>
+<p class="meta">Showing 6 of 20 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

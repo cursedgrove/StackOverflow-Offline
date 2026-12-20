@@ -1,0 +1,465 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>A simple RTCDataChannel sample</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="webrtc_api/simple_rtcdatachannel_sample"><main><h1>A simple RTCDataChannel sample</h1><p>The <a href="../../rtcdatachannel/index.html"><code>RTCDataChannel</code></a> interface is a feature of the <a href="../index.html">WebRTC API</a> which lets you open a channel between two peers over which you may send and receive arbitrary data. The API is intentionally similar to the <a href="../../websockets_api/index.html">WebSocket API</a>, so that the same programming model can be used for each.</p>
+<p>In this example, we will open an <a href="../../rtcdatachannel/index.html"><code>RTCDataChannel</code></a> connection linking two elements on the same page. While that's obviously a contrived scenario, it's useful for demonstrating the flow of connecting two peers. We'll cover the mechanics of accomplishing the connection and transmitting and receiving data, but we will save the bits about locating and linking to a remote computer for another example.</p>
+<h2 id="the_html">The HTML</h2>
+<p>First, let's take a quick look at the HTML that's needed. There's nothing incredibly complicated here. First, we have a couple of buttons for establishing and closing the connection:</p>
+<pre><code class="language-html">&lt;button id=&quot;connectButton&quot; name=&quot;connectButton&quot; class=&quot;buttonleft&quot;&gt;
+  Connect
+&lt;/button&gt;
+&lt;button
+  id=&quot;disconnectButton&quot;
+  name=&quot;disconnectButton&quot;
+  class=&quot;buttonright&quot;
+  disabled&gt;
+  Disconnect
+&lt;/button&gt;
+</code></pre>
+<p>Then there's a box which contains the text input box into which the user can type a message to transmit, with a button to send the entered text. This <a href="../../../html/reference/elements/div/index.html"><code>&lt;div&gt;</code></a> will be the first peer in the channel.</p>
+<pre><code class="language-html">&lt;div class=&quot;messagebox&quot;&gt;
+  &lt;label for=&quot;message&quot;
+    &gt;Enter a message:
+    &lt;input
+      type=&quot;text&quot;
+      name=&quot;message&quot;
+      id=&quot;message&quot;
+      placeholder=&quot;Message text&quot;
+      inputmode=&quot;latin&quot;
+      size=&quot;60&quot;
+      maxlength=&quot;120&quot;
+      disabled /&gt;
+  &lt;/label&gt;
+  &lt;button id=&quot;sendButton&quot; name=&quot;sendButton&quot; class=&quot;buttonright&quot; disabled&gt;
+    Send
+  &lt;/button&gt;
+&lt;/div&gt;
+</code></pre>
+<p>Finally, there's the little box into which we'll insert the messages. This <a href="../../../html/reference/elements/div/index.html"><code>&lt;div&gt;</code></a> block will be the second peer.</p>
+<pre><code class="language-html">&lt;div class=&quot;messagebox&quot; id=&quot;receive-box&quot;&gt;
+  &lt;p&gt;Messages received:&lt;/p&gt;
+&lt;/div&gt;
+</code></pre>
+<h2 id="the_javascript_code">The JavaScript code</h2>
+<p>Below we'll review the parts of the code that do the heavy lifting.</p>
+<h3 id="starting_up">Starting up</h3>
+<p>This is quite straightforward. We declare variables and grab references to all the page elements we'll need to access, then set <a href="../../eventtarget/addeventlistener/index.html">event listeners</a> on the three buttons.</p>
+<pre><code class="language-js">const connectButton = document.getElementById(&quot;connectButton&quot;);
+const disconnectButton = document.getElementById(&quot;disconnectButton&quot;);
+const sendButton = document.getElementById(&quot;sendButton&quot;);
+const messageInputBox = document.getElementById(&quot;message&quot;);
+const receiveBox = document.getElementById(&quot;receive-box&quot;);
+
+let localConnection = null; // RTCPeerConnection for our &quot;local&quot; connection
+let remoteConnection = null; // RTCPeerConnection for the &quot;remote&quot;
+
+let sendChannel = null; // RTCDataChannel for the local (sender)
+let receiveChannel = null; // RTCDataChannel for the remote (receiver)
+let disconnecting = false;
+
+// Set event listeners for user interface widgets
+connectButton.addEventListener(&quot;click&quot;, connectPeers);
+disconnectButton.addEventListener(&quot;click&quot;, disconnectPeers);
+sendButton.addEventListener(&quot;click&quot;, sendMessage);
+</code></pre>
+<h3 id="establishing_a_connection">Establishing a connection</h3>
+<p>When the user clicks the &quot;Connect&quot; button, the <code>connectPeers()</code> function is called. It disables the button while connecting to prevent another connection attempt. We're going to break this up and look at it a bit at a time, for clarity.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Even though both ends of our connection will be on the same page, we're going to refer to the one that starts the connection as the &quot;local&quot; one, and to the other as the &quot;remote&quot; end.</p>
+</blockquote>
+<pre><code class="language-js">async function connectPeers() {
+  connectButton.disabled = true;
+</code></pre>
+<h4 id="set_up_the_local_peer">Set up the local peer</h4>
+<pre><code class="language-js">localConnection = new RTCPeerConnection();
+
+sendChannel = localConnection.createDataChannel(&quot;sendChannel&quot;);
+sendChannel.onopen = handleSendChannelStatusChange;
+sendChannel.onclose = handleSendChannelStatusChange;
+</code></pre>
+<p>The first step is to create the &quot;local&quot; end of the connection. This is the peer that will send out the connection request. The next step is to create the <a href="../../rtcdatachannel/index.html"><code>RTCDataChannel</code></a> by calling <a href="../../rtcpeerconnection/createdatachannel/index.html"><code>RTCPeerConnection.createDataChannel()</code></a> and set up event listeners to monitor the channel so that we know when it's opened and closed (that is, when the channel is connected or disconnected within that peer connection).</p>
+<p>It's important to keep in mind that each end of the channel has its own <a href="../../rtcdatachannel/index.html"><code>RTCDataChannel</code></a> object.</p>
+<h4 id="set_up_the_remote_peer">Set up the remote peer</h4>
+<pre><code class="language-js">remoteConnection = new RTCPeerConnection();
+remoteConnection.ondatachannel = receiveChannelCallback;
+</code></pre>
+<p>The remote end is set up similarly, except that we don't need to explicitly create an <a href="../../rtcdatachannel/index.html"><code>RTCDataChannel</code></a> ourselves, since we're going to be connected through the channel established above. Instead, we set up a <a href="../../rtcpeerconnection/datachannel_event/index.html"><code>datachannel</code></a> event handler; this will be called when the data channel is opened; this handler will receive an <code>RTCDataChannel</code> object; you'll see this below.</p>
+<h4 id="set_up_the_ice_candidates">Set up the ICE candidates</h4>
+<p>The next step is to set up each connection with ICE candidate listeners; these will be called when there's a new ICE candidate to tell the other side about.</p>
+<blockquote>
+<p><strong>Note:</strong>
+In a real-world scenario in which the two peers aren't running in the same context, the process is a bit more involved; each side provides, one at a time, a suggested way to connect (for example, UDP, UDP with a relay, TCP, etc.) by calling <a href="../../rtcpeerconnection/addicecandidate/index.html"><code>RTCPeerConnection.addIceCandidate()</code></a>, and they go back and forth until agreement is reached. But here, we just accept the first offer on each side, since there's no actual networking involved.</p>
+</blockquote>
+<pre><code class="language-js">localConnection.onicecandidate = (e) =&gt;
+  !e.candidate ||
+  remoteConnection.addIceCandidate(e.candidate).catch(handleAddCandidateError);
+
+remoteConnection.onicecandidate = (e) =&gt;
+  !e.candidate ||
+  localConnection.addIceCandidate(e.candidate).catch(handleAddCandidateError);
+</code></pre>
+<p>We configure each <a href="../../rtcpeerconnection/index.html"><code>RTCPeerConnection</code></a> to have an event handler for the <a href="../../rtcpeerconnection/icecandidate_event/index.html"><code>icecandidate</code></a> event.</p>
+<h4 id="start_the_connection_attempt">Start the connection attempt</h4>
+<p>The last thing we need to do in order to begin connecting our peers is to create a connection offer.</p>
+<pre><code class="language-js">try {
+  const offer = await localConnection.createOffer();
+  await localConnection.setLocalDescription(offer);
+  await remoteConnection.setRemoteDescription(localConnection.localDescription);
+  const answer = await remoteConnection.createAnswer();
+  await remoteConnection.setLocalDescription(answer);
+  await localConnection.setRemoteDescription(remoteConnection.localDescription);
+} catch (error) {
+  handleCreateDescriptionError(error);
+}
+</code></pre>
+<p>Each <code>await</code> waits for the operation to complete before proceeding to the next step. Let's go through this line by line and decipher what it means.</p>
+<ol>
+<li>First, we call <a href="../../rtcpeerconnection/createoffer/index.html"><code>RTCPeerConnection.createOffer()</code></a> method to create an <a href="https://developer.mozilla.org/en-US/docs/Glossary/SDP">SDP</a> (Session Description Protocol) blob describing the connection we want to make. This method accepts, optionally, an object with constraints to be met for the connection to meet your needs, such as whether the connection should support audio, video, or both. In our simple example, we don't have any constraints.</li>
+<li>If the offer is created successfully, we pass the blob along to the local connection's <a href="../../rtcpeerconnection/setlocaldescription/index.html"><code>RTCPeerConnection.setLocalDescription()</code></a> method. This configures the local end of the connection.</li>
+<li>The next step is to connect the local peer to the remote by telling the remote peer about it. This is done by calling <a href="../../rtcpeerconnection/setremotedescription/index.html"><code>remoteConnection.setRemoteDescription()</code></a>. Now the <code>remoteConnection</code> knows about the connection that's being built. In a real application, this would require a signaling server to exchange the description object.</li>
+<li>That means it's time for the remote peer to reply. It does so by calling its <a href="../../rtcpeerconnection/createanswer/index.html"><code>createAnswer()</code></a> method. This generates a blob of SDP which describes the connection the remote peer is willing and able to establish. This configuration lies somewhere in the union of options that both peers can support.</li>
+<li>Once the answer has been created, it's passed into the remoteConnection by calling <a href="../../rtcpeerconnection/setlocaldescription/index.html"><code>RTCPeerConnection.setLocalDescription()</code></a>. That establishes the remote's end of the connection (which, to the remote peer, is its local end. This stuff can be confusing, but you get used to it). Again, this would normally be exchanged through a signaling server.</li>
+<li>Finally, the local connection's remote description is set to refer to the remote peer by calling localConnection's <a href="../../rtcpeerconnection/setremotedescription/index.html"><code>RTCPeerConnection.setRemoteDescription()</code></a>.</li>
+<li>The <code>catch</code> block calls a routine that handles any errors that occur in the <code>try</code> block.</li>
+</ol>
+<blockquote>
+<p><strong>Note:</strong>
+Once again, this process is not a real-world implementation; in normal usage, there's two chunks of code running on two machines, interacting and negotiating the connection. A side channel, commonly called a &quot;signaling server,&quot; is usually used to exchange the description (which is in <strong>application/sdp</strong> form) between the two peers.</p>
+</blockquote>
+<h4 id="handling_connection_errors">Handling connection errors</h4>
+<p>If creating or applying a description fails, we log the error, close the peer connections, and enable the &quot;Connect&quot; button so the user can try again. Errors when adding ICE candidates are also logged:</p>
+<pre><code class="language-js">function handleCreateDescriptionError(error) {
+  console.log(`Unable to establish a connection: ${error.toString()}`);
+  localConnection?.close();
+  remoteConnection?.close();
+  sendChannel = null;
+  receiveChannel = null;
+  localConnection = null;
+  remoteConnection = null;
+  connectButton.disabled = false;
+}
+
+function handleAddCandidateError() {
+  console.log(&quot;Oh noes! addICECandidate failed!&quot;);
+}
+</code></pre>
+<p>The channel's <code>open</code> event enables the &quot;Send&quot; and &quot;Disconnect&quot; buttons, as described below in <a href="#handling_channel_status_changes">Handling channel status changes</a>.</p>
+<h4 id="connecting_the_data_channel">Connecting the data channel</h4>
+<p>Once the <a href="../../rtcpeerconnection/index.html"><code>RTCPeerConnection</code></a> is open, the <a href="../../rtcpeerconnection/datachannel_event/index.html"><code>datachannel</code></a> event is sent to the remote to complete the process of opening the data channel; this invokes our <code>receiveChannelCallback()</code> method, which looks like this:</p>
+<pre><code class="language-js">function receiveChannelCallback(event) {
+  receiveChannel = event.channel;
+  receiveChannel.onmessage = handleReceiveMessage;
+  receiveChannel.onopen = handleReceiveChannelStatusChange;
+  receiveChannel.onclose = handleReceiveChannelStatusChange;
+}
+</code></pre>
+<p>The <a href="../../rtcpeerconnection/datachannel_event/index.html"><code>datachannel</code></a> event includes, in its channel property, a reference to a <a href="../../rtcdatachannel/index.html"><code>RTCDataChannel</code></a> representing the remote peer's end of the channel. This is saved, and we set up, on the channel, event listeners for the events we want to handle. Once this is done, our <code>handleReceiveMessage()</code> method will be called each time data is received by the remote peer, and the <code>handleReceiveChannelStatusChange()</code> method will be called any time the channel's connection state changes, so we can react when the channel is fully opened and when it's closed.</p>
+<h3 id="handling_channel_status_changes">Handling channel status changes</h3>
+<p>Both our local and remote peers use a single method to handle events indicating a change in the status of the channel's connection.</p>
+<p>When the local peer experiences an open or close event, the <code>handleSendChannelStatusChange()</code> method is called:</p>
+<pre><code class="language-js">function handleSendChannelStatusChange(event) {
+  const state = event.currentTarget.readyState;
+  console.log(`Send channel's status has changed to ${state}`);
+
+  const open = state === &quot;open&quot; &amp;&amp; !disconnecting;
+  messageInputBox.disabled = !open;
+  sendButton.disabled = !open;
+  disconnectButton.disabled = !open;
+  connectButton.disabled = open || disconnecting;
+  if (open) {
+    messageInputBox.focus();
+  }
+}
+</code></pre>
+<p>If the channel's state has changed to &quot;open&quot;, that indicates that we have finished establishing the link between the two peers. If <code>disconnecting</code> is <code>true</code>, we keep everything disabled. Otherwise, the user interface is updated correspondingly by enabling the text input box for the message to send, focusing the input box so that the user can immediately begin to type, enabling the &quot;Send&quot; and &quot;Disconnect&quot; buttons, now that they're usable, and disabling the &quot;Connect&quot; button, since it is not needed when the connection is open.</p>
+<p>If the state has changed to &quot;closed&quot;, the opposite set of actions occurs: the input box and &quot;Send&quot; button are disabled, the &quot;Connect&quot; button is enabled so that the user can open a new connection if they wish to do so, and the &quot;Disconnect&quot; button is disabled, since it's not useful when no connection exists. Again, the <code>disconnecting</code> flag overrides this and keeps everything disabled. During an explicit disconnect, <code>disconnectPeers()</code> enables the &quot;Connect&quot; button after both channels have closed and cleanup is complete.</p>
+<p>Our example's remote peer, on the other hand, ignores the status change events, except for logging the event to the console:</p>
+<pre><code class="language-js">function handleReceiveChannelStatusChange(event) {
+  console.log(
+    `Receive channel's status has changed to ${event.currentTarget.readyState}`,
+  );
+}
+</code></pre>
+<p>The <code>handleReceiveChannelStatusChange()</code> method receives as an input parameter the event which occurred; this is an <a href="../../event/index.html"><code>Event</code></a>, whose <code>currentTarget</code> is the channel.</p>
+<h3 id="sending_messages">Sending messages</h3>
+<p>When the user presses the &quot;Send&quot; button, the sendMessage() method we've established as the handler for the button's <a href="../../element/click_event/index.html"><code>click</code></a> event is called. That method is simple enough:</p>
+<pre><code class="language-js">function sendMessage() {
+  const message = messageInputBox.value;
+  sendChannel.send(message);
+
+  messageInputBox.value = &quot;&quot;;
+  messageInputBox.focus();
+}
+</code></pre>
+<p>First, the text of the message is fetched from the input box's <a href="../../../html/reference/elements/input/index.html#value"><code>value</code></a> attribute. This is then sent to the remote peer by calling <a href="../../rtcdatachannel/send/index.html"><code>sendChannel.send()</code></a>. That's all there is to it! The rest of this method is just some user experience sugar — the input box is emptied and re-focused so the user can immediately begin typing another message.</p>
+<h3 id="receiving_messages">Receiving messages</h3>
+<p>When a &quot;message&quot; event occurs on the remote channel, our <code>handleReceiveMessage()</code> method is called as the event handler.</p>
+<pre><code class="language-js">function handleReceiveMessage(event) {
+  const el = document.createElement(&quot;p&quot;);
+  const textNode = document.createTextNode(event.data);
+
+  el.appendChild(textNode);
+  receiveBox.appendChild(el);
+}
+</code></pre>
+<p>This method performs some basic <a href="https://developer.mozilla.org/en-US/docs/Glossary/DOM">DOM</a> injection; it creates a new <a href="../../../html/reference/elements/p/index.html"><code>&lt;p&gt;</code></a> (paragraph) element, then creates a new <a href="../../text/index.html"><code>Text</code></a> node containing the message text, which is received in the event's <code>data</code> property. This text node is appended as a child of the new element, which is then inserted into the <code>receiveBox</code> block, thereby causing it to draw in the browser window.</p>
+<h3 id="disconnecting_the_peers">Disconnecting the peers</h3>
+<p>When the user clicks the &quot;Disconnect&quot; button, the <code>disconnectPeers()</code> method previously set as that button's handler is called.</p>
+<pre><code class="language-js">async function disconnectPeers() {
+  if (disconnecting) {
+    return;
+  }
+  disconnecting = true;
+  connectButton.disabled = true;
+  disconnectButton.disabled = true;
+  sendButton.disabled = true;
+  messageInputBox.disabled = true;
+
+  function waitForClose(channel) {
+    if (!channel || channel.readyState === &quot;closed&quot;) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) =&gt; {
+      channel.addEventListener(&quot;close&quot;, resolve, { once: true });
+    });
+  }
+
+  const closed = Promise.all([
+    waitForClose(sendChannel),
+    waitForClose(receiveChannel),
+  ]);
+  sendChannel?.close();
+  receiveChannel?.close();
+  // This sample has no timeout: if a close event never arrives,
+  // cleanup remains pending and the controls stay disabled.
+  // This shouldn't happen in practice.
+  await closed;
+
+  // Keep the peer connections alive until both channel close events have fired.
+  localConnection?.close();
+  remoteConnection?.close();
+  sendChannel = null;
+  receiveChannel = null;
+  localConnection = null;
+  remoteConnection = null;
+
+  // Update user interface elements
+
+  disconnecting = false;
+  connectButton.disabled = false;
+  messageInputBox.value = &quot;&quot;;
+}
+</code></pre>
+<p>Calling <a href="../../rtcdatachannel/close/index.html"><code>close()</code></a> starts an asynchronous shutdown. The <code>disconnectPeers()</code> function waits for both channels' <code>close</code> events before closing the underlying peer connections and clearing the references. Closing the peer connections immediately can interrupt this process and prevent the channel status handlers from running. Controls remain disabled during shutdown, so the user can't start a new connection that would overwrite these variables before cleanup finishes.</p>
+<h2 id="result">Result</h2>
+<p>Click &quot;Connect&quot;, enter a message, and click &quot;Send&quot; to display it in the receiving box. Click &quot;Disconnect&quot; to close the connection. You can then connect again to send more messages.</p>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:390px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}body {
+  font-family: sans-serif;
+}
+
+.messagebox {
+  margin-block: 1rem;
+}
+
+input {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+#receive-box {
+  border: 1px solid gray;
+  padding: 0.5rem;
+  height: 8rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;button id=&quot;connectButton&quot; name=&quot;connectButton&quot; class=&quot;buttonleft&quot;&gt;
+  Connect
+&lt;/button&gt;
+&lt;button
+  id=&quot;disconnectButton&quot;
+  name=&quot;disconnectButton&quot;
+  class=&quot;buttonright&quot;
+  disabled&gt;
+  Disconnect
+&lt;/button&gt;
+
+&lt;div class=&quot;messagebox&quot;&gt;
+  &lt;label for=&quot;message&quot;
+    &gt;Enter a message:
+    &lt;input
+      type=&quot;text&quot;
+      name=&quot;message&quot;
+      id=&quot;message&quot;
+      placeholder=&quot;Message text&quot;
+      inputmode=&quot;latin&quot;
+      size=&quot;60&quot;
+      maxlength=&quot;120&quot;
+      disabled /&gt;
+  &lt;/label&gt;
+  &lt;button id=&quot;sendButton&quot; name=&quot;sendButton&quot; class=&quot;buttonright&quot; disabled&gt;
+    Send
+  &lt;/button&gt;
+&lt;/div&gt;
+
+&lt;div class=&quot;messagebox&quot; id=&quot;receive-box&quot;&gt;
+  &lt;p&gt;Messages received:&lt;/p&gt;
+&lt;/div&gt;
+&lt;script&gt;const connectButton = document.getElementById(&quot;connectButton&quot;);
+const disconnectButton = document.getElementById(&quot;disconnectButton&quot;);
+const sendButton = document.getElementById(&quot;sendButton&quot;);
+const messageInputBox = document.getElementById(&quot;message&quot;);
+const receiveBox = document.getElementById(&quot;receive-box&quot;);
+
+let localConnection = null; // RTCPeerConnection for our &quot;local&quot; connection
+let remoteConnection = null; // RTCPeerConnection for the &quot;remote&quot;
+
+let sendChannel = null; // RTCDataChannel for the local (sender)
+let receiveChannel = null; // RTCDataChannel for the remote (receiver)
+let disconnecting = false;
+
+// Set event listeners for user interface widgets
+connectButton.addEventListener(&quot;click&quot;, connectPeers);
+disconnectButton.addEventListener(&quot;click&quot;, disconnectPeers);
+sendButton.addEventListener(&quot;click&quot;, sendMessage);
+
+async function connectPeers() {
+  connectButton.disabled = true;
+
+localConnection = new RTCPeerConnection();
+
+sendChannel = localConnection.createDataChannel(&quot;sendChannel&quot;);
+sendChannel.onopen = handleSendChannelStatusChange;
+sendChannel.onclose = handleSendChannelStatusChange;
+
+remoteConnection = new RTCPeerConnection();
+remoteConnection.ondatachannel = receiveChannelCallback;
+
+localConnection.onicecandidate = (e) =&gt;
+  !e.candidate ||
+  remoteConnection.addIceCandidate(e.candidate).catch(handleAddCandidateError);
+
+remoteConnection.onicecandidate = (e) =&gt;
+  !e.candidate ||
+  localConnection.addIceCandidate(e.candidate).catch(handleAddCandidateError);
+
+try {
+  const offer = await localConnection.createOffer();
+  await localConnection.setLocalDescription(offer);
+  await remoteConnection.setRemoteDescription(localConnection.localDescription);
+  const answer = await remoteConnection.createAnswer();
+  await remoteConnection.setLocalDescription(answer);
+  await localConnection.setRemoteDescription(remoteConnection.localDescription);
+} catch (error) {
+  handleCreateDescriptionError(error);
+}
+
+}
+
+function handleCreateDescriptionError(error) {
+  console.log(`Unable to establish a connection: ${error.toString()}`);
+  localConnection?.close();
+  remoteConnection?.close();
+  sendChannel = null;
+  receiveChannel = null;
+  localConnection = null;
+  remoteConnection = null;
+  connectButton.disabled = false;
+}
+
+function handleAddCandidateError() {
+  console.log(&quot;Oh noes! addICECandidate failed!&quot;);
+}
+
+function receiveChannelCallback(event) {
+  receiveChannel = event.channel;
+  receiveChannel.onmessage = handleReceiveMessage;
+  receiveChannel.onopen = handleReceiveChannelStatusChange;
+  receiveChannel.onclose = handleReceiveChannelStatusChange;
+}
+
+function handleSendChannelStatusChange(event) {
+  const state = event.currentTarget.readyState;
+  console.log(`Send channel&#x27;s status has changed to ${state}`);
+
+  const open = state === &quot;open&quot; &amp;&amp; !disconnecting;
+  messageInputBox.disabled = !open;
+  sendButton.disabled = !open;
+  disconnectButton.disabled = !open;
+  connectButton.disabled = open || disconnecting;
+  if (open) {
+    messageInputBox.focus();
+  }
+}
+
+function handleReceiveChannelStatusChange(event) {
+  console.log(
+    `Receive channel&#x27;s status has changed to ${event.currentTarget.readyState}`,
+  );
+}
+
+function sendMessage() {
+  const message = messageInputBox.value;
+  sendChannel.send(message);
+
+  messageInputBox.value = &quot;&quot;;
+  messageInputBox.focus();
+}
+
+function handleReceiveMessage(event) {
+  const el = document.createElement(&quot;p&quot;);
+  const textNode = document.createTextNode(event.data);
+
+  el.appendChild(textNode);
+  receiveBox.appendChild(el);
+}
+
+async function disconnectPeers() {
+  if (disconnecting) {
+    return;
+  }
+  disconnecting = true;
+  connectButton.disabled = true;
+  disconnectButton.disabled = true;
+  sendButton.disabled = true;
+  messageInputBox.disabled = true;
+
+  function waitForClose(channel) {
+    if (!channel || channel.readyState === &quot;closed&quot;) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) =&gt; {
+      channel.addEventListener(&quot;close&quot;, resolve, { once: true });
+    });
+  }
+
+  const closed = Promise.all([
+    waitForClose(sendChannel),
+    waitForClose(receiveChannel),
+  ]);
+  sendChannel?.close();
+  receiveChannel?.close();
+  // This sample has no timeout: if a close event never arrives,
+  // cleanup remains pending and the controls stay disabled.
+  // This shouldn&#x27;t happen in practice.
+  await closed;
+
+  // Keep the peer connections alive until both channel close events have fired.
+  localConnection?.close();
+  remoteConnection?.close();
+  sendChannel = null;
+  receiveChannel = null;
+  localConnection = null;
+  remoteConnection = null;
+
+  // Update user interface elements
+
+  disconnecting = false;
+  connectButton.disabled = false;
+  messageInputBox.value = &quot;&quot;;
+}
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../signaling_and_video_calling/index.html">Signaling and Video Calling</a>.</li>
+<li>The <a href="../perfect_negotiation/index.html">Perfect Negotiation</a> pattern.</li>
+</ul>
+<hr><p class="meta">“A simple RTCDataChannel sample” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Simple_RTCDataChannel_sample/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Simple_RTCDataChannel_sample">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

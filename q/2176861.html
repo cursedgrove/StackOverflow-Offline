@@ -1,0 +1,340 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JavaScript get clipboard data on paste event (Cross browser)</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>JavaScript get clipboard data on paste event (Cross browser)</h1>
+<p class="meta"><b>393 votes</b> · asked 2010-02-01 by Alex · <span class="tag">javascript</span><span class="tag">cross-browser</span><span class="tag">clipboard</span> · <a href="https://stackoverflow.com/questions/2176861/javascript-get-clipboard-data-on-paste-event-cross-browser">original on Stack Overflow</a></p>
+<p>How can a web application detect a paste event and retrieve the data to be pasted?</p>
+
+<p>I would like to remove HTML content before the text is pasted into a rich text editor.</p>
+
+<p>Cleaning the text after being pasted afterwards works, but the problem is that all previous formatting is lost. For example, I can write a sentence in the editor and make it bold, but when I paste new text, all formatting is lost. I want to clean just the text that is pasted, and leave any previous formatting untouched.</p>
+
+<p>Ideally, the solution should work across all modern browsers (e.g., MSIE, Gecko, Chrome, and Safari).</p>
+
+<p>Note that MSIE has <code>clipboardData.getData()</code>, but I could not find similar functionality for other browsers.</p>
+
+<div class="ans acc"><p class="meta"><b>164 votes</b> · ✔ accepted answer · by Tim Down · 2010-02-01 · <a href="https://stackoverflow.com/a/2177059">original</a></p><p><strong>The situation has changed since writing this answer: now that Firefox has added support in version 22, all major browsers now support accessing the clipboard data in a paste event. See <a href="https://stackoverflow.com/a/6804718/96100">Nico Burns's answer</a> for an example.</strong></p>
+
+<p>In the past this was not generally possible in a cross-browser way. The ideal would be to be able to get the pasted content via the <code>paste</code> event, <a href="http://codebits.glennjones.net/editing/getclipboarddata.htm" rel="noreferrer">which is possible in recent browsers</a> but not in some older browsers (in particular, Firefox &lt; 22).</p>
+
+<p>When you need to support older browsers, what you can do is quite involved and a bit of a hack that will work in Firefox 2+, IE 5.5+ and WebKit browsers such as Safari or Chrome. Recent versions of both TinyMCE and CKEditor use this technique:</p>
+
+<ol>
+<li>Detect a ctrl-v / shift-ins event using a keypress event handler</li>
+<li>In that handler, save the current user selection, add a textarea element off-screen (say at left -1000px) to the document, turn <code>designMode</code> off and call <code>focus()</code> on the textarea, thus moving the caret and effectively redirecting the paste</li>
+<li>Set a very brief timer (say 1 millisecond) in the event handler to call another function that stores the textarea value, removes the textarea from the document, turns <code>designMode</code> back on, restores the user selection and pastes the text in.</li>
+</ol>
+
+<p>Note that this will only work for keyboard paste events and not pastes from the context or edit menus. By the time the paste event fires, it's too late to redirect the caret into the textarea (in some browsers, at least).</p>
+
+<p>In the unlikely event that you need to support Firefox 2, note that you'll need to place the textarea in the parent document rather than the WYSIWYG editor iframe's document in that browser.</p>
+</div>
+<div class="ans"><p class="meta"><b>401 votes</b> · by Nico Burns · 2011-07-23 · <a href="https://stackoverflow.com/a/6804718">original</a></p><h1>Solution #1 (Plain Text only and requires Firefox 22+)</h1>
+<p>Works for IE6+, FF 22+, Chrome, Safari, Edge
+(Only tested in IE9+, but should work for lower versions)</p>
+<p>If you need support for pasting HTML or Firefox &lt;= 22, see Solution #2.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function handlePaste(e) {
+  var clipboardData, pastedData;
+
+  // Stop data actually being pasted into div
+  e.stopPropagation();
+  e.preventDefault();
+
+  // Get pasted data via clipboard API
+  clipboardData = e.clipboardData || window.clipboardData;
+  pastedData = clipboardData.getData('Text');
+
+  // Do whatever with pasteddata
+  alert(pastedData);
+}
+
+document.getElementById('editableDiv').addEventListener('paste', handlePaste);</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div id='editableDiv' contenteditable='true'&gt;Paste&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+<p><a href="https://jsfiddle.net/swL8ftLs/12/" rel="noreferrer">JSFiddle</a></p>
+<p>Note that this solution uses the parameter 'Text' for the <code>getData</code> function, which is non-standard. However, it works in all browsers at the time of writing.</p>
+<hr />
+<h1>Solution #2 (HTML and works for Firefox &lt;= 22)</h1>
+<p>Tested in IE6+, FF 3.5+, Chrome, Safari, Edge</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var editableDiv = document.getElementById('editableDiv');
+
+function handlepaste(e) {
+  var types, pastedData, savedContent;
+
+  // Browsers that support the 'text/html' type in the Clipboard API (Chrome, Firefox 22+)
+  if (e &amp;&amp; e.clipboardData &amp;&amp; e.clipboardData.types &amp;&amp; e.clipboardData.getData) {
+
+    // Check for 'text/html' in types list. See abligh's answer below for deatils on
+    // why the DOMStringList bit is needed. We cannot fall back to 'text/plain' as
+    // Safari/Edge don't advertise HTML data even if it is available
+    types = e.clipboardData.types;
+    if (((types instanceof DOMStringList) &amp;&amp; types.contains("text/html")) || (types.indexOf &amp;&amp; types.indexOf('text/html') !== -1)) {
+
+      // Extract data and pass it to callback
+      pastedData = e.clipboardData.getData('text/html');
+      processPaste(editableDiv, pastedData);
+
+      // Stop the data from actually being pasted
+      e.stopPropagation();
+      e.preventDefault();
+      return false;
+    }
+  }
+
+  // Everything else: Move existing element contents to a DocumentFragment for safekeeping
+  savedContent = document.createDocumentFragment();
+  while (editableDiv.childNodes.length &gt; 0) {
+    savedContent.appendChild(editableDiv.childNodes[0]);
+  }
+
+  // Then wait for browser to paste content into it and cleanup
+  waitForPastedData(editableDiv, savedContent);
+  return true;
+}
+
+function waitForPastedData(elem, savedContent) {
+
+  // If data has been processes by browser, process it
+  if (elem.childNodes &amp;&amp; elem.childNodes.length &gt; 0) {
+
+    // Retrieve pasted content via innerHTML
+    // (Alternatively loop through elem.childNodes or elem.getElementsByTagName here)
+    var pastedData = elem.innerHTML;
+
+    // Restore saved content
+    elem.innerHTML = "";
+    elem.appendChild(savedContent);
+
+    // Call callback
+    processPaste(elem, pastedData);
+  }
+
+  // Else wait 20ms and try again
+  else {
+    setTimeout(function() {
+      waitForPastedData(elem, savedContent)
+    }, 20);
+  }
+}
+
+function processPaste(elem, pastedData) {
+  // Do whatever with gathered data;
+  alert(pastedData);
+  elem.focus();
+}
+
+// Modern browsers. Note: 3rd argument is required for Firefox &lt;= 6
+if (editableDiv.addEventListener) {
+  editableDiv.addEventListener('paste', handlepaste, false);
+}
+// IE &lt;= 8
+else {
+  editableDiv.attachEvent('onpaste', handlepaste);
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div id='editableDiv' contenteditable='true'&gt;Paste&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+<p><a href="https://jsfiddle.net/nicoburns/wrqmuabo/23/" rel="noreferrer">JSFiddle</a></p>
+<h1>Explanation</h1>
+<p>The <code>onpaste</code> event of the <code>div</code> has the <code>handlePaste</code> function attached to it and passed a single argument: the <code>event</code> object for the paste event. Of particular interest to us is the <code>clipboardData</code> property of this event which enables clipboard access in non-ie browsers. In IE the equivalent is <code>window.clipboardData</code>, although this has a slightly different API.</p>
+<p>See resources section below.</p>
+<hr />
+<p><strong>The <code>handlepaste</code> function:</strong></p>
+<p>This function has two branches.</p>
+<p>The first checks for the existence of <code>event.clipboardData</code> and checks whether it's <code>types</code> property contains 'text/html' (<code>types</code> may be either a <code>DOMStringList</code> which is checked using the <code>contains</code> method, or a string which is checked using the <code>indexOf</code> method). If all of these conditions are fulfilled, then we proceed as in solution #1, except with 'text/html' instead of 'text/plain'. This currently works in Chrome and Firefox 22+.</p>
+<p>If this method is not supported (all other browsers), then we</p>
+<ol>
+<li>Save the element's contents to a <code>DocumentFragment</code></li>
+<li>Empty the element</li>
+<li>Call the <code>waitForPastedData</code> function</li>
+</ol>
+<hr />
+<p><strong>The <code>waitforpastedata</code> function:</strong></p>
+<p>This function first polls for the pasted data (once per 20ms), which is necessary because it doesn't appear straight away. When the data has appeared it:</p>
+<ol>
+<li>Saves the innerHTML of the editable div (which is now the pasted data) to a variable</li>
+<li>Restores the content saved in the DocumentFragment</li>
+<li>Calls the 'processPaste' function with the retrieved data</li>
+</ol>
+<hr />
+<p><strong>The <code>processpaste</code> function:</strong></p>
+<p>Does arbitrary things with the pasted data. In this case we just alert the data, you can do whatever you like. You will probably want to run the pasted data through some kind of data sanitizing process.</p>
+<hr />
+<p><strong>Saving and restoring the cursor position</strong></p>
+<p>In a real situation you would probably want to save the selection before, and restore it afterwards (<a href="1181700.html">Set cursor position on contentEditable &lt;div&gt;</a>). You could then insert the pasted data at the position the cursor was in when the user initiated the paste action.</p>
+<h1>Resources on MDN</h1>
+<ul>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/Events/paste" rel="noreferrer">paste event</a></li>
+<li><a href="https://developer.mozilla.org/en/docs/Web/API/DocumentFragment" rel="noreferrer">DocumentFragment</a></li>
+<li><a href="https://developer.mozilla.org/en/docs/Web/API/DOMStringList" rel="noreferrer">DomStringList</a></li>
+</ul>
+<p>Thanks to <a href="https://stackoverflow.com/users/96100/tim-down">Tim Down</a> to suggesting the use of a DocumentFragment, and abligh for catching an error in Firefox due to the use of DOMStringList instead of a string for clipboardData.types</p>
+</div>
+<div class="ans"><p class="meta"><b>158 votes</b> · by l2aelba · 2013-10-09 · <a href="https://stackoverflow.com/a/19269040">original</a></p><p><strong>Simple version:</strong></p>
+
+<pre><code>document.querySelector('[contenteditable]').addEventListener('paste', (e) =&gt; {
+    e.preventDefault();
+    const text = (e.originalEvent || e).clipboardData.getData('text/plain');
+    window.document.execCommand('insertText', false, text);
+});
+</code></pre>
+
+<p><strong>Using</strong> <code>clipboardData</code></p>
+
+<p><strong>Demo :</strong> <a href="http://jsbin.com/nozifexasu/edit?js,output" rel="noreferrer">http://jsbin.com/nozifexasu/edit?js,output</a></p>
+
+<p><em>Edge, Firefox, Chrome, Safari, Opera tested.</em></p>
+
+<p>⚠ <em>Document.execCommand() is <a href="https://developer.mozilla.org/en-US/docs/Web/API/Document/execCommand" rel="noreferrer">obsolete</a> now.</em></p>
+
+<hr>
+
+<p><strong>Note:</strong> Remember to check input/output at <strong>server-side</strong> also (like <a href="http://php.net/manual/en/function.strip-tags.php" rel="noreferrer">PHP strip-tags</a>)</p>
+</div>
+<div class="ans"><p class="meta"><b>31 votes</b> · by vsync · 2015-02-15 · <a href="https://stackoverflow.com/a/28528763">original</a></p><p><strong><a href="http://jsbin.com/niyijetini/edit?html,css,js,output" rel="noreferrer">Live Demo</a></strong></p>
+
+<p>Tested on Chrome / FF / IE11</p>
+
+<p>There is a Chrome/IE annoyance which is that these browsers add <code>&lt;div&gt;</code> element for each new line. There is a post about this <a href="18552336.html">here</a> and it can be fixed by setting the <em>contenteditable</em> element to be <code>display:inline-block</code></p>
+
+<h1>Select some highlighted HTML and paste it here:</h1>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function onPaste(e){
+  var content;
+  e.preventDefault();
+
+  if( e.clipboardData ){
+    content = e.clipboardData.getData('text/plain');
+    document.execCommand('insertText', false, content);
+    return false;
+  }
+  else if( window.clipboardData ){
+    content = window.clipboardData.getData('Text');
+    if (window.getSelection)
+      window.getSelection().getRangeAt(0).insertNode( document.createTextNode(content) );
+  }
+}
+
+
+/////// EVENT BINDING /////////
+document.querySelector('[contenteditable]').addEventListener('paste', onPaste);</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>[contenteditable]{ 
+  /* chroem bug: https://stackoverflow.com/a/24689420/104380 */
+  display:inline-block;
+  width: calc(100% - 40px);
+  min-height:120px; 
+  margin:10px;
+  padding:10px;
+  border:1px dashed green;
+}
+
+/* 
+ mark HTML inside the "contenteditable"  
+ (Shouldn't be any OFC!)'
+*/
+[contenteditable] *{
+  background-color:red;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div contenteditable&gt;&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>17 votes</b> · by JanM · 2012-05-11 · <a href="https://stackoverflow.com/a/10551358">original</a></p><p>I've written a little proof of concept for Tim Downs proposal here with off-screen textarea. And here goes the code:</p>
+
+<pre><code>&lt;html&gt;
+&lt;head&gt;
+&lt;script type="text/javascript" src="http://ajax.googleapis.com/ajax/libs/jquery/1.4/jquery.min.js"&gt;&lt;/script&gt; 
+&lt;script language="JavaScript"&gt;
+ $(document).ready(function()
+{
+
+var ctrlDown = false;
+var ctrlKey = 17, vKey = 86, cKey = 67;
+
+$(document).keydown(function(e)
+{
+    if (e.keyCode == ctrlKey) ctrlDown = true;
+}).keyup(function(e)
+{
+    if (e.keyCode == ctrlKey) ctrlDown = false;
+});
+
+$(".capture-paste").keydown(function(e)
+{
+    if (ctrlDown &amp;&amp; (e.keyCode == vKey || e.keyCode == cKey)){
+        $("#area").css("display","block");
+        $("#area").focus();         
+    }
+});
+
+$(".capture-paste").keyup(function(e)
+{
+    if (ctrlDown &amp;&amp; (e.keyCode == vKey || e.keyCode == cKey)){                      
+        $("#area").blur();
+        //do your sanitation check or whatever stuff here
+        $("#paste-output").text($("#area").val());
+        $("#area").val("");
+        $("#area").css("display","none");
+    }
+});
+
+});
+&lt;/script&gt;
+
+&lt;/head&gt;
+&lt;body class="capture-paste"&gt;
+
+&lt;div id="paste-output"&gt;&lt;/div&gt;
+
+
+    &lt;div&gt;
+    &lt;textarea id="area" style="display: none; position: absolute; left: -99em;"&gt;&lt;/textarea&gt;
+    &lt;/div&gt;
+
+&lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+
+<p>Just copy and paste the whole code into one html file and try to paste (using ctrl-v) text from clipboard anywhere on the document. </p>
+
+<p>I've tested it in IE9 and new versions of Firefox, Chrome and Opera. Works quite well. Also it's good that one can use whatever key combination he prefers to triger this functionality. Of course don't forget to include jQuery sources.</p>
+
+<p>Feel free to use this code and if you come with some improvements or problems please post them back. Also note that I'm no Javascript developer so I may have missed something (=>do your own testign).</p>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by tmorell · 2014-01-08 · <a href="https://stackoverflow.com/a/21012445">original</a></p><p>Based on <strong>l2aelba</strong> anwser. This was tested on FF, Safari, Chrome, IE (8,9,10 and 11)</p>
+
+<pre><code>    $("#editText").on("paste", function (e) {
+        e.preventDefault();
+
+        var text;
+        var clp = (e.originalEvent || e).clipboardData;
+        if (clp === undefined || clp === null) {
+            text = window.clipboardData.getData("text") || "";
+            if (text !== "") {
+                if (window.getSelection) {
+                    var newNode = document.createElement("span");
+                    newNode.innerHTML = text;
+                    window.getSelection().getRangeAt(0).insertNode(newNode);
+                } else {
+                    document.selection.createRange().pasteHTML(text);
+                }
+            }
+        } else {
+            text = clp.getData('text/plain') || "";
+            if (text !== "") {
+                document.execCommand('insertText', false, text);
+            }
+        }
+    });
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 24 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

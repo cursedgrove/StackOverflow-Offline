@@ -1,0 +1,92 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to open Chrome Extension&#x27;s side panel clicking a button inside the popup?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/side-panels.html">Side panels</a> · <a href="../topics/forms-and-buttons.html">Forms and buttons</a> · <a href="../topics/popups-and-modals.html">Popups and modals</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to open Chrome Extension&#x27;s side panel clicking a button inside the popup?</h1>
+<p class="meta"><b>10 votes</b> · asked 2024-03-12 by prox · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">google-chrome</span><span class="tag">google-chrome-extension</span> · <a href="https://stackoverflow.com/questions/78151239/how-to-open-chrome-extensions-side-panel-clicking-a-button-inside-the-popup">original on Stack Overflow</a></p>
+<p>I have a chrome extension and want to use the recently added <a href="https://developer.chrome.com/docs/extensions/reference/api/sidePanel" rel="noreferrer">chrome.sidePanel API</a> to open the side panel and show my chrome extension there when a user click a button inside the extension's popup.</p>
+<p>I have tried the following code:</p>
+<p>App.tsx</p>
+<pre><code>const handleOpenSidePanel = async () =&gt; {
+  chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
+    const currentTabId = tabs[0].id;
+    chrome.runtime.sendMessage({ type: 'openSidePanel', tabId: currentTabId });
+  });
+}
+</code></pre>
+<p>background.js</p>
+<pre><code>chrome.runtime.onMessage.addListener((message, tab) =&gt; {
+  if (message.type === &quot;openSidePanel&quot;) {
+    chrome.sidePanel.open({ windowId: tab.windowId});
+  }
+});
+</code></pre>
+<p>manifest.json</p>
+<pre><code>&quot;permissions&quot;: [
+  &quot;sidePanel&quot;,
+  &quot;tabs&quot;
+],
+&quot;side_panel&quot;: {
+  &quot;default_path&quot;: &quot;index.html&quot;
+}
+...
+</code></pre>
+<p>When I click on the button, I get the following error and the side panel doesn't open:</p>
+<p><code>Uncaught (in promise) Error: At least one of &quot;tabId&quot; and &quot;windowId&quot; must be provided</code></p>
+
+<div class="ans acc"><p class="meta"><b>4 votes</b> · ✔ accepted answer · by prox · 2024-06-19 · <a href="https://stackoverflow.com/a/78645161">original</a></p><p>Solved this problem by using the following:</p>
+<pre><code>const handleOpenSidePanel = () =&gt; {
+  chrome.windows.getCurrent({ populate: true }, (window) =&gt; {
+    (chrome as any).sidePanel.open({ windowId: window.id });
+  });
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by nawzneen · 2024-05-23 · <a href="https://stackoverflow.com/a/78522872">original</a></p><p>You have two options,</p>
+<ol>
+<li><strong>Open the sidepanel when the icon in the action bar is clicked</strong> (You don't not need a popup in this case)</li>
+</ol>
+<p>add to service-worker.js:</p>
+<pre><code>chrome.sidePanel
+          .setPanelBehavior({ openPanelOnActionClick: true })
+          .catch((error) =&gt; console.error(error));
+</code></pre>
+<ol start="2">
+<li><strong>Open the side panel on user interaction (clicking on a button) from the popup window</strong></li>
+</ol>
+<p>In this case, your manifest version 3 has these properties among the other:</p>
+<p>Add to manifest.json:</p>
+<pre><code>  &quot;background&quot;: {
+    &quot;service_worker&quot;: &quot;service-worker.js&quot;
+  },
+  &quot;side_panel&quot;: {
+    &quot;default_path&quot;: &quot;sidepanel-global.html&quot;
+  },
+  &quot;action&quot;: {
+    &quot;default_popup&quot;: &quot;popup.html&quot;
+  },
+  &quot;permissions&quot;: [&quot;sidePanel&quot;],
+</code></pre>
+<p>Then you have a button (with id=&quot;openSidePanel&quot;) on the popup, which will send a message to the service worker when clicked.</p>
+<p>Add to popup.js:</p>
+<pre><code>document.getElementById('openSidePanel').addEventListener('click', function() {
+        chrome.runtime.sendMessage({action: 'open_side_panel'});
+    });
+</code></pre>
+<p>Service worker will receive the message, but before that, you need to make sure to pass the windows tab information to the service worker:</p>
+<p>Add to service-worker.js:</p>
+<pre><code>// to find the windowId of the active tab
+let windowId;
+chrome.tabs.onActivated.addListener(function (activeInfo) {
+  windowId = activeInfo.windowId;
+});
+
+// to receive messages from popup script
+chrome.runtime.onMessage.addListener((message, sender) =&gt; {
+  (async () =&gt; {
+    if (message.action === 'open_side_panel') {
+      chrome.sidePanel.open({ windowId: windowId });
+    }
+  })();
+});
+</code></pre>
+<p>Here you can find more options: <a href="https://developer.chrome.com/docs/extensions/reference/api/sidePanel#type-OpenOptions" rel="noreferrer">Chrome Side Panels</a>, <a href="https://stackoverflow.com/questions/41793113/chrome-tabs-sendmessage-doesnt-pass-on-tabid-to-sender">Why the sendMessage deosn't pass tabId</a></p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

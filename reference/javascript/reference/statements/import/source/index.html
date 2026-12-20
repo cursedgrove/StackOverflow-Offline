@@ -1,0 +1,133 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>import source</title><link rel="stylesheet" href="../../../../../../style.css"></head><body data-root="../../../../../../" data-section="reference" data-tree="javascript" data-path="reference/statements/import/source"><main><h1>import source</h1><p class="warn"><b>Experimental:</b> check the browser support table before you use this.</p>
+<p>The <strong><code>import source</code></strong> declaration is similar to the regular <a href="../index.html"><code>import</code></a> declaration, except that it results in an object that represents the module's compiled source code. The module is <a href="../../../../guide/modules/module_graph/index.html#loading_the_graph">fetched</a> and compiled, but its dependencies are not <a href="../../../../guide/modules/module_graph/index.html#loading_the_graph">loaded</a> and it is not <a href="../../../../guide/modules/module_graph/index.html#linking_modules">linked</a> or <a href="../../../../guide/modules/module_graph/index.html#evaluating_modules">evaluated</a>. It can be imperatively evaluated later, such as by using <a href="../../../operators/import/index.html">dynamic import</a> or <a href="https://developer.mozilla.org/en-US/docs/WebAssembly/Reference/JavaScript_interface/instantiate_static"><code>WebAssembly.instantiate()</code></a>.</p>
+<p>To use <code>import source</code>, the target module must be of a kind that supports source phase imports. Currently, only WebAssembly modules support source phase imports, and result in <a href="https://developer.mozilla.org/en-US/docs/WebAssembly/Reference/JavaScript_interface/Module"><code>WebAssembly.Module</code></a> objects. JavaScript module source objects will be added by the <a href="https://github.com/tc39/proposal-esm-phase-imports">ECMAScript Module Phase Imports</a> proposal.</p>
+<h2 id="syntax">Syntax</h2>
+<pre><code class="language-js-nolint">import source x from &quot;module-name&quot;;
+</code></pre>
+<ul>
+<li><code>x</code>
+<ul>
+<li class="def">Name that will refer to the module source object. Must be a valid JavaScript identifier.</li>
+</ul>
+</li>
+<li><code>module-name</code>
+<ul>
+<li class="def">The module to import from. Handled the same way as the <a href="../index.html#module-name"><code>module-name</code></a> in regular <code>import</code> declarations.</li>
+</ul>
+</li>
+</ul>
+<p><a href="../with/index.html">Import attributes</a> are also supported, using a <code>with</code> clause after the module specifier.</p>
+<p><code>source</code> is not a reserved word. For example, <code>import source from &quot;./module.js&quot;</code> is still a regular default import whose local binding is named <code>source</code>.</p>
+<h3 id="exceptions">Exceptions</h3>
+<ul>
+<li><a href="../../../global_objects/syntaxerror/index.html"><code>SyntaxError</code></a>
+<ul>
+<li class="def">Thrown if the target module does not support source phase imports.</li>
+</ul>
+</li>
+</ul>
+<h2 id="description">Description</h2>
+<p>By default, the <code>import</code> declaration performs many tasks at once: resolving the module specifier, fetching the module source code, parsing (potentially discovering transitive dependencies), linking, and evaluating it. This form of eager evaluation is not always desirable, especially when the module source code is intended to be evaluated in some other context, such as a worker thread.</p>
+<p>The <em>import phase modifier</em> allows the module import process to stop at a particular phase. By adding <code>source</code> after <code>import</code>, the source code is parsed and compiled but remains unlinked and unevaluated. The source import does not load the module's transitive dependencies.</p>
+<p>Traditionally, the only way to run a part of the pipeline was to manually implement the entirety of it. For example, with WebAssembly, you first use <a href="../../../../../browser/fetch_api/index.html"><code>fetch()</code></a> to retrieve the module's binary bytes, and later compile them using <a href="https://developer.mozilla.org/en-US/docs/WebAssembly/Reference/JavaScript_interface/compile_static"><code>WebAssembly.compile()</code></a>, or compile the response stream using <a href="https://developer.mozilla.org/en-US/docs/WebAssembly/Reference/JavaScript_interface/compileStreaming_static"><code>WebAssembly.compileStreaming()</code></a>, into a <code>WebAssembly.Module</code> object.</p>
+<pre><code class="language-js">const myModuleSource = await WebAssembly.compileStreaming(
+  fetch(&quot;./my-module.wasm&quot;),
+);
+</code></pre>
+<p>This kind of manual workflow is problematic for several reasons:</p>
+<ul>
+<li>It involves too much low-level manipulation, which may be inconsistent with the default module loader's behavior, such as caching, HTTP header settings, and module specifier resolution.</li>
+<li>It is imperative, making it difficult to reason about the module's dependencies and their evaluation order, especially for bundlers or other analysis tools.</li>
+<li>Userland evaluation of the raw source code is incompatible with strict <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP">CSP</a> settings.</li>
+</ul>
+<p>Using source phase imports avoids these problems.</p>
+<pre><code class="language-js">import source myModuleSource from &quot;./my-module.wasm&quot;;
+</code></pre>
+<p>The object obtained from this import is an instance of a subclass of <a href="../../../global_objects/abstractmodulesource/index.html"><code>AbstractModuleSource</code></a>. Each module type that supports source phase imports defines its own subclass. For WebAssembly, the subclass is <a href="https://developer.mozilla.org/en-US/docs/WebAssembly/Reference/JavaScript_interface/Module"><code>WebAssembly.Module</code></a>. This object is cached for the specific module so that later source imports resolving to the same module return the exact same object.</p>
+<p>Unlike <a href="../defer/index.html"><code>import defer</code></a>, using source import also defers linking. Loading dependencies and linking up front catches missing dependencies or invalid imports before the module is used. Source-phase imports instead leave dependencies unloaded and allow you to control how the module is instantiated. For example, you can instantiate a source-imported WebAssembly module multiple times with different imports, or send it to a worker for instantiation there.</p>
+<p>Unlike <a href="../../../operators/import/index.html"><code>import()</code></a>, the source-imported module is fetched and compiled up front without evaluating it. <code>import source</code> also enjoys most benefits of a static declaration, such as better static analysis.</p>
+<p>Note that only the &quot;default import&quot; syntax is supported. You cannot use <code>import source { property } from &quot;./my-module.wasm&quot;</code>, etc.</p>
+<h3 id="importing_webassembly_source">Importing WebAssembly source</h3>
+<p>For WebAssembly, you supply the imported values when instantiating the module:</p>
+<pre><code class="language-js">import source myModuleSource from &quot;./my-module.wasm&quot;;
+
+const instance = await WebAssembly.instantiate(myModuleSource, {
+  env: { log: console.log },
+});
+const { exports } = instance;
+</code></pre>
+<p>Unlike an ordinary WebAssembly module import, this creates a new instance with the imports you provide, rather than using the cached instance linked by the module loader. Its <code>exports</code> object is not a JavaScript module namespace object. For example, WebAssembly globals are exposed as <code>WebAssembly.Global</code> objects through <code>instance.exports</code>, whereas the ESM integration exposes their values to JavaScript importers.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Support for source phase imports of WebAssembly does not imply support for ordinary WebAssembly module imports. A host may support <code>import source mod from &quot;./mod.wasm&quot;</code> while rejecting <code>import * as ns from &quot;./mod.wasm&quot;</code>.</p>
+</blockquote>
+<p>Source imports use the host's module loader, including its compilation settings. They are not necessarily equivalent to calling <code>WebAssembly.compileStreaming()</code> with default options. For example, <a href="https://nodejs.org/api/esm.html#javascript-string-builtins">Node.js enables JavaScript string builtins for Wasm imports</a> and rejects reserved import and export names. Use the direct WebAssembly compilation APIs when you need custom compilation options.</p>
+<h3 id="importing_javascript_source">Importing JavaScript source</h3>
+<p>For JavaScript (assuming the proposed <code>import(moduleSource)</code> support, also in <a href="https://github.com/tc39/proposal-esm-phase-imports">ECMAScript Module Phase Imports</a>):</p>
+<pre><code class="language-js">import * as namespace from &quot;./my-module.js&quot;;
+
+// Is equivalent to:
+
+import source myModuleSource from &quot;./my-module.js&quot;;
+
+const namespace = await import(myModuleSource);
+</code></pre>
+<h3 id="caching_semantics">Caching semantics</h3>
+<p>The modifier applies to an import, not to the module itself. If another part of the application imports the same module without <code>source</code>, the module is evaluated as usual. Both forms share the same module state, and the module's code executes at most once. Changing the import phase does not create a separate module in the cache:</p>
+<pre><code class="language-js">import * as x from &quot;foo&quot;;
+import source xSource from &quot;foo&quot;;
+
+console.log((await import(xSource)) === x); // true
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+This cached instance is reused when you use <code>import()</code>, but not when you manually instantiate WebAssembly. Each call to <code>WebAssembly.instantiate(modSource, imports)</code> or <code>new WebAssembly.Instance(modSource, imports)</code> creates a new instance and runs its initialization, including any start function. In contrast, <code>WebAssembly.compileStreaming()</code> only compiles; it does not execute the module or use the ESM module cache.</p>
+</blockquote>
+<p>In contrast, <a href="../with/index.html">import attributes</a> can affect module identity. For example, in a host that supports text modules, these two declarations request different module types:</p>
+<pre><code class="language-js">import * as mod from &quot;./module.js&quot;;
+import text from &quot;./module.js&quot; with { type: &quot;text&quot; };
+</code></pre>
+<p>The two imports are considered to be from different modules that happen to share the same string specifier (on the web, they will be requested with different HTTP headers). The supported attributes and their effects on loading and module identity are defined by the host.</p>
+<h2 id="examples">Examples</h2>
+<h3 id="instantiating_a_module_with_different_imports">Instantiating a module with different imports</h3>
+<p>Suppose <code>counter.wasm</code> imports an immutable <code>i32</code> global named <code>initial</code> from <code>env</code>, initializes an internal counter from it, and exports a function named <code>increment</code>. You can reuse its compiled source with different imports and independent internal counters:</p>
+<pre><code class="language-js">import source counterSource from &quot;./counter.wasm&quot;;
+
+const first = await WebAssembly.instantiate(counterSource, {
+  env: { initial: 0 },
+});
+const second = await WebAssembly.instantiate(counterSource, {
+  env: { initial: 100 },
+});
+
+console.log(first.exports.increment()); // 1
+console.log(first.exports.increment()); // 2
+console.log(second.exports.increment()); // 101
+</code></pre>
+<p>Each instance has its own internal state, although explicitly imported memories, tables, or other mutable objects can be shared between instances. You can also <a href="https://developer.mozilla.org/en-US/docs/WebAssembly/Reference/JavaScript_interface/Module#obtaining_the_module_using_import_source">send the compiled source to a worker</a> for instantiation there.</p>
+<h3 id="exporting_a_module_source">Exporting a module source</h3>
+<p>There is no <code>export source</code> syntax (see <a href="../../export/index.html#re-exporting_aggregating"><code>export</code></a> for more information). You can import a module source and then export its binding without instantiating or evaluating the module:</p>
+<pre><code class="language-js">// -- sources.js --
+import source counterSource from &quot;./counter.wasm&quot;;
+
+export { counterSource };
+</code></pre>
+<pre><code class="language-js">// -- main.js --
+import { counterSource } from &quot;./sources.js&quot;;
+
+const instance = new WebAssembly.Instance(counterSource, {
+  env: { initial: 0 },
+});
+</code></pre>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://tc39.es/proposal-source-phase-imports/#sec-imports">tc39.es/proposal-source-phase-imports/#sec-imports</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>import source</code></th><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 153</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ No</td></tr><tr><th>Source phase import of WASM modules</th><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ Off by default</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ No</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../../../../guide/modules/index.html">JavaScript modules</a> guide</li>
+<li><a href="../index.html"><code>import</code></a></li>
+<li><a href="../../../operators/import/source/index.html"><code>import.source()</code></a></li>
+<li><a href="../../../global_objects/abstractmodulesource/index.html"><code>AbstractModuleSource</code></a></li>
+</ul>
+<hr><p class="meta">“import source” by <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/import/source/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/import/source">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../../../nav-javascript.js"></script><script src="../../../../../../site.js"></script></body></html>

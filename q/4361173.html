@@ -1,0 +1,109 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HTTP headers in Websockets client API</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>HTTP headers in Websockets client API</h1>
+<p class="meta"><b>472 votes</b> · asked 2010-12-05 by Julien Genestoux · <span class="tag">javascript</span><span class="tag">http</span><span class="tag">header</span><span class="tag">websocket</span> · <a href="https://stackoverflow.com/questions/4361173/http-headers-in-websockets-client-api">original on Stack Overflow</a></p>
+<p>Looks like it's easy to add custom HTTP headers to your websocket client with any HTTP header client which supports this, but I can't find how to do it with the web platform's <code>WebSocket</code> API.</p>
+<p>Anyone has a clue on how to achieve it?</p>
+<pre><code>var ws = new WebSocket(&quot;ws://example.com/service&quot;);
+</code></pre>
+<p>Specifically, I need to be able to send an HTTP Authorization header.</p>
+
+<div class="ans acc"><p class="meta"><b>416 votes</b> · ✔ accepted answer · by kanaka · 2010-12-05 · <a href="https://stackoverflow.com/a/4361358">original</a></p><p><strong>Updated 2x</strong></p>
+<p>Short answer: <strong>No, only the path and protocol field can be specified.</strong></p>
+<p>Longer answer:</p>
+<p>There is no method in the JavaScript <a href="https://html.spec.whatwg.org/multipage/comms.html#network" rel="noreferrer">WebSockets API</a> for specifying additional headers for the client/browser to send. The HTTP path (&quot;GET /xyz&quot;) and protocol header (&quot;Sec-WebSocket-Protocol&quot;) can be specified in the WebSocket constructor.</p>
+<p>The Sec-WebSocket-Protocol header (which is sometimes extended to be used in websocket specific authentication) is generated from the optional second argument to the WebSocket constructor:</p>
+<pre><code>var ws = new WebSocket(&quot;ws://example.com/path&quot;, &quot;protocol&quot;);
+var ws = new WebSocket(&quot;ws://example.com/path&quot;, [&quot;protocol1&quot;, &quot;protocol2&quot;]);
+</code></pre>
+<p>The above results in the following headers:</p>
+<pre><code>Sec-WebSocket-Protocol: protocol
+</code></pre>
+<p>and</p>
+<pre><code>Sec-WebSocket-Protocol: protocol1, protocol2
+</code></pre>
+<p>A common pattern for achieving WebSocket authentication/authorization is to implement a ticketing system where the page hosting the WebSocket client requests a ticket from the server and then passes this ticket during WebSocket connection setup either in the URL/query string, in the protocol field, or required as the first message after the connection is established. The server then only allows the connection to continue if the ticket is valid (exists, has not been already used, client IP encoded in ticket matches, timestamp in ticket is recent, etc). Here is a summary of WebSocket security information: <a href="https://devcenter.heroku.com/articles/websocket-security" rel="noreferrer">https://devcenter.heroku.com/articles/websocket-security</a></p>
+<p>Basic authentication was formerly an option but this has been deprecated and modern browsers don't send the header even if it is specified.</p>
+<p><strong>Basic Auth Info (Deprecated - No longer functional)</strong>:</p>
+<blockquote>
+<p>NOTE: the following information is no longer accurate in any modern browsers.</p>
+</blockquote>
+<p>The Authorization header is generated from the username and password (or just username) field of the WebSocket URI:</p>
+<pre><code>var ws = new WebSocket(&quot;ws://username:password@example.com&quot;)
+</code></pre>
+<p>The above results in the following header with the string &quot;username:password&quot; base64 encoded:</p>
+<pre><code>Authorization: Basic dXNlcm5hbWU6cGFzc3dvcmQ=
+</code></pre>
+<p>I have tested basic auth in Chrome 55 and Firefox 50 and verified that the basic auth info is indeed negotiated with the server (this may not work in Safari).</p>
+<p>Thanks to Dmitry Frank's for the basic auth <a href="https://stackoverflow.com/a/41521871/471795">answer</a></p>
+</div>
+<div class="ans"><p class="meta"><b>255 votes</b> · by kaqqao · 2023-09-07 · <a href="https://stackoverflow.com/a/77060459">original</a></p><p>Here's a quick summary of the situation for the weary traveller (still up-to-date as of 2026).</p>
+<p>Nothing has changed in the 15(!) years since this question was opened. The JavaScript WebSocket API is abandoned by all browser vendors (although the implementations do occasionally <a href="https://chromestatus.com/feature/6251293127475200" rel="nofollow noreferrer">get updates</a>), and the new specs (<a href="https://developer.chrome.com/en/articles/websocketstream/" rel="nofollow noreferrer">WebSocket Stream</a> and <a href="https://github.com/w3c/webtransport/blob/main/explainer.md" rel="nofollow noreferrer">WebTransport</a>) don't actually seem to improve the situation much. What this all means is that WebSockets are still widely used, no replacement for the broken API exists despite it <a href="https://github.com/whatwg/html/issues/2177#issuecomment-267270198" rel="nofollow noreferrer">being called &quot;legacy&quot; 9 years ago</a>, and the problems outlined in the question are as annoying as ever, if not more.</p>
+<p>The options for dealing with the situation (spoiler, #5 or #6 is what you want):</p>
+<h4>1. Implement authentication externally</h4>
+<p>Described in <a href="https://devcenter.heroku.com/articles/websocket-security" rel="nofollow noreferrer">https://devcenter.heroku.com/articles/websocket-security</a>. The client is expected to make an authenticated request to a dedicated end point that will generate and persist a short-lived token that will also be sent to the client. The client then returns this token as a URL param when opening a WebSocket. The server can validate it and accept/reject the protocol upgrade. This requires the server to implement a completely custom and stateful authentication mechanism specifically for WebSockets, which is a bridge too far in many scenarios.</p>
+<h4>2. Send auth information over WebSocket</h4>
+<p>You open a WebSocket without authenticating, then you send your auth information over WebSocket prior to doing anything else. This in theory sounds logical (and is <a href="https://github.com/whatwg/websockets/issues/16" rel="nofollow noreferrer">advised by the browser vendors</a>), but falls apart given just a cursory thought. The server is made to implement an awkward, highly stateful and entirely custom authentication mechanism that doesn't play well with anything else, on top of either having to maintain a persistent connection with a client who refuses to authenticate, leaving a door wide open for denial of service attacks, or getting into a whole new rabbit whole of enforcing rigorous time outs to prevent malicious behavior.</p>
+<h4>3. Send auth info (e.g. an access token) via a URL param</h4>
+<p>Not as terrible as it sounds, as long as SSL is enforced (<code>wss://</code> not <code>ws://</code>) because WebSocket URLs are special and don't get saved in browser history or similar. On top of that, access tokens are normally short lived, so that also mitigates the danger. But. The server will very likely log the URL anyway at some point. Even if your server application doesn't, the framework or the (cloud) host probably will. Additionally, if you have to pass identity tokens around, you might trip up on various URL length limitations as identity tokens get huge.</p>
+<h4>4. Auth via a good old cookie</h4>
+<p>Don't. <a href="https://stackoverflow.com/questions/23674199/why-is-there-no-same-origin-policy-for-websockets-why-can-i-connect-to-ws-loc">WebSockets are not subject to same-origin policy</a> (because apparently every little thing about WebSockets has to be awful) and allowing cookies would leave you wide open to CSRF attacks. Fixing this using CSRF tokens is described e.g. <a href="https://significa.co/blog/using-websockets-with-cookie-based-authentication" rel="nofollow noreferrer">here</a> but it is more difficult than taking any other approach from this list, so it is simply not even worth considering.</p>
+<h4>5. Smuggle access tokens inside <code>Sec-WebSocket-Protocol</code></h4>
+<p>Since the only header a browser will let you control is <code>Sec-WebSocket-Protocol</code>, you can abuse it to emulate any other header. Interestingly (or rather comically), this is what <a href="https://github.com/kubernetes/kubernetes/commit/714f97d7baf4975ad3aa47735a868a81a984d1f0" rel="nofollow noreferrer">Kubernetes is doing</a>. In short, you append whatever you need for authentication as an extra supported subprotocol inside <code>Sec-WebSocket-Protocol</code>:</p>
+<pre><code>var ws = new WebSocket(&quot;ws://example.com/path&quot;, [&quot;realProtocol&quot;, &quot;yourAccessTokenOrSimilar&quot;]);
+</code></pre>
+<p>Then, on the server, you add some sort of middleware that transforms the request back to its saner form before passing it further into the system. Terrible, yes, but so far the best solution. No tokens in the URL, no custom authentication save for the little middleware, no extra state on the server needed. Do not forget to include the real subprotocol, as various tools will reject a connection without one.</p>
+<h4>6. Switch to SSE (or RSocket?), if applicable</h4>
+<p>For a good number of cases, SSE might be a decent replacement. The browser <a href="https://github.com/whatwg/html/issues/2177" rel="nofollow noreferrer"><code>EventSource</code> API is as horribly broken as <code>WebSocket</code></a> (it can't send anything but GET requests, can't send headers either despite being regular HTTP), but! it can be easily <a href="https://www.npmjs.com/package/@microsoft/fetch-event-source" rel="nofollow noreferrer">replaced by <code>fetch</code></a> which is, for a change, a saner API. This approach works well as an alternative to WebSocket in e.g. GraphQL subscriptions, or really anywhere where full duplex isn't mandatory i.e. where the client can send one-off requests and doesn't need to actively stream to the server. And that likely covers most scenarios. <a href="https://rsocket.io" rel="nofollow noreferrer">RSocket</a> could theoretically also be an option, but seeing how it's implemented via WebSockets in the browser, I don't think it actually resolves anything, but I didn't look into it deep enough to say with absolute certainty.</p>
+</div>
+<div class="ans"><p class="meta"><b>97 votes</b> · by Tim · 2018-02-05 · <a href="https://stackoverflow.com/a/48618910">original</a></p><p>More of an alternate solution, but all modern browsers send the domain cookies along with the connection, so using:</p>
+
+<pre><code>var authToken = 'R3YKZFKBVi';
+
+document.cookie = 'X-Authorization=' + authToken + '; path=/';
+
+var ws = new WebSocket(
+    'wss://localhost:9000/wss/'
+);
+</code></pre>
+
+<p>End up with the request connection headers:</p>
+
+<pre><code>Cookie: X-Authorization=R3YKZFKBVi
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>44 votes</b> · by Norbert Schöpke · 2018-10-10 · <a href="https://stackoverflow.com/a/52749848">original</a></p><p>Sending Authorization header is not possible. </p>
+
+<p>Attaching a token query parameter is an option. However, in some circumstances, it may be undesirable to send your main login token in plain text as a query parameter because it is more opaque than using a header and will end up being logged whoknowswhere. If this raises security concerns for you, <strong>an alternative is to use a secondary JWT token just for the web socket stuff</strong>. </p>
+
+<p><strong>Create a REST endpoint for generating this JWT</strong>, which can of course only be accessed by users authenticated with your primary login token (transmitted via header). The web socket JWT can be configured differently than your login token, e.g. with a shorter timeout, so it's safer to send around as query param of your upgrade request. </p>
+
+<p><strong>Create a separate JwtAuthHandler for the same route you register the SockJS eventbusHandler on</strong>. Make sure your auth handler is registered first, so you can check the web socket token against your database (the JWT should be somehow linked to your user in the backend).</p>
+</div>
+<div class="ans"><p class="meta"><b>42 votes</b> · by Dmitry Frank · 2017-01-07 · <a href="https://stackoverflow.com/a/41521871">original</a></p><p>HTTP Authorization header problem can be addressed with the following:</p>
+
+<pre><code>var ws = new WebSocket("ws://username:password@example.com/service");
+</code></pre>
+
+<p>Then, a proper Basic Authorization HTTP header will be set with the provided <code>username</code> and <code>password</code>. If you need Basic Authorization, then you're all set.</p>
+
+<hr>
+
+<p>I want to use <code>Bearer</code> however, and I resorted to the following trick: I connect to the server as follows:</p>
+
+<pre><code>var ws = new WebSocket("ws://my_token@example.com/service");
+</code></pre>
+
+<p>And when my code at the server side receives Basic Authorization header with non-empty username and empty password, then it interprets the username as a token.</p>
+</div>
+<div class="ans"><p class="meta"><b>33 votes</b> · by Saeed Zarinfam · 2016-03-09 · <a href="https://stackoverflow.com/a/35890141">original</a></p><p>You can not send custom header when you want to establish WebSockets connection using JavaScript WebSockets API.
+You can use <code>Subprotocols</code> headers by using the second WebSocket class constructor:</p>
+
+<pre><code>var ws = new WebSocket("ws://example.com/service", "soap");
+</code></pre>
+
+<p>and then you can get the Subprotocols headers using <code>Sec-WebSocket-Protocol</code> key on the server.</p>
+
+<p>There is also a limitation, your Subprotocols headers values can not contain a comma (<code>,</code>) !</p>
+</div>
+<p class="meta">Showing 6 of 21 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

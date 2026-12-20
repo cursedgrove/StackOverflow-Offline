@@ -1,0 +1,225 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How can i set the margin of footer based on height of other elements, in Angular and no jQuery?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How can i set the margin of footer based on height of other elements, in Angular and no jQuery?</h1>
+<p class="meta"><b>5 votes</b> · asked 2015-04-20 by urbando · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">html</span><span class="tag">angularjs</span> · <a href="https://stackoverflow.com/questions/29749070/how-can-i-set-the-margin-of-footer-based-on-height-of-other-elements-in-angular">original on Stack Overflow</a></p>
+<p>As i say in the question, what i'm trying to achieve is the equivalent of code like these in Angular only:</p>
+
+<p><strong>jQuery way</strong></p>
+
+<pre><code>$(document).ready(function(){
+  var windowHeight = $(window).height();
+  var headerHeight = $('header').height();
+  var footerHeight = $('footer').height();
+  var contentHeight = $('.content').height();
+  var paginationHeight = $('.pagination').height();
+
+  var footerMarginTop = (windowHeight - headerHeight - footerHeight) - (contentHeight + paginationHeight);
+
+  $('footer').on('content.loaded', function() {
+    if(footerMarginTop &gt; 0) {
+      $(this).css('margin-top', footerMarginTop + 'px');
+    }
+  }
+});
+</code></pre>
+
+<p>On document ready i have to set the margin top of the footer based on the calculation of the height of other elements, after the content of the page is loaded.
+Thinking in jQuery is easy to do but in Angular only i didn't find other way except translating it directly like this, with a directory</p>
+
+<p><strong>Angular way</strong></p>
+
+<pre><code>angular.module('myApp', []).directive('FooterMargin', ['$window', '$document', function($window, $document){
+  return {
+    restrict: 'A',
+    link: function(scope, element, attrs) {
+
+      var windowHeight = $window.innerHeight;
+      var headerHeight = $document[0].getElementById('header').offsetHeight;
+      var footerHeight = $document[0].getElementById('footer').offsetHeight;
+      var paginationHeight = $document[0].getElementById('pagination').offsetHeight;
+      var contentHeight = $document[0].getElementById('content').offsetHeight;
+
+      var footerMarginTop = (windowHeight - headerHeight - footerHeight) - (contentHeight + paginationHeight);
+
+      scope.$on('content.loaded', function(){                          
+          if(footerMarginTop &gt; 0) {
+            attrs.$set('style', 'margin-top: ' + footerMarginTop + 'px');
+          }
+        }
+      });
+    }
+  };
+}]);
+</code></pre>
+
+<p>I've added IDs to my elements to retrieve them in Angular, but even if it's working it seems to me that it is not a good way to do this, and it is also hard to unit testing it.</p>
+
+<p>I can't use jQuery in this project and i've used Angular for other directive for events that are easier to get with it (like modals and dropdowns) in a satisfactory way</p>
+
+<p>Can you help me understand how to approach this in a better Angular way?</p>
+
+<div class="ans acc"><p class="meta"><b>2 votes</b> · ✔ accepted answer · by Rias · 2015-04-28 · <a href="https://stackoverflow.com/a/29929493">original</a></p><p>A more Angular way could be to use a <strong>service</strong> and another directive, that defines the elements you want to select and sets their heights to the service.</p>
+
+<p>Your original directive will then retrieve the precalculated height from the new service.</p>
+
+<p>In my example I used a factory <code>heightFactory</code> as a service. I also had to add an ugly timeout to wait for the DOM elements to be rendered correctly (and have a size). I think this is what you wanted to achieve with <code>scope.$on('content.loaded')</code> in your example also.</p>
+
+<p>Note the usage of the directives in the markup as <code>set-height="header"</code> for example, for the element, that has the header height.
+After each element registred their height to the service, the return value for <code>heightFactory.getMarginTop()</code> will be according to your algorithm.</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// this directive will ste the window height and retrieve the margin value from the height service
+angular.module('myApp', []).directive('footerMargin', ['$window', 'heightFactory',
+  function($window, heightFactory) {
+    return {
+      restrict: 'A',
+      link: function(scope, element, attrs) {
+
+        heightFactory.setHeight('window', $window.innerHeight);
+
+        // delay only for testing purposes, remove this
+        $window.setTimeout(function() {
+          attrs.$set('style', 'margin-top: ' + heightFactory.getMarginTop() + 'px');
+          console.log(heightFactory.getMarginTop());
+        }, 1000);
+
+
+        scope.$on('content.loaded', function() {
+          if (heightFactory.getMarginTop() &gt; 0) {
+            attrs.$set('style', 'margin-top: ' + heightFactory.getMarginTop() + 'px');
+          }
+        });
+      }
+    };
+  }
+]);
+
+// this directive is used for each element, whichs size you want need for your calculation
+angular.module('myApp').directive('setHeight', ['heightFactory',
+  function(heightFactory) {
+    return {
+      restrict: 'A',
+      link: function(scope, element, attrs) {
+        element.ready(function() {
+          heightFactory.setHeight(attrs['setHeight'], element[0].offsetHeight);
+          console.log(attrs['setHeight'] + ' set to ' + element[0].offsetHeight);
+        });
+      }
+    }
+
+  }
+]);
+
+// the algorithm for the margin is hardcoded, this service could also just return an object with the heights, and the algorithm would still be in your original directive. It depends on the use case imho.
+angular.module('myApp').factory('heightFactory', [
+  function() {
+    var height = {};
+
+    return {
+      setHeight: function(element, value) {
+        height[element] = value;
+      },
+      getMarginTop: function() {
+        return (height['window'] - height['header'] - height['footer']) - (height['content'] + height['pagination']);
+      }
+    };
+
+  }
+]);</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>#header {
+  background-color: red;
+}
+#footer {
+  background-color: blue;
+}
+#pagination {
+  background-color: grey;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;body ng-app="myApp"&gt;
+  &lt;header id="header" set-height="header"&gt;Header&lt;/header&gt;
+
+  &lt;section id="content" set-height="content"&gt;
+    &lt;p&gt;Some Content&lt;/p&gt;
+    &lt;p&gt;Some Content&lt;/p&gt;
+    &lt;p&gt;Some Content&lt;/p&gt;
+    &lt;p&gt;Some Content&lt;/p&gt;
+  &lt;/section&gt;
+
+  &lt;div id="some element" footer-margin&gt;Some Element&lt;/div&gt;
+  &lt;section id="pagination" set-height="pagination"&gt;
+    1 2 3 4 5 6
+  &lt;/section&gt;
+  &lt;footer id="footer" set-height="footer"&gt;Footer&lt;/footer&gt;
+
+&lt;/body&gt;
+
+&lt;script src="https://ajax.googleapis.com/ajax/libs/angularjs/1.2.23/angular.min.js"&gt;&lt;/script&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Erik5388 · 2015-04-28 · <a href="https://stackoverflow.com/a/29928813">original</a></p><p>Try this</p>
+
+<pre><code>angular
+    .module('myApp')
+    .directive('FooterMargin', [
+
+        function() {
+
+            function calculateMargins() {
+
+                // elements
+                var $windowHeight = angular.element(window).height(),
+                    $headerHeight = angular.element('#header').height(),
+                    $footerHeight = angular.element('#footer').height(),
+                    $paginationHeight = angular.element('#pagination').height(),
+                    $contentHeight = angular.element('#content').height();
+
+                // margin
+                return ($windowHeight - $headerHeight - $footerHeight) - ($contentHeight + $paginationHeight);
+
+            };
+
+            return {
+
+                restrict: 'A',
+
+                link: function($scope, element, attrs) {
+
+                    // optional (window resize)
+                    angular.element(window).off("resize").on("resize", function(){
+
+                      // will trigger event to get new margin
+                      $scope.$broadcast('content.loaded');
+                    });
+
+                    // some event
+                    $scope.$on('content.loaded', function() {
+
+                        var marginTop = calculateMargins();
+
+                        if (marginTop &gt; 0) {
+                            element.css('margin-top', marginTop);
+                        }
+
+                    });
+
+                }
+            };
+        }
+
+
+    ]);
+</code></pre>
+
+<p>Notice the use of "angular.element". This is a proxy method used as an abstraction to jQLite and jQuery.</p>
+
+<p>I added a window re-size event as well. This is optional, but the idea is that if the window changes size - the footer will recalculate.</p>
+
+<p>Finally, </p>
+
+<p>Most of this CAN be achieved via CSS. I doubt you can't make it work. Querying the DOM for 5 elements is expensive. That said, use your discretion.</p>
+
+<p>It's also good practice to define methods outside of the "LINK" method. This, in-theory, reduces the allocation of memory the browser makes when a directive is compiled and "digested".</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

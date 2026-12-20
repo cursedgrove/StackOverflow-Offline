@@ -1,0 +1,287 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Detect when a browser receives a file download</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Detect when a browser receives a file download</h1>
+<p class="meta"><b>592 votes</b> · asked 2009-07-09 by JW. · <span class="tag">javascript</span><span class="tag">http</span><span class="tag">mime</span> · <a href="https://stackoverflow.com/questions/1106377/detect-when-a-browser-receives-a-file-download">original on Stack Overflow</a></p>
+<p>I have a page that allows the user to download a dynamically-generated file. It takes a long time to generate, so I'd like to show a &quot;waiting&quot; indicator. The problem is, I can't figure out how to detect when the browser has received the file so that I can hide the indicator.</p>
+<p>I'm requesting a hidden form, which <a href="https://en.wikipedia.org/wiki/POST_%28HTTP%29" rel="noreferrer">POSTs</a> to the server, and targets a hidden iframe for its results. This is, so I don't replace the entire browser window with the result. I listen for a &quot;load&quot; event on the iframe, hoping that it will fire when the download is complete.</p>
+<p>I return a &quot;<code>Content-Disposition: attachment</code>&quot; header with the file, which causes the browser to show the &quot;Save&quot; dialog. But the browser doesn't fire a &quot;load&quot; event in the iframe.</p>
+<p>One approach I tried is using a <code>multi-part</code> response. So it would send an empty HTML file, as well as the attached downloadable file.</p>
+<p>For example:</p>
+<pre><code>Content-type: multipart/x-mixed-replace;boundary=&quot;abcde&quot;
+
+--abcde
+Content-type: text/html
+
+--abcde
+Content-type: application/vnd.fdf
+Content-Disposition: attachment; filename=foo.fdf
+
+file-content
+--abcde
+</code></pre>
+<p>This works in Firefox; it receives the empty HTML file, fires the <em>&quot;load&quot;</em> event, and then shows the <em>&quot;Save&quot;</em> dialog for the downloadable file. But it fails on <a href="https://en.wikipedia.org/wiki/Internet_Explorer" rel="noreferrer">Internet Explorer</a> and <a href="https://en.wikipedia.org/wiki/Safari_%28web_browser%29" rel="noreferrer">Safari</a>; Internet Explorer fires the &quot;load&quot; event, but it doesn't download the file, and <em>Safari downloads</em> the file (with the wrong name and content-type) and doesn't fire the <em>&quot;load&quot;</em> event.</p>
+<p>A different approach might be to call to start the file creation, poll the server until it's ready, and then download the already-created file. But I'd rather avoid creating temporary files on the server.</p>
+<p>What should I do?</p>
+
+<div class="ans acc"><p class="meta"><b>509 votes</b> · ✔ accepted answer · by bulltorious · 2010-11-12 · <a href="https://stackoverflow.com/a/4168965">original</a></p><p>One <a href="http://gruffcode.com/2010/10/28/detecting-the-file-download-dialog-in-the-browser/" rel="noreferrer">possible solution</a> uses JavaScript on the client.</p>
+
+<p>The client algorithm:</p>
+
+<ol>
+<li>Generate a random unique token.</li>
+<li>Submit the download request, and include the token in a GET/POST field.</li>
+<li>Show the "waiting" indicator.</li>
+<li>Start a timer, and every second or so, look for a cookie named "fileDownloadToken" (or whatever you decide).</li>
+<li>If the cookie exists, and its value matches the token, hide the "waiting" indicator.</li>
+</ol>
+
+<p>The server algorithm:</p>
+
+<ol>
+<li>Look for the GET/POST field in the request.</li>
+<li>If it has a non-empty value, drop a cookie (e.g. "fileDownloadToken"), and set its value to the token's value.</li>
+</ol>
+
+<hr>
+
+<p>Client source code (JavaScript):</p>
+
+<pre><code>function getCookie( name ) {
+  var parts = document.cookie.split(name + "=");
+  if (parts.length == 2) return parts.pop().split(";").shift();
+}
+
+function expireCookie( cName ) {
+    document.cookie = 
+        encodeURIComponent(cName) + "=deleted; expires=" + new Date( 0 ).toUTCString();
+}
+
+function setCursor( docStyle, buttonStyle ) {
+    document.getElementById( "doc" ).style.cursor = docStyle;
+    document.getElementById( "button-id" ).style.cursor = buttonStyle;
+}
+
+function setFormToken() {
+    var downloadToken = new Date().getTime();
+    document.getElementById( "downloadToken" ).value = downloadToken;
+    return downloadToken;
+}
+
+var downloadTimer;
+var attempts = 30;
+
+// Prevents double-submits by waiting for a cookie from the server.
+function blockResubmit() {
+    var downloadToken = setFormToken();
+    setCursor( "wait", "wait" );
+
+    downloadTimer = window.setInterval( function() {
+        var token = getCookie( "downloadToken" );
+
+        if( (token == downloadToken) || (attempts == 0) ) {
+            unblockSubmit();
+        }
+
+        attempts--;
+    }, 1000 );
+}
+
+function unblockSubmit() {
+  setCursor( "auto", "pointer" );
+  window.clearInterval( downloadTimer );
+  expireCookie( "downloadToken" );
+  attempts = 30;
+}
+</code></pre>
+
+<p>Example server code (PHP):</p>
+
+<pre><code>$TOKEN = "downloadToken";
+
+// Sets a cookie so that when the download begins the browser can
+// unblock the submit button (thus helping to prevent multiple clicks).
+// The false parameter allows the cookie to be exposed to JavaScript.
+$this-&gt;setCookieToken( $TOKEN, $_GET[ $TOKEN ], false );
+
+$result = $this-&gt;sendFile();
+</code></pre>
+
+<p>Where:</p>
+
+<pre><code>public function setCookieToken(
+    $cookieName, $cookieValue, $httpOnly = true, $secure = false ) {
+
+    // See: http://stackoverflow.com/a/1459794/59087
+    // See: http://shiflett.org/blog/2006/mar/server-name-versus-http-host
+    // See: http://stackoverflow.com/a/3290474/59087
+    setcookie(
+        $cookieName,
+        $cookieValue,
+        2147483647,            // expires January 1, 2038
+        "/",                   // your path
+        $_SERVER["HTTP_HOST"], // your domain
+        $secure,               // Use true over HTTPS
+        $httpOnly              // Set true for $AUTH_COOKIE_NAME
+    );
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>34 votes</b> · by CubicleSoft · 2020-06-20 · <a href="https://stackoverflow.com/a/62487856">original</a></p><p>The core problem is that the web browser does not have an event that fires when page navigation is cancelled but does have an event that fires when a page completes loading.  Anything outside of a direct browser event is going to be a hack with pros and cons.</p>
+<p>There are four known approaches to dealing with detecting when a browser download starts:</p>
+<ol>
+<li>Call fetch(), retrieve the entire response, attach an <code>a</code> tag with a <code>download</code> attribute, and trigger a click event.  Modern web browsers will then offer the user the option to save the already retrieved file.  There are several downsides with this approach:</li>
+</ol>
+<ul>
+<li>The entire data blob is stored in RAM, so if the file is large, it will consume that much RAM.  For small files, this probably isn't a deal breaker.</li>
+<li>The user has to wait for the entire file to download before they can save it.  They also can't leave the page until it completes.</li>
+<li>The built-in web browser file downloader is not used.</li>
+<li>A cross-domain fetch will probably fail unless CORS headers are set.</li>
+</ul>
+<ol start="2">
+<li>Use an iframe + a server-side cookie.  The iframe fires a <code>load</code> event if a page loads in the iframe instead of starting a download but it does not fire any events if the download starts.  Setting a cookie with the web server can then be detected by JavaScript in a loop.  There are several downsides with this approach:</li>
+</ol>
+<ul>
+<li>The server and client have to work in concert.  The server has to set a cookie.  The client has to detect the cookie.</li>
+<li>Cross-domain requests won't be able to set the cookie.</li>
+<li>There are limits to how many cookies can be set per domain.</li>
+<li>Can't send custom HTTP headers.</li>
+</ul>
+<ol start="3">
+<li>Use an iframe with URL redirection.  The iframe starts a request and once the server has prepared the file, it dumps a HTML document that performs a meta refresh to a new URL, which triggers the download 1 second later.  The <code>load</code> event on the iframe happens when the HTML document loads.  There are several downsides with this approach:</li>
+</ol>
+<ul>
+<li>The server has to maintain storage for the content being downloaded.  Requires a cron job or similar to regularly clean up the directory.</li>
+<li>The server has to dump out special HTML content when the file is ready.</li>
+<li>The client has to guess as to when the iframe has actually made the second request to the server and when the download has actually started before removing the iframe from the DOM.  This could be overcome by just leaving the iframe in the DOM.</li>
+<li>Can't send custom HTTP headers.</li>
+</ul>
+<ol start="4">
+<li>Use an iframe + <a href="https://en.wikipedia.org/wiki/XMLHttpRequest" rel="noreferrer">XHR</a>.  The iframe triggers the download request.  As soon as the request is made via the iframe, an identical request via XHR is made.  If the <code>load</code> event on the iframe fires, an error has occurred, abort the XHR request, and remove the iframe.  If a XHR <code>progress</code> event fires, then downloading has probably started in the iframe, abort the XHR request, wait a few seconds, and then remove the iframe.  This allows for larger files to be downloaded without relying on a server-side cookie.  There are several downsides with this approach:</li>
+</ol>
+<ul>
+<li>There are two separate requests made for the same information.  The server can distinguish the XHR from the iframe by checking the incoming headers.</li>
+<li>A cross-domain XHR request will probably fail unless <a href="https://en.wikipedia.org/wiki/Cross-origin_resource_sharing" rel="noreferrer">CORS</a> headers are set.  However, the browser won't know if CORS is allowed or not until the server sends back the HTTP headers.  If the server waits to send headers until the file data is ready, the XHR can roughly detect when the iframe has started to download even without CORS.</li>
+<li>The client has to guess as to when the download has actually started to remove the iframe from the <a href="https://en.wikipedia.org/wiki/Document_Object_Model" rel="noreferrer">DOM</a>.  This could be overcome by just leaving the iframe in the DOM.</li>
+<li>Can't send custom headers on the iframe.</li>
+</ul>
+<p>Without an appropriate built-in web browser event, there aren't any perfect solutions here.  However, one of the four methods above will likely be a better fit than the others depending on your use-case.</p>
+<p>Whenever possible, stream responses to the client on the fly instead of generating everything first on the server and then sending the response.  Various file formats can be streamed such as CSV, JSON, XML, <a href="https://github.com/cubiclesoft/php-zipstreamwriter" rel="noreferrer">ZIP</a>, etc.  It really depends on finding a library that supports streaming content.  When streaming the response as soon as the request starts, detecting the start of the download won't matter as much because it will start almost right away.</p>
+<p>Another option is to just output the download headers up front instead of waiting for all of the content to be generated first.  Then generate the content and finally start sending to the client.  The user's built-in downloader will patiently wait until the data starts arriving.  The downside is that the underlying network connection could timeout waiting for data to start flowing (either on the client or server side).</p>
+</div>
+<div class="ans"><p class="meta"><b>29 votes</b> · by birdman · 2011-06-04 · <a href="https://stackoverflow.com/a/6238281">original</a></p><p>A very simple (and lame) one line solution is to use the <code>window.onblur()</code> event to close the loading dialog. Of course, if it takes too long and the user decides to do something else (like reading emails) the loading dialog will close.</p>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by bytepirate · 2010-09-10 · <a href="https://stackoverflow.com/a/3688765">original</a></p><p>This solution is very simple, yet reliable. And it makes it possible to display real progress messages (and can be easily plugged in to existing processes):</p>
+<p>The script that processes (my problem was: retrieving files via HTTP and deliver them as ZIP) writes the status to the session.</p>
+<p>The status is polled and displayed every second. That’s all (OK, it’s not. You have to take care of a lot of details (for example, concurrent downloads), but it’s a good place to start.</p>
+<p>The download page:</p>
+<pre><code>&lt;a href=&quot;download.php?id=1&quot; class=&quot;download&quot;&gt;DOWNLOAD 1&lt;/a&gt;
+&lt;a href=&quot;download.php?id=2&quot; class=&quot;download&quot;&gt;DOWNLOAD 2&lt;/a&gt;
+
+...
+
+&lt;div id=&quot;wait&quot;&gt;
+    Please wait...
+    &lt;div id=&quot;statusmessage&quot;&gt;&lt;/div&gt;
+&lt;/div&gt;
+
+&lt;script&gt;
+
+    // This is jQuery
+    $('a.download').each(function()
+    {
+        $(this).click(
+            function() {
+                $('#statusmessage').html('prepare loading...');
+                $('#wait').show();
+                setTimeout('getstatus()', 1000);
+            }
+            );
+        });
+    });
+
+    function getstatus() {
+        $.ajax({
+            url: &quot;/getstatus.php&quot;,
+            type: &quot;POST&quot;,
+            dataType: 'json',
+            success: function(data) {
+                $('#statusmessage').html(data.message);
+                if(data.status == &quot;pending&quot;)
+                    setTimeout('getstatus()', 1000);
+                else
+                    $('#wait').hide();
+                }
+        });
+    }
+&lt;/script&gt;
+</code></pre>
+<h3>File <em>getstatus.php</em></h3>
+<pre><code>&lt;?php
+    session_start();
+    echo json_encode($_SESSION['downloadstatus']);
+?&gt;
+</code></pre>
+<h3>File <em>download.php</em></h3>
+<pre><code>&lt;?php
+    session_start();
+    $processing = true;
+    while($processing) {
+        $_SESSION['downloadstatus'] = array(&quot;status&quot; =&gt;&quot;pending&quot;, &quot;message&quot; =&gt; &quot;Processing&quot;.$someinfo);
+        session_write_close();
+        $processing = do_what_has_2Bdone();
+        session_start();
+    }
+
+    $_SESSION['downloadstatus'] = array(&quot;status&quot; =&gt; &quot;finished&quot;, &quot;message&quot; =&gt; &quot;Done&quot;);
+    // And spit the generated file to the browser
+?&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>20 votes</b> · by Jerzy Gebler · 2014-10-15 · <a href="https://stackoverflow.com/a/26383763">original</a></p><p>Based on <a href="1106377.html">Elmer's example</a>, I've prepared my own solution. After clicking on an item with a defined &quot;<em>download</em>&quot; class, a custom message is displayed in the browser window. I used the <em>focus</em> trigger to hide the message. I've used the <em>focus</em> trigger to hide the message.</p>
+<p><strong>JavaScript</strong></p>
+<pre><code>$(function(){$('.download').click(function() { ShowDownloadMessage(); }); })
+
+function ShowDownloadMessage()
+{
+     $('#message-text').text('Your report is creating. Please wait...');
+     $('#message').show();
+     window.addEventListener('focus', HideDownloadMessage, false);
+}
+
+function HideDownloadMessage(){
+    window.removeEventListener('focus', HideDownloadMessage, false);                   
+    $('#message').hide();
+}
+</code></pre>
+<p><strong>HTML</strong></p>
+<pre class="lang-html prettyprint-override"><code>&lt;div id=&quot;message&quot; style=&quot;display: none&quot;&gt;
+    &lt;div id=&quot;message-screen-mask&quot; class=&quot;ui-widget-overlay ui-front&quot;&gt;&lt;/div&gt;
+    &lt;div id=&quot;message-text&quot; class=&quot;ui-dialog ui-widget ui-widget-content ui-corner-all ui-front ui-draggable ui-resizable waitmessage&quot;&gt;please wait...&lt;/div&gt;
+&lt;/div&gt;
+</code></pre>
+<p>Now you should implement any element to download:</p>
+<pre class="lang-html prettyprint-override"><code>&lt;a class=&quot;download&quot; href=&quot;file://www.ocelot.com.pl/prepare-report&quot;&gt;Download report&lt;/a&gt;
+</code></pre>
+<p>or</p>
+<pre class="lang-html prettyprint-override"><code>&lt;input class=&quot;download&quot; type=&quot;submit&quot; value=&quot;Download&quot; name=&quot;actionType&quot;&gt;
+</code></pre>
+<p>After each <em>download</em> click you will see the message:<br/>
+<em>Your report is creating. Please wait...</em></p>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by Elmer · 2013-03-26 · <a href="https://stackoverflow.com/a/15638652">original</a></p><p>I use the following to download blobs and revoke the object URL after the download. It works in Chrome and Firefox!</p>
+<pre><code>function download(blob){
+    var url = URL.createObjectURL(blob);
+    console.log('create ' + url);
+
+    window.addEventListener('focus', window_focus, false);
+    function window_focus(){
+        window.removeEventListener('focus', window_focus, false);
+        URL.revokeObjectURL(url);
+        console.log('revoke ' + url);
+    }
+    location.href = url;
+}
+</code></pre>
+<p>After the file download dialog is closed, the window gets its focus back, so the focus event is triggered.</p>
+</div>
+<p class="meta">Showing 6 of 25 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

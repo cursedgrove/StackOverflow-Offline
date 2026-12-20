@@ -1,0 +1,87 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RTCRtpScriptTransformer: options property</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="rtcrtpscripttransformer/options"><main><h1>RTCRtpScriptTransformer: options property</h1><p>The <strong><code>options</code></strong> read-only property of the <a href="../index.html"><code>RTCRtpScriptTransformer</code></a> interface returns the object that was (optionally) passed as the second argument <a href="../../rtcrtpscripttransform/rtcrtpscripttransform/index.html">during construction</a> of the corresponding <a href="../../rtcrtpscripttransform/index.html"><code>RTCRtpScriptTransform</code></a>.</p>
+<h2 id="value">Value</h2>
+<p>An object.</p>
+<h2 id="description">Description</h2>
+<p>The simplest use of options is for the main thread to indicate whether the corresponding <a href="../../rtcrtpscripttransform/index.html"><code>RTCRtpScriptTransform</code></a> is to be added to the WebRTC sender or receiver pipeline. This is important if the same worker is used for processing both incoming and outgoing encoded frames, as it allows code to determine what transform should be applied to the frames.</p>
+<p>Options can also be used to send/transfer the second port of a <a href="../../channel_messaging_api/index.html">message channel</a> to the worker-side transform.
+This channel can then be used to send dynamic information to a transform stream, such as when encryption keys are changed or added.
+Note that you might also send messages to the transform using <a href="../../worker/postmessage/index.html"><code>Worker.postMessage()</code></a>, but you would then have to appropriately redirect the messages if the worker is used in different contexts (while a message port option provides a direct channel for a specific transform).</p>
+<h2 id="examples">Examples</h2>
+<h3 id="how_to_indicate_the_current_webrtc_pipeline">How to indicate the current WebRTC pipeline</h3>
+<p><a href="../../rtcrtpscripttransform/index.html"><code>RTCRtpScriptTransform</code></a> is constructed with a particular <a href="../../worker/index.html"><code>Worker</code></a> and options, and then inserted into either the WebRTC outgoing or incoming pipeline by assigning it to <a href="../../rtcrtpsender/transform/index.html"><code>RTCRtpSender.transform</code></a> or <a href="../../rtcrtpreceiver/transform/index.html"><code>RTCRtpReceiver.transform</code></a>, respectively.
+If the same worker is used in the transforms for the incoming and outgoing pipeline, then you need to supply options in the constructor to indicate whether encoded frames to be transformed are incoming or outgoing.</p>
+<p>The example below shows how this might be done for a <code>RTCRtpScriptTransform</code> added to the sender pipeline after adding a track to the peer connection (<a href="../../rtcpeerconnection/index.html"><code>RTCPeerConnection</code></a>), and then adding another transform to the receiver pipeline when a track is received.</p>
+<pre><code class="language-js">// videoSender is an RTCRtpSender.
+const videoSender = peerConnection.addTrack(track, mediaStream);
+videoSender.transform = new RTCRtpScriptTransform(worker, {
+  name: &quot;senderTransform&quot;,
+});
+</code></pre>
+<pre><code class="language-js">peerConnection.ontrack = (event) =&gt; {
+  // event.receiver is an RTCRtpReceiver
+  event.receiver.transform = new RTCRtpScriptTransform(worker, {
+    someOption: &quot;receiverTransform&quot;,
+  });
+};
+</code></pre>
+<p>In each case above we supply an object with a different value for the option object's <code>name</code> property, which indicates the pipeline that the transform was added to.
+Note that the names and values of properties in <code>options</code> is arbitrary: what matters is that the main thread and worker thread both know what properties and values are used.</p>
+<p>The following code how the passed options are used in the worker.
+First we implement a handler for the <a href="../../dedicatedworkerglobalscope/rtctransform_event/index.html"><code>rtctransform</code></a> event, which is fired at the global worker object on construction of the corresponding <a href="../../rtcrtpscripttransform/index.html"><code>RTCRtpScriptTransform</code></a>, and when new frames are enqueued for processing.
+<code>event.transformer</code> is a <a href="../index.html"><code>RTCRtpScriptTransformer</code></a> that has a <code>readable</code>, <code>writable</code>, and <code>options</code> property.</p>
+<pre><code class="language-js">addEventListener(&quot;rtctransform&quot;, (event) =&gt; {
+  let transform;
+  // Select a transform based on passed options
+  if (event.transformer.options.name === &quot;senderTransform&quot;)
+    transform = createSenderTransform(); // A TransformStream
+  else if (event.transformer.options.name === &quot;receiverTransform&quot;)
+    transform = createReceiverTransform(); // A TransformStream
+  else return;
+
+  // Pipe frames from the readable to writeable through TransformStream
+  event.transformer.readable
+    .pipeThrough(transform)
+    .pipeTo(event.transformer.writable);
+});
+</code></pre>
+<p>The code creates a different <a href="../../transformstream/index.html"><code>TransformStream</code></a> to process outgoing and incoming frames, using <code>createSenderTransform()</code> or <code>createReceiverTransform()</code>, based on the passed options (it then pipes frames from the <code>readable</code>, through the selected <code>TransformStream</code>, to the <code>writable</code>).</p>
+<h3 id="passing_a_message_port_to_a_transform">Passing a message port to a transform</h3>
+<p>This example shows how to create a <a href="../../channel_messaging_api/index.html">message channel</a> and transfer one of its ports to the WebRTC encoded transform running in the worker. This main thread can then send and transfer objects and messages to the transformer running in the worker after construction, and vice versa.</p>
+<p>The code below first creates a <a href="../../messagechannel/index.html"><code>MessageChannel</code></a> and then constructs a <code>RTCRtpScriptTransform</code> passing the <a href="../../messagechannel/port2/index.html"><code>port2</code></a> value as a property in the options argument.
+The port is also included in the array passed as the third constructor argument, so that it is transferred into the worker context.</p>
+<pre><code class="language-js">const channel = new MessageChannel();
+
+const transform = new RTCRtpScriptTransform(
+  worker,
+  { purpose: &quot;encrypter&quot;, port: channel.port2 },
+  [channel.port2],
+);
+</code></pre>
+<p>The worker can then get the port from the <code>rtctransform</code> event fired at the global worker object.</p>
+<pre><code class="language-js">let messagePort;
+addEventListener(&quot;rtctransform&quot;, (event) =&gt; {
+  messagePort = event.transformer.options.port;
+  // … other transformer code
+});
+</code></pre>
+<p>Code in each end of the channel can send and transfer objects to the other end using <a href="../../messageport/postmessage/index.html"><code>MessagePort.postMessage()</code></a>, and listen for incoming messages using its <a href="../../messageport/message_event/index.html"><code>message</code></a> event.</p>
+<p>For example, assuming we had an encryption key in a <a href="../../../javascript/reference/global_objects/uint8array/index.html"><code>Uint8Array</code></a> typed array named <code>encryptionKey</code>, we could transfer it from the main thread to the worker as shown:</p>
+<pre><code class="language-js">const encryptionKeyBuffer = encryptionKey.buffer;
+channel.port1.postMessage(encryptionKeyBuffer, [encryptionKeyBuffer]);
+</code></pre>
+<p>The worker would listen for the <code>message</code> event to get the key:</p>
+<pre><code class="language-js">messagePort.addEventListener(&quot;message&quot;, (event) =&gt; {
+  const encryptionKeyBuffer = event.data;
+  // … Use the encryptionKeyBuffer for encryption or any other purpose
+});
+</code></pre>
+<p>See <a href="../../channel_messaging_api/index.html">message channel</a> for more information and examples.</p>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://w3c.github.io/webrtc-encoded-transform/#dom-rtcrtpscripttransformer-options">w3c.github.io/webrtc-encoded-transform/#dom-rtcrtpscripttransformer-options</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>options</code></th><td class="yes">✔ Since 141</td><td class="yes">✔ Since 141</td><td class="yes">✔ Since 117</td><td class="yes">✔ Since 15.4</td><td class="yes">✔ Since 141</td><td class="yes">✔ Since 15.4</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../../webrtc_api/using_encoded_transforms/index.html">Using WebRTC Encoded Transforms</a></li>
+</ul>
+<hr><p class="meta">“RTCRtpScriptTransformer: options property” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransformer/options/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransformer/options">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

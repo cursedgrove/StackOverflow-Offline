@@ -1,0 +1,143 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Clipboard API call throws NotAllowedError without invoking onPermissionRequest()</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Clipboard API call throws NotAllowedError without invoking onPermissionRequest()</h1>
+<p class="meta"><b>93 votes</b> · asked 2020-04-15 by cyqsimon · <span class="tag">javascript</span><span class="tag">android</span><span class="tag">android-webview</span><span class="tag">clipboard</span> · <a href="https://stackoverflow.com/questions/61243646/clipboard-api-call-throws-notallowederror-without-invoking-onpermissionrequest">original on Stack Overflow</a></p>
+<p>I have a simple page with a button, that when pressed, uses the Async Clipboard API to write to the clipboard.</p>
+<pre class="lang-html prettyprint-override"><code>&lt;body&gt;
+  &lt;button type=&quot;button&quot; onclick=&quot;testClipboard();&quot;&gt;
+    Test Clipboard
+  &lt;/button&gt;
+&lt;/body&gt;
+</code></pre>
+<pre class="lang-js prettyprint-override"><code>function testClipboard() {
+  navigator.clipboard.writeText(&quot;Clipboard API Test&quot;).then(
+    v =&gt; alert(&quot;Success&quot;),
+    e =&gt; alert(&quot;Fail\n&quot; + e));
+}
+</code></pre>
+<p>This works on both Chrome and Firefox, desktop and mobile. However on Android Webview it throws the following error:</p>
+<p><code>NotAllowError: Write permission denied.</code></p>
+<hr />
+<p>I figured I need to override <code>WebChromeClient.onPermissionRequest()</code> to grant the permission, but strangely <code>onPermissionRequest()</code> does not seem to have been invoked, and the same error is still thrown.</p>
+<pre class="lang-java prettyprint-override"><code>public class WebChromeController extends WebChromeClient {
+  @Override
+  public void onPermissionRequest(PermissionRequest request) {
+    Log.d(&quot;myTag&quot;, &quot;Permission request&quot;);
+    Log.d(&quot;myTag&quot;, request.getResources().toString());
+    request.grant(request.getResources());
+  }
+}
+protected void initWebView() {
+  // ...
+  myWebView.setWebChromeClient(new WebChromeController());
+}
+</code></pre>
+<p>I still get the same error:</p>
+<p><code>NotAllowError: Write permission denied.</code></p>
+<p>Also Logcat logged nothing.</p>
+<hr />
+<p>I suspected maybe my Android App requires additional permissions to access the clipboard, but according to <a href="https://developer.android.com/about/versions/10/privacy/changes#clipboard-data" rel="noreferrer">https://developer.android.com/about/versions/10/privacy/changes#clipboard-data</a>, my App should have permission when it has focus. Indeed, the following code works:</p>
+<pre class="lang-java prettyprint-override"><code>ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+ClipData clip = ClipData.newPlainText(&quot;MyLbl&quot;, &quot;I have permission&quot;);
+clipboard.setPrimaryClip(clip);
+</code></pre>
+<p>I also declared the following in <code>AndroidManifest.xml</code> in case the action of requesting permission requires permission:</p>
+<pre class="lang-xml prettyprint-override"><code>&lt;uses-permission android:name=&quot;android.webkit.PermissionRequest&quot; /&gt;
+</code></pre>
+<p>This did nothing.</p>
+<p>So it is probably not an issue with App level permission.</p>
+<hr />
+<p>What is happening?</p>
+<p>How can I get Async Clipboard API calls to work in Webview?</p>
+<hr />
+<p>OS: Android 10 Q</p>
+<p>Webview: v. 81.0.4044.111</p>
+
+<div class="ans acc"><p class="meta"><b>85 votes</b> · ✔ accepted answer · by Ankit Makwana · 2020-05-01 · <a href="https://stackoverflow.com/a/61546346">original</a></p><p>Clipboard API's <code>writeText</code> method docs says, we need to obtain <code>clipboard-write</code> permission using Permissions API but <code>navigator.permission</code> is undefined in WebView, maybe because they don't want to mix web permissions with Android OS permissions.</p>
+<p>There is one more way by which we can copy text to clipboard from Android WebView: by calling native Java method from WebView JavaScript (JS) code.</p>
+<p>Enable JS in WebView:</p>
+<pre><code>myWebView.getSettings().setJavaScriptEnabled(true);
+</code></pre>
+<p>Add JS interface:</p>
+<pre><code>myWebView.addJavascriptInterface(new WebAppInterface(), &quot;NativeAndroid&quot;);
+</code></pre>
+<p>Create a method to copy the text to clipboard using <code>android.content.ClipboardManager</code>:</p>
+<pre><code>public class WebAppInterface {
+    @JavascriptInterface
+    public void copyToClipboard(String text) {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        ClipData clip = ClipData.newPlainText(&quot;demo&quot;, text);
+        clipboard.setPrimaryClip(clip);
+    }
+}
+</code></pre>
+<p>Then call the above method using <code>testClipboard</code>:</p>
+<pre><code>function testClipboard() {
+  navigator.clipboard.writeText(&quot;Clipboard API Test&quot;).then(
+    v =&gt; alert(&quot;Success&quot;),
+    e =&gt; alert(&quot;Fail\n&quot; + e));
+    
+  NativeAndroid.copyToClipboard(&quot;Clipboard API Test&quot;);
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Alireza Ghanbarinia · 2023-07-07 · <a href="https://stackoverflow.com/a/76641703">original</a></p><p>I made a trick based on <a href="https://stackoverflow.com/a/61546346/">another answer</a> and it is a very simple solution</p>
+<p>Enable JS in WebView:</p>
+<pre><code>myWebView.getSettings().setJavaScriptEnabled(true)
+</code></pre>
+<p>Then you need to apply this JavaScript code on every page in WebView , you can use onPageStarted method of WebViewClient</p>
+<pre><code>myWebView.evaluateJavascript(&quot;javascript:navigator.clipboard.writeText = (msg) =&gt; { return Android.writeToClipboard(msg); }&quot;, null)
+</code></pre>
+<p>Add JS interface:</p>
+<pre><code>myWebView.addJavascriptInterface(new WebViewInterface(), &quot;Android&quot;)
+</code></pre>
+<p>Create a method to copy the text to clipboard :</p>
+<pre><code>class WebViewInterface(private val context: Context) {
+
+@JavascriptInterface
+fun writeToClipboard(message: String):Boolean {
+        context.copyTextToClipBoard(message)
+        return true
+    }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Ivan · 2022-11-19 · <a href="https://stackoverflow.com/a/74503959">original</a></p><p>Maybe my solution will help someone. I warn you, this is bad solution:) But only working in my case</p>
+<p>The point is that when copying with <code>navigator.clipboard.writeText()</code> inside WebView, a DOMException occurs, which calls the onConsoleMessage method of WebChromeClient.</p>
+<p><strong>Suitable for those who do not have access to js code.</strong></p>
+<pre><code>webView.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(
+                message: String?,
+                lineNumber: Int,
+                sourceID: String?
+            ) {
+                if(url?.contains(&quot;https://some-link.com&quot;) == true // the page where the copying takes place
+                    &amp;&amp; message?.contains(&quot;object DOMException&quot;) == true) { // navigator.clipboard.writeText() causes this exception
+                    evaluateJavascript(
+                        &quot;document.getElementById('text_to_be_copied').innerText&quot;
+                    ) { text -&gt;
+                            val myClipboard: ClipboardManager = getSystemService(requireContext(), ClipboardManager::class.java) as ClipboardManager
+                            val clip = ClipData.newPlainText(&quot;text&quot;, text)
+                            myClipboard.setPrimaryClip(clip)
+                    }
+                }
+                super.onConsoleMessage(message, lineNumber, sourceID)
+            }
+        }
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by deepInBlur · 2023-11-21 · <a href="https://stackoverflow.com/a/77526739">original</a></p><p>Thanks to
+<a href="https://github.com/vueuse/vueuse/blob/main/packages/core/useClipboard/index.ts" rel="nofollow noreferrer">https://github.com/vueuse/vueuse/blob/main/packages/core/useClipboard/index.ts</a>
+If page is embedded in Android WebView, use <strong>legacyCopy</strong> instead of Clipboard API</p>
+<pre><code>function legacyCopy(value: string) {
+    const ta = document.createElement('textarea')
+    ta.value = value ?? ''
+    ta.style.position = 'absolute'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    document.execCommand('copy')
+    ta.remove()
+}
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

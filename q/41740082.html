@@ -1,0 +1,136 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>scroll events: requestAnimationFrame VS requestIdleCallback VS passive event listeners</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>scroll events: requestAnimationFrame VS requestIdleCallback VS passive event listeners</h1>
+<p class="meta"><b>107 votes</b> · asked 2017-01-19 by Sebastien Lorber · <span class="tag">javascript</span><span class="tag">dom</span><span class="tag">requestanimationframe</span><span class="tag">requestidlecallback</span><span class="tag">passive-event-listeners</span> · <a href="https://stackoverflow.com/questions/41740082/scroll-events-requestanimationframe-vs-requestidlecallback-vs-passive-event-lis">original on Stack Overflow</a></p>
+<p>As we know, it's often advised to debounce scroll listeners so that UX is better when the user is scrolling.</p>
+
+<p>However, I've often found <a href="https://github.com/WPOTools/steady.js" rel="noreferrer">libraries</a> and <a href="https://developers.google.com/web/fundamentals/performance/rendering/debounce-your-input-handlers" rel="noreferrer">articles</a> where influential people like Paul Lewis recommend using <code>requestAnimationFrame</code>. However as the web platform progress rapidly, it might be possible that some advice get deprecated over time.</p>
+
+<p>The problem I see is there are very different use-cases for handling scroll events, like building a parallax website, or handling infinite scrolling and pagination.</p>
+
+<p>I see 3 major tools that can make a difference in term of UX:</p>
+
+<ul>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/API/window/requestAnimationFrame" rel="noreferrer">requestAnimationFrame</a></li>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/requestIdleCallback" rel="noreferrer">requestIdleCallback</a></li>
+<li><a href="https://github.com/WICG/EventListenerOptions/blob/gh-pages/explainer.md" rel="noreferrer">Passive event listeners</a></li>
+</ul>
+
+<p>So, I'd like to know, per usecase (I only have 2 but you can come up with other ones), what kind of tool should I use right now to have a very good scroll experience?</p>
+
+<p>To be more precise, my main question would be more related to infinite scrolling views and pagination (which generally do not have to trigger visual animations, but we want a good scrolling experience), is it better to replace <code>requestAnimationFrame</code> with a combo of <code>requestIdleCallback</code> + passive scroll event handler ? I'm also wondering when it makes sense to use <code>requestIdleCallback</code> for calling an API or handling the API response to let the scroll perform better, or is it something that the browser may already handle for us?</p>
+
+<div class="ans acc"><p class="meta"><b>281 votes</b> · ✔ accepted answer · by alexander farkas · 2017-06-27 · <a href="https://stackoverflow.com/a/44779316">original</a></p><p>Although this question is a little bit older, I want to answer it because I often see scripts, where a lot of these techniques are misused.</p>
+<p>In general all your asked tools (<code>rAF</code>, <code>rIC</code> and passive listeners) are great tools and won't vanish soon. But you have to know why to use them.</p>
+<p>Before I start: In case you generate scroll synced/scroll linked effects like parallax effects/sticky elements, throttling using <code>rIC</code>, <code>setTimeout</code> doesn't make sense because you want to react immediately.</p>
+<h2><code>requestAnimationFrame</code></h2>
+<p><code>rAF</code> gives you the point inside the frame life cycle right before the browser wants to calculate the new style and layout of the document. This is why it is perfect to use for animations. First it won't be called more often or less often than the browser calculates layout  (right frequency). Second it is called right before the browser does calculate the layout (right timing). In fact using <code>rAF</code> for any layout changes (DOM or CSSOM changes) makes a lot of sense. <code>rAF</code> is synced with the <a href="https://en.wikipedia.org/wiki/Refresh_rate" rel="noreferrer">display refresh rate (vsync)</a> as any other layout rendering related stuff in the browser.</p>
+<h3>using <code>rAF</code> for throttle/debounce</h3>
+<p>The default example of Paul Lewis looks like this:</p>
+<pre><code>var scheduledAnimationFrame;
+function readAndUpdatePage(){
+  console.log('read and update');
+  scheduledAnimationFrame = false;
+}
+
+function onScroll (evt) {
+
+  // Store the scroll value for laterz.
+  lastScrollY = window.scrollY;
+
+  // Prevent multiple rAF callbacks.
+  if (scheduledAnimationFrame){
+    return;
+  }
+
+  scheduledAnimationFrame = true;
+  requestAnimationFrame(readAndUpdatePage);
+}
+
+window.addEventListener('scroll', onScroll);
+</code></pre>
+<p>This pattern is very often used/copied, although it makes little till no sense in practice. (And I'm asking myself why no developer sees this obvious problem.) In general, theoretically it makes a lot of sense to throttle everything to at least the <code>rAF</code>, because it doesn't make sense to request layout changes from the browser more often than the browser renders the layout.</p>
+<p>However the <code>scroll</code> event is triggered every time the browser <strong>renders</strong>  a scroll position change. This means a <code>scroll</code> event is synchronized with the rendering of the page. Literally the same thing that <code>rAF</code> is giving you. This means it doesn't make any sense to throttle something by something, that is already throttled by the exact same thing per definition.</p>
+<p>In practice you can check what I just said by adding a <code>console.log</code> and check how often this pattern &quot;prevents multiple rAF callbacks&quot; (answer is none, otherwise it would be a browser bug).</p>
+<pre><code>  // Prevent multiple rAF callbacks.
+  if (scheduledAnimationFrame){
+    console.log('prevented rAF callback');
+    return;
+  }
+</code></pre>
+<p>As you will see this code is never executed, it is simply dead code.</p>
+<p>But there is a very similar pattern that make sense for a different reason. It looks like this:</p>
+<pre><code>//declare box, element, pos
+function writeLayout(){
+    element.classList.add('is-foo');
+}
+
+window.addEventListener('scroll', ()=&gt; {
+    box = element.getBoundingClientRect();
+
+    if(box.top &gt; pos){
+        requestAnimationFrame(writeLayout);
+    }
+});
+</code></pre>
+<p>With this pattern you can successfully reduce or even remove layout thrashing. The idea is simple: inside of your scroll listener you read layout and decide wether you need to modify the DOM and then you call the function that modifies the DOM using rAF. Why is this helpful? The <code>rAF</code> makes sure that you move your layout invalidation (at the end of the frame). This means any other code that is called inside the same frame works on a valid layout and can operate with super fast layout read methods.</p>
+<p>This pattern is in fact so great, that I would suggest the following helper method (written in ES5):</p>
+<pre><code>/**
+ * From https://stackoverflow.com/a/44779316
+ *
+ * @param {Function} fn Callback function
+ * @param {Boolean|undefined} [throttle] Optionally throttle callback
+ * @return {Function} Bound function
+ *
+ * @example
+ * //generate rAFed function
+ * jQuery.fn.addClassRaf = bindRaf(jQuery.fn.addClass);
+ *
+ * //use rAFed function
+ * $('div').addClassRaf('is-stuck');
+ */
+function bindRaf(fn, throttle) {
+  var isRunning;
+  var that;
+  var args;
+
+  var run = function() {
+    isRunning = false;
+    fn.apply(that, args);
+  };
+
+  return function() {
+    that = this;
+    args = arguments;
+
+    if (isRunning &amp;&amp; throttle) {
+      return;
+    }
+
+    isRunning = true;
+    requestAnimationFrame(run);
+  };
+}
+</code></pre>
+<h2><code>requestIdleCallback</code></h2>
+<p>Is from the API similar to <code>rAF</code> but gives something totally different. It gives you some idle periods inside of a frame. (Normally the point after the browser has calculated layout and done paint, but there is still some time left until the v-sync happens.)  Even if the page is laggy from the users view, there might be some frames, where the browser is idling. Although <code>rIC</code> can give you max. 50ms. Most of the time you only have between 0.5 and 10ms to fulfill your task. Due to the fact at which point in the frame life cycle <code>rIC</code> callbacks are called you should not alter the DOM (use <code>rAF</code> for this).</p>
+<p>At the end it makes a lot of sense to throttle the <code>scroll</code> listener for lazyloading, infinite scrolling and such using <code>rIC</code>. For these kinds of user interfaces you can even throttle more and add a <code>setTimeout</code> in front of it. (so you do 100ms wait and then a <code>rIC</code>)</p>
+<blockquote>
+<p>Live examples for <a href="https://github.com/aFarkas/lazysizes/blob/57e719f873ed552e43c877c2c8f8deb0364d6c6e/lazysizes-umd.js#L216-L240" rel="noreferrer">debounce</a> and <a href="https://github.com/aFarkas/lazysizes/blob/57e719f873ed552e43c877c2c8f8deb0364d6c6e/lazysizes-umd.js#L166-L213" rel="noreferrer">throttle</a>.)</p>
+</blockquote>
+<p>Here is <a href="https://medium.com/@paul_irish/requestanimationframe-scheduling-for-nerds-9c57f7438ef4" rel="noreferrer">also an article about <code>rAF</code></a>, that includes two diagrams which might help to understand the different points inside of a &quot;frame lifecycle&quot;.</p>
+<h2>Passive event listener</h2>
+<p>Passive event listeners were invented to improve scroll performance. Modern browsers moved page scrolling (scroll rendering) from the main thread to the composition thread.  (see <a href="https://hacks.mozilla.org/2016/02/smoother-scrolling-in-firefox-46-with-apz/" rel="noreferrer">https://hacks.mozilla.org/2016/02/smoother-scrolling-in-firefox-46-with-apz/</a>)</p>
+<p>But there are events that produce scrolling, which can be prevented by script (which happens in the main thread and therefore can revert the performance improvement).</p>
+<p>Which means as soon as one of these events listeners are bound, the browser has to wait for these listener to be executed before the browser can compute the scroll. These events are mainly <code>touchstart</code>, <code>touchmove</code>, <code>touchend</code>, <code>wheel</code> and in theory to some degree <code>keypress</code> and <code>keydown</code>. The <code>scroll</code> event itself is <strong>not</strong> one of these events. The <code>scroll</code> event has no default action, that can be prevented by script.</p>
+<p>This means if you don't use <code>preventDefault</code> in your <code>touchstart</code>, <code>touchmove</code>, <code>touchend</code> and/or <code>wheel</code>, always use passive event listeners and you should be fine.</p>
+<p>In case you use preventDefault, check wether you can substitute it with the CSS <code>touch-action</code> property or lower it at least in your DOM tree (for example no event delegation for these events). In case of <code>wheel</code> listeners you might be able to bind/unbind them on <code>mouseenter</code>/<code>mouseleave</code>.</p>
+<p>In case of any other event: It does not make sense to use passive event listeners to improve performance. Most important to note: <strong>The <code>scroll</code> event can't be canceled and therefore it <em>never</em> makes sense to use passive event listeners for <code>scroll</code>.</strong></p>
+<p>In case of an infinite scrolling view you don't need <code>touchmove</code>, you only need <code>scroll</code>, so passive event listeners do not even apply.</p>
+<h2>Resume</h2>
+<p>To answer your question</p>
+<ul>
+<li>for lazyloading, infinite view use a combination of <code>setTimeout</code> + <code>requestIdleCallback</code> for your event listeners and use <code>rAF</code> for any layout writes (DOM mutations).</li>
+<li>for instant effects still use <code>rAF</code> for any layout writes (DOM mutations).</li>
+</ul>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

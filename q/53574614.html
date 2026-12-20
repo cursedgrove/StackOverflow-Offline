@@ -1,0 +1,333 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Multiple calls to state updater from useState in component causes multiple re-renders</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Multiple calls to state updater from useState in component causes multiple re-renders</h1>
+<p class="meta"><b>250 votes</b> · asked 2018-12-01 by jonhobbs · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">react-hooks</span> · <a href="https://stackoverflow.com/questions/53574614/multiple-calls-to-state-updater-from-usestate-in-component-causes-multiple-re-re">original on Stack Overflow</a></p>
+<p>I'm trying React hooks for the first time and all seemed good until I realised that when I get data and update two different state variables (data and loading flag), my component (a data table) is rendered twice, even though both calls to the state updater are happening in the same function. Here is my api function which is returning both variables to my component.</p>
+
+<pre><code>const getData = url =&gt; {
+
+    const [data, setData] = useState(null);
+    const [loading, setLoading] = useState(true);
+
+    useEffect(async () =&gt; {
+
+        const test = await api.get('/people')
+
+        if(test.ok){
+            setLoading(false);
+            setData(test.data.results);
+        }
+
+    }, []);
+
+    return { data, loading };
+};
+</code></pre>
+
+<p>In a normal class component you'd make a single call to update the state which can be a complex object but the "hooks way" seems to be to split the state into smaller units, a side effect of which seems to be multiple re-renders when they are updated separately. Any ideas how to mitigate this?</p>
+
+<div class="ans acc"><p class="meta"><b>216 votes</b> · ✔ accepted answer · by Yangshun Tay · 2018-12-01 · <a href="https://stackoverflow.com/a/53575023">original</a></p><p>You could combine the <code>loading</code> state and <code>data</code> state into one state object and then you could do one <code>setState</code> call and there will only be one render. </p>
+
+<p><strong>Note:</strong> Unlike the <code>setState</code> in class components, the <code>setState</code> returned from <code>useState</code> doesn't merge objects with existing state, it replaces the object entirely. If you want to do a merge, you would need to read the previous state and merge it with the new values yourself. Refer to the <a href="https://reactjs.org/docs/hooks-reference.html#functional-updates" rel="noreferrer">docs</a>.</p>
+
+<p>I wouldn't worry too much about calling renders excessively until you have determined you have a performance problem. Rendering (in the React context) and committing the virtual DOM updates to the real DOM are different matters. The rendering here is referring to generating virtual DOMs, and not about updating the browser DOM. React may batch the <code>setState</code> calls and update the browser DOM with the final new state.</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="true">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const {useState, useEffect} = React;
+
+function App() {
+  const [userRequest, setUserRequest] = useState({
+    loading: false,
+    user: null,
+  });
+
+  useEffect(() =&gt; {
+    // Note that this replaces the entire object and deletes user key!
+    setUserRequest({ loading: true });
+    fetch('https://randomuser.me/api/')
+      .then(results =&gt; results.json())
+      .then(data =&gt; {
+        setUserRequest({
+          loading: false,
+          user: data.results[0],
+        });
+      });
+  }, []);
+
+  const { loading, user } = userRequest;
+
+  return (
+    &lt;div&gt;
+      {loading &amp;&amp; 'Loading...'}
+      {user &amp;&amp; user.name.first}
+    &lt;/div&gt;
+  );
+}
+
+ReactDOM.render(&lt;App /&gt;, document.querySelector('#app'));</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://unpkg.com/react@16.7.0-alpha.0/umd/react.development.js"&gt;&lt;/script&gt;
+&lt;script src="https://unpkg.com/react-dom@16.7.0-alpha.0/umd/react-dom.development.js"&gt;&lt;/script&gt;
+&lt;div id="app"&gt;&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<h2>Alternative - write your own state merger hook</h2>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="true">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const {useState, useEffect} = React;
+
+function useMergeState(initialState) {
+  const [state, setState] = useState(initialState);
+  const setMergedState = newState =&gt; 
+    setState(prevState =&gt; Object.assign({}, prevState, newState)
+  );
+  return [state, setMergedState];
+}
+
+function App() {
+  const [userRequest, setUserRequest] = useMergeState({
+    loading: false,
+    user: null,
+  });
+
+  useEffect(() =&gt; {
+    setUserRequest({ loading: true });
+    fetch('https://randomuser.me/api/')
+      .then(results =&gt; results.json())
+      .then(data =&gt; {
+        setUserRequest({
+          loading: false,
+          user: data.results[0],
+        });
+      });
+  }, []);
+
+  const { loading, user } = userRequest;
+
+  return (
+    &lt;div&gt;
+      {loading &amp;&amp; 'Loading...'}
+      {user &amp;&amp; user.name.first}
+    &lt;/div&gt;
+  );
+}
+
+ReactDOM.render(&lt;App /&gt;, document.querySelector('#app'));</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://unpkg.com/react@16.7.0-alpha.0/umd/react.development.js"&gt;&lt;/script&gt;
+&lt;script src="https://unpkg.com/react-dom@16.7.0-alpha.0/umd/react-dom.development.js"&gt;&lt;/script&gt;
+&lt;div id="app"&gt;&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>119 votes</b> · by Vahid Al · 2019-06-10 · <a href="https://stackoverflow.com/a/56533146">original</a></p><p>This also has another solution using <code>useReducer</code>! first we define our new <code>setState</code>.</p>
+<pre><code>const [state, setState] = useReducer(
+  (state, newState) =&gt; ({...state, ...newState}),
+  {loading: true, data: null, something: ''}
+)
+</code></pre>
+<p>after that we can simply use it like the good old classes <code>this.setState</code>, only without the <code>this</code>!</p>
+<pre><code>setState({loading: false, data: test.data.results})
+</code></pre>
+<p>As you may noticed in our new <code>setState</code> (just like as what we previously had with <code>this.setState</code>), we don't need to update all the states together! for example I can change one of our states like this (and it doesn't alter other states!):</p>
+<pre><code>setState({loading: false})
+</code></pre>
+<p>Awesome, Ha?!</p>
+<p>So let's put all the pieces together:</p>
+<pre><code>import {useReducer} from 'react'
+
+const getData = url =&gt; {
+  const [state, setState] = useReducer(
+    (state, newState) =&gt; ({...state, ...newState}),
+    {loading: true, data: null}
+  )
+
+  useEffect(async () =&gt; {
+    const test = await api.get('/people')
+    if(test.ok){
+      setState({loading: false, data: test.data.results})
+    }
+  }, [])
+
+  return state
+}
+</code></pre>
+<hr />
+<p><strong>Typescript Support</strong>.
+Thanks to <a href="https://stackoverflow.com/users/1059001/p-galbraith">P. Galbraith</a> who replied this solution,
+Those using typescript can use this:</p>
+<pre><code>useReducer&lt;Reducer&lt;MyState, Partial&lt;MyState&gt;&gt;&gt;(...)
+</code></pre>
+<p>where <code>MyState</code> is the type of your state object.</p>
+<p>e.g. In our case it'll be like this:</p>
+<pre><code>interface MyState {
+   loading: boolean;
+   data: any;
+   something: string;
+}
+
+const [state, setState] = useReducer&lt;Reducer&lt;MyState, Partial&lt;MyState&gt;&gt;&gt;(
+  (state, newState) =&gt; ({...state, ...newState}),
+  {loading: true, data: null, something: ''}
+)
+</code></pre>
+<hr />
+<p><strong>Previous State Support</strong>.
+In comments <a href="https://stackoverflow.com/users/2420374/user2420374">user2420374</a> asked for a way to have access to the <code>prevState</code> inside our <code>setState</code>, so here's a way to achieve this goal:</p>
+<pre><code>const [state, setState] = useReducer(
+    (state, newState) =&gt; {
+        newWithPrevState = isFunction(newState) ? newState(state) : newState
+        return (
+            {...state, ...newWithPrevState}
+        )
+     },
+     initialState
+)
+
+// And then use it like this...
+setState(prevState =&gt; {...})
+</code></pre>
+<p><code>isFunction</code> checks whether the passed argument is a function (which means you're trying to access the prevState) or a plain object. You can find <a href="https://stackoverflow.com/a/7356528/1930464">this implementation of isFunction by Alex Grande here</a>.</p>
+<hr />
+<p><strong>Notice</strong>. For those who want to use this answer a lot, I decided to turn it into a library. You can find it here:</p>
+<p>Github: <a href="https://www.npmjs.com/package/react-use-setstate" rel="noreferrer">https://github.com/thevahidal/react-use-setstate</a></p>
+<p>NPM: <a href="https://www.npmjs.com/package/react-use-setstate" rel="noreferrer">https://www.npmjs.com/package/react-use-setstate</a></p>
+</div>
+<div class="ans"><p class="meta"><b>97 votes</b> · by Sureshraj · 2019-02-02 · <a href="https://stackoverflow.com/a/54496445">original</a></p><p><strong>Batching update in react-hooks</strong> <a href="https://github.com/facebook/react/issues/14259" rel="noreferrer">https://github.com/facebook/react/issues/14259</a></p>
+
+<blockquote>
+  <p>React currently will batch state updates if they're triggered from within a React-based event, like a button click or input change. It will not batch updates if they're triggered outside of a React event handler, like an async call.</p>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by Mehdi Dehghani · 2019-07-13 · <a href="https://stackoverflow.com/a/57025159">original</a></p><p>This will do:</p>
+
+<pre><code>const [state, setState] = useState({ username: '', password: ''});
+
+// later
+setState({
+    ...state,
+    username: 'John'
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by ford04 · 2020-04-12 · <a href="https://stackoverflow.com/a/61176559">original</a></p><p>To replicate <code>this.setState</code> merge behavior from class components, 
+React docs <a href="https://reactjs.org/docs/hooks-reference.html#functional-updates" rel="noreferrer">recommend</a> to use the functional form of <code>useState</code> with object spread  - <a href="https://stackoverflow.com/a/56533146/5669456">no need</a> for <code>useReducer</code>:</p>
+
+<pre><code>setState(prevState =&gt; {
+  return {...prevState, loading, data};
+});
+</code></pre>
+
+<p>The two states are now consolidated into one, which will save you a render cycle.</p>
+
+<p>There is another advantage with one state object: <code>loading</code> and <code>data</code> are <strong><em>dependent</em></strong> states. Invalid state changes get more apparent, when state is put together:</p>
+
+<pre><code>setState({ loading: true, data }); // ups... loading, but we already set data
+</code></pre>
+
+<p>You can even better <a href="https://kentcdodds.com/blog/stop-using-isloading-booleans" rel="noreferrer">ensure consistent states</a>  by 1.) making the status - <code>loading</code>, <code>success</code>, <code>error</code>, etc. - <strong><em>explicit</em></strong> in your state and 2.) using <code>useReducer</code> to encapsulate state logic in a reducer:</p>
+
+<pre><code>const useData = () =&gt; {
+  const [state, dispatch] = useReducer(reducer, /*...*/);
+
+  useEffect(() =&gt; {
+    api.get('/people').then(test =&gt; {
+      if (test.ok) dispatch(["success", test.data.results]);
+    });
+  }, []);
+};
+
+const reducer = (state, [status, payload]) =&gt; {
+  if (status === "success") return { ...state, data: payload, status };
+  // keep state consistent, e.g. reset data, if loading
+  else if (status === "loading") return { ...state, data: undefined, status };
+  return state;
+};
+
+const App = () =&gt; {
+  const { data, status } = useData();
+  return status === "loading" ? &lt;div&gt; Loading... &lt;/div&gt; : (
+    // success, display data 
+  )
+}
+</code></pre>
+
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="true">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const useData = () =&gt; {
+  const [state, dispatch] = useReducer(reducer, {
+    data: undefined,
+    status: "loading"
+  });
+
+  useEffect(() =&gt; {
+    fetchData_fakeApi().then(test =&gt; {
+      if (test.ok) dispatch(["success", test.data.results]);
+    });
+  }, []);
+
+  return state;
+};
+
+const reducer = (state, [status, payload]) =&gt; {
+  if (status === "success") return { ...state, data: payload, status };
+  // e.g. make sure to reset data, when loading.
+  else if (status === "loading") return { ...state, data: undefined, status };
+  else return state;
+};
+
+const App = () =&gt; {
+  const { data, status } = useData();
+  const count = useRenderCount();
+  const countStr = `Re-rendered ${count.current} times`;
+
+  return status === "loading" ? (
+    &lt;div&gt; Loading (3 sec)... {countStr} &lt;/div&gt;
+  ) : (
+    &lt;div&gt;
+      Finished. Data: {JSON.stringify(data)}, {countStr}
+    &lt;/div&gt;
+  );
+}
+
+//
+// helpers
+//
+
+const useRenderCount = () =&gt; {
+  const renderCount = useRef(0);
+  useEffect(() =&gt; {
+    renderCount.current += 1;
+  });
+  return renderCount;
+};
+
+const fetchData_fakeApi = () =&gt;
+  new Promise(resolve =&gt;
+    setTimeout(() =&gt; resolve({ ok: true, data: { results: [1, 2, 3] } }), 3000)
+  );
+
+ReactDOM.render(&lt;App /&gt;, document.getElementById("root"));</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/react/16.13.0/umd/react.production.min.js" integrity="sha256-32Gmw5rBDXyMjg/73FgpukoTZdMrxuYW7tj8adbN8z4=" crossorigin="anonymous"&gt;&lt;/script&gt;
+&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/16.13.0/umd/react-dom.production.min.js" integrity="sha256-bjQ42ac3EN0GqK40pC9gGi/YixvKyZ24qMP/9HiGW7w=" crossorigin="anonymous"&gt;&lt;/script&gt;
+&lt;div id="root"&gt;&lt;/div&gt;
+&lt;script&gt;var { useReducer, useEffect, useState, useRef } = React&lt;/script&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<p>PS: Make sure to <a href="https://reactjs.org/docs/hooks-faq.html#what-exactly-do-the-lint-rules-enforce" rel="noreferrer">prefix</a> custom Hooks with <code>use</code> (<code>useData</code> instead of <code>getData</code>). Also passed callback to <code>useEffect</code> cannot be <code>async</code>.</p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Mohamed Ramrami · 2019-09-09 · <a href="https://stackoverflow.com/a/57852198">original</a></p><p>If you are using third-party hooks and can't merge the state into one object or use <code>useReducer</code>, then the solution is to use : </p>
+
+<pre class="lang-js prettyprint-override"><code>ReactDOM.unstable_batchedUpdates(() =&gt; { ... })
+</code></pre>
+
+<p>Recommended by Dan Abramov <a href="https://github.com/facebook/react/issues/14259#issuecomment-439702367" rel="noreferrer">here</a></p>
+
+<p>See this <a href="https://codesandbox.io/s/agitated-sinoussi-ulg6l" rel="noreferrer">example</a></p>
+</div>
+<p class="meta">Showing 6 of 9 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

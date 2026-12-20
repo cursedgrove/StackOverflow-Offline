@@ -1,0 +1,312 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How do I structure Cloud Functions for Firebase to deploy multiple functions from multiple files?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How do I structure Cloud Functions for Firebase to deploy multiple functions from multiple files?</h1>
+<p class="meta"><b>232 votes</b> · asked 2017-04-18 by jasonsirota · <span class="tag">javascript</span><span class="tag">firebase</span><span class="tag">google-cloud-platform</span><span class="tag">google-cloud-functions</span> · <a href="https://stackoverflow.com/questions/43486278/how-do-i-structure-cloud-functions-for-firebase-to-deploy-multiple-functions-fro">original on Stack Overflow</a></p>
+<p>I would like to create multiple Cloud Functions for Firebase and deploy them all at the same time from one project. I would also like to separate each function into a separate file. Currently I can create multiple functions if I put them both in index.js such as:</p>
+
+<pre><code>exports.foo = functions.database.ref('/foo').onWrite(event =&gt; {
+    ...
+});
+
+exports.bar = functions.database.ref('/bar').onWrite(event =&gt; {
+    ...
+});
+</code></pre>
+
+<p>However I would like to put foo and bar in separate files. I tried this:</p>
+
+<pre><code>/functions
+|--index.js (blank)
+|--foo.js
+|--bar.js
+|--package.json
+</code></pre>
+
+<p>where foo.js is</p>
+
+<pre><code>exports.foo = functions.database.ref('/foo').onWrite(event =&gt; {
+    ...
+});
+</code></pre>
+
+<p>and bar.js is</p>
+
+<pre><code>exports.bar = functions.database.ref('/bar').onWrite(event =&gt; {
+    ...
+});
+</code></pre>
+
+<p>Is there a way to accomplish this without putting all functions in index.js?</p>
+
+<div class="ans acc"><p class="meta"><b>146 votes</b> · ✔ accepted answer · by jasonsirota · 2017-04-18 · <a href="https://stackoverflow.com/a/43487001">original</a></p><p>Ah, Cloud Functions for Firebase load node modules normally, so this works</p>
+
+<p>structure:</p>
+
+<pre><code>/functions
+|--index.js
+|--foo.js
+|--bar.js
+|--package.json
+</code></pre>
+
+<p>index.js:</p>
+
+<pre><code>const functions = require('firebase-functions');
+const fooModule = require('./foo');
+const barModule = require('./bar');
+
+exports.foo = functions.database.ref('/foo').onWrite(fooModule.handler);
+exports.bar = functions.database.ref('/bar').onWrite(barModule.handler);
+</code></pre>
+
+<p>foo.js:</p>
+
+<pre><code>exports.handler = (event) =&gt; {
+    ...
+};
+</code></pre>
+
+<p>bar.js:</p>
+
+<pre><code>exports.handler = (event) =&gt; {
+    ...
+};
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>101 votes</b> · by College Student · 2017-07-01 · <a href="https://stackoverflow.com/a/44865340">original</a></p><p>The <a href="https://stackoverflow.com/a/43487001/814730">answer by @jasonsirota</a> was very helpful. But it may be useful to see more detailed code, especially in the case of HTTP triggered functions.</p>
+<p>Using the same structure as in @jasonsirota's answer, lets say you wish to have two separate HTTP trigger functions in two different files:</p>
+<p>directory structure:</p>
+<pre><code>    /functions
+       |--index.js
+       |--foo.js
+       |--bar.js
+       |--package.json
+</code></pre>
+<p>index.js:</p>
+<pre><code>'use strict';
+const fooFunction = require('./foo');
+const barFunction = require('./bar');
+
+// Note do below initialization tasks in index.js and
+// NOT in child functions:
+const functions = require('firebase-functions');
+const admin = require('firebase-admin');
+admin.initializeApp(functions.config().firebase); 
+const database = admin.database();
+
+// Pass database to child functions so they have access to it
+exports.fooFunction = functions.https.onRequest((req, res) =&gt; {
+    fooFunction.handler(req, res, database);
+});
+exports.barFunction = functions.https.onRequest((req, res) =&gt; {
+    barFunction.handler(req, res, database);
+});
+</code></pre>
+<p>foo.js:</p>
+<pre><code> exports.handler = function(req, res, database) {
+      // Use database to declare databaseRefs:
+      usersRef = database.ref('users');
+          ...
+      res.send('foo ran successfully'); 
+   }
+</code></pre>
+<p>bar.js:</p>
+<pre><code>exports.handler = function(req, res, database) {
+  // Use database to declare databaseRefs:
+  usersRef = database.ref('users');
+      ...
+  res.send('bar ran successfully'); 
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>71 votes</b> · by Ced · 2017-08-24 · <a href="https://stackoverflow.com/a/45861664">original</a></p><p>Note:  This is an old answer to and old question at an older time. In 2023 lots of things have changed by now.</p>
+<p>Here is how I personally did it with typescript:</p>
+<pre><code>    /functions
+       |--src
+          |--index.ts
+          |--http-functions.ts
+          |--main.ts
+          |--db.ts
+       |--package.json
+       |--tsconfig.json
+</code></pre>
+<p>Let me preface this by giving two warnings to make this work:</p>
+<ol start="2">
+<li>the order of import / export matters in <strong>index.ts</strong></li>
+<li>the db must be a separate file</li>
+</ol>
+<p>For point number 2 I'm not sure why. Secundo you should respect my configuration of index, main and db <em>exactly</em> (at least to try it out).</p>
+<p><strong>index.ts</strong> : deals with export. I find it cleaner to let the index.ts deal with exports.</p>
+<pre><code>// main must be before functions
+export * from './main';
+export * from &quot;./http-functions&quot;;
+</code></pre>
+<p><strong>main.ts</strong>: Deals with initialization.</p>
+<pre><code>import { config } from 'firebase-functions';
+import { initializeApp } from 'firebase-admin';
+
+initializeApp(config().firebase);
+export * from &quot;firebase-functions&quot;;
+</code></pre>
+<p><strong>db.ts</strong>: just reexporting the db so its name is shorter than <code>database()</code></p>
+<pre><code>import { database } from &quot;firebase-admin&quot;;
+
+export const db = database();
+</code></pre>
+<p><strong>http-functions.ts</strong></p>
+<pre><code>// db must be imported like this
+import { db } from './db';
+// you can now import everything from index. 
+import { https } from './index';  
+// or (both work)
+// import { https } from 'firebase-functions';
+
+export let newComment = https.onRequest(createComment);
+
+export async function createComment(req: any, res: any){
+    db.ref('comments').push(req.body.comment);
+    res.send(req.body.comment);
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>32 votes</b> · by Luke Pighetti · 2018-08-28 · <a href="https://stackoverflow.com/a/52056785">original</a></p><p>With Node 8 LTS now available with Cloud/Firebase Functions you can do the following with spread operators:</p>
+
+<h3>/package.json</h3>
+
+<pre><code>"engines": {
+  "node": "8"
+},
+</code></pre>
+
+<h3>/index.js</h3>
+
+<pre><code>const functions = require("firebase-functions");
+const admin = require("firebase-admin");
+admin.initializeApp();
+
+module.exports = {
+  ...require("./lib/foo.js"),
+  // ...require("./lib/bar.js") // add as many as you like
+};
+</code></pre>
+
+<h3>/lib/foo.js</h3>
+
+<pre><code>const functions = require("firebase-functions");
+const admin = require("firebase-admin");
+
+exports.fooHandler = functions.database
+  .ref("/food/{id}")
+  .onCreate((snap, context) =&gt; {
+    let id = context.params["id"];
+
+    return admin
+      .database()
+      .ref(`/bar/${id}`)
+      .set(true);
+  });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>24 votes</b> · by Reza · 2018-12-28 · <a href="https://stackoverflow.com/a/53965642">original</a></p><p>To be kept simple (but does the work), I have personally structured my code like this.</p>
+
+<p><strong>Layout</strong></p>
+
+<pre><code>├── /src/                      
+│   ├── index.ts               
+│   ├── foo.ts           
+│   ├── bar.ts
+|   ├── db.ts           
+└── package.json  
+</code></pre>
+
+<p><strong>foo.ts</strong></p>
+
+<pre><code>import * as functions from 'firebase-functions';
+export const fooFunction = functions.database()......... {
+    //do your function.
+}
+
+export const someOtherFunction = functions.database().......... {
+    // do the thing.
+}
+</code></pre>
+
+<p><strong>bar.ts</strong></p>
+
+<pre><code>import * as functions from 'firebase-functions';
+export const barFunction = functions.database()......... {
+    //do your function.
+}
+
+export const anotherFunction = functions.database().......... {
+    // do the thing.
+}
+</code></pre>
+
+<p><strong>db.ts</strong></p>
+
+<pre><code>import * as admin from 'firebase-admin';
+import * as functions from 'firebase-functions';
+
+export const firestore = admin.firestore();
+export const realtimeDb = admin.database();
+</code></pre>
+
+<p><strong>index.ts</strong></p>
+
+<pre><code>import * as admin from 'firebase-admin';
+import * as functions from 'firebase-functions';
+
+admin.initializeApp(functions.config().firebase);
+// above codes only needed if you use firebase admin
+
+export * from './foo';
+export * from './bar';
+</code></pre>
+
+<p>Works for directories of any nested levels. Just follow the pattern inside the directories too.</p>
+
+<blockquote>
+  <p>credit to @zaidfazil answer</p>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>15 votes</b> · by adamhurwitz.eth · 2019-02-27 · <a href="https://stackoverflow.com/a/54912287">original</a></p><p><a href="https://bigcodenerd.org/split-cloud-functions-firebase/" rel="noreferrer">bigcodenerd.org</a> outline's a simpler architecture pattern in order to have methods separated into different files and exported in <strong>one line</strong> within the <em>index.js</em> file.</p>
+
+<p>The architecture for the project in this sample is the following:</p>
+
+<p><em>projectDirectory</em></p>
+
+<ul>
+<li><em>index.js</em></li>
+<li><em>podcast.js</em></li>
+<li><em>profile.js</em></li>
+</ul>
+
+<p><em>index.js</em></p>
+
+<pre class="lang-js prettyprint-override"><code>const admin = require('firebase-admin');
+const podcast = require('./podcast');
+const profile = require('./profile');
+admin.initializeApp();
+
+exports.getPodcast = podcast.getPodcast();
+exports.removeProfile = profile.removeProfile();
+</code></pre>
+
+
+
+<p><em>podcast.js</em></p>
+
+<pre class="lang-js prettyprint-override"><code>const functions = require('firebase-functions');
+
+exports.getPodcast = () =&gt; functions.https.onCall(async (data, context) =&gt; {
+      ...
+      return { ... }
+  });
+</code></pre>
+
+
+
+<p>The same pattern would be used for the <code>removeProfile</code> method in the <em>profile</em> file.</p>
+</div>
+<p class="meta">Showing 6 of 19 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

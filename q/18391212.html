@@ -1,0 +1,232 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Is it not possible to stringify an Error using JSON.stringify?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Is it not possible to stringify an Error using JSON.stringify?</h1>
+<p class="meta"><b>642 votes</b> · asked 2013-08-22 by Jay · <span class="tag">javascript</span><span class="tag">json</span><span class="tag">node.js</span><span class="tag">error-handling</span> · <a href="https://stackoverflow.com/questions/18391212/is-it-not-possible-to-stringify-an-error-using-json-stringify">original on Stack Overflow</a></p>
+<h2>Reproducing the problem</h2>
+
+<p>I'm running into an issue when trying to pass error messages around using web sockets. I can replicate the issue I am facing using <code>JSON.stringify</code> to cater to a wider audience:</p>
+
+<pre class="lang-js prettyprint-override"><code>// node v0.10.15
+&gt; var error = new Error('simple error message');
+    undefined
+
+&gt; error
+    [Error: simple error message]
+
+&gt; Object.getOwnPropertyNames(error);
+    [ 'stack', 'arguments', 'type', 'message' ]
+
+&gt; JSON.stringify(error);
+    '{}'
+</code></pre>
+
+<p>The problem is that I end up with an empty object.</p>
+
+<h2>What I've tried</h2>
+
+<p><strong>Browsers</strong></p>
+
+<p>I first tried leaving node.js and running it in various browsers. Chrome version 28 gives me the same result, and interestingly enough, Firefox at least makes an attempt but left out the message:</p>
+
+<pre class="lang-js prettyprint-override"><code>&gt;&gt;&gt; JSON.stringify(error); // Firebug, Firefox 23
+{"fileName":"debug eval code","lineNumber":1,"stack":"@debug eval code:1\n"}
+</code></pre>
+
+<p><strong>Replacer function</strong></p>
+
+<p>I then looked at the <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error/prototype?redirectlocale=en-US&amp;redirectslug=JavaScript/Reference/Global_Objects/Error/prototype" rel="noreferrer">Error.prototype</a>. It shows that the prototype contains methods such as <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error/toString?redirectlocale=en-US&amp;redirectslug=JavaScript/Reference/Global_Objects/Error/toString" rel="noreferrer">toString</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error/toSource?redirectlocale=en-US&amp;redirectslug=JavaScript/Reference/Global_Objects/Error/toSource" rel="noreferrer">toSource</a>. Knowing that functions can't be stringified, I included a <a href="https://developer.mozilla.org/en-US/docs/Using_native_JSON#The_replacer_parameter" rel="noreferrer">replacer function</a> when calling JSON.stringify to remove all functions, but then realized that it too had some weird behavior:</p>
+
+<pre class="lang-js prettyprint-override"><code>var error = new Error('simple error message');
+JSON.stringify(error, function(key, value) {
+    console.log(key === ''); // true (?)
+    console.log(value === error); // true (?)
+});
+</code></pre>
+
+<p>It doesn't seem to loop over the object as it normally would, and therefore I can't check if the key is a function and ignore it.</p>
+
+<h2>The Question</h2>
+
+<p>Is there any way to stringify native Error messages with <code>JSON.stringify</code>? If not, why does this behavior occur?</p>
+
+<h3>Methods of getting around this</h3>
+
+<ul>
+<li>Stick with simple string-based error messages, or create personal error objects and don't rely on the native Error object.</li>
+<li>Pull properties: <code>JSON.stringify({ message: error.message, stack: error.stack })</code></li>
+</ul>
+
+<h3>Updates</h3>
+
+<p><a href="https://stackoverflow.com/users/831878/ray-toal">@Ray Toal</a> Suggested in a comment that I take a look at the <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/getOwnPropertyDescriptor?redirectlocale=en-US&amp;redirectslug=JavaScript/Reference/Global_Objects/Object/getOwnPropertyDescriptor" rel="noreferrer">property descriptors</a>. It is clear now why it does not work:</p>
+
+<pre class="lang-js prettyprint-override"><code>var error = new Error('simple error message');
+var propertyNames = Object.getOwnPropertyNames(error);
+var descriptor;
+for (var property, i = 0, len = propertyNames.length; i &lt; len; ++i) {
+    property = propertyNames[i];
+    descriptor = Object.getOwnPropertyDescriptor(error, property);
+    console.log(property, descriptor);
+}
+</code></pre>
+
+<p>Output:</p>
+
+<pre class="lang-js prettyprint-override"><code>stack { get: [Function],
+  set: [Function],
+  enumerable: false,
+  configurable: true }
+arguments { value: undefined,
+  writable: true,
+  enumerable: false,
+  configurable: true }
+type { value: undefined,
+  writable: true,
+  enumerable: false,
+  configurable: true }
+message { value: 'simple error message',
+  writable: true,
+  enumerable: false,
+  configurable: true }
+</code></pre>
+
+<p>Key: <code>enumerable: false</code>.</p>
+
+<p>Accepted answer provides a workaround for this problem.</p>
+
+<div class="ans acc"><p class="meta"><b>261 votes</b> · ✔ accepted answer · by Jonathan Lonowski · 2013-08-22 · <a href="https://stackoverflow.com/a/18391400">original</a></p><p>You can define a <code>Error.prototype.toJSON</code> to retrieve a plain <code>Object</code> representing the <code>Error</code>:</p>
+<pre><code>if (!('toJSON' in Error.prototype))
+Object.defineProperty(Error.prototype, 'toJSON', {
+    value: function () {
+        var alt = {};
+
+        Object.getOwnPropertyNames(this).forEach(function (key) {
+            alt[key] = this[key];
+        }, this);
+
+        return alt;
+    },
+    configurable: true,
+    writable: true
+});
+</code></pre>
+
+<pre><code>var error = new Error('testing');
+error.detail = 'foo bar';
+
+console.log(JSON.stringify(error));
+// {&quot;message&quot;:&quot;testing&quot;,&quot;detail&quot;:&quot;foo bar&quot;}
+</code></pre>
+<p>Using <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/defineProperty" rel="noreferrer"><code>Object.defineProperty()</code></a> adds <code>toJSON</code> without it being an <code>enumerable</code> property itself.</p>
+<hr />
+<p>Regarding modifying <code>Error.prototype</code>, while <code>toJSON()</code> may not be defined for <code>Error</code>s specifically, <a href="https://262.ecma-international.org/6.0/#sec-serializejsonproperty" rel="noreferrer">the method is still standardized</a> for objects in general (ref: step 3). So, the risk of collisions or conflicts is minimal.</p>
+<p>Though, to still avoid it completely, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/stringify" rel="noreferrer"><code>JSON.stringify()</code>'s <code>replacer</code> parameter</a> can be used instead:</p>
+<pre><code>function replaceErrors(key, value) {
+    if (value instanceof Error) {
+        var error = {};
+
+        Object.getOwnPropertyNames(value).forEach(function (propName) {
+            error[propName] = value[propName];
+        });
+
+        return error;
+    }
+
+    return value;
+}
+
+var error = new Error('testing');
+error.detail = 'foo bar';
+
+console.log(JSON.stringify(error, replaceErrors));
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>573 votes</b> · by laggingreflex · 2014-10-04 · <a href="https://stackoverflow.com/a/26199752">original</a></p><pre><code>JSON.stringify(err, Object.getOwnPropertyNames(err))
+</code></pre>
+<p>seems to work</p>
+<p>[<a href="http://www.reddit.com/r/javascript/comments/17i5wz/what_you_might_not_know_about_jsonstringify/c866r2a?context=1" rel="noreferrer">from a comment by /u/ub3rgeek on /r/javascript</a>] and  felixfbecker's comment below</p>
+<p>Also see <a href="https://stackoverflow.com/a/50738205/11041841">the answer by &quot;Sanghyun Lee&quot;</a> for an explanation why this is required.</p>
+</div>
+<div class="ans"><p class="meta"><b>290 votes</b> · by Sanghyun Lee · 2018-06-07 · <a href="https://stackoverflow.com/a/50738205">original</a></p><p>As no one is talking about the <em>why</em> part, I'm gonna answer it.</p>
+<p><strong>Why this <code>JSON.stringify</code> returns an empty object?</strong></p>
+<pre><code>&gt; JSON.stringify(error);
+'{}'
+</code></pre>
+<p><strong>Answer</strong></p>
+<p>From the document of <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/stringify" rel="noreferrer">JSON.stringify()</a>,</p>
+<blockquote>
+<p>For all the other Object instances (including Map, Set, WeakMap and WeakSet), only their enumerable properties will be serialized.</p>
+</blockquote>
+<p>and <code>Error</code> object doesn't have any enumerable properties, that's why it prints an empty object.</p>
+<p><strong>Background on enumerable properties</strong></p>
+<p>In Javascript, an object can have two types of properties:</p>
+<ul>
+<li>enumerable properties</li>
+<li>non-enumerable properties</li>
+</ul>
+<p>The exact distinction is a bit tricky, but basically:</p>
+<ul>
+<li>&quot;normal&quot; properties, such as the ones you create by assignment ( <code>myobj= {}; myobj.prop1 = 4711;</code>), are enumerable,</li>
+<li>&quot;internal&quot; properties, such as the <code>length</code> property of an array, are non-enumerable</li>
+</ul>
+<p>In particular, an <code>Error</code> has <em>only</em> non-enumerable properties.</p>
+<p>For details, see for example <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Enumerability_and_ownership_of_properties" rel="noreferrer">Enumerability and ownership of properties</a> on MDN.</p>
+</div>
+<div class="ans"><p class="meta"><b>108 votes</b> · by Lukasz Czerwinski · 2017-11-09 · <a href="https://stackoverflow.com/a/47203837">original</a></p><p>There is a great Node.js package for that: <code>serialize-error</code>.</p>
+<pre><code>npm install serialize-error
+</code></pre>
+<p>It handles well even nested Error objects.</p>
+<pre><code>import {serializeError} from 'serialize-error';
+
+const stringifiedError = serializeError(error);
+</code></pre>
+<p>Docs: <a href="https://www.npmjs.com/package/serialize-error" rel="noreferrer">https://www.npmjs.com/package/serialize-error</a></p>
+</div>
+<div class="ans"><p class="meta"><b>69 votes</b> · by Bryan Larsen · 2013-12-05 · <a href="https://stackoverflow.com/a/20405830">original</a></p><p>Modifying Jonathan's great answer to avoid monkey patching:</p>
+
+<pre><code>var stringifyError = function(err, filter, space) {
+  var plainObject = {};
+  Object.getOwnPropertyNames(err).forEach(function(key) {
+    plainObject[key] = err[key];
+  });
+  return JSON.stringify(plainObject, filter, space);
+};
+
+var error = new Error('testing');
+error.detail = 'foo bar';
+
+console.log(stringifyError(error, null, '\t'));
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by Joel Malone · 2018-12-04 · <a href="https://stackoverflow.com/a/53624454">original</a></p><p>We needed to serialise an arbitrary object hierarchy, where the root or any of the nested properties in the hierarchy could be instances of Error.</p>
+
+<p>Our solution was to use the <code>replacer</code> param of <code>JSON.stringify()</code>, e.g.:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function jsonFriendlyErrorReplacer(key, value) {
+  if (value instanceof Error) {
+    return {
+      // Pull all enumerable properties, supporting properties on custom Errors
+      ...value,
+      // Explicitly pull Error's non-enumerable properties
+      name: value.name,
+      message: value.message,
+      stack: value.stack,
+    }
+  }
+
+  return value
+}
+
+let obj = {
+    error: new Error('nested error message')
+}
+
+console.log('Result WITHOUT custom replacer:', JSON.stringify(obj))
+console.log('Result WITH custom replacer:', JSON.stringify(obj, jsonFriendlyErrorReplacer))</code></pre>
+</div>
+</div>
+</p>
+</div>
+<p class="meta">Showing 6 of 15 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

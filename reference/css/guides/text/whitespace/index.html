@@ -1,0 +1,545 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Handling whitespace</title><link rel="stylesheet" href="../../../../../style.css"></head><body data-root="../../../../../" data-section="reference" data-tree="css" data-path="guides/text/whitespace"><main><h1>Handling whitespace</h1><p>The presence of whitespace in the <a href="../../../../browser/document_object_model/index.html">DOM</a> can cause layout problems and make manipulation of the content tree difficult in unexpected ways, depending on where it is located. This article explores when difficulties can occur, and looks at what can be done to mitigate resulting problems.</p>
+<h2 id="what_is_whitespace">What is whitespace?</h2>
+<p><a href="https://developer.mozilla.org/en-US/docs/Glossary/Whitespace">Whitespace</a> characters consist of different characters in different programming language contexts. <a href="https://drafts.csswg.org/css-text-4/#white-space"><em>Document white space characters</em></a>, as far as the CSS whitespace processing rules are concerned, only include spaces (U+0020), tabs (U+0009), line feeds (LF, U+000A), and carriage returns (CR, U+000D), where CR characters are equivalent to spaces in every regard. These characters allow you to format your code for readability. Much of our source code is full of these whitespace characters, and we tend to remove them only as part of a production build step to reduce file size.</p>
+<p>Note that this list does not include non-breaking spaces (U+00A0, <code>&amp;nbsp;</code> in HTML). So these characters don't trigger any <a href="#collapsing_and_transformation">collapsing</a>, which is why they are often used to create longer spaces in HTML.</p>
+<p>CSS also defines the concept of <a href="https://drafts.csswg.org/css-text-4/#segment-break"><em>segment breaks</em></a>, which in the context of HTML are equivalent to LF characters.</p>
+<h2 id="how_does_html_process_whitespace">How does HTML process whitespace?</h2>
+<p>It is a common myth that &quot;HTML ignores whitespace&quot;, which is untrue: <strong>HTML preserves all whitespace text content as you wrote them in the source code.</strong> As a markup language, HTML produces a <a href="https://developer.mozilla.org/en-US/docs/Glossary/DOM">DOM</a> where all whitespace in the text content is preserved, which can be retrieved and manipulated via DOM APIs such as <a href="../../../../browser/node/textcontent/index.html"><code>Node.textContent</code></a>. If HTML strips whitespace from the DOM, then CSS, a downstream rendering engine that works on the DOM, would not be able to preserve them using the <a href="../../../reference/properties/white-space/index.html"><code>white-space</code></a> property.</p>
+<blockquote>
+<p><strong>Note:</strong>
+To be clear, we're talking about whitespace <em>between HTML tags</em>, which becomes text nodes in the DOM. Any whitespace <em>inside a tag</em> (between the angle brackets but not as part of an attribute value) is just part of the HTML syntax and does not appear in the DOM.</p>
+</blockquote>
+<blockquote>
+<p><strong>Note:</strong>
+Due to the magic that is HTML parsing (quote from <a href="https://dom.spec.whatwg.org/#introduction-to-the-dom">DOM spec</a>), there do exist certain places where whitespace characters could be ignored. For example, whitespace between the <code>&lt;html&gt;</code> and <code>&lt;head&gt;</code> opening tags or between the <code>&lt;/body&gt;</code> and <code>&lt;/html&gt;</code> closing tags is ignored and does not appear in the DOM. Also, when parsing the <a href="../../../../html/reference/elements/pre/index.html"><code>&lt;pre&gt;</code></a> element's text content, a single leading newline character gets stripped. We ignore these edge cases.</p>
+<p>Furthermore, the HTML parser does <a href="https://html.spec.whatwg.org/multipage/parsing.html#preprocessing-the-input-stream"><em>normalize</em> certain whitespaces</a>: it replaces CR and <a href="https://developer.mozilla.org/en-US/docs/Glossary/CRLF">CRLF</a> sequences with a single LF. However, CR characters can also be inserted into the DOM either via <a href="https://developer.mozilla.org/en-US/docs/Glossary/Character_reference">character references</a> or JavaScript, so the CSS whitespace processing rules still need to define how to handle them.</p>
+</blockquote>
+<p>Take the following document, for example:</p>
+<pre><code class="language-html">&lt;!doctype html&gt;
+&lt;html lang=&quot;en-US&quot;&gt;
+  &lt;head&gt;
+    &lt;meta charset=&quot;UTF-8&quot; /&gt;
+    &lt;title&gt;My Document&lt;/title&gt;
+  &lt;/head&gt;
+  &lt;body&gt;
+    &lt;h1&gt;Header&lt;/h1&gt;
+    &lt;p&gt;Paragraph&lt;/p&gt;
+  &lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+<p>The DOM tree for this looks like so:</p>
+<p><img src="dom-string.png" alt="The DOM tree representing a simple HTML document" /></p>
+<p>Note that:</p>
+<ul>
+<li>Some text nodes will contain only whitespace.</li>
+<li>Other text nodes may have whitespace at the beginning or the end.</li>
+</ul>
+<blockquote>
+<p><strong>Note:</strong>
+<a href="https://firefox-source-docs.mozilla.org/devtools-user/index.html">Firefox DevTools</a> supports highlighting text nodes, enabling you to see exactly which nodes contain whitespace characters. Pure whitespace nodes are marked with a &quot;whitespace&quot; label.</p>
+</blockquote>
+<p>Conserving whitespace characters in the DOM is useful in many ways, but it can also make certain layouts more difficult to implement and may cause problems for developers who want to iterate over DOM nodes. We'll look at these issues and some solutions later on, in the <a href="#solving_common_problems_with_whitespace_nodes">solving common problems with whitespace nodes</a> section.</p>
+<h2 id="how_does_css_process_whitespace">How does CSS process whitespace?</h2>
+<p>When the DOM is passed to CSS for rendering, the whitespace is largely stripped by default. This means that the way your code is formatted is not visible to the end user—creating space around and inside elements is the job of CSS.</p>
+<pre><code class="language-html-nolint">&lt;!doctype html&gt;
+
+  &lt;h1&gt;      Hello      World!     &lt;/h1&gt;
+</code></pre>
+<p>This source code contains a couple of line feeds after the <code>doctype</code> and a bunch of space characters before, after, and inside the <code>&lt;h1&gt;</code> element. But the browser ignores these spaces and just shows the words &quot;Hello World!&quot; as if these characters didn't exist at all:</p>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:260px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;!doctype html&gt;
+
+  &lt;h1&gt;      Hello      World!     &lt;/h1&gt;
+&lt;script&gt;&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<p>CSS ignores most, but not all, whitespace characters. In this example, one of the spaces between &quot;Hello&quot; and &quot;World!&quot; still exists when the page is rendered in a browser. CSS uses <a href="https://drafts.csswg.org/css-text-4/#white-space-processing">a specific algorithm</a> to decide which whitespace characters are user-irrelevant and how they are removed or transformed. We'll explain how this processing works in the next few sections.</p>
+<h3 id="collapsing_and_transformation">Collapsing and transformation</h3>
+<p>Let's look at an example. To make the whitespace characters more salient, we've also added a comment to show all spaces as ◦, all tabs as ⇥, and all line breaks as ⏎:</p>
+<!-- markdownlint-disable no-hard-tabs -->
+<pre><code class="language-html-nolint">&lt;h1&gt;   Hello
+				&lt;span&gt; World!&lt;/span&gt;	  &lt;/h1&gt;
+
+&lt;!--
+&lt;h1&gt;◦◦◦Hello◦⏎
+⇥⇥⇥⇥&lt;span&gt;◦World!&lt;/span&gt;⇥◦◦&lt;/h1&gt;
+--&gt;
+</code></pre>
+<!-- markdownlint-enable no-hard-tabs -->
+<p>This example is rendered in the browser like so:</p>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:260px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;h1&gt;   Hello
+				&lt;span&gt; World!&lt;/span&gt;	  &lt;/h1&gt;
+
+&lt;!--
+&lt;h1&gt;◦◦◦Hello◦⏎
+⇥⇥⇥⇥&lt;span&gt;◦World!&lt;/span&gt;⇥◦◦&lt;/h1&gt;
+--&gt;
+&lt;script&gt;&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<p>The <code>&lt;h1&gt;</code> element contains:</p>
+<ul>
+<li>A text node (consisting of some spaces, the word &quot;Hello&quot;, a line break, and some tabs).</li>
+<li>An inline element (<code>&lt;span&gt;</code>, which contains a space, and the word &quot;World!&quot;).</li>
+<li>Another text node (with a tab and spaces after the <code>&lt;span&gt;</code>).</li>
+</ul>
+<p>Because this <code>&lt;h1&gt;</code> element contains only inline elements, it establishes an <a href="../../inline_layout/inline_formatting_context/index.html">inline formatting context</a>. This is one of the several layout rendering contexts that browser engines use to arrange content on the page.</p>
+<p>Inside this inline formatting context, whitespace characters are processed as follows:</p>
+<blockquote>
+<p><strong>Note:</strong>
+This algorithm can be configured via the <a href="../../../reference/properties/white-space-collapse/index.html"><code>white-space-collapse</code></a> property (or its shorthand property <a href="../../../reference/properties/white-space/index.html"><code>white-space</code></a>). We'll start by assuming its default value (<code>white-space-collapse: collapse</code>), then look at how different property values affect this algorithm.</p>
+</blockquote>
+<ol>
+<li>
+<p>First, all spaces and tabs immediately before and after a line break are ignored. So, if we take our example markup from before:</p>
+<pre><code class="language-html-nolint">&lt;h1&gt;◦◦◦Hello◦⏎
+⇥⇥⇥⇥&lt;span&gt;◦World!&lt;/span&gt;⇥◦◦&lt;/h1&gt;
+</code></pre>
+<p>...and apply this first rule, we get:</p>
+<pre><code class="language-html-nolint">&lt;h1&gt;◦◦◦Hello⏎
+&lt;span&gt;◦World!&lt;/span&gt;⇥◦◦&lt;/h1&gt;
+</code></pre>
+</li>
+<li>
+<p>Next, consecutive line breaks are collapsed into a single line break. We don't have any in this example.</p>
+</li>
+<li>
+<p>Next, lines in the source code are joined into single lines by removing any remaining line break characters. They are either transformed into spaces (U+0020) or simply removed, depending on the context before and after the break. The exact choice between the two is browser- and language-dependent. In our example here in English (where spaces separate words), we can expect all line breaks to be &quot;transformed&quot; into spaces. So we end up with:</p>
+<pre><code class="language-html-nolint">&lt;h1&gt;◦◦◦Hello◦&lt;span&gt;◦World!&lt;/span&gt;⇥◦◦&lt;/h1&gt;
+</code></pre>
+<p>Notably, in languages that have no word separators, such as Chinese, lines are joined with no intervening space. So:</p>
+<pre><code class="language-html-nolint">&lt;div&gt;你好
+世界&lt;/div&gt;
+</code></pre>
+<p>might be rendered as &quot;你好世界&quot; without any spaces in between, depending on the browser's heuristics.</p>
+</li>
+<li>
+<p>Next, all tab characters are transformed into space characters, so the example becomes:</p>
+<pre><code class="language-html-nolint">&lt;h1&gt;◦◦◦Hello◦&lt;span&gt;◦World!&lt;/span&gt;◦◦◦&lt;/h1&gt;
+</code></pre>
+</li>
+<li>
+<p>After that, any space immediately following another space (even across two separate inline elements) is ignored, so we end up with:</p>
+<pre><code class="language-html-nolint">&lt;h1&gt;◦Hello◦&lt;span&gt;World!&lt;/span&gt;◦&lt;/h1&gt;
+</code></pre>
+</li>
+</ol>
+<p>This is why people visiting the web page will see the phrase &quot;Hello World!&quot; nicely written at the top of the page, rather than a weirdly indented &quot;Hello&quot; followed by an even more weirdly indented &quot;World!&quot; on the next line.</p>
+<p>After these steps, the browser processes line wrapping and bidirectional text, which we will ignore here. Note that there are still spaces left after the opening <code>&lt;h1&gt;</code> tag and before the closing <code>&lt;/h1&gt;</code> tag, but these are not rendered in the browser. We'll handle that next, as each line is laid out.</p>
+<p>Different <a href="../../../reference/properties/white-space-collapse/index.html"><code>white-space-collapse</code></a> values skip different steps of this algorithm:</p>
+<ul>
+<li><code>preserve</code> and <code>break-spaces</code>: the whole algorithm is skipped, and no whitespace collapsing or transformation happens.</li>
+<li><code>preserve-breaks</code>: steps 2 and 3 are skipped, and line breaks are preserved.</li>
+<li><code>preserve-spaces</code>: the whole algorithm is skipped and replaced with a single step to convert each tab or line break into a space.</li>
+</ul>
+<p>In a nutshell, different whitespace characters are collapsed and transformed in the following fashion:</p>
+<ul>
+<li>Tabs are generally converted to spaces.</li>
+<li>If segment breaks are to be collapsed:
+<ul>
+<li>Sequences of segment breaks are collapsed to a single segment break.</li>
+<li>They are converted to spaces in languages that separate words with spaces (like English), or removed altogether in languages that do not separate words with spaces (like Chinese).</li>
+</ul>
+</li>
+<li>If spaces are to be collapsed:
+<ul>
+<li>Spaces or tabs before or after segment breaks are removed.</li>
+<li>Sequences of spaces are collapsed to a single space.</li>
+</ul>
+</li>
+<li>When spaces are preserved, sequences of spaces are treated as non-breaking, except that they will soft wrap at the end of each sequence — that is, the next line will always start with the next non-space character. In the case of the <code>break-spaces</code> value, however, a soft wrap could potentially occur after each space, so the next line may start with one or more spaces.</li>
+</ul>
+<h3 id="trimming_and_positioning">Trimming and positioning</h3>
+<p>In both <a href="../../inline_layout/inline_formatting_context/index.html">inline</a> and <a href="../../display/block_formatting_context/index.html">block</a> formatting contexts, elements are laid out in <em>lines</em>. In an inline formatting context, lines are created by text wrapping. In a block formatting context, on the other hand, each block forms its own line. As each line is laid out, whitespace is processed further. Let's take a look at an example to explain how this works.</p>
+<p>In this example, as before, we've marked the whitespace characters in a comment. We have three text nodes that contain only whitespace: one before the first <code>&lt;div&gt;</code>, one between the 2 <code>&lt;div&gt;</code>s, and one after the second <code>&lt;div&gt;</code>.</p>
+<!-- markdownlint-disable no-hard-tabs -->
+<pre><code class="language-html-nolint">&lt;body&gt;
+	&lt;div&gt;	Hello	&lt;/div&gt;
+
+   &lt;div&gt;  World!   &lt;/div&gt;
+&lt;/body&gt;
+
+&lt;!--
+&lt;body&gt;⏎
+⇥&lt;div&gt;⇥Hello⇥&lt;/div&gt;⏎
+⏎
+◦◦◦&lt;div&gt;◦◦World!◦◦&lt;/div&gt;◦◦⏎
+&lt;/body&gt;
+--&gt;
+</code></pre>
+<!-- markdownlint-enable no-hard-tabs -->
+<p>This renders like so:</p>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:260px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;body&gt;
+	&lt;div&gt;	Hello	&lt;/div&gt;
+
+   &lt;div&gt;  World!   &lt;/div&gt;
+&lt;/body&gt;
+
+&lt;!--
+&lt;body&gt;⏎
+⇥&lt;div&gt;⇥Hello⇥&lt;/div&gt;⏎
+⏎
+◦◦◦&lt;div&gt;◦◦World!◦◦&lt;/div&gt;◦◦⏎
+&lt;/body&gt;
+--&gt;
+&lt;script&gt;&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<p>The whitespace in this example is handled as follows:</p>
+<blockquote>
+<p><strong>Note:</strong>
+This algorithm can be configured via the <a href="../../../reference/properties/white-space-collapse/index.html"><code>white-space-collapse</code></a> property (or its shorthand property <a href="../../../reference/properties/white-space/index.html"><code>white-space</code></a>). We'll start by assuming its default value (<code>white-space-collapse: collapse</code>), then look at how different property values affect this algorithm.</p>
+</blockquote>
+<ol>
+<li>
+<p>First, the whitespace is <a href="#collapsing_and_transformation">collapsed</a> the same way as we saw in the previous section, turning this:</p>
+<pre><code class="language-html-nolint">&lt;body&gt;⏎
+⇥&lt;div&gt;⇥Hello⇥&lt;/div&gt;⏎
+⏎
+◦◦◦&lt;div&gt;◦◦World!◦◦&lt;/div&gt;◦◦⏎
+&lt;/body&gt;
+</code></pre>
+<p>...into this:</p>
+<pre><code class="language-html-nolint">&lt;body&gt;◦&lt;div&gt;◦Hello◦&lt;/div&gt;◦&lt;div&gt;◦World!◦&lt;/div&gt;◦&lt;/body&gt;
+</code></pre>
+<p>Lines are then laid out according to the block formatting context established by <code>&lt;body&gt;</code>. In this example, each of <code>&lt;body&gt;</code>'s five child nodes is laid out as a separate line. (Each line in this code block represents a line in the rendered layout, not a line in our original HTML code):</p>
+<pre><code class="language-html-nolint">&lt;body&gt;
+◦
+&lt;div&gt;◦Hello◦&lt;/div&gt;
+◦
+&lt;div&gt;◦World!◦&lt;/div&gt;
+◦
+&lt;/body&gt;
+</code></pre>
+<p>Note that if the lines become too long, each line may wrap and create more lines. In reality, browsers determine the content of the lines as the lines are laid out. We'll skip the part about how text wrapping works.</p>
+</li>
+<li>
+<p>Sequences of spaces at the beginning of a line are removed, so the example becomes:</p>
+<pre><code class="language-html-nolint">&lt;body&gt;
+
+&lt;div&gt;Hello◦&lt;/div&gt;
+
+&lt;div&gt;World!◦&lt;/div&gt;
+
+&lt;/body&gt;
+</code></pre>
+</li>
+<li>
+<p>Each tab that's preserved at this point is rendered according to <a href="../../../reference/properties/tab-size/index.html"><code>tab-size</code></a>. This can only happen with <code>white-space-collapse</code> set to <code>preserve</code> or <code>break-spaces</code> because all other settings turn tabs into spaces.</p>
+</li>
+<li>
+<p>Sequences of spaces at the end of a line are removed, so the above becomes:</p>
+<pre><code class="language-html-nolint">&lt;body&gt;
+
+&lt;div&gt;Hello&lt;/div&gt;
+
+&lt;div&gt;World!&lt;/div&gt;
+
+&lt;/body&gt;
+</code></pre>
+</li>
+</ol>
+<p>The three empty lines we now have are not going to occupy any space in the final layout, because they don't contain any visible content. So we'll end up with only two lines taking up space in the page. People viewing the web page see the words &quot;Hello&quot; and &quot;World!&quot; on two separate lines, just as you'd expect two <code>&lt;div&gt;</code>s to be laid out. Browsers essentially ignore all of the whitespace that was included in the HTML code.</p>
+<p>Different <a href="../../../reference/properties/white-space-collapse/index.html"><code>white-space-collapse</code></a> values skip different steps of this algorithm:</p>
+<ul>
+<li><code>preserve</code> and <code>break-spaces</code>: The whole algorithm is skipped except for step 3, so no whitespace collapsing or transformation happens.</li>
+<li><code>preserve-spaces</code>: The whole algorithm is skipped, so whitespace characters at the start and end of lines are preserved.</li>
+<li><code>preserve-breaks</code>: The same algorithm is applied as with the <code>collapse</code> value.</li>
+</ul>
+<h2 id="how_do_dom_apis_process_whitespace">How do DOM APIs process whitespace?</h2>
+<p>As mentioned previously, <a href="#how_does_html_process_whitespace">whitespace is preserved in the DOM</a>. This means that if you retrieve <a href="../../../../browser/node/textcontent/index.html"><code>Node.textContent</code></a>, you will get the text content as you wrote it in the HTML source code, and if you retrieve <a href="../../../../browser/node/childnodes/index.html"><code>Node.childNodes</code></a>, you will get all the text nodes, including those that contain only whitespace.</p>
+<p>Not all DOM APIs preserve whitespace; some APIs deal with the <em>rendered text</em> by design. For example, <a href="../../../../browser/htmlelement/innertext/index.html"><code>HTMLElement.innerText</code></a> returns the text exactly as it's rendered, with all whitespace collapsed and trimmed. <a href="../../../../browser/selection/tostring/index.html"><code>Selection.toString()</code></a> returns the text as it would be pasted, which generally means that whitespace is collapsed. However, in Firefox (which collapses whitespace between Chinese characters, as mentioned in the <a href="#collapsing_and_transformation">collapsing and transformation</a> section above), the collapsed whitespace is still preserved both in the string returned by <code>toString()</code> and in the pasted text.</p>
+<pre><code class="language-html">&lt;div id=&quot;test&quot;&gt;Hello world!&lt;/div&gt;
+</code></pre>
+<pre><code class="language-js">const div = document.getElementById(&quot;test&quot;);
+console.log(div.textContent); // &quot;  Hello\n  world!\n&quot;
+console.log(div.innerText); // &quot;Hello world!&quot;
+const selection = document.getSelection();
+selection.selectAllChildren(div);
+console.log(selection.toString()); // &quot;Hello world!&quot;
+</code></pre>
+<h2 id="solving_common_problems_with_whitespace_nodes">Solving common problems with whitespace nodes</h2>
+<p>Whitespace nodes are invisible to the website visitor due to the CSS processing rules, but they can interfere with certain layouts and DOM manipulation that rely on the exact structure of the DOM. Let's look at some common problems and how to solve them.</p>
+<h3 id="whitespace_processing_between_inline_and_inline-block_elements">Whitespace processing between inline and inline-block elements</h3>
+<p>Let's look at one layout issue with whitespace nodes: spaces between inline and inline-block elements. As we saw earlier with inline and block elements, most whitespace characters are ignored, but word-separating characters like spaces remain. The extra whitespace that does make it to the layout is helpful to separate the words in the sentence.</p>
+<p>With <code>inline-block</code> elements, it gets more interesting: these elements behave like inline elements on the outside and blocks on the inside. (They're often used to display more complex pieces of UI, placed side by side on the same line, such as navigation menu items.) Any whitespace between adjacent inline or inline-block elements will result in spaces in the layout, just like the spaces between words in text. (This can surprise developers because they are blocks, and blocks don't normally show extra spaces.)</p>
+<p>Consider this example (as before, we've included a comment in the HTML code to show the whitespace characters):</p>
+<pre><code class="language-css">.people-list {
+  list-style-type: none;
+  margin: 0;
+  padding: 0;
+}
+
+.people-list li {
+  display: inline-block;
+  width: 2em;
+  height: 2em;
+  background: #ff0066;
+  border: 1px solid;
+}
+</code></pre>
+<pre><code class="language-html">&lt;ul class=&quot;people-list&quot;&gt;
+  &lt;li&gt;&lt;/li&gt;
+
+  &lt;li&gt;&lt;/li&gt;
+
+  &lt;li&gt;&lt;/li&gt;
+
+  &lt;li&gt;&lt;/li&gt;
+
+  &lt;li&gt;&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;!--
+&lt;ul class=&quot;people-list&quot;&gt;⏎
+◦◦&lt;li&gt;&lt;/li&gt;⏎
+⏎
+◦◦&lt;li&gt;&lt;/li&gt;⏎
+⏎
+◦◦&lt;li&gt;&lt;/li&gt;⏎
+⏎
+◦◦&lt;li&gt;&lt;/li&gt;⏎
+⏎
+◦◦&lt;li&gt;&lt;/li&gt;⏎
+&lt;/ul&gt;
+--&gt;
+</code></pre>
+<p>This renders as follows:</p>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:260px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}.people-list {
+  list-style-type: none;
+  margin: 0;
+  padding: 0;
+}
+
+.people-list li {
+  display: inline-block;
+  width: 2em;
+  height: 2em;
+  background: #ff0066;
+  border: 1px solid;
+}
+&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;ul class=&quot;people-list&quot;&gt;
+  &lt;li&gt;&lt;/li&gt;
+
+  &lt;li&gt;&lt;/li&gt;
+
+  &lt;li&gt;&lt;/li&gt;
+
+  &lt;li&gt;&lt;/li&gt;
+
+  &lt;li&gt;&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;!--
+&lt;ul class=&quot;people-list&quot;&gt;⏎
+◦◦&lt;li&gt;&lt;/li&gt;⏎
+⏎
+◦◦&lt;li&gt;&lt;/li&gt;⏎
+⏎
+◦◦&lt;li&gt;&lt;/li&gt;⏎
+⏎
+◦◦&lt;li&gt;&lt;/li&gt;⏎
+⏎
+◦◦&lt;li&gt;&lt;/li&gt;⏎
+&lt;/ul&gt;
+--&gt;
+&lt;script&gt;&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<p>You probably don't want the gaps between the blocks. Depending on your use case (such as a list of avatars or a horizontal row of navigation buttons), you probably want the elements to flush against each other, and to be able to control any spacing yourself.</p>
+<p>The Firefox DevTools HTML Inspector can highlight text nodes and also show you exactly the area the elements are taking up. This is useful to check out if you suspect there's extra margin or unexpected whitespace causing gaps.</p>
+<p><img src="whitespace-devtools.png" alt="Example of displaying whitespaces between blocks in the Firefox DevTools HTML Inspector" /></p>
+<p>There are a few ways of getting around this problem:</p>
+<ul>
+<li>
+<p>Use <a href="../../../../../course/core/css_layout/flexbox/index.html">Flexbox</a> to create the horizontal list of items instead of trying an <code>inline-block</code> solution. Flexbox handles spacing and alignment for you, and is definitely the preferred solution:</p>
+<pre><code class="language-css">ul {
+  list-style-type: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+}
+</code></pre>
+</li>
+<li>
+<p>If you need to rely on <code>inline-block</code>, you could set the <a href="../../../reference/properties/font-size/index.html"><code>font-size</code></a> of the list to <code>0</code>. This only works if the blocks are not sized with <code>em</code> units (since <code>em</code> is based on <code>font-size</code>, the block size would also end up being sized as <code>0</code>). Using <code>rem</code> units would be a good choice here:</p>
+<pre><code class="language-css">ul {
+  font-size: 0;
+  /* … */
+}
+
+li {
+  display: inline-block;
+  width: 2rem;
+  height: 2rem;
+  /* … */
+}
+</code></pre>
+</li>
+<li>
+<p>Alternatively, you could set negative margin on the list items:</p>
+<pre><code class="language-css">li {
+  display: inline-block;
+  width: 2rem;
+  height: 2rem;
+  margin-right: -0.25rem;
+}
+</code></pre>
+</li>
+<li>
+<p>You can also solve this problem by avoiding whitespace nodes between <code>&lt;li&gt;</code> items:</p>
+<pre><code class="language-html-nolint">&lt;li&gt;
+  ...
+&lt;/li&gt;&lt;li&gt;
+  ...
+&lt;/li&gt;
+</code></pre>
+</li>
+</ul>
+<h3 id="working_with_whitespace_in_the_dom">Working with whitespace in the DOM</h3>
+<p>As mentioned previously, whitespace is <a href="#collapsing_and_transformation">collapsed and trimmed</a> when rendered, but preserved in the DOM. This may present some pitfalls when trying to do <a href="../../../../browser/document_object_model/index.html">DOM</a> manipulation in JavaScript. For example, if you have a reference to a parent node and want to manipulate its first element child using <a href="../../../../browser/node/firstchild/index.html"><code>Node.firstChild</code></a>, a rogue whitespace node just after the opening parent tag will give you the wrong result. The text node would be selected instead of the element you want to target.</p>
+<p>As another example, if you want to do something to a subset of elements based on whether they are empty (have no child nodes), you could use <a href="../../../../browser/node/haschildnodes/index.html"><code>Node.hasChildNodes()</code></a>. But if any of those elements contain text nodes, you could end up with false results.</p>
+<p>The following JavaScript code shows several functions that deal with whitespace in the DOM:</p>
+<pre><code class="language-js">/**
+ * Throughout, whitespace is defined as one of the characters
+ *  &quot;\t&quot; TAB \u0009
+ *  &quot;\n&quot; LF  \u000A
+ *  &quot;\r&quot; CR  \u000D
+ *  &quot; &quot;  SPC \u0020
+ *
+ * This does not use JavaScript's &quot;\s&quot; because that includes non-breaking
+ * spaces (and also some other characters).
+ */
+
+/**
+ * Determine whether a node's text content is entirely whitespace.
+ *
+ * @param nod  A node implementing the `CharacterData` interface (i.e.,
+ *             a `Text`, `Comment`, or `CDATASection` node)
+ * @return     `true` if all of the text content of `nod` is whitespace,
+ *             otherwise `false`.
+ */
+function isAllWs(nod) {
+  return !/[^\t\n\r ]/.test(nod.textContent);
+}
+
+/**
+ * Determine if a node should be ignored by the iterator functions.
+ *
+ * @param nod  An object implementing the `Node` interface.
+ * @return     `true` if the node is:
+ *                1) A `Text` node that is all whitespace
+ *                2) A `Comment` node
+ *             and otherwise `false`.
+ */
+function isIgnorable(nod) {
+  return (
+    nod.nodeType === 8 || // a comment node
+    (nod.nodeType === 3 &amp;&amp; isAllWs(nod))
+  ); // a text node, all ws
+}
+
+/**
+ * Version of `previousSibling` that skips nodes that are entirely
+ * whitespace or comments. (Normally `previousSibling` is a property
+ * of all DOM nodes that gives the sibling node, the node that is
+ * a child of the same parent, that occurs immediately before the
+ * reference node.)
+ *
+ * @param sib  The reference node.
+ * @return     The closest previous sibling to `sib` that is not
+ *             ignorable according to `isIgnorable`, or `null` if
+ *             no such node exists.
+ */
+function nodeBefore(sib) {
+  while ((sib = sib.previousSibling)) {
+    if (!isIgnorable(sib)) {
+      return sib;
+    }
+  }
+  return null;
+}
+
+/**
+ * Version of `nextSibling` that skips nodes that are entirely
+ * whitespace or comments.
+ *
+ * @param sib  The reference node.
+ * @return     The closest next sibling to `sib` that is not
+ *             ignorable according to `isIgnorable`, or `null`
+ *             if no such node exists.
+ */
+function nodeAfter(sib) {
+  while ((sib = sib.nextSibling)) {
+    if (!isIgnorable(sib)) {
+      return sib;
+    }
+  }
+  return null;
+}
+
+/**
+ * Version of `lastChild` that skips nodes that are entirely
+ * whitespace or comments. (Normally `lastChild` is a property
+ * of all DOM nodes that gives the last of the nodes contained
+ * directly in the reference node.)
+ *
+ * @param sib  The reference node.
+ * @return     The last child of `sib` that is not ignorable
+ *             according to `isIgnorable`, or `null` if no
+ *             such node exists.
+ */
+function lastChild(par) {
+  let res = par.lastChild;
+  while (res) {
+    if (!isIgnorable(res)) {
+      return res;
+    }
+    res = res.previousSibling;
+  }
+  return null;
+}
+
+/**
+ * Version of `firstChild` that skips nodes that are entirely
+ * whitespace and comments.
+ *
+ * @param sib  The reference node.
+ * @return     The first child of `sib` that is not ignorable
+ *             according to `isIgnorable`, or `null` if no
+ *             such node exists.
+ */
+function firstChild(par) {
+  let res = par.firstChild;
+  while (res) {
+    if (!isIgnorable(res)) {
+      return res;
+    }
+    res = res.nextSibling;
+  }
+  return null;
+}
+
+/**
+ * Version of `data` that doesn't include whitespace at the beginning
+ * and end and normalizes all whitespace to a single space. (Normally
+ * `data` is a property of text nodes that gives the text of the node.)
+ *
+ * @param txt  The text node whose data should be returned
+ * @return     A string giving the contents of the text node with
+ *             whitespace collapsed.
+ */
+function dataOf(txt) {
+  let data = txt.textContent;
+  data = data.replace(/[\t\n\r ]+/g, &quot; &quot;);
+  if (data[0] === &quot; &quot;) {
+    data = data.substring(1, data.length);
+  }
+  if (data[data.length - 1] === &quot; &quot;) {
+    data = data.substring(0, data.length - 1);
+  }
+  return data;
+}
+</code></pre>
+<p>The following code demonstrates the use of the functions above. It iterates over the children of an element (whose children are all elements) to find the one whose text is <code>&quot;This is the third paragraph&quot;</code>, and then changes the class attribute and the contents of that paragraph.</p>
+<pre><code class="language-js">let cur = firstChild(document.getElementById(&quot;test&quot;));
+while (cur) {
+  if (dataOf(cur.firstChild) === &quot;This is the third paragraph.&quot;) {
+    cur.className = &quot;magic&quot;;
+    cur.firstChild.textContent = &quot;This is the magic paragraph.&quot;;
+  }
+  cur = nodeAfter(cur);
+}
+</code></pre>
+<hr><p class="meta">“Handling whitespace” by <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Text/Whitespace/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Text/Whitespace">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../../nav-css.js"></script><script src="../../../../../site.js"></script></body></html>

@@ -1,0 +1,311 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Accessing up-to-date state from within a callback</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Accessing up-to-date state from within a callback</h1>
+<p class="meta"><b>283 votes</b> · asked 2019-09-08 by rod · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">react-hooks</span> · <a href="https://stackoverflow.com/questions/57847594/accessing-up-to-date-state-from-within-a-callback">original on Stack Overflow</a></p>
+<p>We use a third party library (over which there is limited control) that takes a callback as argument to a function. What is the correct way to provide that callback with the latest state? In class components, this would be done through the use of <code>this</code>. In React hooks, due to the way state is encapsulated in the functions of <code>React.useState()</code>, if a callback <em>gets</em> the state through <code>React.useState()</code>, it will be stale (the value when the callback was setup). But if it <em>sets</em> the state, it will have access to the latest state through the passed argument. This means we can potentially get the latest state in such a callback with React hooks by <em>setting</em> the state to be the same as it was. This works, but is counter-intuitive.</p>
+<p>With the following code, every time the callback accesses it, it's back at its default value. The console will keep printing <code>Count is: 0</code> no matter how many times I click.</p>
+<pre><code>function Card(title) {
+  const [count, setCount] = React.useState(0)
+  const [callbackSetup, setCallbackSetup] = React.useState(false)
+  
+  function setupConsoleCallback(callback) {
+    console.log(&quot;Setting up callback&quot;)
+    setInterval(callback, 3000)
+  }
+
+  function clickHandler() {
+    setCount(count+1);
+    if (!callbackSetup) {
+      setupConsoleCallback(() =&gt; {console.log(`Count is: ${count}`)})
+      setCallbackSetup(true)
+    }
+  }
+  
+  
+  return (&lt;div&gt;
+      Active count {count} &lt;br/&gt;
+      &lt;button onClick={clickHandler}&gt;Increment&lt;/button&gt;
+    &lt;/div&gt;);
+  
+}
+
+const el = document.querySelector(&quot;#root&quot;);
+ReactDOM.render(&lt;Card title='Example Component' /&gt;, el);
+</code></pre>
+<p><a href="https://codepen.io/rodh/pen/zYORLvL" rel="noreferrer">CodePen</a></p>
+<p>I've had no problem setting state within a callback, only in accessing the latest state.</p>
+<p>If I was to take a guess, I'd think that any change of state creates a new instance of the Card function. And that the callback is referring to the old one. Based on the documentation at <a href="https://reactjs.org/docs/hooks-reference.html#functional-updates" rel="noreferrer">https://reactjs.org/docs/hooks-reference.html#functional-updates</a>, I had an idea to take the approach of calling setState in the callback, and passing a function to setState, to see if I could access the current state from within setState. Replacing</p>
+<pre><code>setupConsoleCallback(() =&gt; {console.log(`Count is: ${count}`)})
+</code></pre>
+<p>with</p>
+<pre><code>setupConsoleCallback(() =&gt; {setCount(prevCount =&gt; {console.log(`Count is: ${prevCount}`); return prevCount})})
+</code></pre>
+<p><a href="https://codepen.io/rodh/pen/OJLQwOW" rel="noreferrer">CodePen</a></p>
+<p><em>Does</em> work. I need to call setState to access the previous state. Even though I have no intention of setting the state.</p>
+<p>How can I access the latest state information from within a callback?</p>
+
+<div class="ans acc"><p class="meta"><b>308 votes</b> · ✔ accepted answer · by Brandon · 2020-03-11 · <a href="https://stackoverflow.com/a/60643670">original</a></p><p>For your scenario (where you cannot keep creating new callbacks and passing them to your 3rd party library), you can use <code>useRef</code> to keep a mutable object with the current state.  Like so:</p>
+
+<pre><code>function Card(title) {
+  const [count, setCount] = React.useState(0)
+  const [callbackSetup, setCallbackSetup] = React.useState(false)
+  const stateRef = useRef();
+
+  // make stateRef always have the current count
+  // your "fixed" callbacks can refer to this object whenever
+  // they need the current value.  Note: the callbacks will not
+  // be reactive - they will not re-run the instant state changes,
+  // but they *will* see the current value whenever they do run
+  stateRef.current = count;
+
+  function setupConsoleCallback(callback) {
+    console.log("Setting up callback")
+    setInterval(callback, 3000)
+  }
+
+  function clickHandler() {
+    setCount(count+1);
+    if (!callbackSetup) {
+      setupConsoleCallback(() =&gt; {console.log(`Count is: ${stateRef.current}`)})
+      setCallbackSetup(true)
+    }
+  }
+
+
+  return (&lt;div&gt;
+      Active count {count} &lt;br/&gt;
+      &lt;button onClick={clickHandler}&gt;Increment&lt;/button&gt;
+    &lt;/div&gt;);
+
+}
+</code></pre>
+
+<p>Your callback can refer to the mutable object to "read" the current state.  It will capture the mutable object in its closure, and every render the mutable object will be updated with the current state value.</p>
+</div>
+<div class="ans"><p class="meta"><b>78 votes</b> · by Aminadav Glickshtein · 2020-07-22 · <a href="https://stackoverflow.com/a/63039797">original</a></p><p>You can use <a href="https://www.npmjs.com/package/react-usestateref" rel="noreferrer">the <code>react-usestateref</code> NPM package</a> (disclosure: I am its creator), which creates a modified <code>useState</code> that implements the <code>useRef</code> approach in Brandon's answer. This <code>useState</code> is a compatible drop-in replacement for the standard React <code>useState</code>, that also gives you a mutable reference that always holds the current state.</p>
+<p>You use it like this:</p>
+<pre class="lang-js prettyprint-override"><code>import useState from 'react-usestateref';
+
+...
+
+// inside the component:
+const [count, setCount, countRef] = useState(0);
+
+// countRef.current always gives you the latest state -- it's
+// automatically updated whenever you call 'setCount'.
+
+...
+
+console.log(countRef.current);
+setCount(20);
+console.log(countRef.current);     // logs '20'
+</code></pre>
+<hr />
+<p>Another approach, instead of using <code>useRef</code> or modifying <code>useState</code>, is to use the fact that, if you call <code>setState</code> with a callback, it passes the current state value into that callback; so you can write:</p>
+<pre class="lang-js prettyprint-override"><code>const [state, setState] = useState(defaultValue);
+
+useEffect(() =&gt; {
+   var currentState;
+   setState(currentState_ =&gt; {
+      currentState = currentState_;
+      return currentState_;  // don't actually change the state
+   })
+   alert(currentState); // the current state.
+})
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>55 votes</b> · by davnicwil · 2020-06-18 · <a href="https://stackoverflow.com/a/62453660">original</a></p><p>I encountered a similar bug trying to do exactly the same thing you're doing in your example - using a <code>setInterval</code> on a callback that references <code>props</code> or <code>state</code> from a React component.</p>
+<p>Hopefully I can add to the good answers already here by coming at the problem from a slightly different direction - the realisation that it's not even a React problem, but a plain old Javascript problem.</p>
+<p>I think what catches one out here is thinking in terms of the React hooks model, where the state variable, just a local variable after all, can be treated as though it's stateful within the context of the React component. You can be sure that at runtime, the value of the variable will always be whatever React is holding under the hood for that particular piece of state.</p>
+<p>However, as soon as you break out of the React component context - using the variable in a function inside a <code>setInterval</code> for instance, the abstraction breaks and you're back to the truth that that state variable really is just a local variable holding a value.</p>
+<p>The abstraction allows you to write code <em>as if</em> the value at runtime will always reflect what's in state. In the context of React, this is the case, because what happens is whenever you set the state the entire function runs again and the value of the variable is set by React to whatever the updated state value is. Inside the callback, however, no such thing happens - that variable doesn't magically update to reflect the underlying React state value at call time. It just is what it is when the callback was defined (in this case <code>0</code>), and never changes.</p>
+<p>Here's where we get to the solution: if the value pointed to by that local variable is in fact a <em>reference</em> to a mutable object, then things change. The value (which is the reference) remains constant on the stack, but the mutable value(s) referenced by it on the heap <em>can</em> be changed.</p>
+<p>This is why the technique in the accepted answer works - a React ref provides exactly such a reference to a mutable object. But I think it's really important to emphasise that the 'React' part of this is just a coincidence. The solution, like the problem, has nothing to do with React per-se, it's just that a React ref happens to be one way to get a reference to a mutable object.</p>
+<p>You can also use, for instance, a plain Javascript class, holding its reference in React state. To be clear, I'm not suggesting this is a better solution or even advisable (it probably isn't!) but just using it to illustrate the point that there is no 'React' aspect to this solution - it's just Javascript:</p>
+<pre><code>class Count {
+  constructor (val) { this.val = val }
+  get () { return this.val }
+  
+  update (val) {
+    this.val += val
+    return this
+  }
+}
+
+function Card(title) {
+  const [count, setCount] = React.useState(new Count(0))
+  const [callbackSetup, setCallbackSetup] = React.useState(false)
+  
+  function setupConsoleCallback(callback) {
+    console.log(&quot;Setting up callback&quot;)
+    setInterval(callback, 3000)
+  }
+
+  function clickHandler() {
+    setCount(count.update(1));
+    if (!callbackSetup) {
+      setupConsoleCallback(() =&gt; {console.log(`Count is: ${count.get()}`)})
+      setCallbackSetup(true)
+    }
+  }
+  
+  
+  return (
+    &lt;div&gt;
+      Active count {count.get()} &lt;br/&gt;
+      &lt;button onClick={clickHandler}&gt;Increment&lt;/button&gt;
+    &lt;/div&gt;
+  )
+}
+
+const el = document.querySelector(&quot;#root&quot;);
+ReactDOM.render(&lt;Card title='Example Component' /&gt;, el);
+</code></pre>
+<p>You can see there that simply by having the state point to a reference, that doesn't change, and mutating the underlying values that the reference points to, you get the behaviour you're after both in the <code>setInterval</code> closure and in the React component.</p>
+<p>Again, this is not idiomatic React, but just illustrates the point about references being the ultimate issue here. Hope it's helpful!</p>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by NearHuscarl · 2020-09-02 · <a href="https://stackoverflow.com/a/63703951">original</a></p><p>You can access the latest <code>state</code> in <code>setState</code> callback. But the intention is not clear, we never want to <code>setState</code> in this case, it may confuse other people when they read your code. So you may want to wrap it in another hook that can express what you want better</p>
+<pre><code>function useExtendedState&lt;T&gt;(initialState: T) {
+  const [state, setState] = React.useState&lt;T&gt;(initialState);
+  const getLatestState = () =&gt; {
+    return new Promise&lt;T&gt;((resolve, reject) =&gt; {
+      setState((s) =&gt; {
+        resolve(s);
+        return s;
+      });
+    });
+  };
+
+  return [state, setState, getLatestState] as const;
+}
+</code></pre>
+<h3>Usage</h3>
+<pre><code>const [counter, setCounter, getCounter] = useExtendedState(0);
+
+...
+
+getCounter().then((counter) =&gt; /* ... */)
+
+// you can also use await in async callback
+const counter = await getCounter();
+</code></pre>
+<h2>Live Demo</h2>
+<p><a href="https://codesandbox.io/s/getlateststate-ute2r?file=/src/App.tsx" rel="noreferrer"><img src="https://codesandbox.io/static/img/play-codesandbox.svg" alt="Edit GetLatestState" /></a></p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Miroslav Glamuzina · 2019-09-12 · <a href="https://stackoverflow.com/a/57915608">original</a></p><p>Instead of trying to access the most recent state within a callback, use <code>useEffect</code>. Setting your state with the function returned from <code>setState</code> will not immediately update your value. The state updates are batched and updated </p>
+
+<p>It may help if you think of <code>useEffect()</code> like <code>setState</code>'s second parameter (from class based components). </p>
+
+<p>If you want to do an operation with the most recent state, use <code>useEffect()</code> which will be hit when the state changes:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="true">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const {
+  useState,
+  useEffect
+} = React;
+
+function App() {
+  const [count, setCount] = useState(0);
+  const decrement = () =&gt; setCount(count-1);
+  const increment = () =&gt; setCount(count+1);
+  
+  useEffect(() =&gt; {
+    console.log("useEffect", count);
+  }, [count]);
+  console.log("render", count);
+  
+  return ( 
+    &lt;div className="App"&gt;
+      &lt;p&gt;{count}&lt;/p&gt; 
+      &lt;button onClick={decrement}&gt;-&lt;/button&gt; 
+      &lt;button onClick={increment}&gt;+&lt;/button&gt; 
+    &lt;/div&gt;
+  );
+}
+
+const rootElement = document.getElementById("root");
+ReactDOM.render( &lt; App / &gt; , rootElement);</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/react/16.8.6/umd/react.production.min.js"&gt;&lt;/script&gt;
+&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/16.8.6/umd/react-dom.production.min.js"&gt;&lt;/script&gt;
+
+&lt;div id="root"&gt;&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<p><strong>Update</strong></p>
+
+<p>You can create a hook for your <code>setInterval</code> and call it like this:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="true">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const {
+  useState,
+  useEffect,
+  useRef
+} = React;
+
+function useInterval(callback, delay) {
+  const savedCallback = useRef();
+
+  // Remember the latest callback.
+  useEffect(() =&gt; {
+    savedCallback.current = callback;
+  }, [callback]);
+
+  // Set up the interval.
+  useEffect(() =&gt; {
+    function tick() {
+       savedCallback.current();
+    }
+    if (delay !== null) {
+      let id = setInterval(tick, delay);
+      return () =&gt; clearInterval(id);
+    }
+  }, [delay]);
+}
+
+
+function Card(title) {
+  const [count, setCount] = useState(0);
+  const callbackFunction = () =&gt; { 
+    console.log(count);
+  };
+  useInterval(callbackFunction, 3000); 
+  
+  useEffect(()=&gt;{
+    console.log('Count has been updated!');
+  }, [count]); 
+  
+  return (&lt;div&gt;
+      Active count {count} &lt;br/&gt;
+      &lt;button onClick={()=&gt;setCount(count+1)}&gt;Increment&lt;/button&gt;
+    &lt;/div&gt;); 
+}
+
+const el = document.querySelector("#root");
+ReactDOM.render(&lt;Card title='Example Component'/&gt;, el);</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/react/16.8.6/umd/react.production.min.js"&gt;&lt;/script&gt;
+&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/16.8.6/umd/react-dom.production.min.js"&gt;&lt;/script&gt;
+
+&lt;div id="root"&gt;&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<p><a href="https://overreacted.io/a-complete-guide-to-useeffect/" rel="nofollow noreferrer">Some further info on <code>useEffect()</code></a></p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by T. Dayya · 2020-03-11 · <a href="https://stackoverflow.com/a/60643553">original</a></p><p>The only method i know is to call the setState(current_value => ...) function and use the current_value in ur logic. Just make sure you return it back. Ex:</p>
+
+<pre><code>const myPollingFunction = () =&gt; {
+    setInterval(() =&gt; {
+        setState(latest_value =&gt; {
+            // do something with latest_value
+            return latest_value;    
+        }
+    }, 1000);
+};
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 12 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

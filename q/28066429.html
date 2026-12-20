@@ -1,0 +1,120 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Promise.all: Order of resolved values</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Promise.all: Order of resolved values</h1>
+<p class="meta"><b>317 votes</b> · asked 2015-01-21 by Thorben Croisé · <span class="tag">javascript</span><span class="tag">promise</span><span class="tag">es6-promise</span> · <a href="https://stackoverflow.com/questions/28066429/promise-all-order-of-resolved-values">original on Stack Overflow</a></p>
+<p>Looking at <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all">MDN</a> it looks like the <code>values</code> passed to the <code>then()</code> callback of Promise.all contains the values in the order of the promises. For example:</p>
+
+<pre><code>var somePromises = [1, 2, 3, 4, 5].map(Promise.resolve);
+return Promise.all(somePromises).then(function(results) {
+  console.log(results) //  is [1, 2, 3, 4, 5] the guaranteed result?
+});
+</code></pre>
+
+<p>Can anybody quote a spec stating in which order <code>values</code> should be in?</p>
+
+<p>PS: Running code like that showed that this seems to be true although that is of course no proof - it could have been coincidence.</p>
+
+<div class="ans acc"><p class="meta"><b>433 votes</b> · ✔ accepted answer · by Etheryte · 2015-01-21 · <a href="https://stackoverflow.com/a/28066851">original</a></p><p>Shortly, <a href="https://www.karltarvas.com/2015/01/21/order-of-resolved-values-in-promise-all.html" rel="noreferrer"><strong>the order is preserved</strong></a>.</p>
+<p>Following the spec you linked to, <a href="https://tc39.es/ecma262/#sec-promise.all" rel="noreferrer"><code>Promise.all(iterable)</code></a> takes an <a href="https://tc39.es/ecma262/#sec-iterator-interface" rel="noreferrer"><code>iterable</code></a> as a parameter and internally calls <a href="https://tc39.es/ecma262/#sec-performpromiseall" rel="noreferrer"><code>PerformPromiseAll(iterator, constructor, resultCapability)</code></a> with it, where the latter loops over <code>iterable</code> using <a href="https://tc39.es/ecma262/#sec-iteratorstep" rel="noreferrer"><code>IteratorStep(iterator)</code></a>.</p>
+<p>Resolving is implemented via <a href="https://tc39.es/ecma262/#sec-promise.all-resolve-element-functions" rel="noreferrer"><code>Promise.all() Resolve</code></a> where each resolved promise has an internal <code>[[Index]]</code> slot, which marks the index of the promise in the original input.</p>
+<hr>
+<p>All this means the output is strictly ordered given the iterable you pass to Promise.all() is strictly ordered (for example, an array).</p>
+<p>You can see this in action in the below fiddle (ES6):</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// Used to display results
+const write = msg =&gt; {
+  document.body.appendChild(document.createElement('div')).innerHTML = msg;
+};
+
+// Different speed async operations
+const slow = new Promise(resolve =&gt; {
+  setTimeout(resolve, 200, 'slow');
+});
+const instant = 'instant';
+const quick = new Promise(resolve =&gt; {
+  setTimeout(resolve, 50, 'quick');
+});
+
+// The order is preserved regardless of what resolved first
+Promise.all([slow, instant, quick]).then(responses =&gt; {
+  responses.map(response =&gt; write(response));
+});</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>119 votes</b> · by Benny Neugebauer · 2018-02-15 · <a href="https://stackoverflow.com/a/48813515">original</a></p><p>As the previous answers have already stated, <code>Promise.all</code> aggregates all resolved values with an array corresponding to the input order of the original Promises (see <a href="https://www.w3.org/2001/tag/doc/promises-guide#aggregating-promises" rel="noreferrer">Aggregating Promises</a>). </p>
+
+<p>However, I would like to point out, that the order is only preserved on the client side!</p>
+
+<p>To the developer it looks like the Promises were fulfilled in order but in reality, the Promises are processed at different speeds. This is important to know when you work with a remote backend because the backend might receive your Promises in a different order.</p>
+
+<p>Here is an example that demonstrates the issue by using timeouts:</p>
+
+<p><strong>Promise.all</strong></p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const myPromises = [
+  new Promise((resolve) =&gt; setTimeout(() =&gt; {resolve('A (slow)'); console.log('A (slow)')}, 1000)),
+  new Promise((resolve) =&gt; setTimeout(() =&gt; {resolve('B (slower)'); console.log('B (slower)')}, 2000)),
+  new Promise((resolve) =&gt; setTimeout(() =&gt; {resolve('C (fast)'); console.log('C (fast)')}, 10))
+];
+
+Promise.all(myPromises).then(console.log)</code></pre>
+</div>
+</div>
+</p>
+
+<p>In the code shown above, three Promises (A, B, C) are given to <code>Promise.all</code>. The three Promises execute at different speeds (C being the fastest and B being the slowest). That's why the <code>console.log</code> statements of the Promises show up in this order:</p>
+
+<pre><code>C (fast) 
+A (slow)
+B (slower)
+</code></pre>
+
+<p>If the Promises are AJAX calls, then a remote backend will receive these values in this order. But on the client side <code>Promise.all</code> ensures that the results are ordered according to the original positions of the <code>myPromises</code> array. That's why the final result is:</p>
+
+<pre><code>['A (slow)', 'B (slower)', 'C (fast)']
+</code></pre>
+
+<p>If you want to guarantee also the actual execution of your Promises, then you would need a concept like a Promise queue. Here is an example using <a href="https://www.npmjs.com/package/p-queue" rel="noreferrer">p-queue</a> (be careful, you need to wrap all Promises in functions):</p>
+
+<p><strong>Sequential Promise Queue</strong></p>
+
+<pre><code>const PQueue = require('p-queue');
+const queue = new PQueue({concurrency: 1});
+
+// Thunked Promises:
+const myPromises = [
+  () =&gt; new Promise((resolve) =&gt; setTimeout(() =&gt; {
+    resolve('A (slow)');
+    console.log('A (slow)');
+  }, 1000)),
+  () =&gt; new Promise((resolve) =&gt; setTimeout(() =&gt; {
+    resolve('B (slower)');
+    console.log('B (slower)');
+  }, 2000)),
+  () =&gt; new Promise((resolve) =&gt; setTimeout(() =&gt; {
+    resolve('C (fast)');
+    console.log('C (fast)');
+  }, 10))
+];
+
+queue.addAll(myPromises).then(console.log);
+</code></pre>
+
+<p><strong>Result</strong></p>
+
+<pre><code>A (slow)
+B (slower)
+C (fast)
+
+['A (slow)', 'B (slower)', 'C (fast)']
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>38 votes</b> · by Bergi · 2015-01-21 · <a href="https://stackoverflow.com/a/28066825">original</a></p><p>Yes, the values in <code>results</code> are in the same order as the <code>promises</code>.</p>
+
+<p>One might cite the <a href="http://www.ecma-international.org/ecma-262/6.0#sec-promise.all" rel="noreferrer">ES6 spec on <code>Promise.all</code></a>, though it's a bit convoluted due to the used iterator api and generic promise constructor. However, you'll notice that each resolver callback has an <code>[[index]]</code> attribute which is created in the promise-array iteration and used for setting the values on the result array.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

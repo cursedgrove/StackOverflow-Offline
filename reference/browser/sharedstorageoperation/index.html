@@ -1,0 +1,144 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SharedStorageOperation</title><link rel="stylesheet" href="../../../style.css"></head><body data-root="../../../" data-section="reference" data-tree="browser" data-path="sharedstorageoperation"><main><h1>SharedStorageOperation</h1><p>The <strong><code>SharedStorageOperation</code></strong> interface of the <a href="../shared_storage_api/index.html"><code>Shared Storage API</code></a> represents the base class for all output gate operation types.</p>
+<p>The output gate types are detailed below:</p>
+<table class="no-markdown">
+  <thead>
+    <tr>
+      <th>Name</th>
+      <th>Description</th>
+      <th>Defined by</th>
+      <th>Invoked by</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>URL Selection</td>
+      <td>Used to select a URL to display to the user based on shared storage data.</td>
+      <td><a href="../sharedstorageselecturloperation/index.html"><code>SharedStorageSelectURLOperation</code></a></td>
+      <td><a href="../windowsharedstorage/selecturl/index.html"><code>selectURL()</code></a></td>
+    </tr>
+    <tr>
+      <td>Run</td>
+      <td>A generic way to process some shared storage data. Used, for example, by the <a href="https://privacysandbox.google.com/private-advertising/private-aggregation">Private Aggregation API</a> to process shared storage data and generate aggregated reports. </td>
+      <td><a href="../sharedstoragerunoperation/index.html"><code>SharedStorageRunOperation</code></a></td>
+      <td><a href="../windowsharedstorage/run/index.html"><code>run()</code></a></td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="examples">Examples</h2>
+<h3 id="defining_individual_operations">Defining individual operations</h3>
+<p>Many shared storage worklet module scripts only define and register a single operation; you can see examples on the <a href="../sharedstorageselecturloperation/index.html"><code>SharedStorageSelectURLOperation</code></a> and <a href="../sharedstoragerunoperation/index.html"><code>SharedStorageRunOperation</code></a> pages.</p>
+<h3 id="defining_multiple_operations">Defining multiple operations</h3>
+<p>In more advanced cases, it is possible to define and register multiple operations in the same shared storage worklet module script with different names. In the following worklet module script, we define a URL Selection operation called <code>SelectURLOperation</code> that selects a URL for A/B testing, and a Run operation called <code>ExperimentGroupReportingOperation</code>, which runs a histogram report based on the user's A/B testing group:</p>
+<pre><code class="language-js">// ab-testing-worklet.js
+
+class SelectURLOperation {
+  async run(urls, data) {
+    // Read the user's group from shared storage
+    const experimentGroup = await sharedStorage.get(&quot;ab-testing-group&quot;);
+
+    // Log to console for the demo
+    console.log(`urls = ${JSON.stringify(urls)}`);
+    console.log(`data = ${JSON.stringify(data)}`);
+    console.log(`ab-testing-group in shared storage is ${experimentGroup}`);
+
+    // Return the index of the group
+    return data.indexOf(experimentGroup);
+  }
+}
+
+function getBucketForTestingGroup(testingGroup) {
+  switch (testingGroup) {
+    case &quot;control&quot;:
+      return 0;
+    case &quot;experiment-a&quot;:
+      return 1;
+    case &quot;experiment-b&quot;:
+      return 2;
+  }
+}
+
+class ExperimentGroupReportingOperation {
+  async run() {
+    const experimentGroup = await sharedStorage.get(&quot;ab-testing-group&quot;);
+
+    const bucket = BigInt(getBucketForTestingGroup(experimentGroup));
+    privateAggregation.contributeToHistogram({ bucket, value: 1 });
+  }
+}
+
+// Register the operations
+register(&quot;ab-testing&quot;, SelectURLOperation);
+register(&quot;experiment-group-reporting&quot;, ExperimentGroupReportingOperation);
+</code></pre>
+<p>In the main browsing context, these operations are invoked by <a href="../windowsharedstorage/selecturl/index.html"><code>selectURL()</code></a> and <a href="../windowsharedstorage/run/index.html"><code>run()</code></a>, respectively. The operations to invoke via these methods are selected using the names they were registered with, and they are also required to conform to the structures defined by the <a href="../sharedstorageselecturloperation/index.html"><code>SharedStorageSelectURLOperation</code></a> and <a href="../sharedstoragerunoperation/index.html"><code>SharedStorageRunOperation</code></a> classes and their <code>run()</code> methods.</p>
+<pre><code class="language-js">// For demo purposes. The hostname is used to determine the usage of
+// development localhost URL vs production URL
+const contentProducerUrl = window.location.host;
+
+// Map the experiment groups to the URLs
+const EXPERIMENT_MAP = [
+  {
+    group: &quot;control&quot;,
+    url: `https://${contentProducerUrl}/ads/default-ad.html`,
+  },
+  {
+    group: &quot;experiment-a&quot;,
+    url: `https://${contentProducerUrl}/ads/experiment-ad-a.html`,
+  },
+  {
+    group: &quot;experiment-b&quot;,
+    url: `https://${contentProducerUrl}/ads/experiment-ad-b.html`,
+  },
+];
+
+// Choose a random group for the initial experiment
+function getRandomExperiment() {
+  const randomIndex = Math.floor(Math.random() * EXPERIMENT_MAP.length);
+  return EXPERIMENT_MAP[randomIndex].group;
+}
+
+async function injectAd() {
+  // Load the worklet module
+  await window.sharedStorage.worklet.addModule(&quot;ab-testing-worklet.js&quot;);
+
+  // Set the initial value in the storage to a random experiment group
+  window.sharedStorage.set(&quot;ab-testing-group&quot;, getRandomExperiment(), {
+    ignoreIfPresent: true,
+  });
+
+  const urls = EXPERIMENT_MAP.map(({ url }) =&gt; ({ url }));
+  const groups = EXPERIMENT_MAP.map(({ group }) =&gt; group);
+
+  // Resolve the selectURL call to a fenced frame config only when it exists on the page
+  const resolveToConfig = typeof window.FencedFrameConfig !== &quot;undefined&quot;;
+
+  // Run the URL selection operation to select an ad based on the experiment group in shared storage
+  const selectedUrl = await window.sharedStorage.selectURL(&quot;ab-testing&quot;, urls, {
+    data: groups,
+    resolveToConfig,
+    keepAlive: true,
+  });
+
+  const adSlot = document.getElementById(&quot;ad-slot&quot;);
+
+  if (resolveToConfig &amp;&amp; selectedUrl instanceof FencedFrameConfig) {
+    adSlot.config = selectedUrl;
+  } else {
+    adSlot.src = selectedUrl;
+  }
+
+  // Run the reporting operation
+  await window.sharedStorage.run(&quot;experiment-group-reporting&quot;);
+}
+
+injectAd();
+</code></pre>
+<h2 id="specifications">Specifications</h2>
+<p>Not part of a current standard.</p>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>No data for this feature.</p>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../shared_storage_api/index.html">Shared Storage API</a></li>
+</ul>
+<hr><p class="meta">“SharedStorageOperation” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/SharedStorageOperation/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/SharedStorageOperation">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../nav-browser.js"></script><script src="../../../site.js"></script></body></html>

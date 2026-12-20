@@ -1,0 +1,275 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fetch: reject promise and catch the error if status is not OK?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Fetch: reject promise and catch the error if status is not OK?</h1>
+<p class="meta"><b>272 votes</b> · asked 2016-07-06 by Vlady Veselinov · <span class="tag">javascript</span><span class="tag">redux</span><span class="tag">fetch-api</span> · <a href="https://stackoverflow.com/questions/38235715/fetch-reject-promise-and-catch-the-error-if-status-is-not-ok">original on Stack Overflow</a></p>
+<p>Here's what I have going:</p>
+
+<pre><code>import 'whatwg-fetch';
+
+function fetchVehicle(id) {
+    return dispatch =&gt; {
+        return dispatch({
+            type: 'FETCH_VEHICLE',
+            payload: fetch(`http://swapi.co/api/vehicles/${id}/`)
+                .then(status)
+                .then(res =&gt; res.json())            
+                .catch(error =&gt; {
+                    throw(error);
+                })
+            });
+    };
+}
+
+function status(res) {
+    if (!res.ok) {
+        return Promise.reject()
+    }
+    return res;
+}
+</code></pre>
+
+<p>EDIT: The promise doesn't get rejected, that's what I'm trying to figure out.</p>
+
+<p>I'm using this <a href="https://github.com/github/fetch" rel="noreferrer">fetch polyfill</a> in Redux with <a href="https://github.com/pburtchaell/redux-promise-middleware" rel="noreferrer">redux-promise-middleware</a>.</p>
+
+<div class="ans acc"><p class="meta"><b>566 votes</b> · ✔ accepted answer · by fny · 2016-07-06 · <a href="https://stackoverflow.com/a/38236296">original</a></p><p><a href="https://developer.mozilla.org/en-US/docs/Web/API/WindowOrWorkerGlobalScope/fetch" rel="noreferrer">Fetch</a> promises only reject with a TypeError when a network error occurs. Since 4xx and 5xx responses aren't network errors, there's nothing to catch. You'll need to throw an error yourself to use <code>Promise#catch</code>.</p>
+<p>A <a href="https://developer.mozilla.org/en-US/docs/Web/API/Response" rel="noreferrer">fetch Response</a> conveniently supplies an <a href="https://developer.mozilla.org/en-US/docs/Web/API/Response/ok" rel="noreferrer"><code>ok</code> </a>, which tells you whether the request succeeded. Something like this should do the trick:</p>
+<pre><code>fetch(url).then((response) =&gt; {
+  if (response.ok) {
+    return response.json();
+  }
+  throw new Error('Something went wrong');
+})
+.then((responseJson) =&gt; {
+  // Do something with the response
+})
+.catch((error) =&gt; {
+  console.log(error)
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>90 votes</b> · by ohho · 2021-05-23 · <a href="https://stackoverflow.com/a/67660773">original</a></p><p>The following <code>login with username and password</code> example shows how to:</p>
+<ol>
+<li>Check <code>response.ok</code></li>
+<li><code>reject</code> if not OK, instead of throw an error</li>
+<li>Further process any error hints from server, e.g. validation issues</li>
+</ol>
+<pre><code>login() {
+  const url = &quot;https://example.com/api/users/login&quot;;
+  const headers = {
+    Accept: &quot;application/json&quot;,
+    &quot;Content-Type&quot;: &quot;application/json&quot;,
+  };
+  fetch(url, {
+    method: &quot;POST&quot;,
+    headers,
+    body: JSON.stringify({
+      email: this.username,
+      password: this.password,
+    }),
+  })
+    .then((response) =&gt; {
+      // 1. check response.ok
+      if (response.ok) {
+        return response.json();
+      }
+      return Promise.reject(response); // 2. reject instead of throw
+    })
+    .then((json) =&gt; {
+      // all good, token is ready
+      this.store.commit(&quot;token&quot;, json.access_token);
+    })
+    .catch((response) =&gt; {
+      console.log(response.status, response.statusText);
+      // 3. get error messages, if any
+      response.json().then((json: any) =&gt; {
+        console.log(json);
+      })
+    });
+},
+
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>31 votes</b> · by Tomer Omri · 2020-07-07 · <a href="https://stackoverflow.com/a/62774613">original</a></p><p>For me,
+fny answers really got it all. since fetch is not throwing error, we need to throw/handle the error ourselves.
+Posting my solution with async/await. I think it's more strait forward and readable</p>
+<p><strong>Solution 1: Not throwing an error, handle the error ourselves</strong></p>
+<pre><code>  async _fetch(request) {
+    const fetchResult = await fetch(request); //Making the req
+    const result = await fetchResult.json(); // parsing the response
+
+    if (fetchResult.ok) {
+      return result; // return success object
+    }
+
+
+    const responseError = {
+      type: 'Error',
+      message: result.message || 'Something went wrong',
+      data: result.data || '',
+      code: result.code || '',
+    };
+
+    const error = new Error();
+    error.info = responseError;
+
+    return (error);
+  }
+</code></pre>
+<p>Here if we getting an error, we are building an error object, plain JS object and returning it, the con is that we need to handle it outside.
+How to use:</p>
+<pre><code>  const userSaved = await apiCall(data); // calling fetch
+  if (userSaved instanceof Error) {
+    debug.log('Failed saving user', userSaved); // handle error
+
+    return;
+  }
+  debug.log('Success saving user', userSaved); // handle success
+</code></pre>
+<p><strong>Solution 2: Throwing an error, using try/catch</strong></p>
+<pre><code>async _fetch(request) {
+    const fetchResult = await fetch(request);
+    const result = await fetchResult.json();
+
+    if (fetchResult.ok) {
+      return result;
+    }
+
+    const responseError = {
+      type: 'Error',
+      message: result.message || 'Something went wrong',
+      data: result.data || '',
+      code: result.code || '',
+    };
+
+    let error = new Error();
+    error = { ...error, ...responseError };
+    throw (error);
+  }
+</code></pre>
+<p>Here we are throwing and error that we created, since Error ctor approve only string, Im creating the plain Error js object, and the use will be:</p>
+<pre><code>  try {
+    const userSaved = await apiCall(data); // calling fetch
+    debug.log('Success saving user', userSaved); // handle success
+  } catch (e) {
+    debug.log('Failed saving user', userSaved); // handle error
+  }
+</code></pre>
+<p><strong>Solution 3: Using customer error</strong></p>
+<pre><code>  async _fetch(request) {
+    const fetchResult = await fetch(request);
+    const result = await fetchResult.json();
+
+    if (fetchResult.ok) {
+      return result;
+    }
+
+    throw new ClassError(result.message, result.data, result.code);
+  }
+</code></pre>
+<p>And:</p>
+<pre><code>class ClassError extends Error {
+
+  constructor(message = 'Something went wrong', data = '', code = '') {
+    super();
+    this.message = message;
+    this.data = data;
+    this.code = code;
+  }
+
+}
+</code></pre>
+<p>Hope it helped.</p>
+</div>
+<div class="ans"><p class="meta"><b>29 votes</b> · by Vlady Veselinov · 2016-07-06 · <a href="https://stackoverflow.com/a/38236348">original</a></p><p>Thanks for the help everyone, rejecting the promise in <code>.catch()</code> solved my issue:</p>
+
+<pre><code>export function fetchVehicle(id) {
+    return dispatch =&gt; {
+        return dispatch({
+            type: 'FETCH_VEHICLE',
+            payload: fetch(`http://swapi.co/api/vehicles/${id}/`)
+                .then(status)
+                .then(res =&gt; res.json())    
+                .catch(error =&gt; {
+                    return Promise.reject()
+                })
+            });
+    };
+}
+
+
+function status(res) {
+    if (!res.ok) {
+        throw new Error(res.statusText);
+    }
+    return res;
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by Jarod · 2021-03-19 · <a href="https://stackoverflow.com/a/66713599">original</a></p><p>For <strong>TypeScript</strong> what I do is write a <code>fetch</code> wrapper that takes a generic and if the <code>response</code> is <code>ok</code> it will auto <code>.json()</code> and type assert the result, otherwise the wrapper throws the <code>response</code></p>
+<pre class="lang-js prettyprint-override"><code>export const fetcher = async &lt;T&gt;(input: RequestInfo, init?: RequestInit) =&gt; {
+  const response = await fetch(input, init);
+
+  if (!response.ok) {
+    throw response;
+  }
+
+  return response.json() as Promise&lt;T&gt;;
+};
+</code></pre>
+<p>and then I'll catch errors and check if they are an <code>instanceof</code> <code>Response</code>. That way TypeScript knows that <code>error</code> has <code>Response</code> properties such as <code>status</code> <code>statusText</code> <code>body</code> <code>headers</code> etc. and I can apply a custom message for each <code>4xx</code> <code>5xx</code> status code.</p>
+<pre class="lang-js prettyprint-override"><code>try {
+  return await fetcher&lt;LoginResponse&gt;(&quot;http://localhost:8080/login&quot;, {
+    method: &quot;POST&quot;,
+    headers: {
+      Accept: &quot;application/json&quot;,
+      &quot;Content-Type&quot;: &quot;application/json&quot;,
+    },
+    body: JSON.stringify({ email: &quot;user@example.com&quot;, password: &quot;passw0rd&quot; }),
+  });
+} catch (error) {
+  if (error instanceof Response) {
+    switch (error.status) {
+      case 401:
+        throw new Error(&quot;Invalid login credentials&quot;);
+      /* ... */
+      default:
+        throw new Error(`Unknown server error occured: ${error.statusText}`);
+    }
+  }
+  throw new Error(`Something went wrong: ${error.message || error}`);
+}
+</code></pre>
+<p>and if something like a network error occurs it can be caught outside of the <code>instanceof</code> <code>Response</code> check with a more generic message i.e.</p>
+<pre class="lang-js prettyprint-override"><code>throw new Error(`Something went wrong: ${error.message || error}`);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by v4gil · 2021-07-17 · <a href="https://stackoverflow.com/a/68424993">original</a></p><p>The answer by @fny (the accepted answer) didn't work for me. The <code>throw new Error()</code> wasn't getting picked up by the <code>.catch</code>. My solution was to wrap the <code>fetch</code> with a function that builds a new promise:</p>
+<pre><code>
+function my_fetch(url, args) {
+  return new Promise((resolve, reject) =&gt; {
+    fetch(url, args)
+    .then((response) =&gt; {
+      response.text().then((body) =&gt; { 
+        if (response.ok) {
+          resolve(body) 
+        } else {
+          reject(body) 
+        }
+      })
+    })
+    .catch((error) =&gt; { reject(error) })
+  })
+}
+</code></pre>
+<p>Now every error and non-ok return will be picked up by the <code>.catch</code> method:</p>
+<pre><code>my_fetch(url, args)
+.then((response) =&gt; {
+  // Do something with the response
+})
+.catch((error) =&gt; {
+  // Do something with the error
+})
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 14 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,411 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HTML5 record audio to file</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>HTML5 record audio to file</h1>
+<p class="meta"><b>156 votes</b> · asked 2013-05-07 by Fibericon · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">html5-audio</span><span class="tag">audio-recording</span> · <a href="https://stackoverflow.com/questions/16413063/html5-record-audio-to-file">original on Stack Overflow</a></p>
+<p>What I ultimately want to do is record from the user's microphone, and upload the file to the server when they're done. So far, I've managed to make a stream to an  element with the following code:</p>
+
+<pre><code>var audio = document.getElementById("audio_preview");
+
+navigator.getUserMedia  = navigator.getUserMedia || navigator.webkitGetUserMedia || navigator.mozGetUserMedia || navigator.msGetUserMedia;
+navigator.getUserMedia({video: false, audio: true}, function(stream) {
+   audio.src = window.URL.createObjectURL(stream);
+}, onRecordFail);
+
+var onRecordFail = function (e) {
+   console.log(e);
+}
+</code></pre>
+
+<p>How do I go from that, to recording to a file?</p>
+
+<div class="ans acc"><p class="meta"><b>124 votes</b> · ✔ accepted answer · by Brad Montgomery · 2013-05-11 · <a href="https://stackoverflow.com/a/16498273">original</a></p><p>There is a fairly complete recording demo available at:  <a href="http://webaudiodemos.appspot.com/AudioRecorder/index.html">http://webaudiodemos.appspot.com/AudioRecorder/index.html</a></p>
+
+<p>It allows you to record audio in the browser, then gives you the option to export and download what you've recorded.</p>
+
+<p>You can view the source of that page to find links to the javascript, but to summarize, there's a <code>Recorder</code> object that contains an <code>exportWAV</code> method, and a <code>forceDownload</code> method.</p>
+</div>
+<div class="ans"><p class="meta"><b>45 votes</b> · by Ankit Aranya · 2014-03-14 · <a href="https://stackoverflow.com/a/22420137">original</a></p><p>The code shown below is copyrighted to Matt Diamond and available for use under MIT license. The original files are here: </p>
+
+<ul>
+<li><a href="http://webaudiodemos.appspot.com/AudioRecorder/index.html" rel="noreferrer">http://webaudiodemos.appspot.com/AudioRecorder/index.html</a></li>
+<li><a href="http://webaudiodemos.appspot.com/AudioRecorder/js/recorderjs/recorderWorker.js" rel="noreferrer">http://webaudiodemos.appspot.com/AudioRecorder/js/recorderjs/recorderWorker.js</a></li>
+</ul>
+
+<p>Save this files and use<div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>(function(window){
+
+      var WORKER_PATH = 'recorderWorker.js';
+      var Recorder = function(source, cfg){
+        var config = cfg || {};
+        var bufferLen = config.bufferLen || 4096;
+        this.context = source.context;
+        this.node = this.context.createScriptProcessor(bufferLen, 2, 2);
+        var worker = new Worker(config.workerPath || WORKER_PATH);
+        worker.postMessage({
+          command: 'init',
+          config: {
+            sampleRate: this.context.sampleRate
+          }
+        });
+        var recording = false,
+          currCallback;
+
+        this.node.onaudioprocess = function(e){
+          if (!recording) return;
+          worker.postMessage({
+            command: 'record',
+            buffer: [
+              e.inputBuffer.getChannelData(0),
+              e.inputBuffer.getChannelData(1)
+            ]
+          });
+        }
+
+        this.configure = function(cfg){
+          for (var prop in cfg){
+            if (cfg.hasOwnProperty(prop)){
+              config[prop] = cfg[prop];
+            }
+          }
+        }
+
+        this.record = function(){
+       
+          recording = true;
+        }
+
+        this.stop = function(){
+        
+          recording = false;
+        }
+
+        this.clear = function(){
+          worker.postMessage({ command: 'clear' });
+        }
+
+        this.getBuffer = function(cb) {
+          currCallback = cb || config.callback;
+          worker.postMessage({ command: 'getBuffer' })
+        }
+
+        this.exportWAV = function(cb, type){
+          currCallback = cb || config.callback;
+          type = type || config.type || 'audio/wav';
+          if (!currCallback) throw new Error('Callback not set');
+          worker.postMessage({
+            command: 'exportWAV',
+            type: type
+          });
+        }
+
+        worker.onmessage = function(e){
+          var blob = e.data;
+          currCallback(blob);
+        }
+
+        source.connect(this.node);
+        this.node.connect(this.context.destination);    //this should not be necessary
+      };
+
+      Recorder.forceDownload = function(blob, filename){
+        var url = (window.URL || window.webkitURL).createObjectURL(blob);
+        var link = window.document.createElement('a');
+        link.href = url;
+        link.download = filename || 'output.wav';
+        var click = document.createEvent("Event");
+        click.initEvent("click", true, true);
+        link.dispatchEvent(click);
+      }
+
+      window.Recorder = Recorder;
+
+    })(window);
+
+    //ADDITIONAL JS recorderWorker.js
+    var recLength = 0,
+      recBuffersL = [],
+      recBuffersR = [],
+      sampleRate;
+    this.onmessage = function(e){
+      switch(e.data.command){
+        case 'init':
+          init(e.data.config);
+          break;
+        case 'record':
+          record(e.data.buffer);
+          break;
+        case 'exportWAV':
+          exportWAV(e.data.type);
+          break;
+        case 'getBuffer':
+          getBuffer();
+          break;
+        case 'clear':
+          clear();
+          break;
+      }
+    };
+
+    function init(config){
+      sampleRate = config.sampleRate;
+    }
+
+    function record(inputBuffer){
+
+      recBuffersL.push(inputBuffer[0]);
+      recBuffersR.push(inputBuffer[1]);
+      recLength += inputBuffer[0].length;
+    }
+
+    function exportWAV(type){
+      var bufferL = mergeBuffers(recBuffersL, recLength);
+      var bufferR = mergeBuffers(recBuffersR, recLength);
+      var interleaved = interleave(bufferL, bufferR);
+      var dataview = encodeWAV(interleaved);
+      var audioBlob = new Blob([dataview], { type: type });
+
+      this.postMessage(audioBlob);
+    }
+
+    function getBuffer() {
+      var buffers = [];
+      buffers.push( mergeBuffers(recBuffersL, recLength) );
+      buffers.push( mergeBuffers(recBuffersR, recLength) );
+      this.postMessage(buffers);
+    }
+
+    function clear(){
+      recLength = 0;
+      recBuffersL = [];
+      recBuffersR = [];
+    }
+
+    function mergeBuffers(recBuffers, recLength){
+      var result = new Float32Array(recLength);
+      var offset = 0;
+      for (var i = 0; i &lt; recBuffers.length; i++){
+        result.set(recBuffers[i], offset);
+        offset += recBuffers[i].length;
+      }
+      return result;
+    }
+
+    function interleave(inputL, inputR){
+      var length = inputL.length + inputR.length;
+      var result = new Float32Array(length);
+
+      var index = 0,
+        inputIndex = 0;
+
+      while (index &lt; length){
+        result[index++] = inputL[inputIndex];
+        result[index++] = inputR[inputIndex];
+        inputIndex++;
+      }
+      return result;
+    }
+
+    function floatTo16BitPCM(output, offset, input){
+      for (var i = 0; i &lt; input.length; i++, offset+=2){
+        var s = Math.max(-1, Math.min(1, input[i]));
+        output.setInt16(offset, s &lt; 0 ? s * 0x8000 : s * 0x7FFF, true);
+      }
+    }
+
+    function writeString(view, offset, string){
+      for (var i = 0; i &lt; string.length; i++){
+        view.setUint8(offset + i, string.charCodeAt(i));
+      }
+    }
+
+    function encodeWAV(samples){
+      var buffer = new ArrayBuffer(44 + samples.length * 2);
+      var view = new DataView(buffer);
+
+      /* RIFF identifier */
+      writeString(view, 0, 'RIFF');
+      /* file length */
+      view.setUint32(4, 32 + samples.length * 2, true);
+      /* RIFF type */
+      writeString(view, 8, 'WAVE');
+      /* format chunk identifier */
+      writeString(view, 12, 'fmt ');
+      /* format chunk length */
+      view.setUint32(16, 16, true);
+      /* sample format (raw) */
+      view.setUint16(20, 1, true);
+      /* channel count */
+      view.setUint16(22, 2, true);
+      /* sample rate */
+      view.setUint32(24, sampleRate, true);
+      /* byte rate (sample rate * block align) */
+      view.setUint32(28, sampleRate * 4, true);
+      /* block align (channel count * bytes per sample) */
+      view.setUint16(32, 4, true);
+      /* bits per sample */
+      view.setUint16(34, 16, true);
+      /* data chunk identifier */
+      writeString(view, 36, 'data');
+      /* data chunk length */
+      view.setUint32(40, samples.length * 2, true);
+
+      floatTo16BitPCM(view, 44, samples);
+
+      return view;
+    }</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;html&gt;
+    	&lt;body&gt;
+    		&lt;audio controls autoplay&gt;&lt;/audio&gt;
+    		&lt;script type="text/javascript" src="recorder.js"&gt; &lt;/script&gt;
+                    &lt;fieldset&gt;&lt;legend&gt;RECORD AUDIO&lt;/legend&gt;
+    		&lt;input onclick="startRecording()" type="button" value="start recording" /&gt;
+    		&lt;input onclick="stopRecording()" type="button" value="stop recording and play" /&gt;
+                    &lt;/fieldset&gt;
+    		&lt;script&gt;
+    			var onFail = function(e) {
+    				console.log('Rejected!', e);
+    			};
+
+    			var onSuccess = function(s) {
+    				var context = new webkitAudioContext();
+    				var mediaStreamSource = context.createMediaStreamSource(s);
+    				recorder = new Recorder(mediaStreamSource);
+    				recorder.record();
+
+    				// audio loopback
+    				// mediaStreamSource.connect(context.destination);
+    			}
+
+    			window.URL = window.URL || window.webkitURL;
+    			navigator.getUserMedia  = navigator.getUserMedia || navigator.webkitGetUserMedia || navigator.mozGetUserMedia || navigator.msGetUserMedia;
+
+    			var recorder;
+    			var audio = document.querySelector('audio');
+
+    			function startRecording() {
+    				if (navigator.getUserMedia) {
+    					navigator.getUserMedia({audio: true}, onSuccess, onFail);
+    				} else {
+    					console.log('navigator.getUserMedia not present');
+    				}
+    			}
+
+    			function stopRecording() {
+    				recorder.stop();
+    				recorder.exportWAV(function(s) {
+                                
+                                 	audio.src = window.URL.createObjectURL(s);
+    				});
+    			}
+    		&lt;/script&gt;
+    	&lt;/body&gt;
+    &lt;/html&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>33 votes</b> · by mido · 2015-04-19 · <a href="https://stackoverflow.com/a/29738002">original</a></p><p><strong>Update</strong> now Chrome also supports <a href="https://developer.mozilla.org/en-US/docs/Web/API/MediaRecorder" rel="noreferrer">MediaRecorder</a> API from v47. The same thing to do would be to use it( guessing native recording method is bound to be faster than work arounds), the API is really easy to use, and you would find tons of answers as to how to upload a blob for the server. </p>
+
+<p><a href="https://mido22.github.io/MediaRecorder-sample/" rel="noreferrer"><strong>Demo</strong></a> - would work in Chrome and Firefox, intentionally left out pushing blob to server...</p>
+
+<p><a href="https://github.com/Mido22/MediaRecorder-sample" rel="noreferrer"><strong>Code Source</strong></a></p>
+
+<hr>
+
+<p><s>
+Currently, there are three ways to do it:  </p>
+
+<ol>
+<li>as <code>wav</code>[ all code client-side, uncompressed recording], you can check out --> <a href="http://github.com/mattdiamond/Recorderjs" rel="noreferrer">Recorderjs</a>. Problem: file size is quite big, more upload bandwidth required.</li>
+<li>as <code>mp3</code>[ all code client-side, compressed recording], you can check out --> <a href="http://github.com/Mido22/mp3Recorder" rel="noreferrer">mp3Recorder</a>. Problem: personally, I find the quality bad, also there is this licensing issue.</li>
+<li><p>as <code>ogg</code> [ client+ server(<code>node.js</code>) code, compressed recording, infinite hours of recording without browser crash ], you can check out --> <a href="http://github.com/Mido22/recordOpus" rel="noreferrer">recordOpus</a>, either only client-side recording, or client-server bundling, the choice is yours. </p>
+
+<p>ogg recording example( only firefox): </p>
+
+<pre><code>var mediaRecorder = new MediaRecorder(stream);
+mediaRecorder.start();  // to start recording.    
+...
+mediaRecorder.stop();   // to stop recording.
+mediaRecorder.ondataavailable = function(e) {
+    // do something with the data.
+}
+</code></pre>
+
+<p><a href="http://jsfiddle.net/9z7xcuxm/" rel="noreferrer"><strong>Fiddle Demo</strong></a> for ogg recording.
+</s></p></li>
+</ol>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Prashant Dey · 2021-06-15 · <a href="https://stackoverflow.com/a/67991785">original</a></p><p>The question is very old and many of the answers are not supported in the current version of the browser. I was trying to create the audio recorder using simple <code>html</code>, <code>css</code>, and <code>js</code>. I further went on to use the same code in electron to make a cross platform application.</p>
+<pre><code> &lt;html&gt;
+  &lt;head&gt;
+    &lt;title&gt;Recorder App&lt;/title&gt;
+    
+  &lt;/head&gt;
+  &lt;h2&gt;Recorder App&lt;/h2&gt;
+  &lt;p&gt;
+    &lt;button type=&quot;button&quot; id=&quot;record&quot;&gt;Record&lt;/button&gt;
+    &lt;button type=&quot;button&quot; id=&quot;stopRecord&quot; disabled&gt;Stop&lt;/button&gt;
+  &lt;/p&gt;
+  &lt;p&gt;
+    &lt;audio id=&quot;recordedAudio&quot;&gt;&lt;/audio&gt;        
+  &lt;/p&gt;
+
+  &lt;script&gt; 
+    navigator.mediaDevices.getUserMedia({audio:true})
+    .then(stream =&gt; {handlerFunction(stream)})
+
+    function handlerFunction(stream) {
+      rec = new MediaRecorder(stream);
+      rec.ondataavailable = e =&gt; {
+        audioChunks.push(e.data);
+        if (rec.state == &quot;inactive&quot;){
+          let blob = new Blob(audioChunks,{type:'audio/mp3'});
+          recordedAudio.src = URL.createObjectURL(blob);
+          recordedAudio.controls=true;
+          recordedAudio.autoplay=true;
+          sendData(blob)
+          }
+        }
+      }
+    
+    function sendData(data) {}
+      record.onclick = e =&gt; {
+        record.disabled = true;
+        record.style.backgroundColor = &quot;blue&quot;
+        stopRecord.disabled=false;
+        audioChunks = [];
+        rec.start();
+        }
+      stopRecord.onclick = e =&gt; {
+        record.disabled = false;
+        stopRecord.disabled=true;
+        record.style.backgroundColor = &quot;red&quot;
+        rec.stop();
+        }
+  &lt;/script&gt;
+&lt;/html&gt;
+</code></pre>
+<p>The above code works in Windows 10, Mac, Linux, and obviously, on both google chrome and firefox.</p>
+</div>
+<div class="ans"><p class="meta"><b>15 votes</b> · by user2801382 · 2013-10-16 · <a href="https://stackoverflow.com/a/19400878">original</a></p><p>This is a simple JavaScript sound recorder and editor. You can try it.</p>
+
+<p><a href="https://www.danieldemmel.me/JSSoundRecorder/" rel="noreferrer">https://www.danieldemmel.me/JSSoundRecorder/</a></p>
+
+<p>Can <strong>download</strong> from here</p>
+
+<p><a href="https://github.com/daaain/JSSoundRecorder" rel="noreferrer">https://github.com/daaain/JSSoundRecorder</a></p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Adithya Kumaranchath · 2014-09-22 · <a href="https://stackoverflow.com/a/25988353">original</a></p><p>You can use <strong>Recordmp3js</strong> from GitHub to achieve your requirements. You can record from user's microphone and then get the file as an mp3. Finally upload it to your server.  </p>
+
+<p>I used this in my demo. There is a already a sample available with the source code by the author in this location :
+<a href="https://github.com/Audior/Recordmp3js" rel="noreferrer">https://github.com/Audior/Recordmp3js</a></p>
+
+<p>The demo is here:
+<a href="http://audior.ec/recordmp3js/" rel="noreferrer">http://audior.ec/recordmp3js/</a></p>
+
+<p>But currently works only on Chrome and Firefox.</p>
+
+<p>Seems to work fine and pretty simple. Hope this helps.</p>
+</div>
+<p class="meta">Showing 6 of 10 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

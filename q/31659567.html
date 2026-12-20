@@ -1,0 +1,113 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Performance of MutationObserver to detect nodes in entire DOM</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>Performance of MutationObserver to detect nodes in entire DOM</h1>
+<p class="meta"><b>139 votes</b> · asked 2015-07-27 by Jake Wilson · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">mutation-observers</span> · <a href="https://stackoverflow.com/questions/31659567/performance-of-mutationobserver-to-detect-nodes-in-entire-dom">original on Stack Overflow</a></p>
+<p>I'm interested in using <code>MutationObserver</code> to detect if a certain HTML element is added anywhere in an HTML page. For example's sake, I'll say that I want to detect if any <code>&lt;li&gt;</code>'s are added anywhere in the DOM.</p>
+
+<p>All the <code>MutationObserver</code> examples I've seen so far only detect if a node is added to a particular container. For example:</p>
+
+<p>some HTML</p>
+
+<pre><code>&lt;body&gt;
+
+  ...
+
+  &lt;ul id='my-list'&gt;&lt;/ul&gt;
+
+  ...
+
+&lt;/body&gt;
+</code></pre>
+
+<p><code>MutationObserver</code> definition</p>
+
+<pre><code>var container = document.querySelector('ul#my-list');
+
+var observer = new MutationObserver(function(mutations){
+  // Do something here
+});
+
+observer.observe(container, {
+  childList: true,
+  attributes: true,
+  characterData: true,
+  subtree: true,
+  attributeOldValue: true,
+  characterDataOldValue: true
+});
+</code></pre>
+
+<p>So in this example, the <code>MutationObserver</code> is setup to watch a very certain container (<code>ul#my-list</code>) to see if any <code>&lt;li&gt;</code>'s are appended to it.</p>
+
+<p>Is it a problem if I wanted to be <strong>less specific</strong>, and watch for <code>&lt;li&gt;</code>'s over the entire HTML body like this:</p>
+
+<pre><code>var container = document.querySelector('body');
+</code></pre>
+
+<p>I know it works in the basic examples I've setup for myself... But is it not advised to do this? Is this going to result in poor performance? And if so, how would I detect and measure that performance issue?</p>
+
+<p>I figured maybe there was a reason that all the <code>MutationObserver</code> examples are so specific with their targeted container... but I'm not sure.</p>
+
+<div class="ans acc"><p class="meta"><b>383 votes</b> · ✔ accepted answer · by woxxom · 2016-09-05 · <a href="https://stackoverflow.com/a/39332340">original</a></p><h2>This answer primarily applies to big and complex pages.</h2>
+<p>If attached before page load/render, an unoptimized MutationObserver callback can add a few seconds to page load time (say, 5 sec to 7 sec) if the page is big and complex (<a href="https://github.com/RequestPolicy/requestpolicy/compare/dev-1.0...RequestPolicyContinued:dev-1.0" rel="noreferrer">1</a>, <a href="http://kangax.github.io/compat-table/es6/" rel="noreferrer">2</a>). The callback is executed as a microtask that blocks further processing of DOM and can be fired hundreds or a thousand of times per second on a complex page. Most of the examples and existing libraries don't account for such scenarios and offer good-looking, easy to use, but potentially slow JS code.</p>
+<ol start="0">
+<li><p>Always use the <a href="https://developers.google.com/web/tools/chrome-devtools/profile/rendering-tools/js-execution?hl=en" rel="noreferrer">devtools profiler</a> and try to make your observer callback consume less than 1% of overall CPU time consumed during page load.</p>
+</li>
+<li><p>Avoid triggerring <a href="https://developers.google.com/web/tools/chrome-devtools/evaluate-performance/" rel="noreferrer">forced synchronous layout</a> by accessing offsetTop and similar properties</p>
+</li>
+<li><p>Avoid using complex DOM frameworks/libraries like jQuery, prefer native DOM stuff</p>
+</li>
+<li><p>When observing attributes, use <code>attributeFilter: ['attr1', 'attr2']</code> option in <code>.observe()</code>.</p>
+</li>
+<li><p>Whenever possible observe direct parents nonrecursively (<code>subtree: false</code>).<br />
+For example, it makes sense to wait for the parent element by observing <code>document</code> recursively, disconnect the observer on success, attach a new nonrecursive one on this container element.</p>
+</li>
+<li><p>When waiting for just one element with an <code>id</code> attribute, use the insanely fast <code>getElementById</code> <em>instead</em> of enumerating the <code>mutations</code> array (it may have thousands of entries): <a href="https://stackoverflow.com/a/38882022">example</a>.</p>
+</li>
+<li><p>In case the desired element is relatively rare on the page (e.g. <code>iframe</code> or <code>object</code>) use the live HTMLCollection returned by <code>getElementsByTagName</code> and <code>getElementsByClassName</code> and recheck them all <em>instead</em> of enumerating the <code>mutations</code> if it has more than 100 elements, for example.</p>
+</li>
+<li><p>Avoid using <code>querySelector</code> and especially the extremely slow <code>querySelectorAll</code>.</p>
+</li>
+<li><p>If <code>querySelectorAll</code> is absolutely unavoidable inside MutationObserver callback, first perform a <code>querySelector</code> check, and if successful, proceed with <code>querySelectorAll</code>. On the average such combo will be a lot faster.</p>
+</li>
+<li><p>If targeting pre-2018 Chrome/ium, don't use the built-in Array methods like forEach, filter, etc. that require callbacks because in Chrome's V8 these functions have always been expensive to invoke compared to the classic <code>for (var i=0 ....)</code> loop (10-100 times slower), and MutationObserver callback may report thousands of nodes on complex modern pages.</p>
+</li>
+</ol>
+<ul>
+<li>The alternative functional enumeration backed by lodash or similar fast library is okay even in older browsers.</li>
+<li>As of 2018 Chrome/ium is inlining the standard array built-in methods.</li>
+</ul>
+<ol start="8">
+<li><p>If targeting pre-2019 browsers, don't use <a href="https://kpdecker.github.io/six-speed/" rel="noreferrer">the slow ES2015 loops</a> like <code>for (let v of something)</code> inside MutationObserver callback unless you transpile so that the resultant code runs as fast as the classic <code>for</code> loop.</p>
+</li>
+<li><p>If the goal is to alter how page looks and you have a reliable and fast method of telling that elements being added are outside of the visible portion of the page, disconnect the observer and schedule an entire page rechecking&amp;reprocessing via <code>setTimeout(fn, 0)</code>: it will be executed when the initial burst of parsing/layouting activity is finished and the engine can &quot;breathe&quot; which could take even a second. Then you can inconspicuously process the page in chunks using requestAnimationFrame, for example.</p>
+</li>
+<li><p>If processing is complex and/or takes a lot of time, it may lead to very long paint frames, unresponsiveness/jank, so in this case you can use <em>debounce</em> or a similar technique e.g. accumulate mutations in an outer array and schedule a run via setTimeout / requestIdleCallback / requestAnimationFrame:</p>
+<pre class="lang-js prettyprint-override"><code>const queue = [];
+const mo = new MutationObserver(mutations =&gt; {
+  if (!queue.length) requestAnimationFrame(process);
+  queue.push(mutations);
+});
+function process() {
+  for (const mutations of queue) {
+    // ..........
+  }
+  queue.length = 0;
+}
+</code></pre>
+<p>Note that requestAnimationFrame fires only when the page is (or becomes) visible.</p>
+</li>
+</ol>
+<h1>Back to the question:</h1>
+<blockquote>
+<p>watch a very certain container <code>ul#my-list</code> to see if any <code>&lt;li&gt;</code> are appended to it.</p>
+</blockquote>
+<p>Since <code>li</code> is a direct child, and we look for added nodes, <em>the only option needed</em> is <code>childList: true</code> (see advice #2 above).</p>
+<pre><code>new MutationObserver(function(mutations, observer) {
+    // Do something here
+
+    // Stop observing if needed:
+    observer.disconnect();
+}).observe(document.querySelector('ul#my-list'), {childList: true});
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

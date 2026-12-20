@@ -1,0 +1,194 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Compiling dynamic HTML strings from database</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>Compiling dynamic HTML strings from database</h1>
+<p class="meta"><b>133 votes</b> · asked 2013-08-09 by giraffe_sense · <span class="tag">html</span><span class="tag">dom</span><span class="tag">dynamic</span><span class="tag">angularjs</span><span class="tag">compilation</span> · <a href="https://stackoverflow.com/questions/18157305/compiling-dynamic-html-strings-from-database">original on Stack Overflow</a></p>
+<h2>The Situation</h2>
+<p>Nested within our Angular app is a directive called Page, backed by a controller, which contains a div with an ng-bind-html-unsafe attribute. This is assigned to a $scope var called 'pageContent'. This var gets assigned dynamically generated HTML from a database. When the user flips to the next page, a called to the DB is made, and the pageContent var is set to this new HTML, which gets rendered onscreen through ng-bind-html-unsafe. Here's the code:</p>
+<p><strong>Page directive</strong></p>
+<pre><code>angular.module('myApp.directives')
+    .directive('myPage', function ($compile) {
+
+        return {
+            templateUrl: 'page.html',
+            restrict: 'E',
+            compile: function compile(element, attrs, transclude) {
+                // does nothing currently
+                return {
+                    pre: function preLink(scope, element, attrs, controller) {
+                        // does nothing currently
+                    },
+                    post: function postLink(scope, element, attrs, controller) {
+                        // does nothing currently
+                    }
+                }
+            }
+        };
+    });
+</code></pre>
+<p><strong>Page directive's template</strong> (&quot;page.html&quot; from the templateUrl property above)</p>
+<pre><code>&lt;div ng-controller=&quot;PageCtrl&quot; &gt;
+   ...
+   &lt;!-- dynamic page content written into the div below --&gt;
+   &lt;div ng-bind-html-unsafe=&quot;pageContent&quot; &gt;
+   ...
+&lt;/div&gt;
+</code></pre>
+<p><strong>Page controller</strong></p>
+<pre><code>angular.module('myApp')
+  .controller('PageCtrl', function ($scope) {
+
+        $scope.pageContent = '';
+
+        $scope.$on( &quot;receivedPageContent&quot;, function(event, args) {
+            console.log( 'new page content received after DB call' );
+            $scope.pageContent = args.htmlStrFromDB;
+        });
+
+});
+</code></pre>
+<p>That works. We see the page's HTML from the DB rendered nicely in the browser. When the user flips to the next page, we see the next page's content, and so on. So far so good.</p>
+<h2>The Problem</h2>
+<p>The problem here is that we want to have interactive content inside of a page's content. For instance, the HTML may contain a thumbnail image where, when the user clicks on it, Angular should do something awesome, such as displaying a pop-up modal window. I've placed Angular method calls (ng-click) in the HTML strings in our database, but of course Angular isn't going to recognize either method calls or directives unless it somehow parses the HTML string, recognizes them and compiles them.</p>
+<p><strong>In our DB</strong></p>
+<p>Content for Page 1:</p>
+<pre><code>&lt;p&gt;Here's a cool pic of a lion. &lt;img src=&quot;lion.png&quot; ng-click=&quot;doSomethingAwesone('lion', 'showImage')&quot; &gt; Click on him to see a large image.&lt;/p&gt;
+</code></pre>
+<p>Content for Page 2:</p>
+<pre><code>&lt;p&gt;Here's a snake. &lt;img src=&quot;snake.png&quot; ng-click=&quot;doSomethingAwesone('snake', 'playSound')&quot; &gt;Click to make him hiss.&lt;/p&gt;
+</code></pre>
+<p>Back in the Page controller, we then add the corresponding $scope function:</p>
+<p><strong>Page controller</strong></p>
+<pre><code>$scope.doSomethingAwesome = function( id, action ) {
+    console.log( &quot;Going to do &quot; + action + &quot; with &quot;+ id );
+}
+</code></pre>
+<p>I can't figure out how to call that 'doSomethingAwesome' method from within the HTML string from the DB. I realize Angular has to parse the HTML string somehow, but how? I've read vague mumblings about the $compile service, and copied and pasted some examples, but nothing works. Also, most examples show dynamic content only getting set during the linking phase of the directive. We would want Page to stay alive throughout the life of the app. It constantly receives, compiles and displays new content as the user flips through pages.</p>
+<p>In an abstract sense, I guess you could say we are trying to dynamically nest chunks of Angular within an Angular app, and need to be able to swap them in and out.</p>
+<p>I've read various bits of Angular documentation multiple times, as well as all sorts of blog posts, and JS Fiddled with people's code. I don't know whether I'm completely misunderstanding Angular, or just missing something simple, or maybe I'm slow. In any case, I could use some advice.</p>
+
+<div class="ans acc"><p class="meta"><b>249 votes</b> · ✔ accepted answer · by Buu · 2013-08-09 · <a href="https://stackoverflow.com/a/18157958">original</a></p><p><code>ng-bind-html-unsafe</code> only renders the content as HTML. It doesn't bind Angular scope to the resulted DOM. You have to use <code>$compile</code> service for that purpose. I created <a href="http://plnkr.co/edit/F91xvGHBASvqCGBJcEYY?p=preview">this plunker</a> to demonstrate how to use <code>$compile</code> to create a directive rendering dynamic HTML entered by users and binding to the controller's scope. The source is posted below.</p>
+
+<p><strong>demo.html</strong></p>
+
+<pre><code>&lt;!DOCTYPE html&gt;
+&lt;html ng-app="app"&gt;
+
+  &lt;head&gt;
+    &lt;script data-require="angular.js@1.0.7" data-semver="1.0.7" src="https://ajax.googleapis.com/ajax/libs/angularjs/1.0.7/angular.js"&gt;&lt;/script&gt;
+    &lt;script src="script.js"&gt;&lt;/script&gt;
+  &lt;/head&gt;
+
+  &lt;body&gt;
+    &lt;h1&gt;Compile dynamic HTML&lt;/h1&gt;
+    &lt;div ng-controller="MyController"&gt;
+      &lt;textarea ng-model="html"&gt;&lt;/textarea&gt;
+      &lt;div dynamic="html"&gt;&lt;/div&gt;
+    &lt;/div&gt;
+  &lt;/body&gt;
+
+&lt;/html&gt;
+</code></pre>
+
+<p><strong>script.js</strong></p>
+
+<pre><code>var app = angular.module('app', []);
+
+app.directive('dynamic', function ($compile) {
+  return {
+    restrict: 'A',
+    replace: true,
+    link: function (scope, ele, attrs) {
+      scope.$watch(attrs.dynamic, function(html) {
+        ele.html(html);
+        $compile(ele.contents())(scope);
+      });
+    }
+  };
+});
+
+function MyController($scope) {
+  $scope.click = function(arg) {
+    alert('Clicked ' + arg);
+  }
+  $scope.html = '&lt;a ng-click="click(1)" href="#"&gt;Click me&lt;/a&gt;';
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by Alexandros Spyropoulos · 2014-01-29 · <a href="https://stackoverflow.com/a/21445567">original</a></p><p>In angular 1.2.10 the line <code>scope.$watch(attrs.dynamic, function(html) {</code> was returning an invalid character error because it was trying to watch the value of <code>attrs.dynamic</code> which was html text.</p>
+
+<p>I fixed that by fetching the attribute from the scope property </p>
+
+<pre><code> scope: { dynamic: '=dynamic'}, 
+</code></pre>
+
+<p>My example</p>
+
+<pre><code>angular.module('app')
+  .directive('dynamic', function ($compile) {
+    return {
+      restrict: 'A',
+      replace: true,
+      scope: { dynamic: '=dynamic'},
+      link: function postLink(scope, element, attrs) {
+        scope.$watch( 'dynamic' , function(html){
+          element.html(html);
+          $compile(element.contents())(scope);
+        });
+      }
+    };
+  });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by kwerle · 2014-10-15 · <a href="https://stackoverflow.com/a/26390144">original</a></p><p>Found in a google discussion group.  Works for me.</p>
+
+<pre><code>var $injector = angular.injector(['ng', 'myApp']);
+$injector.invoke(function($rootScope, $compile) {
+  $compile(element)($rootScope);
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Rupesh Kumar Tiwari · 2015-09-14 · <a href="https://stackoverflow.com/a/32570997">original</a></p><p>You can use </p>
+
+<blockquote>
+  <p>ng-bind-html  <a href="https://docs.angularjs.org/api/ng/service/$sce" rel="nofollow noreferrer">https://docs.angularjs.org/api/ng/service/$sce</a></p>
+</blockquote>
+
+<p>directive to bind html dynamically. 
+However you have to get the data via $sce service. </p>
+
+<p>Please see the live demo at <a href="http://plnkr.co/edit/k4s3Bx" rel="nofollow noreferrer">http://plnkr.co/edit/k4s3Bx</a></p>
+
+<pre><code>var app = angular.module('plunker', []);
+app.controller('MainCtrl', function($scope,$sce) {
+    $scope.getHtml=function(){
+   return $sce.trustAsHtml("&lt;b&gt;Hi Rupesh hi &lt;u&gt;dfdfdfdf&lt;/u&gt;!&lt;/b&gt;sdafsdfsdf&lt;button&gt;dfdfasdf&lt;/button&gt;");
+   }
+});
+
+  &lt;body ng-controller="MainCtrl"&gt;
+&lt;span ng-bind-html="getHtml()"&gt;&lt;/span&gt;
+  &lt;/body&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Ramesh M · 2016-11-18 · <a href="https://stackoverflow.com/a/40672220">original</a></p><h2>Try this below code for binding html through attr</h2>
+
+<pre><code>.directive('dynamic', function ($compile) {
+    return {
+      restrict: 'A',
+      replace: true,
+      scope: { dynamic: '=dynamic'},
+      link: function postLink(scope, element, attrs) {
+        scope.$watch( 'attrs.dynamic' , function(html){
+          element.html(scope.dynamic);
+          $compile(element.contents())(scope);
+        });
+      }
+    };
+  });
+</code></pre>
+
+<hr>
+
+<p>Try this element.html(scope.dynamic);
+than element.html(attr.dynamic);</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

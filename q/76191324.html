@@ -1,0 +1,150 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Next 13.4 Error: NEXT_REDIRECT in API routes</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Next 13.4 Error: NEXT_REDIRECT in API routes</h1>
+<p class="meta"><b>65 votes</b> · asked 2023-05-06 by Aidenhsy · <span class="tag">javascript</span><span class="tag">typescript</span><span class="tag">next.js</span> · <a href="https://stackoverflow.com/questions/76191324/next-13-4-error-next-redirect-in-api-routes">original on Stack Overflow</a></p>
+<p>My <code>/app/api/auth/route.ts</code> file:</p>
+<pre class="lang-js prettyprint-override"><code>import { redirect } from 'next/navigation';
+    
+export async function GET(req: Request) {
+  try {
+    redirect('/dashboard');
+  } catch (error) {
+    console.log(error);
+    redirect('/');
+  }
+}
+</code></pre>
+<p>I realized that when I do redirect in a try catch, I get the error :</p>
+<pre><code>Error: NEXT_REDIRECT
+        at getRedirectError (webpack-internal:///(sc_server)/./node_modules/next/dist/client/components/redirect.js:40:19)
+        at redirect (webpack-internal:///(sc_server)/./node_modules/next/dist/client/components/redirect.js:46:11)
+        at GET (webpack-internal:///(sc_server)/./app/api/auth/route.ts:23:66)
+        at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+        at async eval (webpack-internal:///(sc_server)/./node_modules/next/dist/server/future/route-modules/app-route/module.js:244:37) {
+      digest: 'NEXT_REDIRECT;replace;/dashboard'
+    }
+</code></pre>
+<p>When I get get rid of the try catch everything works fine:</p>
+<pre class="lang-js prettyprint-override"><code>export async function GET(req: Request) {
+  redirect('/dashboard')
+}
+</code></pre>
+<p>This works as expected. I need try and catch because this is an auth route and I need some error handling because the request could fail, I have left out the auth functionalities because I realized that this happens just on a simple try and catch.</p>
+<p>Or if Next 13 has another way of error handling in <code>/api</code> routes please let me know.</p>
+
+<div class="ans"><p class="meta"><b>80 votes</b> · by Hef · 2023-12-30 · <a href="https://stackoverflow.com/a/77738506">original</a></p><p>When using <code>redirect</code> in a server component you should move it to the <code>finally</code> block. Here is how:</p>
+<pre class="lang-js prettyprint-override"><code>export default async function Page() {
+    let redirectPath: string | null = null
+
+    try {
+        //Rest of the code
+        redirectPath = `/dashboard`
+    } catch (error) {
+        //Rest of the code
+        redirectPath = `/`
+    } finally {
+        //Clear resources
+        if (redirectPath)
+            redirect(redirectPath)
+    }
+
+    return &lt;&gt;{/*Rest of JSX*/}&lt;/&gt;
+}
+
+</code></pre>
+<p>From the <a href="https://nextjs.org/docs/app/building-your-application/routing/redirecting#redirect-function" rel="noreferrer">redirect documentation</a>:</p>
+<blockquote>
+<p><code>redirect</code> internally throws an error so it should be called outside of <code>try/catch</code> blocks.</p>
+</blockquote>
+<p>In <code>api routes</code> you should use the <code>NextResponse</code> from <code>next/server</code>. Here is how</p>
+<pre class="lang-js prettyprint-override"><code>import { NextRequest, NextResponse } from &quot;next/server&quot;;
+
+export function GET(request: NextRequest) {
+    try {
+        //Code
+        return NextResponse.redirect(`&lt;an absolute url&gt;`)
+    } catch {
+        //Error handling code
+        return NextResponse.redirect(`&lt;an absolute url&gt;`)
+    } finally {
+        //Clear resources
+        //No redirect here
+    }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>40 votes</b> · by OnizukaJS · 2023-07-12 · <a href="https://stackoverflow.com/a/76669335">original</a></p><p>At the moment, the workaround I found is to not use:</p>
+<pre><code>import { redirect } from 'next/navigation';
+</code></pre>
+<p>But to use instead:</p>
+<pre><code>import { useRouter } from 'next/navigation'
+const router = useRouter()
+router.push(&quot;/&quot;)
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by Rugile Venskute · 2023-09-07 · <a href="https://stackoverflow.com/a/77059021">original</a></p><p>It's easy to fix it. Currently, there is a bug in <code>try-catch</code> block with Next redirect. But you don't need to change anything. You just need to transfer <code>try-catch</code> block to different function. I can give you an example of my code:</p>
+<pre class="lang-js prettyprint-override"><code>&quot;use server&quot;;
+import LoginSchema from &quot;@/Schemas/LoginSchema&quot;;
+import PocketBase from &quot;pocketbase&quot;;
+import { redirect } from &quot;next/navigation&quot;;
+
+const analyze = async (data) =&gt; {
+  const pb = new PocketBase(&quot;http://127.0.0.1:8090&quot;);
+  try {
+    const authData = await pb
+      .collection(&quot;UserTable&quot;)
+      .authWithPassword(await data.Email, await data.Password);
+    if (authData) {
+      return authData;
+    }
+  } catch (error) {
+    error;
+  }
+};
+
+export async function LoginAction(data) {
+  const result = await LoginSchema.isValid(await data);
+  if (result === true) {
+    const result = await analyze(data);
+    if (result) {
+      return redirect(&quot;/&quot;);
+    } else {
+      return &quot;failed&quot;;
+    }
+  } else {
+    return &quot;failed&quot;;
+  }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Nacho · 2023-06-19 · <a href="https://stackoverflow.com/a/76510524">original</a></p><p>This is because internally, redirect() is throwing an Error.
+See <a href="https://github.com/vercel/next.js/blob/canary/packages/next/src/client/components/redirect.ts#L16-L41C2" rel="noreferrer">https://github.com/vercel/next.js/blob/canary/packages/next/src/client/components/redirect.ts#L16-L41C2</a></p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by curious mind · 2024-03-24 · <a href="https://stackoverflow.com/a/78214262">original</a></p><p>The <code>redirect()</code> is never supposed to be used in <code>try/catch</code> blocks.
+Here is a screenshot from the official docs:
+<a href="https://i.sstatic.net/9RG89.png" rel="noreferrer">screenshot of nextjs documentation about redirect()</a></p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by Apptek Studios · 2024-05-24 · <a href="https://stackoverflow.com/a/78531257">original</a></p><p>The redirect function works by throwing a specific type of error caught by NextJS. The try/catch block 'catches' the error preventing the redirect from working.</p>
+<p>If you are using <code>redirect</code> inside a try block, you can simply re-throw any redirectError in the catch block to achieve normal behaviour.</p>
+<p>eg:</p>
+<pre class="lang-js prettyprint-override"><code>try {
+    doSomethingThatCouldError()
+    redirect(&quot;/dashboard&quot;)
+  } catch(error) {
+    // If redirect call this will re-throw it
+    rethrowIfRedirectError(error)
+    // Handle any other error as normal
+    console.log(error)
+}
+</code></pre>
+<p>Where the reusable <code>rethrowIfRedirectError</code> function is defined elsewhere as:</p>
+<pre class="lang-js prettyprint-override"><code>import { isRedirectError } from &quot;next/dist/client/components/redirect-error&quot;
+
+export function rethrowIfRedirectError(error: unknown) {
+  if (isRedirectError(error)) {
+    throw error
+  }
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 22 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

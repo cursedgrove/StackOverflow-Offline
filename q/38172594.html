@@ -1,0 +1,175 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chartjs animate x-axis</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Chartjs animate x-axis</h1>
+<p class="meta"><b>15 votes</b> · asked 2016-07-03 by Joakim Ericsson · <span class="tag">javascript</span><span class="tag">animation</span><span class="tag">graph</span><span class="tag">charts</span> · <a href="https://stackoverflow.com/questions/38172594/chartjs-animate-x-axis">original on Stack Overflow</a></p>
+<p>I want to use a chartjs linechart to visualize my data points. <a href="http://www.chartjs.org/docs/" rel="noreferrer">Chartjs</a> seems to animate the graph by default, but it does not animate the values on the x-axis. The x-axis only move in discrete steps. </p>
+
+<p>Is there any way to enable animation on the axis also?</p>
+
+<p>Thanks!</p>
+
+<div class="ans acc"><p class="meta"><b>9 votes</b> · ✔ accepted answer · by cjg · 2017-05-11 · <a href="https://stackoverflow.com/a/43921950">original</a></p><p>As far as I am aware, ChartJS does not support x-axis animation out-of-the-box. So you'll have to hack it. There are several ways to possibly do this, but the following methods seems to work.</p>
+
+<p><strong>If You Want to Animate the Data On the X-Axis</strong></p>
+
+<p>When a chart is updated, the following steps occur: 1) The axes are drawn, and then 2) a <code>draw()</code> function is called to draw the data. There are different <code>draw()</code> functions for different chart types, and the function for line charts is <code>Chart.controllers.line.prototype.draw</code>. The <code>draw()</code> functions take one argument, which I will call <code>animationFraction</code>, that indicates how complete the animation is as a fraction. For instance, if an animation is 5% complete, <code>animationFraction</code> will be 0.05, and if an animation is 100% complete (i.e. if the chart is in its final form), <code>animationFraction=1</code>. The <code>draw()</code> function is called at each step of the animation to update the data display.</p>
+
+<p>One hack to animate the x-axis then is to monkey-patch the line chart <code>draw()</code> function to translate the canvas in the horizontal dimension at every draw step:</p>
+
+<pre><code>var hShift = (1-animationFraction)*ctx.canvas.width;
+</code></pre>
+
+<p><code>hShift</code> is the horizontal shift in pixels of the chart. As defined above, the data will sweep in from the right; if you want it to sweep in from the left, you can make the above negative. You then save the canvas context state, transform the canvas using <code>hShift</code>, draw the chart data, and then restore the canvas to its original state so that on the next animation frame the axes will be drawn in the correct spot:</p>
+
+<pre><code>ctx.save();
+ctx.setTransform(1, 0, 0, 1, hShift, 0);
+ctx.oldDraw.call(this, animationFraction);
+ctx.restore();
+</code></pre>
+
+<p>In the above, <code>this</code> refers to the chart object, and <code>oldDraw</code> refers to the original line chart drawing function that was saved previously:</p>
+
+<pre><code>var oldDraw = Chart.controllers.line.prototype.draw;
+</code></pre>
+
+<p>You can additionally setup your new <code>draw()</code> function to read new animation options that allow you to set whether the x-axis and y-axis are animated:</p>
+
+<pre><code>var oldDraw = Chart.controllers.line.prototype.draw;
+Chart.controllers.line.prototype.draw = function(animationFraction) {
+    var animationConfig = this.chart.options.animation;
+    if (animationConfig.xAxis === true) {
+        var ctx = this.chart.chart.ctx;
+        var hShift = (1-animationFraction)*ctx.canvas.width;
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, hShift,0);
+        if (animationConfig.yAxis === true) {
+            oldDraw.call(this, animationFraction);
+        } else {
+            oldDraw.call(this, 1);
+        }
+        ctx.restore();
+    } else if (animationConfig.yAxis === true) {
+        oldDraw.call(this, animationFraction);
+    } else {
+        oldDraw.call(this, 1);
+    }
+}
+</code></pre>
+
+<p>You can then create a line chart with both axes animated with:</p>
+
+<pre><code>var lineChart = new Chart(ctx, {
+    type: 'line',
+    data: data,
+    options: { 
+        animation: { 
+            duration: 5000,
+            xAxis: true,
+            yAxis: true,
+        }
+    }
+});
+</code></pre>
+
+<p>See <a href="https://jsfiddle.net/16L8sk2p/" rel="noreferrer">https://jsfiddle.net/16L8sk2p/</a> for a demo.</p>
+
+<p><strong>If You Want to Animate the X-Axis Limits</strong></p>
+
+<p>If you want to animate the x-axis limits--i.e. move the data, axis ticks, and tick labels, then you can use the following strategy. It's a bit quirky, so it might take some effort to work out the kinks for any given use-case, but I believe it should work generally. First, you'll need to convert the line plot to a scatter plot. Line charts have categorical x-axes that move in steps, so you can't set the axis limits to be between ticks, which is what you'll need to do to get the animation. So you'll need to use a line scatter plot instead, since scatter plots can have arbitrary axis limits. You can do this by numbering each data point, and assigning that number to the x-value for that data point. For instance, to generate a random dataset, you could do:</p>
+
+<pre><code>var DATA_POINT_NUM = 58;
+var data = {
+    labels: [],
+    datasets: [
+        {
+            data: [],
+        },
+    ]
+}
+for (var i=0; i&lt;DATA_POINT_NUM; i++) {
+    data.datasets[0].data.push({    x: i,
+                                    y: Math.random()*10
+                                });
+    data.labels.push(String.fromCharCode(65+i));
+}
+</code></pre>
+
+<p>You'll then need to write a function to convert between the assigned x-values of your data points, and the data point labels (i.e. the categories that will be on the charts x-axis):</p>
+
+<pre><code>function getXAxisLabel(value) {
+    try {
+        var xMin = lineChart.options.scales.xAxes[0].ticks.min;
+    } catch(e) {
+        var xMin = undefined;
+    }
+    if (xMin === value) {
+        return '';
+    } else {
+        return data.labels[value];
+    }
+}
+</code></pre>
+
+<p>where lineChart is our Chart object, which will be defined below. Note that ChartJS draws the chart slightly differently if there's a label at x-axis's minimum value, so you'll need to write this function to return an empty string if the value==the minimum value of the x-axis. You can then define the Chart object:</p>
+
+<pre><code>var lineChart = new Chart(ctx, {
+    type: 'line',
+    data: data,
+    options: { 
+        animation: false,
+        scales: {
+            xAxes: [{
+                type: 'linear',
+                position: 'bottom',
+                ticks: {
+                    min: 0,
+                    max: 10,
+                    callback: getXAxisLabel, // function(value) { return data.labels[value]; },
+                    autoSkip: false,
+                    maxRotation: 0,
+
+                },
+            }]
+        }
+    }
+});
+</code></pre>
+
+<p>ticks.callback is set to our <code>getXAxisLabel</code> function above. When ChartJS draws the x-axis, it will pass the x-values of the data points to the callback function and then use the resulting string as the value on the x-axis. In this way, we can draw a scatter chart like a line chart. I've also set <code>autoSkip=false</code> and <code>maxRotation=0</code> to make sure the axis labels get drawn in a consistent way.</p>
+
+<p>You can then animate the chart by adjusting the x-axis <code>ticks.min</code> and <code>ticks.max</code> values and calling the chart's <code>.update()</code> method. To illustrate this, the code below scans along the charts x-axis, showing ten data points at a time.</p>
+
+<pre><code>var xMin = 0;                   // Starting minimum value for the x-axis
+var xLength = 10;               // Length of the x-axis
+var animationDuration = 5000;   // Duration of animation in ms
+
+// Calculate animation properties
+var framesPerSec = 100;
+var frameTime = 1000/framesPerSec;
+var xStep = (DATA_POINT_NUM-xMin+xLength)/(animationDuration/1000*framesPerSec);
+
+function nextFrame() {
+    var xMax = xMin+xLength;
+    if (xMax &lt; DATA_POINT_NUM-1) {
+
+        if (xMax+xStep &gt; DATA_POINT_NUM-1) {
+            xMax = DATA_POINT_NUM-1;
+            xMin = xMax-xLength;
+        }
+        lineChart.options.scales.xAxes[0].ticks.min = xMin;
+        lineChart.options.scales.xAxes[0].ticks.max = xMax;
+        lineChart.update();
+        setTimeout(nextFrame, frameTime);
+        xMin += 0.1;
+    }
+}
+
+nextFrame();
+</code></pre>
+
+<p>Putting it all together: <a href="https://jsfiddle.net/qLhojncy/" rel="noreferrer">https://jsfiddle.net/qLhojncy/</a></p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by gue · 2017-05-05 · <a href="https://stackoverflow.com/a/43814692">original</a></p><p>I am no expert in javascript but I found an example for Chartjs that, when inserted a new data point, updates the x-axis via animation as it seems, maybe it helps you: <a href="http://codepen.io/SitePoint/pen/Kpager" rel="nofollow noreferrer">example</a>. <code></code></p>
+
+<p>Example source: <a href="https://www.sitepoint.com/fancy-responsive-charts-with-chart-js/" rel="nofollow noreferrer">sitepoint.com</a></p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

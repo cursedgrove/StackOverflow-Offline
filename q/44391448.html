@@ -1,0 +1,294 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Electron require() is not defined</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Electron require() is not defined</h1>
+<p class="meta"><b>252 votes</b> · asked 2017-06-06 by Mari Selvan · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">node.js</span><span class="tag">electron</span> · <a href="https://stackoverflow.com/questions/44391448/electron-require-is-not-defined">original on Stack Overflow</a></p>
+<p>I'm creating an Electron app for my own purpose. My problem is when I'm using node functions inside my HTML page it throws an error of:</p>
+
+<blockquote>
+  <p>'require()' is not defined.</p>
+</blockquote>
+
+<p>Is there any way to use Node functionalities in all my HTML pages? If it is possible please give me an example of how to do this or provide a link. Here are the variables I'm trying to use in my HTML page:</p>
+
+<pre><code>  var app = require('electron').remote; 
+  var dialog = app.dialog;
+  var fs = require('fs');
+</code></pre>
+
+<p>and these are the values I'm using in all my HTML windows within Electron.</p>
+
+<div class="ans acc"><p class="meta"><b>527 votes</b> · ✔ accepted answer · by Sathiraumesh · 2019-04-29 · <a href="https://stackoverflow.com/a/55908510">original</a></p><p>As of version 5, the default for <code>nodeIntegration</code> changed from true to false.
+You can enable it when creating the Browser Window:</p>
+<pre class="lang-js prettyprint-override"><code>app.on('ready', () =&gt; {
+    mainWindow = new BrowserWindow({
+        webPreferences: {
+            nodeIntegration: true,
+            contextIsolation: false,
+        }
+    });
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>150 votes</b> · by reZach · 2020-01-23 · <a href="https://stackoverflow.com/a/59888788">original</a></p><h2>Edit 2022</h2>
+<hr />
+<p>I've <a href="https://www.debugandrelease.com/the-ultimate-electron-guide/" rel="noreferrer">published a larger post</a> on the history of Electron and it's security that provides additional context on the changes that affect how security was approached in different framework versions (and what's the best approach to take).</p>
+<h2>Original answer</h2>
+<hr />
+<p>I hope this answer gets some attention, because a <em>large majority</em> of answers here leave <strong>large</strong> security holes in your electron app. In fact <a href="https://stackoverflow.com/a/57049268/1837080">this answer</a> is essentially what you should be doing to use <code>require()</code> in your electron apps. (There is just a new electron API that makes it a little bit cleaner in v7).</p>
+<p>I wrote a <a href="https://github.com/electron/electron/issues/9920#issuecomment-575839738" rel="noreferrer">detailed explanation/solution</a> in github using the most current electron apis of how you can <code>require()</code> something, but I'll explain briefly here why you should follow an approach using a preload script, contextBridge and ipc.</p>
+<h2>The problem</h2>
+<p>Electron apps are great because we get to use node, but this power is a double-edged sword. If we are not careful, we give someone access to node through our app, and with node a bad actor can corrupt your machine or delete your operating system files (among other things, I imagine).</p>
+<blockquote>
+<p>As brought up by @raddevus in a comment, this is <strong>necessary</strong> when loading <em>remote</em> content. If your electron app is entirely <em>offline</em>/<em>local</em>, then you are probably okay simply turning on <code>nodeIntegration:true</code>. I still would, however, opt to keep <code>nodeIntegration:false</code> to act as a safeguard for accidental/malicious users using your app, and prevent any possible malware that might ever get installed on your machine from interacting with your electron app and using the <code>nodeIntegration:true</code> attack vector (incredibly rare, but could happen)!</p>
+</blockquote>
+<h2>What does the problem look like</h2>
+<p>This problem manifests when you (any one of the below):</p>
+<ol>
+<li>Have <code>nodeIntegration:true</code> enabled</li>
+<li>Use the <a href="https://www.electronjs.org/docs/api/remote" rel="noreferrer"><code>remote</code></a> module</li>
+</ol>
+<p>All of these problems give <em>uninterrupted</em> access to node from your renderer process. If your renderer process is ever hijacked, you can consider all is lost.</p>
+<h2>What our solution is</h2>
+<p>The solution is to not give the renderer <em>direct</em> access to node (ie. <code>require()</code>), but to give our electron main process access to <code>require</code>, and anytime our renderer process needs to use <code>require</code>, marshal a request to the main process.</p>
+<p>The way this works in the latest versions (7+) of Electron is on the renderer side we set up <a href="https://www.electronjs.org/docs/api/ipc-renderer" rel="noreferrer">ipcRenderer</a> bindings, and on the main side we set up <a href="https://www.electronjs.org/docs/api/ipc-main" rel="noreferrer">ipcMain</a> bindings. In the ipcMain bindings we set up listener methods that use modules we <code>require()</code>. This is fine and well because our main process can <code>require</code> all it wants.</p>
+<p>We use the <a href="https://www.electronjs.org/docs/api/context-bridge" rel="noreferrer">contextBridge</a> to pass the ipcRenderer bindings to our app code (to use), and so when our app needs to use the <code>require</code>d modules in main, it sends a message via IPC (inter-process-communication) and the main process runs some code, and we then send a message back with our result.</p>
+<p><em>Roughly</em>, here's what you want to do.</p>
+<p><strong>main.js</strong></p>
+<pre class="lang-js prettyprint-override"><code>const {
+  app,
+  BrowserWindow,
+  ipcMain
+} = require(&quot;electron&quot;);
+const path = require(&quot;path&quot;);
+const fs = require(&quot;fs&quot;);
+
+// Keep a global reference of the window object, if you don't, the window will
+// be closed automatically when the JavaScript object is garbage collected.
+let win;
+
+async function createWindow() {
+
+  // Create the browser window.
+  win = new BrowserWindow({
+    width: 800,
+    height: 600,
+    webPreferences: {
+      nodeIntegration: false, // is default value after Electron v5
+      contextIsolation: true, // protect against prototype pollution
+      enableRemoteModule: false, // turn off remote
+      preload: path.join(__dirname, &quot;preload.js&quot;) // use a preload script
+    }
+  });
+
+  // Load app
+  win.loadFile(path.join(__dirname, &quot;dist/index.html&quot;));
+
+  // rest of code..
+}
+
+app.on(&quot;ready&quot;, createWindow);
+
+ipcMain.on(&quot;toMain&quot;, (event, args) =&gt; {
+  fs.readFile(&quot;path/to/file&quot;, (error, data) =&gt; {
+    // Do something with file contents
+
+    // Send result back to renderer process
+    win.webContents.send(&quot;fromMain&quot;, responseObj);
+  });
+});
+</code></pre>
+<p><strong>preload.js</strong></p>
+<pre class="lang-js prettyprint-override"><code>const {
+    contextBridge,
+    ipcRenderer
+} = require(&quot;electron&quot;);
+
+// Expose protected methods that allow the renderer process to use
+// the ipcRenderer without exposing the entire object
+contextBridge.exposeInMainWorld(
+    &quot;api&quot;, {
+        send: (channel, data) =&gt; {
+            // whitelist channels
+            let validChannels = [&quot;toMain&quot;];
+            if (validChannels.includes(channel)) {
+                ipcRenderer.send(channel, data);
+            }
+        },
+        receive: (channel, func) =&gt; {
+            let validChannels = [&quot;fromMain&quot;];
+            if (validChannels.includes(channel)) {
+                // Deliberately strip event as it includes `sender` 
+                ipcRenderer.on(channel, (event, ...args) =&gt; func(...args));
+            }
+        }
+    }
+);
+</code></pre>
+<p><strong>index.html</strong></p>
+<pre class="lang-html prettyprint-override"><code>&lt;!doctype html&gt;
+&lt;html lang=&quot;en-US&quot;&gt;
+&lt;head&gt;
+    &lt;meta charset=&quot;utf-8&quot;/&gt;
+    &lt;title&gt;Title&lt;/title&gt;
+&lt;/head&gt;
+&lt;body&gt;
+    &lt;script&gt;
+        window.api.receive(&quot;fromMain&quot;, (data) =&gt; {
+            console.log(`Received ${data} from main process`);
+        });
+        window.api.send(&quot;toMain&quot;, &quot;some data&quot;);
+    &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+<h2>Disclaimer</h2>
+<p>I'm the author of <a href="https://github.com/reZach/secure-electron-template" rel="noreferrer"><code>secure-electron-template</code></a>, a secure template to build electron apps. I care about this topic, and have been working on this for a few weeks (at this point in time).</p>
+</div>
+<div class="ans"><p class="meta"><b>66 votes</b> · by Rafael Croffi · 2019-07-15 · <a href="https://stackoverflow.com/a/57049268">original</a></p><p>For security reasons, you should keep <code>nodeIntegration: false</code> and use a preload script to expose just what you need from Node/Electron API to the renderer process (view) via window variable. From the <a href="https://electronjs.org/docs/tutorial/security#2-do-not-enable-nodejs-integration-for-remote-content" rel="noreferrer">Electron docs</a>:</p>
+
+<blockquote>
+  <p>Preload scripts continue to have access to <code>require</code> and other Node.js features</p>
+</blockquote>
+
+<hr>
+
+<h3>Example</h3>
+
+<p><strong>main.js</strong></p>
+
+<pre><code>const mainWindow = new BrowserWindow({
+  webPreferences: {
+    preload: path.join(app.getAppPath(), 'preload.js')
+  }
+})
+</code></pre>
+
+<p><strong>preload.js</strong></p>
+
+<pre><code>const { remote } = require('electron');
+
+let currWindow = remote.BrowserWindow.getFocusedWindow();
+
+window.closeCurrentWindow = function(){
+  currWindow.close();
+}
+</code></pre>
+
+<p><strong>renderer.js</strong></p>
+
+<pre><code>let closebtn = document.getElementById('closebtn');
+
+closebtn.addEventListener('click', (e) =&gt; {
+  e.preventDefault();
+  window.closeCurrentWindow();
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by Legolando · 2019-10-29 · <a href="https://stackoverflow.com/a/58616163">original</a></p><p>First off, @Sathiraumesh solution leaves your electron application with huge security issue. Imagine that your app is adding some extra features to <code>messenger.com</code>, for example toolbar's icon will change or blink when you've have unread message. So in your <code>main.js</code> file, you create new BrowserWindow like so (notice I intentionally misspelled messenger.com):</p>
+
+<pre class="lang-js prettyprint-override"><code>app.on('ready', () =&gt; {
+    const mainWindow = new BrowserWindow({
+        webPreferences: {
+            nodeIntegration: true
+        }
+    });
+    mainWindow.loadURL(`https://messengre.com`);
+});
+</code></pre>
+
+<p>What if <code>messengre.com</code> is a malicious website, that wants to harm your computer. If you set <code>nodeIntegration: true</code> this site has access to your local file system and can execute this:</p>
+
+<pre class="lang-js prettyprint-override"><code>require('child_process').exec('rm -r ~/');
+</code></pre>
+
+<p>And your home directory is gone.</p>
+
+<p>Solution<br/>
+Expose only what you need, instead of everything. This is achived by preloading javascript code with <code>require</code> statements.</p>
+
+<pre class="lang-js prettyprint-override"><code>// main.js
+app.on('ready', () =&gt; {
+    const mainWindow = new BrowserWindow({
+        webPreferences: {
+            preload: `${__dirname}/preload.js`
+        }
+    });
+    mainWindow.loadURL(`https://messengre.com`);
+});
+</code></pre>
+
+<pre class="lang-js prettyprint-override"><code>// preload.js
+window.ipcRenderer = require('electron').ipcRenderer;
+</code></pre>
+
+<pre class="lang-js prettyprint-override"><code>// index.html
+&lt;script&gt;
+    window.ipcRenderer.send('channel', data);
+&lt;/script&gt;
+</code></pre>
+
+<p>Now awful <code>messengre.com</code> cannot delete your entire file system.</p>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by Sarsaparilla · 2021-02-03 · <a href="https://stackoverflow.com/a/66035397">original</a></p><p>It looks like Electron's security evolved like this (<a href="https://www.electronjs.org/docs/breaking-changes" rel="noreferrer">source</a>).</p>
+<p><strong>Electron 1</strong> <em>nodeIntegration</em> defaults to true</p>
+<p>Renderer has full access to Node API -- huge security risks if Renderer loads remote code.</p>
+<p><strong>Electron 5</strong> <em>nodeIntegration</em> defaults to false</p>
+<p>When set to false, a preload script is used to expose specific API to Renderer.  (The preload script always has access to Node APIs regardless of the value of <em>nodeIntegration</em>)</p>
+<pre class="lang-js prettyprint-override"><code>//preload.js
+window.api = {
+    deleteFile: f =&gt; require('fs').unlink(f)
+}
+</code></pre>
+<p><strong>Electron 5</strong> <em>contextIsolation</em> defaults to true (actually still defaults to false in Electron 11)</p>
+<p>This causes preload script to run in a separate context.  You can no longer do <code>window.api = ...</code>.  You now have to do:</p>
+<pre class="lang-js prettyprint-override"><code>//preload.js
+const { contextBridge } = require('electron')
+
+contextBridge.exposeInMainWorld('api', {
+    deleteFile: f =&gt; require('fs').unlink(f)
+})
+</code></pre>
+<p><strong>Electron 6</strong> <code>require()</code>ing node builtins in sandboxed renderers no longer implicitly loads the remote version</p>
+<p>If Renderer has <code>sandbox</code> set to true, you have to do:</p>
+<pre class="lang-js prettyprint-override"><code>//preload.js
+const { contextBridge, remote } = require('electron')
+
+contextBridge.exposeInMainWorld('api', {
+    deleteFile: f =&gt; remote.require('fs').unlink(f)
+})
+</code></pre>
+<p><strong>Electron 10</strong> <em>enableRemoteModule</em> default to false (<em>remote</em> module deprecated in Electron 12)</p>
+<p>The <code>remote</code> module is used when you need to access Node APIs from a sandboxed Renderer (as in above example); or when you need to access Electron APIs that are available only to the Main process (such as dialog, menu).  Without <code>remote</code>, you'll need to write explicit IPC handlers like follows.</p>
+<pre class="lang-js prettyprint-override"><code>//preload.js
+const { contextBridge, ipcRenderer } = require('electron')
+
+contextBridge.exposeInMainWorld('api', {
+    displayMessage: text =&gt; ipcRenderer.invoke(&quot;displayMessage&quot;, text)
+})
+
+//main.js
+const { ipcMain, dialog } = require('electron')
+
+ipcMain.handle(&quot;displayMessage&quot;, text =&gt; dialog.showMessageBox(text))
+</code></pre>
+<p><strong>Electron 10</strong> <a href="https://github.com/electron/electron/issues/23506" rel="noreferrer">deprecate</a> <em>nodeIntegration</em> flag (removed in Electron 12)</p>
+<h2>Recommendation</h2>
+<p>Always set <code>{nodeIntegration: false, contextIsolation: true, enableRemoteModule: false}</code>.</p>
+<p>For max security, set <code>{sandbox: true}</code>. Your preload script will have to use IPC to call the Main process to do <em>everything</em>.</p>
+<p>If <code>sandbox</code> is false, your preload script can access Node API directly, as in <code>require('fs').readFile</code>. You're secure as long as you don't this:</p>
+<pre class="lang-js prettyprint-override"><code>//bad
+contextBridge.exposeInMainWorld('api', {
+    readFile: require('fs').readFile
+})
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by RoyalBingBong · 2017-06-06 · <a href="https://stackoverflow.com/a/44394999">original</a></p><p>Are you using <code>nodeIntegration: false</code> while BrowserWindow initialization? If so, set it to <code>true</code> (defaults value is <code>true</code>).</p>
+
+<p>And include your external scripts in the HTML like this (not as <code>&lt;script&gt; src="./index.js" &lt;/script&gt;</code>):</p>
+
+<pre><code>&lt;script&gt;
+   require('./index.js')
+&lt;/script&gt;
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 11 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

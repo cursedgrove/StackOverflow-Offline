@@ -1,0 +1,490 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>What is &quot;require&quot; in JavaScript and NodeJS?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>What is &quot;require&quot; in JavaScript and NodeJS?</h1>
+<p class="meta"><b>724 votes</b> · asked 2012-03-27 by neuromancer · <span class="tag">javascript</span><span class="tag">node.js</span> · <a href="https://stackoverflow.com/questions/9901082/what-is-require-in-javascript-and-nodejs">original on Stack Overflow</a></p>
+<p>I'm trying to get JavaScript to read/write to a PostgreSQL database. I found this <a href="https://github.com/brianc/node-postgres" rel="noreferrer">project</a> on GitHub. I was able to get the following sample code to run in Node.</p>
+<pre><code>var pg = require('pg'); //native libpq bindings = `var pg = require('pg').native`
+var conString = &quot;tcp://postgres:1234@localhost/postgres&quot;;
+
+var client = new pg.Client(conString);
+client.connect();
+
+//queries are queued and executed one after another once the connection becomes available
+client.query(&quot;CREATE TEMP TABLE beatles(name varchar(10), height integer, birthday timestamptz)&quot;);
+client.query(&quot;INSERT INTO beatles(name, height, birthday) values($1, $2, $3)&quot;, ['Ringo', 67, new Date(1945, 11, 2)]);
+client.query(&quot;INSERT INTO beatles(name, height, birthday) values($1, $2, $3)&quot;, ['John', 68, new Date(1944, 10, 13)]);
+
+//queries can be executed either via text/parameter values passed as individual arguments
+//or by passing an options object containing text, (optional) parameter values, and (optional) query name
+client.query({
+  name: 'insert beatle',
+  text: &quot;INSERT INTO beatles(name, height, birthday) values($1, $2, $3)&quot;,
+  values: ['George', 70, new Date(1946, 02, 14)]
+});
+
+//subsequent queries with the same name will be executed without re-parsing the query plan by postgres
+client.query({
+  name: 'insert beatle',
+  values: ['Paul', 63, new Date(1945, 04, 03)]
+});
+var query = client.query(&quot;SELECT * FROM beatles WHERE name = $1&quot;, ['John']);
+
+//can stream row results back 1 at a time
+query.on('row', function(row) {
+  console.log(row);
+  console.log(&quot;Beatle name: %s&quot;, row.name); //Beatle name: John
+  console.log(&quot;Beatle birth year: %d&quot;, row.birthday.getYear()); //dates are returned as javascript dates
+  console.log(&quot;Beatle height: %d' %d\&quot;&quot;, Math.floor(row.height/12), row.height%12); //integers are returned as javascript ints
+});
+
+//fired after last row is emitted
+query.on('end', function() { 
+  client.end();
+});
+</code></pre>
+<p>Next I tried to make it run on a webpage, but nothing seemed to happen. I checked on the JavaScript console and it just says</p>
+<blockquote>
+<p>Uncaught ReferenceError: require is not defined</p>
+</blockquote>
+<p>So what is this &quot;require&quot;? Why does it work in Node but not in a webpage?</p>
+<p>Also, before I got it to work in Node, I had to do <code>npm install pg</code>. What's that about? I looked in the directory and didn't find a file pg. Where did it put it, and how does JavaScript find it?</p>
+
+<div class="ans acc"><p class="meta"><b>1199 votes</b> · ✔ accepted answer · by Joseph · 2012-03-27 · <a href="https://stackoverflow.com/a/9901097">original</a></p><blockquote>
+  <p>So what is this "require?" </p>
+</blockquote>
+
+<p><a href="https://nodejs.org/api/modules.html#modules_require" rel="noreferrer"><code>require()</code></a> is not part of the standard JavaScript API. But in Node.js, it's a built-in function with a special purpose: <a href="https://nodejs.org/api/modules.html#modules_modules" rel="noreferrer">to load modules</a>.</p>
+
+<p>Modules are a way to split an application into separate files instead of having all of your application in one file. This concept is also present in other languages with minor differences in syntax and behavior, like C's <code>include</code>, Python's <code>import</code>, and so on.</p>
+
+<p>One big difference between Node.js modules and browser JavaScript is how one script's code is accessed from another script's code.</p>
+
+<ul>
+<li><p>In browser JavaScript, scripts are added via the <code>&lt;script&gt;</code> element. When they execute, they all have direct access to the global scope, a "shared space" among all scripts. Any script can freely define/modify/remove/call anything on the global scope.</p></li>
+<li><p>In Node.js, each module has its own scope. A module cannot directly access things defined in another module unless it chooses to expose them. To expose things from a module, they must be assigned to <code>exports</code> or <code>module.exports</code>. For a module to access another module's <code>exports</code> or <code>module.exports</code>, <em>it must use <code>require()</code></em>.</p></li>
+</ul>
+
+<p>In your code, <code>var pg = require('pg');</code> loads the <a href="https://www.npmjs.com/package/pg" rel="noreferrer"><code>pg</code></a> module, a PostgreSQL client for Node.js. This allows your code to access functionality of the PostgreSQL client's APIs via the <code>pg</code> variable.</p>
+
+<blockquote>
+  <p>Why does it work in node but not in a webpage?</p>
+</blockquote>
+
+<p><code>require()</code>, <code>module.exports</code> and <code>exports</code> are APIs of a module system that is specific to Node.js. Browsers do not implement this module system. </p>
+
+<blockquote>
+  <p>Also, before I got it to work in node, I had to do <code>npm install pg</code>. What's that about?</p>
+</blockquote>
+
+<p><a href="https://www.npmjs.com/" rel="noreferrer">NPM</a> is a package repository service that hosts published JavaScript modules. <a href="https://docs.npmjs.com/cli/install" rel="noreferrer"><code>npm install</code></a> is a command that lets you download packages from their repository.</p>
+
+<blockquote>
+  <p>Where did it put it, and how does Javascript find it?</p>
+</blockquote>
+
+<p>The npm cli puts all the downloaded modules in a <code>node_modules</code> directory  where you ran <code>npm install</code>. Node.js has very detailed documentation on <a href="https://nodejs.org/api/modules.html#modules_all_together" rel="noreferrer">how modules find other modules</a> which includes finding a <code>node_modules</code> directory.</p>
+</div>
+<div class="ans"><p class="meta"><b>128 votes</b> · by Timothy Meade · 2012-03-29 · <a href="https://stackoverflow.com/a/9936318">original</a></p><p>Alright, so let's first start with making the distinction between Javascript <em>in a web browser</em>, and Javascript <em>on a server</em> (CommonJS and Node).</p>
+
+<p>Javascript is a language traditionally confined to a web browser with a limited global context defined mostly by what came to be known as the Document Object Model (DOM) level 0 (the Netscape Navigator Javascript API).</p>
+
+<p>Server-side Javascript eliminates that restriction and allows Javascript to call into various pieces of native code (like the Postgres library) and open sockets.</p>
+
+<p>Now <code>require()</code> is a special function call defined as part of the CommonJS spec. In node, it resolves libraries and modules in the Node search path, now usually defined as <code>node_modules</code> in the same directory (or the directory of the invoked javascript file) or the system-wide search path.</p>
+
+<p>To try to answer the rest of your question, we need to use a proxy between the code running in the the browser and the database server.</p>
+
+<p>Since we are discussing Node and you are already familiar with how to run a query from there, it would make sense to use Node as that proxy.</p>
+
+<p>As a simple example, we're going to make a URL that returns a few facts about a Beatle, given a name, as JSON.</p>
+
+<pre><code>/* your connection code */
+
+var express = require('express');
+var app = express.createServer();
+app.get('/beatles/:name', function(req, res) {
+    var name = req.params.name || '';
+    name = name.replace(/[^a-zA_Z]/, '');
+    if (!name.length) {
+        res.send({});
+    } else {
+        var query = client.query('SELECT * FROM BEATLES WHERE name =\''+name+'\' LIMIT 1');
+        var data = {};
+        query.on('row', function(row) {
+            data = row;
+            res.send(data);
+        });
+    };
+});
+app.listen(80, '127.0.0.1');
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>42 votes</b> · by Sam Redway · 2016-04-21 · <a href="https://stackoverflow.com/a/36762628">original</a></p><p>I noticed that whilst the other answers explained what require is and that it is used to load modules in Node they did not give a full reply on how to load node modules when working in the Browser. </p>
+
+<p>It is quite simple to do. Install your module using npm as you describe, and the module itself will be located in a folder usually called node_modules. </p>
+
+<p>Now the simplest way to load it into your app is to reference it from your html with a script tag which points at this directory. i.e if your node_modules directory is in the root of the project at the same level as your index.html you would write this in your index.html:</p>
+
+<pre><code>&lt;script src="node_modules/ng"&gt;&lt;/script&gt;
+</code></pre>
+
+<p>That whole script will now be loaded into the page - so you can access its variables and methods directly.</p>
+
+<p>There are other approaches which are more widely used in larger projects, such as a module loader like <a href="http://requirejs.org/" rel="noreferrer">require.js</a>. Of the two, I have not used Require myself, but I think it is considered by many people the way to go.</p>
+</div>
+<div class="ans"><p class="meta"><b>40 votes</b> · by Stefan Steiger · 2020-07-24 · <a href="https://stackoverflow.com/a/63070817">original</a></p><p>Necromancing.<br />
+IMHO, the existing answers leave much to be desired.</p>
+<p>At first, it's very confusing. <br />
+You have a (nowhere defined) function &quot;require&quot;, which is used to get modules. <br />
+And in said (CommonJS) modules, you can use <code>require, exports and module</code>, <br />WITHOUT THEM EVER BEING DEFINED. <br />
+Not that it would be new that you could use undefined variables in JS, but you couldn't use an undefined function.<br />
+So it looks a little like magic at first.<br />
+But all magic is based on deception. <br /></p>
+<p>When you dig a little deeper, it turns out it is really quite simple: <br />
+Require is simply a (non-standard) function <a href="https://nodejs.org/api/globals.html" rel="nofollow noreferrer">defined at global scope</a>. <br />
+(or rather at pseudo-global scope; global scope = window-object in browser, global-object in <a href="https://nodejs.org/en/" rel="nofollow noreferrer">NodeJS</a>). <br />
+<br /><br />
+Note that by default, the &quot;require function&quot; is only implemented in NodeJS, not in the browser. <br />
+<strong>Also, note that to add to the confusion, for the browser, there is <a href="https://requirejs.org/" rel="nofollow noreferrer">RequireJS</a>, which, despite the name containing the characters &quot;require&quot;, RequireJS absolutely does NOT implement require/CommonJS - instead RequireJS implements AMD</strong>, which is something similar, but not the same (aka incompatible).<br />
+That last one is just one important thing you have to realize on your way to understanding require.</p>
+<p>Now, as such, to answer the question &quot;what is require&quot;, we &quot;simply&quot; need to know what this function does.<br />
+This is perhaps best explained with code. <br /></p>
+<p>Here's a <a href="https://michelenasti.com/2018/10/02/let-s-write-a-simple-version-of-the-require-function.html" rel="nofollow noreferrer">simple implementation by Michele Nasti</a>, the code you can find <a href="https://github.com/musikele/require-example" rel="nofollow noreferrer">on his github page</a>.</p>
+<p>Let's call our minimalisc implementation of the require function &quot;myRequire&quot;:</p>
+<pre><code>function myRequire(name) 
+{
+    console.log(`Evaluating file ${name}`);
+    if (!(name in myRequire.cache)) {
+        console.log(`${name} is not in cache; reading from disk`);
+        let code = fs.readFileSync(name, 'utf8');
+        let module = { exports: {} };
+        myRequire.cache[name] = module;
+        let wrapper = Function(&quot;require, exports, module&quot;, code);
+        wrapper(myRequire, module.exports, module);
+    }
+    console.log(`${name} is in cache. Returning it...`);
+    return myRequire.cache[name].exports;
+}
+myRequire.cache = Object.create(null);
+window.require = myRequire;
+const stuff = window.require('./main.js');
+console.log(stuff);
+</code></pre>
+<p>Now you notice, the object &quot;fs&quot; is used here. <br />
+For simplicity's sake, Michele just imported the NodeJS fs module:</p>
+<pre><code>const fs = require('fs');
+</code></pre>
+<p>Which wouldn't be necessary.<br />
+So in the browser, you could make a simple implementation of require with a SYNCHRONOUS XmlHttpRequest:</p>
+<pre><code>const fs = {
+    file: `
+    // module.exports = \&quot;Hello World\&quot;;
+        
+    module.exports = function(){ return 5*3;};
+    
+    `
+    , getFile(fileName: string, encoding: string): string
+    {
+        // https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest/Synchronous_and_Asynchronous_Requests
+        let client = new XMLHttpRequest();
+        // client.setRequestHeader(&quot;Content-Type&quot;, &quot;text/plain;charset=UTF-8&quot;);
+
+        // open(method, url, async)
+        client.open(&quot;GET&quot;, fileName, false);
+        client.send();
+        if (client.status === 200)
+            return client.responseText;
+
+        return null;
+    }
+
+
+    , readFileSync: function (fileName: string, encoding: string): string
+    {
+        // this.getFile(fileName, encoding);
+        return this.file; // Example, getFile would fetch this file 
+    }
+};
+</code></pre>
+<p>Basically, what require thus does, is it downloads a JavaScript-file, evals it in an anonymous namespace (aka Function), with the parameters &quot;require&quot;, &quot;exports&quot; and &quot;module&quot;, and returns the exports, meaning an object's public functions and properties.</p>
+<p>Note that this evaluation is recursive: you require files, which themselfs can require files.</p>
+<p>This way, all &quot;global&quot; variables used in your module are variables in the require-wrapper-function namespace, and don't pollute the global scope with unwanted variables.</p>
+<p>Also, this way, you can reuse code without depending on namespaces, so you get &quot;modularity&quot; in JavaScript. <strong>&quot;modularity&quot; in quotes, because this is not exactly true, though, because you can still write window.bla/global.bla, and hence still pollute the global scope...</strong> Also, this establishes a separation between private and public functions, the public functions being the exports.</p>
+<p>Now instead of saying</p>
+<pre><code>module.exports = function(){ return 5*3;};
+</code></pre>
+<p>You can also say:</p>
+<pre><code>function privateSomething()
+{
+    return 42:
+}
+
+
+function privateSomething2()
+{
+    return 21:
+}
+
+
+module.exports = {
+      getRandomNumber: privateSomething
+     ,getHalfRandomNumber: privateSomething2
+};
+</code></pre>
+<p>and return an object.</p>
+<p>Also, because your modules get evaluated in a function with parameters
+&quot;require&quot;, &quot;exports&quot; and &quot;module&quot;, your modules can use the undeclared variables &quot;require&quot;, &quot;exports&quot; and &quot;module&quot;, which might be startling at first. The require parameter there is of course a pointer to the require function saved into a variable. <br />
+Cool, right ? <br />
+Seen this way, require looses its magic, and becomes simple. <br /></p>
+<p>Now, the real require-function will do a few more checks and quirks, of course, but this is the essence of what that boils down to.<br /></p>
+<p>Also, in 2020+, you should use the ECMA implementations instead of require:</p>
+<pre><code>import defaultExport from &quot;module-name&quot;;
+import * as name from &quot;module-name&quot;;
+import { export1 } from &quot;module-name&quot;;
+import { export1 as alias1 } from &quot;module-name&quot;;
+import { export1 , export2 } from &quot;module-name&quot;;
+import { foo , bar } from &quot;module-name/path/to/specific/un-exported/file&quot;;
+import { export1 , export2 as alias2 , [...] } from &quot;module-name&quot;;
+import defaultExport, { export1 [ , [...] ] } from &quot;module-name&quot;;
+import defaultExport, * as name from &quot;module-name&quot;;
+import &quot;module-name&quot;;
+</code></pre>
+<p>And if you need a dynamic non-static import (e.g. load a polyfill based on browser-type),  there is the ECMA-import function/keyword:</p>
+<pre><code>var promise = import(&quot;module-name&quot;);
+</code></pre>
+<p>note that import is not synchronous like require. <br />
+Instead, import is a promise, so</p>
+<pre><code>var something = require(&quot;something&quot;);
+</code></pre>
+<p>becomes</p>
+<pre><code>var something = await import(&quot;something&quot;);
+</code></pre>
+<p>because import returns a promise (asynchronous).</p>
+<p>So basically, unlike require, import replaces fs.readFileSync with fs.readFileAsync.</p>
+<pre><code>async readFileAsync(fileName, encoding) 
+{
+    const textDecoder = new TextDecoder(encoding);
+    // textDecoder.ignoreBOM = true;
+    const response = await fetch(fileName);
+    console.log(response.ok);
+    console.log(response.status);
+    console.log(response.statusText);
+    // let json = await response.json();
+    // let txt = await response.text();
+    // let blo:Blob = response.blob();
+    // let ab:ArrayBuffer = await response.arrayBuffer();
+    // let fd = await response.formData()
+    // Read file almost by line
+    // https://developer.mozilla.org/en-US/docs/Web/API/ReadableStreamDefaultReader/read#Example_2_-_handling_text_line_by_line
+    let buffer = await response.arrayBuffer();
+    let file = textDecoder.decode(buffer);
+    return file;
+} // End Function readFileAsync
+</code></pre>
+<p><strong>This of course requires the import-function to be async as well</strong>.</p>
+<pre><code>&quot;use strict&quot;;
+async function myRequireAsync(name) {
+    console.log(`Evaluating file ${name}`);
+    if (!(name in myRequireAsync.cache)) {
+        console.log(`${name} is not in cache; reading from disk`);
+        let code = await fs.readFileAsync(name, 'utf8');
+        let module = { exports: {} };
+        myRequireAsync.cache[name] = module;
+        let wrapper = Function(&quot;asyncRequire, exports, module&quot;, code);
+        await wrapper(myRequireAsync, module.exports, module);
+    }
+    console.log(`${name} is in cache. Returning it...`);
+    return myRequireAsync.cache[name].exports;
+}
+myRequireAsync.cache = Object.create(null);
+window.asyncRequire = myRequireAsync;
+async () =&gt; {
+    const asyncStuff = await window.asyncRequire('./main.js');
+    console.log(asyncStuff);
+};
+</code></pre>
+<p>Even better, right ?<br />
+Well yea, except that there is no ECMA-way to dynamically import synchronously (without promise).</p>
+<p>Now, to understand the repercussions, you absolutely might want to <a href="https://javascript.info/async-await" rel="nofollow noreferrer">read up on promises/async-await here</a>, if you don't know what that is.</p>
+<p>But very simply put, if a function returns a promise, it can be &quot;awaited&quot;:</p>
+<pre><code>&quot;use strict&quot;;
+function sleep(interval) 
+{
+    return new Promise(
+        function (resolve, reject) 
+        {
+            let wait = setTimeout(function () {
+            clearTimeout(wait);
+            //reject(new Error(`Promise timed out ! (timeout = ${timeout})`));
+            resolve();
+        }, interval);
+    });
+}
+</code></pre>
+<p>The promise would then normally be used like this:</p>
+<pre><code>function testSleep() 
+{
+    sleep(3000).then(function () 
+    {
+        console.log(&quot;Waited for 3 seconds&quot;);
+    });
+}
+</code></pre>
+<p>But when you return a promise, you can also use await, which means we get rid of the callback (sort of - actually, it is being replaced with a state-machine in the compiler/interpreter). <br />
+This way, we make asynchronous code feel like synchronous, so we now can use try-catch for error-handling. <br />
+Note that if you want to use await in a function, that function must be declared async (hence async-await).</p>
+<pre><code>async function testSleep() 
+{
+    await sleep(5000);
+    console.log(&quot;i waited 5 seconds&quot;);
+}
+</code></pre>
+<p>And also please note that in JavaScript, there is no way to call an async function (blockingly) from a synchronous one (the ones you know). So if you want to use await (aka ECMA-import), all your code needs to be async, which most likely is a problem, if everything isn't already async...</p>
+<p>An example of where this simplified implementation of require fails, is when you require a file that is not valid JavaScript, e.g. when you require css, html, txt, svg and images or other binary files. <br />
+And it's easy to see why: <br />
+If you e.g. put HTML into a JavaScript function body, you of course rightfully get</p>
+<pre><code>SyntaxError: Unexpected token '&lt;'
+</code></pre>
+<p>because of <code>Function(&quot;bla&quot;, &quot;&lt;doctype...&quot;)</code></p>
+<p>Now, if you wanted to extend this to for example include non-modules, you could just check the downloaded file-contents for <code>code.indexOf(&quot;module.exports&quot;) == -1</code> (or the xml-request-mime-type), and then e.g. add jQuery as script tag (eval is not the same) instead of Func (which works fine as long as you're in the browser). Since downloads with Fetch/XmlHttpRequests are subject to the same-origin-policy, and integrity is ensured by SSL/TLS, the use of eval here is rather harmless, provided you checked the JS files before you added them to your site, but that much should be standard-operating-procedure.</p>
+<p>Note that there are several implementations of require-like functionality:</p>
+<ul>
+<li><p><a href="https://en.wikipedia.org/wiki/CommonJS" rel="nofollow noreferrer">the CommonJS (CJS) format</a>, <strong>used in Node.js</strong>, uses a require function and module.exports to define dependencies and modules. The npm ecosystem is built upon this format. <strong>(this is what is implemented above)</strong></p>
+</li>
+<li><p><a href="https://en.wikipedia.org/wiki/Asynchronous_module_definition" rel="nofollow noreferrer">the Asynchronous Module Definition (AMD) format</a>, used in browsers, uses a define function to define modules. (basically, this is <strong>overcomplicated archaic crap</strong> that you wouldn't ever want to use). Also, AMD is the format that is implemented by <a href="https://requirejs.org/" rel="nofollow noreferrer">RequireJS</a> (note that despite the name containing the characters &quot;require&quot;, AMD absolutely is NOT CommonJS).</p>
+</li>
+<li><p><a href="http://web.archive.org/web/20200414143031/https://www.sitepoint.com/understanding-es6-modules/" rel="nofollow noreferrer">the ES Module (ESM) format</a>. As of ES6 (ES2015), JavaScript supports a native module format. It uses an export keyword to export a module’s public API and an import keyword to import it. This is the one you should use <strong>if you don't give a flying f*ck about archaic browsers, such as Safari and IE/EdgeHTML</strong>.</p>
+</li>
+<li><p><a href="https://github.com/systemjs/systemjs/blob/master/docs/system-register.md" rel="nofollow noreferrer">the System.register format</a>, designed to support ES6 modules within ES5. (<strong>the one you should use, if you need support for older browsers</strong> (Safari &amp; IE &amp; old versions of Chrome on mobile phones/tablets), because it can load all formats [for some, plugins are required], can handle cyclic-dependencies, and CSS and HTML - <strong>don't define your modules as system.register, though - the format is rather complicated, and remember, it can read the other easier formats</strong>)</p>
+</li>
+<li><p><a href="http://web.archive.org/web/20200724115215/https://riptutorial.com/javascript/example/16339/universal-module-definition--umd-" rel="nofollow noreferrer">the Universal Module Definition (UMD) format</a>, compatible to all the above mentioned formats (except ECMA), used both in the browser and in Node.js. It’s especially useful <strong>if you write modules that can be used in both NodeJS and the browser</strong>. It's somewhat flawed, as it doesn't support the latest ECMA modules, though (maybe this will get fixed) - use System.register instead.</p>
+</li>
+</ul>
+<p><strong>Important sidenote on the function argument &quot;exports&quot;:</strong> <br />
+JavaScript uses call-by-value-sharing - meaning objects are passed as a pointer, but the pointer-value itselfs is passed BY VALUE, not by reference.   So you can't override exports by assigning it a new object. Instead, if you want to override exports, you need to assign the new object to module.exports - because hey, module is the pointer passed by value, but exports in module.exports is the reference to the original exports pointer.<br /></p>
+<p><strong>Important sidenote on module-Scope:</strong> <br />
+Modules are evaluated <strong>ONCE</strong>, and then <strong>cached</strong> by require. <br />
+That means all your modules have a <a href="https://en.wikipedia.org/wiki/Singleton_pattern" rel="nofollow noreferrer"><strong>Singleton</strong></a> scope. <br />
+If you want a non-singleton scope, you have to do something like:</p>
+<pre><code>var x = require(&quot;foo.js&quot;).createInstance();
+</code></pre>
+<p>or simply</p>
+<pre><code>var x = require(&quot;foo.js&quot;)();
+</code></pre>
+<p>with appropriate code returned by your module.</p>
+<p><strong>If you need CommonJS-support for the browser</strong> (IE5+, Chrome, Firefox), <br />
+check out my code in <a href="https://github.com/musikele/require-example/issues/1" rel="nofollow noreferrer">my comment on Michele Nasti's project</a></p>
+<h3>Note that you shouldn't use a live-bundler in production. </h3>
+In the past you could use WebPack to automatically bundle all files into one file. <br />
+As of 2020+, you should use esBuild, because it's way faster (and easier) than WebPack (and no dependencies). <br />
+You can use it like: 
+<pre><code>cd &quot;/path/to/your/typescript_folder/&quot;
+esbuild.exe wexviewer.ts --bundle --outfile=..\..\wwwroot\js\mylibrary\v1\bundle.js --platform=browser --format=iife
+</code></pre>
+<p>It's a golang-binary, so all dependencies are statically linked. <br />
+Note that you need to search the appropriate binary esBuild releases for your respective platform (or compile it yourselfs).</p>
+<p>Btw, esBuild can also watch a folder for changes, so you don't need to run it manually each time you change something:</p>
+<pre><code>esbuild.exe wexviewer.ts --bundle --outfile=..\..\wwwroot\js\mylibrary\v1\bundle.js --platform=browser --format=iife --target=es6 --watch
+</code></pre>
+<p>Also check out the <a href="https://nodejs.org/api/modules.html#requireid" rel="nofollow noreferrer">NodeJS documentation of require</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>36 votes</b> · by Sudhir Bastakoti · 2012-03-27 · <a href="https://stackoverflow.com/a/9901148">original</a></p><p>It's used to load modules. Let's use a simple example.</p>
+
+<p>In file <code>circle_object.js</code>:</p>
+
+<pre><code>var Circle = function (radius) {
+    this.radius = radius
+}
+Circle.PI = 3.14
+
+Circle.prototype = {
+    area: function () {
+        return Circle.PI * this.radius * this.radius;
+    }
+}
+</code></pre>
+
+<p>We can use this via <code>require</code>, like:</p>
+
+<pre><code>node&gt; require('circle_object')
+{}
+node&gt; Circle
+{ [Function] PI: 3.14 }
+node&gt; var c = new Circle(3)
+{ radius: 3 }
+node&gt; c.area()
+</code></pre>
+
+<p>The <code>require()</code> method is used to load and cache JavaScript modules. So, if you want to load a local, relative JavaScript module into a Node.js application, you can simply use the <code>require()</code> method.</p>
+
+<p>Example:</p>
+
+<pre><code>var yourModule = require( "your_module_name" ); //.js file extension is optional
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>24 votes</b> · by Maiya · 2018-05-29 · <a href="https://stackoverflow.com/a/50593822">original</a></p><p>You know how when you are running JavaScript in the browser, you have access to variables like "window" or Math?  You do not have to declare these variables, they have been written for you to use whenever you want.</p>
+
+<p>Well, when you are running a file in the Node.js environment, there is a variable that you can use.   It is called "module"  It is an object.  It has a property called "exports."  And it works like this:</p>
+
+<p>In a file that we will name example.js, you write:</p>
+
+<p>example.js</p>
+
+<pre><code>module.exports = "some code";
+</code></pre>
+
+<p>Now, you want this string "some code" in another file.</p>
+
+<p>We will name the other file  otherFile.js</p>
+
+<p>In this file, you write:</p>
+
+<p>otherFile.js</p>
+
+<pre><code>let str = require('./example.js')
+</code></pre>
+
+<p>That  require() statement goes to the file that you put inside of it, finds whatever data is stored on the module.exports property.    The let str = ... part of your code means that whatever that require statement returns is stored to the str variable.</p>
+
+<p>So, in this example, the end-result is that in otherFile.js you now have this:</p>
+
+<p>let string = "some code";</p>
+
+<ul>
+<li>or -   </li>
+</ul>
+
+<p>let str = ('./example.js').module.exports</p>
+
+<p>Note:  </p>
+
+<p>the file-name that is written inside of the require statement:  If it is a local file, it should be the file-path to example.js.  Also, the .js extension is added by default, so I didn't have to write it.</p>
+
+<p>You do something similar when requiring node.js libraries, such as Express.  In the express.js file, there is an object named 'module', with a property named 'exports'.  </p>
+
+<p>So, it looks something like along these lines, under the hood (I am somewhat of a beginner so some of these details might not be exact, but it's to show the concept:</p>
+
+<p>express.js</p>
+
+<pre><code>module.exports = function() {
+    //It returns an object with all of the server methods
+    return {
+        listen: function(port){},
+        get: function(route, function(req, res){}){}
+     }
+}
+</code></pre>
+
+<p>If you are requiring a module, it looks like this:
+const moduleName = require("module-name");</p>
+
+<p>If you are requiring a local file, it looks like this:
+const localFile = require("./path/to/local-file");</p>
+
+<p>(notice the ./ at the beginning of the file name)</p>
+
+<hr>
+
+<p>Also note that by default, the export is an object .. eg module.exports = {}  So, you can write module.exports.myfunction = () => {} before assigning a value to the module.exports.   But you can also replace the object by writing module.exports = "I am not an object anymore."</p>
+</div>
+<p class="meta">Showing 6 of 8 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,170 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Prevent RequireJS from Caching Required Scripts</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Prevent RequireJS from Caching Required Scripts</h1>
+<p class="meta"><b>304 votes</b> · asked 2011-11-29 by BumbleB2na · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">requirejs</span> · <a href="https://stackoverflow.com/questions/8315088/prevent-requirejs-from-caching-required-scripts">original on Stack Overflow</a></p>
+<p>RequireJS seems to do something internally that caches required javascript files. If I make a change to one of the required files, I have to rename the file in order for the changes to be applied.  </p>
+
+<p>The common trick of appending a version number as a querystring param to the end of the filename does not work with requirejs <code>&lt;script src="jsfile.js?v2"&gt;&lt;/script&gt;</code> </p>
+
+<p>What I am looking for is a way to prevent this internal cacheing of RequireJS required scripts without having to rename my script files every time they are updated.</p>
+
+<p><strong>Cross-Platform Solution:</strong></p>
+
+<p>I am now using <code>urlArgs: "bust=" + (new Date()).getTime()</code> for automatic cache-busting during development and <code>urlArgs: "bust=v2"</code> for production where I increment the hard-coded version num after rolling out an updated required script.</p>
+
+<p><strong>Note:</strong></p>
+
+<p>@Dustin Getz mentioned in a recent answer that Chrome Developer Tools will drop breakpoints during debugging when Javascript files are continuously refreshed like this. One workaround  is to write <code>debugger;</code> in code to trigger a breakpoint in most Javascript debuggers.</p>
+
+<p><strong>Server-Specific Solutions:</strong></p>
+
+<p>For specific solutions that may work better for your server environment such as Node or Apache, see some of the answers below.</p>
+
+<div class="ans acc"><p class="meta"><b>459 votes</b> · ✔ accepted answer · by Phil McCullick · 2011-12-12 · <a href="https://stackoverflow.com/a/8479953">original</a></p><p>RequireJS can be configured to append a value to each of the script urls for cache busting. </p>
+
+<p>From the RequireJS documentation (<a href="http://requirejs.org/docs/api.html#config" rel="noreferrer">http://requirejs.org/docs/api.html#config</a>):</p>
+
+<blockquote>
+  <p><strong>urlArgs</strong>: Extra query string arguments appended to URLs that RequireJS
+  uses to fetch resources. Most useful to cache bust when the browser or
+  server is not configured correctly. </p>
+</blockquote>
+
+<p>Example, appending "v2" to all scripts:</p>
+
+<pre><code>require.config({
+    urlArgs: "bust=v2"
+});
+</code></pre>
+
+<p>For development purposes, you can force RequireJS to bypass the cache by appending a timestamp:</p>
+
+<pre><code>require.config({
+    urlArgs: "bust=" + (new Date()).getTime()
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>55 votes</b> · by Dustin Getz · 2013-02-25 · <a href="https://stackoverflow.com/a/15078132">original</a></p><h2>Do not use urlArgs for this!</h2>
+
+<p>Require script loads respect http caching headers. (Scripts are loaded with a dynamically inserted <code>&lt;script&gt;</code>, which means the request looks just like any old asset getting loaded.)</p>
+
+<p>Serve your javascript assets with the proper HTTP headers to disable caching during development. </p>
+
+<p>Using require's urlArgs means any breakpoints you set will not be preserved across refreshes; you end up needing to put <code>debugger</code> statements everywhere in your code. Bad. I use <code>urlArgs</code> for cache-busting assets during production upgrades with the git sha; then I can set my assets to be cached forever and be guaranteed to never have stale assets. </p>
+
+<p>In development, I mock all ajax requests with a complex <a href="https://github.com/appendto/jquery-mockjax">mockjax</a> configuration, then I can serve my app in javascript-only mode with a <a href="https://gist.github.com/dustingetz/5348582">10 line python http server with all caching turned off</a>. This has scaled up for me to a quite large "enterprisey" application with hundreds of restful webservice endpoints. We even have a contracted designer who can work with our real production codebase without giving him access to our backend code.</p>
+</div>
+<div class="ans"><p class="meta"><b>24 votes</b> · by JBCP · 2014-02-06 · <a href="https://stackoverflow.com/a/21619359">original</a></p><p>The urlArgs solution has problems. Unfortunately you cannot control all proxy servers that might be between you and your user's web browser. Some of these proxy servers can be unfortunately configured to ignore URL parameters when caching files. If this happens, the wrong version of your JS file will be delivered to your user.</p>
+
+<p>I finally gave up and <a href="https://github.com/jbcpollak/requirejs/commit/589ee0cdfe6f719cd761eee631ce68eee09a5a67" rel="nofollow noreferrer">implemented my own fix</a> directly into require.js. If you are willing to modify your version of the requirejs library, this solution might work for you.</p>
+
+<p>You can see the patch here:</p>
+
+<p><a href="https://github.com/jbcpollak/requirejs/commit/589ee0cdfe6f719cd761eee631ce68eee09a5a67" rel="nofollow noreferrer">https://github.com/jbcpollak/requirejs/commit/589ee0cdfe6f719cd761eee631ce68eee09a5a67</a></p>
+
+<p>Once added, you can do something like this in your require config:</p>
+
+<pre><code>var require = {
+    baseUrl: "/scripts/",
+    cacheSuffix: ".buildNumber"
+}
+</code></pre>
+
+<p>Use your build system or server environment to replace <code>buildNumber</code> with a revision id / software version / favorite color.</p>
+
+<p>Using require like this:</p>
+
+<pre><code>require(["myModule"], function() {
+    // no-op;
+});
+</code></pre>
+
+<p>Will cause require to request this file:</p>
+
+<pre><code>http://yourserver.com/scripts/myModule.buildNumber.js
+</code></pre>
+
+<p>On our server environment, we use url rewrite rules to strip out the buildNumber, and serve the correct JS file. This way we don't actually have to worry about renaming all of our JS files.</p>
+
+<p>The patch will ignore any script that specifies a protocol, and it will not affect any non-JS files.</p>
+
+<p>This works well for my environment, but I realize some users would prefer a prefix rather than a suffix, it should be easy to modify my commit to suit your needs.</p>
+
+<p><strong>Update:</strong></p>
+
+<p>In the pull request discussion, the requirejs author suggest this might work as a solution to prefix the revision number:</p>
+
+<pre><code>var require = {
+    baseUrl: "/scripts/buildNumber."
+};
+</code></pre>
+
+<p>I have not tried this, but the implication is that this would request the following URL:</p>
+
+<pre><code>http://yourserver.com/scripts/buildNumber.myModule.js
+</code></pre>
+
+<p>Which might work very well for many people who can use a prefix.</p>
+
+<p>Here are some possible duplicate questions:</p>
+
+<p><a href="https://stackoverflow.com/questions/18242756/requirejs-and-proxy-caching/21619297#21619297">RequireJS and proxy caching</a></p>
+
+<p><a href="https://stackoverflow.com/questions/13833094/require-js-how-can-i-set-a-version-on-required-modules-as-part-of-the-url/21619238#21619238">require.js - How can I set a version on required modules as part of the URL?</a></p>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by dvtoever · 2012-09-12 · <a href="https://stackoverflow.com/a/12384043">original</a></p><p>Inspired by <a href="https://stackoverflow.com/questions/11088909/expire-cache-on-require-js-data-main">Expire cache on require.js data-main</a> we updated our deploy script with the following ant task:</p>
+
+<pre><code>&lt;target name="deployWebsite"&gt;
+    &lt;untar src="${temp.dir}/website.tar.gz" dest="${website.dir}" compression="gzip" /&gt;       
+    &lt;!-- fetch latest buildNumber from build agent --&gt;
+    &lt;replace file="${website.dir}/js/main.js" token="@Revision@" value="${buildNumber}" /&gt;
+&lt;/target&gt;
+</code></pre>
+
+<p>Where the beginning of main.js looks like:</p>
+
+<pre><code>require.config({
+    baseUrl: '/js',
+    urlArgs: 'bust=@Revision@',
+    ...
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by Louis · 2013-11-01 · <a href="https://stackoverflow.com/a/19730654">original</a></p><h3>In production</h3>
+
+<p><strong><code>urlArgs</code> can cause problems!</strong></p>
+
+<p>The principal author of requirejs <a href="https://groups.google.com/d/msg/requirejs/3E9dP_BSQoY/36ut2Gtko7cJ">prefers not to use <code>urlArgs</code></a>:</p>
+
+<blockquote>
+  <p>For deployed assets, I prefer to put the version or hash for the whole
+  build as a build directory, then just modify the <code>baseUrl</code> config used
+  for the project to use that versioned directory as the <code>baseUrl</code>. Then
+  no other files change, and it helps avoid <strong>some proxy issues where they
+  may not cache an URL with a query string on it.</strong></p>
+</blockquote>
+
+<p>[Styling mine.]</p>
+
+<p>I follow this advice.</p>
+
+<h3>In development</h3>
+
+<p>I prefer to use a server that intelligently caches files that may change frequently: a server that emits <code>Last-Modified</code> and responds to <code>If-Modified-Since</code> with 304 when appropriate. Even a server based on Node's <a href="http://expressjs.com/">express</a> set to serve static files does this right out the box. It does not require doing anything to my browser, and does not mess up breakpoints.</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by myrho · 2013-12-09 · <a href="https://stackoverflow.com/a/20479581">original</a></p><p>I took this snippet from <a href="http://www.askapache.com/htaccess/using-http-headers-with-htaccess.html#100_Prevent_Files_cached">AskApache</a> and put it into a seperate .conf file of my local Apache webserver (in my case /etc/apache2/others/preventcaching.conf):</p>
+
+<pre><code>&lt;FilesMatch "\.(html|htm|js|css)$"&gt;
+FileETag None
+&lt;ifModule mod_headers.c&gt;
+Header unset ETag
+Header set Cache-Control "max-age=0, no-cache, no-store, must-revalidate"
+Header set Pragma "no-cache"
+Header set Expires "Wed, 11 Jan 1984 05:00:00 GMT"
+&lt;/ifModule&gt;
+&lt;/FilesMatch&gt;
+</code></pre>
+
+<p>For development this works fine with no need to change the code. As for the production, I might use @dvtoever's approach.</p>
+</div>
+<p class="meta">Showing 6 of 12 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

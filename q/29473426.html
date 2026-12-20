@@ -1,0 +1,162 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>fetch: Reject promise with JSON error object</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>fetch: Reject promise with JSON error object</h1>
+<p class="meta"><b>71 votes</b> · asked 2015-04-06 by jbaiter · <span class="tag">javascript</span><span class="tag">promise</span><span class="tag">es6-promise</span><span class="tag">fetch-api</span> · <a href="https://stackoverflow.com/questions/29473426/fetch-reject-promise-with-json-error-object">original on Stack Overflow</a></p>
+<p>I have an HTTP API that returns JSON data both on success and on failure.</p>
+
+<p>An example failure would look like this:</p>
+
+<pre><code>~ ◆ http get http://localhost:5000/api/isbn/2266202022 
+HTTP/1.1 400 BAD REQUEST
+Content-Length: 171
+Content-Type: application/json
+Server: TornadoServer/4.0
+
+{
+    "message": "There was an issue with at least some of the supplied values.", 
+    "payload": {
+        "isbn": "Could not find match for ISBN."
+    }, 
+    "type": "validation"
+}
+</code></pre>
+
+<p>What I want to achieve in my JavaScript code is something like this:</p>
+
+<pre><code>fetch(url)
+  .then((resp) =&gt; {
+     if (resp.status &gt;= 200 &amp;&amp; resp.status &lt; 300) {
+       return resp.json();
+     } else {
+       // This does not work, since the Promise returned by `json()` is never fulfilled
+       return Promise.reject(resp.json());
+     }
+   })
+   .catch((error) =&gt; {
+     // Do something with the error object
+   }
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>104 votes</b> · ✔ accepted answer · by Bergi · 2015-04-06 · <a href="https://stackoverflow.com/a/29475662">original</a></p><blockquote>
+<pre><code> // This does not work, since the Promise returned by `json()` is never fulfilled
+return Promise.reject(resp.json());
+</code></pre>
+</blockquote>
+
+<p>Well, the <code>resp.json</code> promise <em>will</em> be fulfilled, only <code>Promise.reject</code> doesn't wait for it and immediately rejects <em>with a promise</em>.</p>
+
+<p>I'll assume that you rather want to do the following:</p>
+
+<pre><code>fetch(url).then((resp) =&gt; {
+  let json = resp.json(); // there's always a body
+  if (resp.status &gt;= 200 &amp;&amp; resp.status &lt; 300) {
+    return json;
+  } else {
+    return json.then(Promise.reject.bind(Promise));
+  }
+})
+</code></pre>
+
+<p>(or, written explicitly)</p>
+
+<pre><code>    return json.then(err =&gt; {throw err;});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>45 votes</b> · by Jeff Posnick · 2015-09-09 · <a href="https://stackoverflow.com/a/32488827">original</a></p><p>Here's a somewhat cleaner approach that relies on <a href="https://fetch.spec.whatwg.org/#dom-response-ok"><code>response.ok</code></a> and makes use of the underlying JSON data instead of the <code>Promise</code> returned by <code>.json()</code>.</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function myFetchWrapper(url) {
+  return fetch(url).then(response =&gt; {
+    return response.json().then(json =&gt; {
+      return response.ok ? json : Promise.reject(json);
+    });
+  });
+}
+
+// This should trigger the .then() with the JSON response,
+// since the response is an HTTP 200.
+myFetchWrapper('http://api.openweathermap.org/data/2.5/weather?q=Brooklyn,NY').then(console.log.bind(console));
+
+// This should trigger the .catch() with the JSON response,
+// since the response is an HTTP 400.
+myFetchWrapper('https://content.googleapis.com/youtube/v3/search').catch(console.warn.bind(console));</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by user1902408 · 2018-06-08 · <a href="https://stackoverflow.com/a/50759450">original</a></p><p>The solution above from <a href="https://stackoverflow.com/users/385997/jeff-posnick">Jeff Posnick</a> is my favourite way of doing it, but the nesting is pretty ugly.</p>
+
+<p>With the newer <strong>async/await</strong> syntax we can do it in a more synchronous looking way, without the ugly nesting that can quickly become confusing.</p>
+
+<pre><code>async function myFetchWrapper(url) {
+  const response = await fetch(url);
+  const json = await response.json();
+  return response.ok ? json : Promise.reject(json);
+}
+</code></pre>
+
+<p>This works because, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function#Return_value" rel="noreferrer">an async function always returns a promise</a> and once we have the JSON we can then decide how to return it based on the response status (using <a href="https://developer.mozilla.org/en-US/docs/Web/API/Response/ok" rel="noreferrer">response.ok</a>). </p>
+
+<p>You would error handle the same way as you would in Jeff's answer, however you could also use try/catch, an <a href="https://wesbos.github.io/Async-Await-Talk/#59" rel="noreferrer">error handling higher order function</a>, or with some modification to prevent the promise rejecting you can use my favourite technique that ensures <a href="https://twitter.com/scotups/status/1252350125525159936" rel="noreferrer">error handling is enforced as part of the developer experience</a>.</p>
+
+<pre><code>const url = 'http://api.openweathermap.org/data/2.5/weather?q=Brooklyn,NY'
+
+// Example with Promises
+myFetchWrapper(url)
+  .then((res) =&gt; ...)
+  .catch((err) =&gt; ...);
+
+// Example with try/catch (presuming wrapped in an async function)
+try {
+  const data = await myFetchWrapper(url);
+  ...
+} catch (err) {
+  throw new Error(err.message);
+}
+</code></pre>
+
+<p>Also worth reading <a href="https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch#Checking_that_the_fetch_was_successful" rel="noreferrer">MDN - Checking that the fetch was successful</a> for why we have to do this, essentially a fetch request only rejects with network errors, getting a 404 is not a network error.</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by insign · 2021-09-05 · <a href="https://stackoverflow.com/a/69070184">original</a></p><p>I found my solution at <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/any" rel="nofollow noreferrer">MDN</a>:</p>
+<pre><code>function fetchAndDecode(url) {
+  return fetch(url).then(response =&gt; {
+    if(!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    } else {
+      return response.blob();
+    }
+  })
+}
+
+let coffee = fetchAndDecode('coffee.jpg');
+let tea = fetchAndDecode('tea.jpg');
+
+Promise.any([coffee, tea]).then(value =&gt; {
+  let objectURL = URL.createObjectURL(value);
+  let image = document.createElement('img');
+  image.src = objectURL;
+  document.body.appendChild(image);
+})
+.catch(e =&gt; {
+  console.log(e.message);
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Fdezdam · 2022-01-13 · <a href="https://stackoverflow.com/a/70703689">original</a></p><p>Maybe this option can be valid</p>
+<pre><code>new Promise((resolve, reject) =&gt; { 
+    fetch(url)
+    .then(async (response) =&gt; {
+        const data = await response.json();
+        return { statusCode: response.status, body: data };
+    })
+    .then((response) =&gt; {
+        if (response.statusCode &gt;= 200 &amp;&amp; response.statusCode &lt; 300) {
+            resolve(response.body);
+        } else {
+            reject(response.body);
+        }
+    })
+});
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

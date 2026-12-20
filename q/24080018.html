@@ -1,0 +1,455 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Download file from an ASP.NET Web API method using AngularJS</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Download file from an ASP.NET Web API method using AngularJS</h1>
+<p class="meta"><b>133 votes</b> · asked 2014-06-06 by kelsier · <span class="tag">c#</span><span class="tag">javascript</span><span class="tag">html</span><span class="tag">angularjs</span><span class="tag">asp.net-web-api</span> · <a href="https://stackoverflow.com/questions/24080018/download-file-from-an-asp-net-web-api-method-using-angularjs">original on Stack Overflow</a></p>
+<p>In my Angular JS project, I've an <code>&lt;a&gt;</code> anchor tag, which when clicked makes an HTTP <code>GET</code> request to a WebAPI method that returns a file. </p>
+
+<p>Now, I want the file to be downloaded to the user once the request is successful. How do I do that?</p>
+
+<p>The anchor tag: </p>
+
+<pre><code>&lt;a href="#" ng-click="getthefile()"&gt;Download img&lt;/a&gt;
+</code></pre>
+
+<p>AngularJS:</p>
+
+<pre><code>$scope.getthefile = function () {        
+    $http({
+        method: 'GET',
+        cache: false,
+        url: $scope.appPath + 'CourseRegConfirm/getfile',            
+        headers: {
+            'Content-Type': 'application/json; charset=utf-8'
+        }
+    }).success(function (data, status) {
+        console.log(data); // Displays text data if the file is a text file, binary if it's an image            
+        // What should I write here to download the file I receive from the WebAPI method?
+    }).error(function (data, status) {
+        // ...
+    });
+}
+</code></pre>
+
+<p>My WebAPI method:</p>
+
+<pre class="lang-cs prettyprint-override"><code>[Authorize]
+[Route("getfile")]
+public HttpResponseMessage GetTestFile()
+{
+    HttpResponseMessage result = null;
+    var localFilePath = HttpContext.Current.Server.MapPath("~/timetable.jpg");
+
+    if (!File.Exists(localFilePath))
+    {
+        result = Request.CreateResponse(HttpStatusCode.Gone);
+    }
+    else
+    {
+        // Serve the file to the client
+        result = Request.CreateResponse(HttpStatusCode.OK);
+        result.Content = new StreamContent(new FileStream(localFilePath, FileMode.Open, FileAccess.Read));
+        result.Content.Headers.ContentDisposition = new System.Net.Http.Headers.ContentDispositionHeaderValue("attachment");
+        result.Content.Headers.ContentDisposition.FileName = "SampleImg";                
+    }
+
+    return result;
+}
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>245 votes</b> · ✔ accepted answer · by Scott · 2014-06-09 · <a href="https://stackoverflow.com/a/24129082">original</a></p><p>Support for downloading binary files in using ajax is not great, it is very much still <a href="http://caniuse.com/#search=blob" rel="nofollow noreferrer">under development as working drafts</a>.</p>
+<p>#Simple download method:</p>
+<p>You can have the browser download the requested file simply by using the code below, and this is supported in all browsers, and will obviously trigger the WebApi request just the same.</p>
+<pre class="lang-js prettyprint-override"><code>$scope.downloadFile = function(downloadPath) { 
+    window.open(downloadPath, '_blank', '');  
+}
+</code></pre>
+<p>#Ajax binary download method:</p>
+<p>Using ajax to download the binary file can be done in some browsers and below is an implementation that will work in the latest flavours of Chrome, Internet Explorer, FireFox and Safari.</p>
+<p>It uses an <code>arraybuffer</code> response type, which is then converted into a JavaScript <code>blob</code>, which is then either presented to save using the <code>saveBlob</code> method - though this is only currently present in Internet Explorer - or turned into a blob data URL which is opened by the browser, triggering the download dialog if the mime type is supported for viewing in the browser.</p>
+<p>###Internet Explorer 11 Support (Fixed)
+<em>Note: Internet Explorer 11 did not like using the <code>msSaveBlob</code> function if it had been aliased - perhaps a security feature, but more likely a flaw, So using <code>var saveBlob = navigator.msSaveBlob || navigator.webkitSaveBlob ... etc.</code> to determine the available <code>saveBlob</code> support caused an exception; hence why the code below now tests for <code>navigator.msSaveBlob</code> separately. Thanks? Microsoft</em></p>
+<pre class="lang-js prettyprint-override"><code>// Based on an implementation here: web.student.tuwien.ac.at/~e0427417/jsdownload.html
+$scope.downloadFile = function(httpPath) {
+    // Use an arraybuffer
+    $http.get(httpPath, { responseType: 'arraybuffer' })
+    .success( function(data, status, headers) {
+
+        var octetStreamMime = 'application/octet-stream';
+        var success = false;
+
+        // Get the headers
+        headers = headers();
+
+        // Get the filename from the x-filename header or default to &quot;download.bin&quot;
+        var filename = headers['x-filename'] || 'download.bin';
+
+        // Determine the content type from the header or default to &quot;application/octet-stream&quot;
+        var contentType = headers['content-type'] || octetStreamMime;
+
+        try
+        {
+            // Try using msSaveBlob if supported
+            console.log(&quot;Trying saveBlob method ...&quot;);
+            var blob = new Blob([data], { type: contentType });
+            if(navigator.msSaveBlob)
+                navigator.msSaveBlob(blob, filename);
+            else {
+                // Try using other saveBlob implementations, if available
+                var saveBlob = navigator.webkitSaveBlob || navigator.mozSaveBlob || navigator.saveBlob;
+                if(saveBlob === undefined) throw &quot;Not supported&quot;;
+                saveBlob(blob, filename);
+            }
+            console.log(&quot;saveBlob succeeded&quot;);
+            success = true;
+        } catch(ex)
+        {
+            console.log(&quot;saveBlob method failed with the following exception:&quot;);
+            console.log(ex);
+        }
+
+        if(!success)
+        {
+            // Get the blob url creator
+            var urlCreator = window.URL || window.webkitURL || window.mozURL || window.msURL;
+            if(urlCreator)
+            {
+                // Try to use a download link
+                var link = document.createElement('a');
+                if('download' in link)
+                {
+                    // Try to simulate a click
+                    try
+                    {
+                        // Prepare a blob URL
+                        console.log(&quot;Trying download link method with simulated click ...&quot;);
+                        var blob = new Blob([data], { type: contentType });
+                        var url = urlCreator.createObjectURL(blob);
+                        link.setAttribute('href', url);
+
+                        // Set the download attribute (Supported in Chrome 14+ / Firefox 20+)
+                        link.setAttribute(&quot;download&quot;, filename);
+
+                        // Simulate clicking the download link
+                        var event = document.createEvent('MouseEvents');
+                        event.initMouseEvent('click', true, true, window, 1, 0, 0, 0, 0, false, false, false, false, 0, null);
+                        link.dispatchEvent(event);
+                        console.log(&quot;Download link method with simulated click succeeded&quot;);
+                        success = true;
+
+                    } catch(ex) {
+                        console.log(&quot;Download link method with simulated click failed with the following exception:&quot;);
+                        console.log(ex);
+                    }
+                }
+
+                if(!success)
+                {
+                    // Fallback to window.location method
+                    try
+                    {
+                        // Prepare a blob URL
+                        // Use application/octet-stream when using window.location to force download
+                        console.log(&quot;Trying download link method with window.location ...&quot;);
+                        var blob = new Blob([data], { type: octetStreamMime });
+                        var url = urlCreator.createObjectURL(blob);
+                        window.location = url;
+                        console.log(&quot;Download link method with window.location succeeded&quot;);
+                        success = true;
+                    } catch(ex) {
+                        console.log(&quot;Download link method with window.location failed with the following exception:&quot;);
+                        console.log(ex);
+                    }
+                }
+
+            }
+        }
+
+        if(!success)
+        {
+            // Fallback to window.open method
+            console.log(&quot;No methods worked for saving the arraybuffer, using last resort window.open&quot;);
+            window.open(httpPath, '_blank', '');
+        }
+    })
+    .error(function(data, status) {
+        console.log(&quot;Request failed with status: &quot; + status);
+
+        // Optionally write the error out to scope
+        $scope.errorDetails = &quot;Request failed with status: &quot; + status;
+    });
+};
+</code></pre>
+<p>##Usage:</p>
+<pre class="lang-js prettyprint-override"><code>var downloadPath = &quot;/files/instructions.pdf&quot;;
+$scope.downloadFile(downloadPath);
+</code></pre>
+<p>###Notes:</p>
+<p>You should modify your WebApi method to return the following headers:</p>
+<ul>
+<li><p>I have used the <code>x-filename</code> header to send the filename. This is a custom header for convenience, you could however extract the filename from the <code>content-disposition</code> header using regular expressions.</p>
+</li>
+<li><p>You should set the <code>content-type</code> mime header for your response too, so the browser knows the data format.</p>
+</li>
+</ul>
+<p>I hope this helps.</p>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by tfa · 2016-11-04 · <a href="https://stackoverflow.com/a/40425713">original</a></p><p>C# WebApi PDF download all working with Angular JS Authentication</p>
+
+<p>Web Api Controller</p>
+
+<pre><code>[HttpGet]
+    [Authorize]
+    [Route("OpenFile/{QRFileId}")]
+    public HttpResponseMessage OpenFile(int QRFileId)
+    {
+        QRFileRepository _repo = new QRFileRepository();
+        var QRFile = _repo.GetQRFileById(QRFileId);
+        if (QRFile == null)
+            return new HttpResponseMessage(HttpStatusCode.BadRequest);
+        string path = ConfigurationManager.AppSettings["QRFolder"] + + QRFile.QRId + @"\" + QRFile.FileName;
+        if (!File.Exists(path))
+            return new HttpResponseMessage(HttpStatusCode.BadRequest);
+
+        HttpResponseMessage response = new HttpResponseMessage(HttpStatusCode.OK);
+        //response.Content = new StreamContent(new FileStream(localFilePath, FileMode.Open, FileAccess.Read));
+        Byte[] bytes = File.ReadAllBytes(path);
+        //String file = Convert.ToBase64String(bytes);
+        response.Content = new ByteArrayContent(bytes);
+        response.Content.Headers.ContentDisposition = new ContentDispositionHeaderValue("attachment");
+        response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
+        response.Content.Headers.ContentDisposition.FileName = QRFile.FileName;
+
+        return response;
+    }
+</code></pre>
+
+<p>Angular JS Service</p>
+
+<pre><code>this.getPDF = function (apiUrl) {
+            var headers = {};
+            headers.Authorization = 'Bearer ' + sessionStorage.tokenKey;
+            var deferred = $q.defer();
+            $http.get(
+                hostApiUrl + apiUrl,
+                {
+                    responseType: 'arraybuffer',
+                    headers: headers
+                })
+            .success(function (result, status, headers) {
+                deferred.resolve(result);;
+            })
+             .error(function (data, status) {
+                 console.log("Request failed with status: " + status);
+             });
+            return deferred.promise;
+        }
+
+        this.getPDF2 = function (apiUrl) {
+            var promise = $http({
+                method: 'GET',
+                url: hostApiUrl + apiUrl,
+                headers: { 'Authorization': 'Bearer ' + sessionStorage.tokenKey },
+                responseType: 'arraybuffer'
+            });
+            promise.success(function (data) {
+                return data;
+            }).error(function (data, status) {
+                console.log("Request failed with status: " + status);
+            });
+            return promise;
+        }
+</code></pre>
+
+<p>Either one will do</p>
+
+<p>Angular JS Controller calling the service </p>
+
+<pre><code>vm.open3 = function () {
+        var downloadedData = crudService.getPDF('ClientQRDetails/openfile/29');
+        downloadedData.then(function (result) {
+            var file = new Blob([result], { type: 'application/pdf;base64' });
+            var fileURL = window.URL.createObjectURL(file);
+            var seconds = new Date().getTime() / 1000;
+            var fileName = "cert" + parseInt(seconds) + ".pdf";
+            var a = document.createElement("a");
+            document.body.appendChild(a);
+            a.style = "display: none";
+            a.href = fileURL;
+            a.download = fileName;
+            a.click();
+        });
+    };
+</code></pre>
+
+<p>And last the HTML page</p>
+
+<pre><code>&lt;a class="btn btn-primary" ng-click="vm.open3()"&gt;FILE Http with crud service (3 getPDF)&lt;/a&gt;
+</code></pre>
+
+<p>This will be refactored just sharing the code now hope it helps someone as it took me a while to get this working.</p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by AnkitG · 2014-11-19 · <a href="https://stackoverflow.com/a/27031193">original</a></p><p>For me the Web API was Rails and client side Angular used with <a href="https://github.com/mgonto/restangular">Restangular</a> and <a href="https://github.com/eligrey/FileSaver.js/">FileSaver.js</a></p>
+
+<p><strong>Web API</strong></p>
+
+<pre><code>module Api
+  module V1
+    class DownloadsController &lt; BaseController
+
+      def show
+        @download = Download.find(params[:id])
+        send_data @download.blob_data
+      end
+    end
+  end
+end
+</code></pre>
+
+<p><strong>HTML</strong></p>
+
+<pre><code> &lt;a ng-click="download('foo')"&gt;download presentation&lt;/a&gt;
+</code></pre>
+
+<p><strong>Angular controller</strong></p>
+
+<pre><code> $scope.download = function(type) {
+    return Download.get(type);
+  };
+</code></pre>
+
+<p><strong>Angular Service</strong></p>
+
+<pre><code>'use strict';
+
+app.service('Download', function Download(Restangular) {
+
+  this.get = function(id) {
+    return Restangular.one('api/v1/downloads', id).withHttpConfig({responseType: 'arraybuffer'}).get().then(function(data){
+      console.log(data)
+      var blob = new Blob([data], {
+        type: "application/pdf"
+      });
+      //saveAs provided by FileSaver.js
+      saveAs(blob, id + '.pdf');
+    })
+  }
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Alex · 2014-09-25 · <a href="https://stackoverflow.com/a/26033194">original</a></p><p>We also had to develop a solution which would even work with APIs requiring authentication (see <a href="https://techdev.io/en/developer-blog/an-angularjs-directive-to-download-pdf-files" rel="nofollow noreferrer">this article</a>)</p>
+
+<p>Using AngularJS in a nutshell here is how we did it:</p>
+
+<p>Step 1: Create a dedicated directive</p>
+
+<pre><code>// jQuery needed, uses Bootstrap classes, adjust the path of templateUrl
+app.directive('pdfDownload', function() {
+return {
+    restrict: 'E',
+    templateUrl: '/path/to/pdfDownload.tpl.html',
+    scope: true,
+    link: function(scope, element, attr) {
+        var anchor = element.children()[0];
+
+        // When the download starts, disable the link
+        scope.$on('download-start', function() {
+            $(anchor).attr('disabled', 'disabled');
+        });
+
+        // When the download finishes, attach the data to the link. Enable the link and change its appearance.
+        scope.$on('downloaded', function(event, data) {
+            $(anchor).attr({
+                href: 'data:application/pdf;base64,' + data,
+                download: attr.filename
+            })
+                .removeAttr('disabled')
+                .text('Save')
+                .removeClass('btn-primary')
+                .addClass('btn-success');
+
+            // Also overwrite the download pdf function to do nothing.
+            scope.downloadPdf = function() {
+            };
+        });
+    },
+    controller: ['$scope', '$attrs', '$http', function($scope, $attrs, $http) {
+        $scope.downloadPdf = function() {
+            $scope.$emit('download-start');
+            $http.get($attrs.url).then(function(response) {
+                $scope.$emit('downloaded', response.data);
+            });
+        };
+    }] 
+});
+</code></pre>
+
+<p>Step 2: Create a template</p>
+
+<pre><code>&lt;a href="" class="btn btn-primary" ng-click="downloadPdf()"&gt;Download&lt;/a&gt;
+</code></pre>
+
+<p>Step 3: Use it</p>
+
+<pre><code>&lt;pdf-download url="/some/path/to/a.pdf" filename="my-awesome-pdf"&gt;&lt;/pdf-download&gt;
+</code></pre>
+
+<p>This will render a blue button. When clicked, a PDF will be downloaded (Caution: the backend has to deliver the PDF in Base64 encoding!) and put into the href. The button turns green and switches the text to <em>Save</em>. The user can click again and will be presented with a standard download file dialog for the file <em>my-awesome.pdf</em>.</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by PPB · 2015-01-22 · <a href="https://stackoverflow.com/a/28103540">original</a></p><p>Send your file as a base64 string.</p>
+
+<pre><code> var element = angular.element('&lt;a/&gt;');
+                         element.attr({
+                             href: 'data:attachment/csv;charset=utf-8,' + encodeURI(atob(response.payload)),
+                             target: '_blank',
+                             download: fname
+                         })[0].click();
+</code></pre>
+
+<p>If attr method not working in Firefox You can also use  javaScript setAttribute method</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Erkin Djindjiev · 2016-05-26 · <a href="https://stackoverflow.com/a/37459118">original</a></p><p>You could implement a showfile function which takes in parameters of the data returned from the WEBApi, and a filename for the file you are trying to download. What I did was create a separate browser service identifies the user's browser and then handles the rendering of the file based on the browser. For instance if the target browser is chrome on an ipad, you have to use javascripts FileReader object.</p>
+
+<pre><code>FileService.showFile = function (data, fileName) {
+    var blob = new Blob([data], { type: 'application/pdf' });
+
+    if (BrowserService.isIE()) {
+        window.navigator.msSaveOrOpenBlob(blob, fileName);
+    }
+    else if (BrowserService.isChromeIos()) {
+        loadFileBlobFileReader(window, blob, fileName);
+    }
+    else if (BrowserService.isIOS() || BrowserService.isAndroid()) {
+        var url = URL.createObjectURL(blob);
+        window.location.href = url;
+        window.document.title = fileName;
+    } else {
+        var url = URL.createObjectURL(blob);
+        loadReportBrowser(url, window,fileName);
+    }
+}
+
+
+function loadFileBrowser(url, window, fileName) {
+    var iframe = window.document.createElement('iframe');
+    iframe.src = url
+    iframe.width = '100%';
+    iframe.height = '100%';
+    iframe.style.border = 'none';
+    window.document.title = fileName;
+    window.document.body.appendChild(iframe)
+    window.document.body.style.margin = 0;
+}
+
+function loadFileBlobFileReader(window, blob,fileName) {
+    var reader = new FileReader();
+    reader.onload = function (e) {
+        var bdata = btoa(reader.result);
+        var datauri = 'data:application/pdf;base64,' + bdata;
+        window.location.href = datauri;
+        window.document.title = fileName;
+    }
+    reader.readAsBinaryString(blob);
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 8 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

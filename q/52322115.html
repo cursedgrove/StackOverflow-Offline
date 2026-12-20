@@ -1,0 +1,239 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Inconsistent validation issue in Angular custom component</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/forms-and-buttons.html">Forms and buttons</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Inconsistent validation issue in Angular custom component</h1>
+<p class="meta"><b>25 votes</b> · asked 2018-09-13 by Burnee · <span class="tag">javascript</span><span class="tag">angular</span><span class="tag">angular-material</span><span class="tag">angular-validation</span><span class="tag">controlvalueaccessor</span> · <a href="https://stackoverflow.com/questions/52322115/inconsistent-validation-issue-in-angular-custom-component">original on Stack Overflow</a></p>
+<p>To show a kind of real world example, let's say that we want to use the @angular/material's datepicker in our application. </p>
+
+<p>We want to use it on a lot of pages, so we want to make it very easy to add it to a form with the same configuration everywhere. To fulfill this need, we create a custom angular component around a <code>&lt;mat-datepicker&gt;</code> with ControlValueAccessor implementation to be able to use <code>[(ngModel)]</code> on it. </p>
+
+<p>We want to handle the typical validations in the component, but in the same time, we want to make the result of the validation available for the outer component that includes our <code>CustomDatepickerComponent</code>.</p>
+
+<p>As an easy solution, we can implement the <code>validate()</code> method like this (innerNgModel comes from exported ngModel: <code>#innerNgModel="ngModel"</code>. See full code at the end of this question):</p>
+
+<pre><code>validate() {
+    return (this.innerNgModel &amp;&amp; this.innerNgModel.errors) || null;
+}
+</code></pre>
+
+<p>At this point we can use a datepicker in any form component in a very simple way (as we wanted):</p>
+
+<p><code>&lt;custom-datepicker [(ngModel)]="myDate"&gt;&lt;/custom-datepicker&gt;</code></p>
+
+<p>We can also extend the above line to have a better debug experience (like this):</p>
+
+<pre><code>&lt;custom-datepicker [(ngModel)]="myDate" #date="ngModel"&gt;&lt;/custom-datepicker&gt;
+&lt;pre&gt;{{ date.errrors | json }}&lt;/pre&gt;
+</code></pre>
+
+<p>As long as I'm changing the value in the custom datepicker component, everything works fine. The surrounding form remains invalid if the datepicker has any errors (and it becomes valid if the datepicker is valid).</p>
+
+<p><strong>BUT!</strong></p>
+
+<p>If the <code>myDate</code> member of the outer form component (the one is passed as ngModel) is changed by the outer component (like: <code>this.myDate= null</code>), then the following happens:</p>
+
+<ol>
+<li>The <code>writeValue()</code> of the CustomDatepickerComponent runs, and it updates the value of the datepicker.</li>
+<li>The <code>validate()</code> of the CustomDatepickerComponent runs, but at this point the <code>innerNgModel</code> is not updated so it returns the validation of an earlier state.</li>
+</ol>
+
+<p>To solve this issue, we can emit a change from the component in a setTimeout:</p>
+
+<pre><code>public writeValue(data) {
+    this.modelValue = data ? moment(data) : null;
+    setTimeout(() =&gt; { this.emitChange(); }, 0);
+}
+</code></pre>
+
+<p>In this case, the emitChange (broadcasts change of the custom comoponent) is going to trigger a new validation. And because of the setTimeout, it is going to run in the next cycle when the innerNgModel is updated already.</p>
+
+<hr>
+
+<p><strong>My question is that if there is any better way to handle this issue than using setTimeout?</strong>
+And if possible, I would stick to template driven implementation.</p>
+
+<p>Thanks in advance!</p>
+
+<hr>
+
+<p>Full source code of the example:</p>
+
+<p>custom-datepicker.component.ts</p>
+
+<pre><code>import {Component, forwardRef, Input, ViewChild} from '@angular/core';
+import {ControlValueAccessor, NG_VALIDATORS, NG_VALUE_ACCESSOR, NgModel} from '@angular/forms';
+import * as moment from 'moment';
+import {MatDatepicker, MatDatepickerInput, MatFormField} from '@angular/material';
+import {Moment} from 'moment';
+
+const AC_VA: any = {
+    provide: NG_VALUE_ACCESSOR,
+    useExisting: forwardRef(() =&gt; CustomDatepickerComponent),
+    multi: true
+};
+
+const VALIDATORS: any = {
+    provide: NG_VALIDATORS,
+    useExisting: forwardRef(() =&gt; CustomDatepickerComponent),
+    multi: true,
+};
+
+const noop = (_: any) =&gt; {};
+
+@Component({
+    selector: 'custom-datepicker',
+    templateUrl: './custom-datepicker.compnent.html',
+    providers: [AC_VA, VALIDATORS]
+})
+export class CustomDatepickerComponent implements ControlValueAccessor {
+
+    constructor() {}
+
+    @Input() required: boolean = false;
+    @Input() disabled: boolean = false;
+    @Input() min: Date = null;
+    @Input() max: Date = null;
+    @Input() label: string = null;
+    @Input() placeholder: string = 'Pick a date';
+
+    @ViewChild('innerNgModel') innerNgModel: NgModel;
+
+    private propagateChange = noop;
+
+    public modelChange(event) {
+        this.emitChange();
+    }
+
+    public writeValue(data) {
+        this.modelValue = data ? moment(data) : null;
+        setTimeout(() =&gt; { this.emitChange(); }, 0);
+    }
+
+    public emitChange() {
+        this.propagateChange(!this.modelValue ? null : this.modelValue.toDate());
+    }
+
+    public registerOnChange(fn: any) { this.propagateChange = fn; }
+
+    public registerOnTouched() {}
+
+    validate() {
+        return (this.innerNgModel &amp;&amp; this.innerNgModel.errors) || null;
+    }
+
+}
+</code></pre>
+
+<p>And the template (custom-datepicker.compnent.html): 
+</p>
+
+<pre class="lang-html prettyprint-override"><code>&lt;mat-form-field&gt;
+    &lt;mat-label *ngIf="label"&gt;{{ label }}&lt;/mat-label&gt;
+    &lt;input matInput
+        #innerNgModel="ngModel"
+        [matDatepicker]="#picker"
+        [(ngModel)]="modelValue"
+        (ngModelChange)="modelChange($event)"
+        [disabled]="disabled"
+        [required]="required"
+        [placeholder]="placeholder"
+        [min]="min"
+        [max]="max"&gt;
+    &lt;mat-datepicker-toggle matSuffix [for]="picker"&gt;&lt;/mat-datepicker-toggle&gt;
+    &lt;mat-datepicker #picker&gt;&lt;/mat-datepicker&gt;
+    &lt;mat-error *ngIf="innerNgModel?.errors?.required"&gt;This field is required!&lt;/mat-error&gt;
+    &lt;mat-error *ngIf="innerNgModel?.errors?.matDatepickerMin"&gt;Date is too early!&lt;/mat-error&gt;
+    &lt;mat-error *ngIf="innerNgModel?.errors?.matDatepickerMax"&gt;Date is too late!&lt;/mat-error&gt;
+&lt;/mat-form-field&gt;
+</code></pre>
+
+<p>The surrounding micro-module (custom-datepicker.module.ts):</p>
+
+<pre class="lang-html prettyprint-override"><code>import {NgModule} from '@angular/core';
+import {FormsModule} from '@angular/forms';
+import {MatDatepickerModule, MatFormFieldModule, MatInputModule, MAT_DATE_LOCALE, MAT_DATE_FORMATS} from '@angular/material';
+import {CustomDatepickerComponent} from './custom-datepicker.component';
+import {MAT_MOMENT_DATE_ADAPTER_OPTIONS, MatMomentDateModule} from '@angular/material-moment-adapter';
+import {CommonModule} from '@angular/common';
+
+const DATE_FORMATS = {
+    parse: {dateInput: 'YYYY MM DD'},
+    display: {dateInput: 'YYYY.MM.DD', monthYearLabel: 'MMM YYYY', dateA11yLabel: 'LL', monthYearA11yLabel: 'MMMM YYYY'}
+};
+
+@NgModule({
+    imports: [
+        CommonModule,
+        FormsModule,
+        MatMomentDateModule,
+        MatFormFieldModule,
+        MatInputModule,
+        MatDatepickerModule
+    ],
+    declarations: [
+        CustomDatepickerComponent
+    ],
+    exports: [
+        CustomDatepickerComponent
+    ],
+    providers: [
+        {provide: MAT_DATE_LOCALE, useValue: 'es-ES'},
+        {provide: MAT_DATE_FORMATS, useValue: DATE_FORMATS},
+        {provide: MAT_MOMENT_DATE_ADAPTER_OPTIONS, useValue: {useUtc: false}}
+    ]
+})
+export class CustomDatepickerModule {}
+</code></pre>
+
+<p>And parts of the outer form component:
+</p>
+
+<pre class="lang-html prettyprint-override"><code>&lt;form #outerForm="ngForm" (ngSubmit)="submitForm(outerForm)"&gt;
+    ...
+    &lt;custom-datepicker [(ngModel)]="myDate" #date="ngModel"&gt;&lt;/custom-datepicker&gt;
+    &lt;pre&gt;{{ date.errors | json }}&lt;/pre&gt;
+    &lt;button (click)="myDate = null"&gt;set2null&lt;/button&gt;
+    ...
+</code></pre>
+
+<div class="ans"><p class="meta"><b>1 votes</b> · by bracco23 · 2019-04-05 · <a href="https://stackoverflow.com/a/55530521">original</a></p><p>I have faced the same task and I have taken a different approach in handling binding and change of the local model.</p>
+
+<p>Instead of separating and manually setting an <code>ngModelChange</code> callback, I have hidden my local variable behind a pair of getter\setters, where my callback is called.</p>
+
+<p>In your case, the code would look like this:</p>
+
+<p>in <code>custom-datepicker.component.html</code>:</p>
+
+<pre><code>&lt;input matInput
+        #innerNgModel="ngModel"
+        [matDatepicker]="#picker"
+        [(ngModel)]="modelValue"
+        [disabled]="disabled"
+        [required]="required"
+        [placeholder]="placeholder"
+        [min]="min"
+        [max]="max"&gt;
+</code></pre>
+
+<p>while in <code>custom-datepicker.component.ts</code>:</p>
+
+<pre><code>  get modelValue(){
+      return this._modelValue;
+  }
+
+  set modelValue(newValue){
+     if(this._modelValue != newValue){
+          this._modelValue = newValue;
+          this.emitChange();
+     }
+  }
+
+  public writeValue(data) {
+        this.modelValue = data ? moment(data) : null;
+  }
+
+</code></pre>
+
+<p>You can see the actual component in <a href="https://github.com/cdigruttola/GestioneTessere/tree/master/Server/frontend/src/app/viewedit" rel="nofollow noreferrer">https://github.com/cdigruttola/GestioneTessere/tree/master/Server/frontend/src/app/viewedit</a></p>
+
+<p>I don't know if it will make a difference, but I have seen no problem in validation handling while I was testing the application and none has been reported to me by the actual users.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

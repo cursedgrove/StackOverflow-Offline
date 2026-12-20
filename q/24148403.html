@@ -1,0 +1,212 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Trigger CSS transition on appended element</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../css.html">CSS</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Trigger CSS transition on appended element</h1>
+<p class="meta"><b>101 votes</b> · asked 2014-06-10 by joews · <span class="tag">javascript</span><span class="tag">css</span><span class="tag">dom</span> · <a href="https://stackoverflow.com/questions/24148403/trigger-css-transition-on-appended-element">original on Stack Overflow</a></p>
+<p>As <a href="https://stackoverflow.com/questions/8595143/perform-css3-animation-after-using-jquery-appendto">this question</a> observes, immediate CSS transitions on newly-appended elements are somehow ignored - the end state of the transition is rendered immediately.</p>
+
+<p>For example, given this CSS (prefixes omitted here):</p>
+
+<pre><code>.box { 
+  opacity: 0;
+  transition: all 2s;
+  background-color: red;
+  height: 100px;
+  width: 100px;
+}
+
+.box.in { opacity: 1; }
+</code></pre>
+
+<p>The opacity of this element will be set immediately to 1:</p>
+
+<pre><code>// Does not animate
+var $a = $('&lt;div&gt;')
+    .addClass('box a')
+    .appendTo('#wrapper');
+$a.addClass('in');
+</code></pre>
+
+<p>I have seen several ways of triggering the transition to get the expected behaviour:</p>
+
+<pre><code>// Does animate
+var $b = $('&lt;div&gt;')
+    .addClass('box b')
+    .appendTo('#wrapper');
+
+setTimeout(function() {
+    $('.b').addClass('in');
+},0);
+
+// Does animate
+var $c = $('&lt;div&gt;')
+    .addClass('box c')
+    .appendTo('#wrapper');
+
+$c[0]. offsetWidth = $c[0].offsetWidth
+$c.addClass('in');
+
+// Does animate
+var $d = $('&lt;div&gt;')
+    .addClass('box d')
+    .appendTo('#wrapper');
+$d.focus().addClass('in');
+</code></pre>
+
+<p>The same methods apply to vanilla JS DOM manipulation - this is not jQuery-specific behaviour.</p>
+
+<p>Edit - I am using Chrome 35.</p>
+
+<p><a href="http://jsfiddle.net/jwhitfieldseed/q34kA/" rel="noreferrer">JSFiddle</a> (includes vanilla JS example).</p>
+
+<ul>
+<li>Why are immediate CSS animations on appended elements ignored?</li>
+<li>How and why do these methods work?</li>
+<li>Are there other ways of doing it</li>
+<li><strong>Which, if any, is the preferred solution?</strong></li>
+</ul>
+
+<div class="ans acc"><p class="meta"><b>168 votes</b> · ✔ accepted answer · by Frizi · 2014-06-12 · <a href="https://stackoverflow.com/a/24195559">original</a></p><p>The cause of not animating the newly added element is batching reflows by browsers.</p>
+
+<p>When element is added, reflow is needed. The same applies to adding the class. However when you do both in <strong>single javascript round</strong>, browser takes its chance to optimize out the first one. In that case, there is only single (initial and final at the same time) style value, so no transition is going to happen.</p>
+
+<p>The <code>setTimeout</code> trick works, because it delays the class addition to another javascript round, so there are two values present to the rendering engine, that needs to be calculated, as there is point in time, when the first one is presented to the user.</p>
+
+<p>There is another exception of the batching rule. Browser need to calculate the immediate value, if you are trying to access it. One of these values is <code>offsetWidth</code>. When you are accessing it, the reflow is triggered. Another one is done separately during the actual display. Again, we have two different style values, so we can interpolate them in time.</p>
+
+<p>This is really one of very few occasion, when this behaviour is desirable. Most of the time accessing the reflow-causing properties in between DOM modifications can cause serious slowdown.</p>
+
+<p>The preferred solution may vary from person to person, but for me, the access of <code>offsetWidth</code> (or <code>getComputedStyle()</code>) is the best. There are cases, when <code>setTimeout</code> is fired without styles recalculation in between. This is rare case, mostly on loaded sites, but it happens. Then you won't get your animation. By accessing any calculated style, you are forcing the browser to actually calculate it.</p>
+</div>
+<div class="ans"><p class="meta"><b>36 votes</b> · by The Alpha · 2014-06-12 · <a href="https://stackoverflow.com/a/24195487">original</a></p><p>Using <code>jQuery</code> try this (<a href="http://jsfiddle.net/q34kA/2/">An Example Here.</a>):</p>
+
+<pre><code>var $a = $('&lt;div&gt;')
+.addClass('box a')
+.appendTo('#wrapper');
+$a.css('opacity'); // added
+$a.addClass('in');
+</code></pre>
+
+<p>Using Vanilla javaScript try this:</p>
+
+<pre><code>var e = document.createElement('div');
+e.className = 'box e';
+document.getElementById('wrapper').appendChild(e);
+window.getComputedStyle(e).opacity; // added
+e.className += ' in';
+</code></pre>
+
+<p>Brief idea:</p>
+
+<blockquote>
+  <p>The <a href="https://developer.mozilla.org/en/docs/Web/API/window.getComputedStyle">getComputedStyle()</a> flushes all pending style changes and
+  forces the layout engine to compute the element's current state, hence
+  <a href="http://api.jquery.com/css/">.css()</a> works similar way.</p>
+</blockquote>
+
+<p>About <code>css()</code>from <code>jQuery</code> site:</p>
+
+<blockquote>
+  <p>The .css() method is a convenient way to get a style property from the
+  first matched element, especially in light of the different ways
+  browsers access most of those properties (the <a href="https://developer.mozilla.org/en/docs/Web/API/window.getComputedStyle">getComputedStyle</a>()
+  method in standards-based browsers versus the <a href="http://msdn.microsoft.com/en-us/library/ie/ms535231%28v=vs.85%29.aspx">currentStyle</a> and
+  runtimeStyle properties in Internet Explorer) and the different terms
+  browsers use for certain properties.</p>
+</blockquote>
+
+<p>You may use <code>getComputedStyle()/css()</code> instead of <code>setTimeout</code>. Also you may read <a href="http://timtaubert.de/blog/2012/09/css-transitions-for-dynamically-created-dom-elements/">this article</a> for some details information and examples.</p>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by Manu Janardhanan · 2014-06-17 · <a href="https://stackoverflow.com/a/24278892">original</a></p><p>Please use the below code, use "focus()"</p>
+
+<h1>Jquery</h1>
+
+<pre><code>var $a = $('&lt;div&gt;')
+    .addClass('box a')
+    .appendTo('#wrapper');
+$a.focus(); // focus Added
+$a.addClass('in');
+</code></pre>
+
+<h1>Javascript</h1>
+
+<pre><code>var e = document.createElement('div');
+e.className = 'box e';
+document.getElementById('wrapper').appendChild(e).focus(); // focus Added
+e.className += ' in';
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by pomber · 2019-01-16 · <a href="https://stackoverflow.com/a/54228987">original</a></p><p>I prefer requestAnimationFrame + setTimeout (see <a href="https://nolanlawson.com/2018/09/25/accurately-measuring-layout-on-the-web/" rel="noreferrer">this post</a>).</p>
+
+<pre><code>const child = document.createElement("div");
+child.style.backgroundColor = "blue";
+child.style.width = "100px";
+child.style.height = "100px";
+child.style.transition = "1s";
+
+parent.appendChild(child);
+
+requestAnimationFrame(() =&gt;
+  setTimeout(() =&gt; {
+    child.style.width = "200px";
+  })
+);
+</code></pre>
+
+<p>Try it <a href="https://codesandbox.io/s/j25xj68l09" rel="noreferrer">here</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by nikk wong · 2017-08-01 · <a href="https://stackoverflow.com/a/45431539">original</a></p><p>@Frizi's solution works, but at times I've found that <code>getComputedStyle</code> has not worked when I change certain properties on an element. If that doesn't work, you can try <code>getBoundingClientRect()</code> as follows, which I've found to be bulletproof:</p>
+
+<p>Let's assume we have an element <code>el</code>, on which we want to transition <code>opacity</code>, but <code>el</code> is <code>display:none; opacity: 0</code>:</p>
+
+<pre><code>el.style.display = 'block';
+el.style.transition = 'opacity .5s linear';
+
+// reflow
+el.getBoundingClientRect();
+
+// it transitions!
+el.style.opacity = 1;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Frank N · 2020-11-24 · <a href="https://stackoverflow.com/a/64987009">original</a></p><h2>Anything fundamentally wrong with using keyframes for &quot;animate on create&quot;?</h2>
+<p>(if you strictly don't want those animations on the initial nodes, add another class <code>.initial</code> inhibitin animation)</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function addNode() {
+  var node = document.createElement("div");
+  var textnode = document.createTextNode("Hello");
+  node.appendChild(textnode);
+
+  document.getElementById("here").appendChild(node);  
+}
+
+setTimeout( addNode, 500);
+setTimeout( addNode, 1000);</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>body, html { background: #444; display: flex; min-height: 100vh; align-items: center; justify-content: center; }
+button { font-size: 4em; border-radius: 20px; margin-left: 60px;}
+
+div {
+  width: 200px; height: 100px; border: 12px solid white; border-radius: 20px; margin: 10px;
+  background: gray;
+  animation: bouncy .5s linear forwards;
+}
+
+/* suppres for initial elements */
+div.initial {
+  animation: none;
+}
+
+@keyframes bouncy {
+  0% { transform: scale(.1); opacity: 0 }  
+  80% { transform: scale(1.15); opacity: 1 }  
+  90% { transform: scale(.9); }  
+  100% { transform: scale(1); }  
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;section id="here"&gt;
+  &lt;div class="target initial"&gt;&lt;/div&gt;
+&lt;/section&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<p class="meta">Showing 6 of 9 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

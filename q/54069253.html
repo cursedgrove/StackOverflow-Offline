@@ -1,0 +1,312 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>The useState set method is not reflecting a change immediately</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>The useState set method is not reflecting a change immediately</h1>
+<p class="meta"><b>908 votes</b> · asked 2019-01-06 by Pranjal · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">react-hooks</span> · <a href="https://stackoverflow.com/questions/54069253/the-usestate-set-method-is-not-reflecting-a-change-immediately">original on Stack Overflow</a></p>
+<p>I am trying to learn hooks and the <code>useState</code> method has made me confused. I am assigning an initial value to a state in the form of an array. The set method in <code>useState</code> is not working for me, both with and without the spread syntax.</p>
+<p>I have made an API on another PC that I am calling and fetching the data which I want to set into the state.</p>
+<p>Here is my code:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div id="root"&gt;&lt;/div&gt;
+
+&lt;script type="text/babel" defer&gt;
+// import React, { useState, useEffect } from "react";
+// import ReactDOM from "react-dom";
+const { useState, useEffect } = React; // web-browser variant
+
+const StateSelector = () =&gt; {
+  const initialValue = [
+    {
+      category: "",
+      photo: "",
+      description: "",
+      id: 0,
+      name: "",
+      rating: 0
+    }
+  ];
+
+  const [movies, setMovies] = useState(initialValue);
+
+  useEffect(() =&gt; {
+    (async function() {
+      try {
+        // const response = await fetch("http://192.168.1.164:5000/movies/display");
+        // const json = await response.json();
+        // const result = json.data.result;
+        const result = [
+          {
+            category: "cat1",
+            description: "desc1",
+            id: "1546514491119",
+            name: "randomname2",
+            photo: null,
+            rating: "3"
+          },
+          {
+            category: "cat2",
+            description: "desc1",
+            id: "1546837819818",
+            name: "randomname1",
+            rating: "5"
+          }
+        ];
+        console.log("result =", result);
+        setMovies(result);
+        console.log("movies =", movies);
+      } catch (e) {
+        console.error(e);
+      }
+    })();
+  }, []);
+
+  return &lt;p&gt;hello&lt;/p&gt;;
+};
+
+const rootElement = document.getElementById("root");
+ReactDOM.render(&lt;StateSelector /&gt;, rootElement);
+&lt;/script&gt;
+
+&lt;script src="https://unpkg.com/@babel/standalone@7/babel.min.js"&gt;&lt;/script&gt;
+&lt;script src="https://unpkg.com/react@17/umd/react.production.min.js"&gt;&lt;/script&gt;
+&lt;script src="https://unpkg.com/react-dom@17/umd/react-dom.production.min.js"&gt;&lt;/script&gt;</code></pre>
+</div>
+</div>
+</p>
+<p>Neither <code>setMovies(result)</code> nor <code>setMovies(...result)</code> works.</p>
+<p>I expect the <code>result</code> variable to be pushed into the <code>movies</code> array.</p>
+
+<div class="ans acc"><p class="meta"><b>984 votes</b> · ✔ accepted answer · by Shubham Khatri · 2019-01-06 · <a href="https://stackoverflow.com/a/54069332">original</a></p><p>Much <a href="30782948.html">like <code>.setState()</code> in class components</a> created by extending <code>React.Component</code> or <code>React.PureComponent</code>, the state update using the updater provided by <code>useState</code> hook is also asynchronous, and will not be reflected immediately.</p>
+<p><strong>Also, the main issue here is not just the asynchronous nature but the fact that state values are used by functions based on their current closures, and state updates will reflect in the next re-render by which the existing closures are not affected, but new ones are created</strong>. Now in the current state, the values within hooks are obtained by existing closures, and when a re-render happens, the closures are updated based on whether the function is recreated again or not.</p>
+<p>Even if you add a <code>setTimeout</code> the function, though the timeout will run after some time by which the re-render would have happened, the <code>setTimeout</code> will still use the value from its previous closure and not the updated one.</p>
+<pre><code>setMovies(result);
+console.log(movies) // movies here will not be updated
+</code></pre>
+<p>If you want to perform an action on state update, you need to use the <code>useEffect</code> hook, much like using <code>componentDidUpdate</code> in class components since the setter returned by <code>useState</code> doesn't have a callback pattern</p>
+<pre><code>useEffect(() =&gt; {
+    // action on update of movies
+}, [movies]);
+</code></pre>
+<p>As far as the syntax to update state is concerned, <code>setMovies(result)</code> will replace the previous <code>movies</code> value in the state with those available from the async request.</p>
+<p>However, if you want to merge the response with the previously existing values, you must use the callback syntax of state updation along with the correct use of spread syntax like</p>
+<pre><code>setMovies(prevMovies =&gt; ([...prevMovies, ...result]));
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>544 votes</b> · by Aprillion · 2019-11-15 · <a href="https://stackoverflow.com/a/58877875">original</a></p><p><sub><em>Additional details to the <a href="https://stackoverflow.com/a/54069332/1176601">previous answer</a>:</em></sub></p>
+<p>While React's <code>setState</code> <em>is</em> asynchronous (both classes and hooks), and it's tempting to use that fact to explain the observed behavior, it is not the <em><strong>reason why</strong></em> it happens.</p>
+<p>TLDR: The reason is a <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Closures" rel="noreferrer">closure</a> scope around an immutable <code>const</code> value.</p>
+<hr>
+<h3><em>Solutions:</em></h3>
+<ul>
+<li><p>read the value in render function (not inside nested functions):</p>
+<pre><code>  useEffect(() =&gt; { setMovies(result) }, [])
+  console.log(movies)
+</code></pre>
+</li>
+<li><p>add the variable into dependencies (and use the <a href="https://reactjs.org/docs/hooks-rules.html#eslint-plugin" rel="noreferrer">react-hooks/exhaustive-deps</a> eslint rule):</p>
+<pre><code>  useEffect(() =&gt; { setMovies(result) }, [])
+  useEffect(() =&gt; { console.log(movies) }, [movies])
+</code></pre>
+</li>
+<li><p>use a temporary variable:</p>
+<pre><code>  useEffect(() =&gt; {
+    const newMovies = result
+    console.log(newMovies)
+    setMovies(newMovies)
+  }, [])
+</code></pre>
+</li>
+<li><p>use a mutable reference (if we don't need a state and only want to remember the value - updating a ref doesn't trigger re-render):</p>
+<pre><code>  const moviesRef = useRef(initialValue)
+  useEffect(() =&gt; {
+    moviesRef.current = result
+    console.log(moviesRef.current)
+  }, [])
+</code></pre>
+</li>
+</ul>
+<hr>
+<h3><em>Explanation why it happens:</em></h3>
+<p>If async was the only reason, it would be possible to <code>await setState()</code>.</p>
+<p>However, both <code>props</code> and <code>state</code> are <a href="https://reactjs.org/docs/react-component.html#state" rel="noreferrer">assumed to be unchanging during 1 render</a>.</p>
+<blockquote>
+<p>Treat <code>this.state</code> as if it were immutable.</p>
+</blockquote>
+<p>With hooks, this assumption is enhanced by using <strong>constant values</strong> with the <code>const</code> keyword:</p>
+<pre><code>const [state, setState] = useState('initial')
+</code></pre>
+<p>The value might be different between 2 renders, but remains a constant inside the render itself and inside any <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Closures" rel="noreferrer">closures</a> (functions that live longer even after render is finished, e.g. <code>useEffect</code>, event handlers, inside any Promise or  setTimeout).</p>
+<p>Consider following fake, but <strong>synchronous</strong>, React-like implementation:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// sync implementation:
+
+let internalState
+let renderAgain
+
+const setState = (updateFn) =&gt; {
+  internalState = updateFn(internalState)
+  renderAgain()
+}
+
+const useState = (defaultState) =&gt; {
+  if (!internalState) {
+    internalState = defaultState
+  }
+  return [internalState, setState]
+}
+
+const render = (component, node) =&gt; {
+  const {html, handleClick} = component()
+  node.innerHTML = html
+  renderAgain = () =&gt; render(component, node)
+  return handleClick
+}
+
+// test:
+
+const MyComponent = () =&gt; {
+  const [x, setX] = useState(1)
+  console.log('in render:', x) // ✅
+  
+  const handleClick = () =&gt; {
+    setX(current =&gt; current + 1)
+    console.log('in handler/effect/Promise/setTimeout:', x) // ❌ NOT updated
+  }
+  
+  return {
+    html: `&lt;button&gt;${x}&lt;/button&gt;`,
+    handleClick
+  }
+}
+
+const triggerClick = render(MyComponent, document.getElementById('root'))
+triggerClick()
+triggerClick()
+triggerClick()</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div id="root"&gt;&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>32 votes</b> · by Aminadav Glickshtein · 2020-12-24 · <a href="https://stackoverflow.com/a/65436417">original</a></p><p>I know that there are already very good answers. But I want to give another idea how to solve the same issue, and access the latest 'movie' state, using my module <a href="https://www.npmjs.com/package/react-usestateref" rel="noreferrer">react-useStateRef</a> it has 11,000+ weekly downloads.</p>
+<p>As you understand by using React state you can render the page every time the state change. But by using React ref, you can always get the latest values.</p>
+<p>So the module <code>react-useStateRef</code> let you use state's and ref's together. It's backward compatible with <code>React.useState</code>, so you can just replace the <code>import</code> statement</p>
+<pre><code>const { useEffect } = React
+import { useState } from 'react-usestateref'
+
+  const [movies, setMovies] = useState(initialValue);
+
+  useEffect(() =&gt; {
+    (async function() {
+      try {
+
+        const result = [
+          {
+            id: &quot;1546514491119&quot;,
+          },
+        ];
+        console.log(&quot;result =&quot;, result);
+        setMovies(result);
+        console.log(&quot;movies =&quot;, movies.current); // will give you the latest results
+      } catch (e) {
+        console.error(e);
+      }
+    })();
+  }, []);
+</code></pre>
+<h2>More information:</h2>
+<ul>
+<li><a href="https://www.npmjs.com/package/react-usestateref" rel="noreferrer">react-usestsateref</a></li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>20 votes</b> · by Ahmed Sbai · 2023-03-25 · <a href="https://stackoverflow.com/a/75844926">original</a></p><p>Most of the answers here are about how to update a state based on its previous value, but I don't understand how that relates to the question</p>
+<blockquote>
+<p>The useState set method is not reflecting a change immediately</p>
+</blockquote>
+<hr />
+<h1>React 18</h1>
+<h2>useState is asynchronous:</h2>
+<p>When an event that triggers a certain code, occurs, the code starts running, and when it finshes, react will check if there was a state update and if it is the case, <strong>only then</strong> the value of the <code>useState</code> hook is updated and this leads to a new render in which the new value is availabe.<br></p>
+<pre class="lang-js prettyprint-override"><code>const [example,setExemple] = useState(&quot;&quot;)
+//...
+&lt;button
+  onClick={() =&gt; {
+    const newValue = &quot;new&quot;;
+    setExample(newValue);
+    console.log(example); // output &quot;&quot; and this is normal, because the component didn't rerenderd yet so the new value is not availabe yet
+  }}
+&gt;
+  Update state
+&lt;/button&gt;
+</code></pre>
+<p>Supposing we have a scenario where we have a state which depends on another state, for example we want to make an API call based on the new value of <code>example</code> every time it is updated and then store the data from response in another state <code>anotherExample</code>.<br>
+to achieve so we have two ways:</p>
+<p><strong>1. use the value of <code>newValue</code>:<br></strong></p>
+<pre class="lang-js prettyprint-override"><code>&lt;button
+  onClick={async () =&gt; {
+    const newValue = &quot;new&quot;;
+    const response = await axios.get(`http://127.0.0.1:5000/${newValue}`);
+    setExample(newValue);
+    setAnotherExample(response.data);
+  }}
+&gt;
+  test
+&lt;/button&gt;
+</code></pre>
+<p>since you know that <code>example</code> will receive this value, you can create your logic based on it directly.</p>
+<p><strong>2. trigger a <a href="https://reactjs.org/docs/hooks-effect.html" rel="noreferrer">useEffect </a> to run each time <code>example</code> is updated by including <code>example</code> in its dependency array:</strong><br></p>
+<pre class="lang-js prettyprint-override"><code>&lt;button
+  onClick={() =&gt; {
+    const newValue = &quot;new&quot;;
+    setExample(newValue);
+  }}
+&gt;
+  test
+&lt;/button&gt;
+</code></pre>
+<pre class="lang-js prettyprint-override"><code>useEffect(() =&gt; {
+ async function test(){
+  const response = await axios.get(`http://127.0.0.1:5000/${example}`);
+  setAnotherExample(response.data);
+ } 
+ test();
+}, [example])
+</code></pre>
+<p>so when <code>example</code> is updated with the event function the component rerenders, <strong>we are now in a new different render</strong> that once finished, <code>useEffect</code> will run <strong>because the value of <code>example</code> is different from what is was during the last render</strong>, and since it is a new different render, the new value of <code>example</code> useState hook is available here.</p>
+<p><strong>Note:</strong> the <code>useEffect</code> hook will run anyway during the first mount.</p>
+<h2>Which approach better?</h2>
+<ul>
+<li><p>while the first method will make all the work in one render 🙂 <strong>(a better approach)</strong> &quot;React groups multiple state updates into a single re-render for better performance&quot; the second method will do it in two renders, the first when <code>example</code> is updated and the second when <code>anotherExample</code> is updated from inside <code>useEffect</code> 😕</p>
+</li>
+<li><p>since the component only rerenders when the new value of a <code>useState</code> hook is different from the old one, so when <code>newValue</code> is equal to <code>example</code> the component will not rerender so the <code>useEffect</code> will not run and <code>anotherExample</code> will not be updated 🙂 <strong>(a better approach)</strong>, however in the first method the API is called anyway and we don't want to do that if there is no need also if this happens <code>anotherExample</code> will be updated (<code>anotherExample</code> will receive the same data it already contains because it is the same REQUEST since <code>newValue</code> is equal to <code>example</code>) but if the response in an object or an array then, <code>Object.is</code> method (that the <code>useState</code> hook utilizezs), cannot detect if the new value is equal to the previous one, therefore, the component will rerender 😕</p>
+</li>
+</ul>
+<h2>Conclusion:</h2>
+<p>As it is mentioned above, each one has its advantage, so it depends on the use case.</p>
+<p><strong>the second method is more recommended</strong>, however the first can be more performant in some cases, for example when you are sure the code will only run when <code>newValue</code> gets a new value using <code>onChange</code>, or maybe when you want to use some other local variables that you will no longer have access to from inside useEffect</p>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by Nirjal Mahat · 2022-06-21 · <a href="https://stackoverflow.com/a/72697737">original</a></p><p>As other answers above have clarified the error here, which is that <code>useState</code> is asynchronous and you are trying to use the value just after <code>setState</code>. It is not updating on the <code>console.log()</code> part because of the asynchronous nature of <code>setState</code>, it lets your further code to execute, while the value updating happens on the background. Thus you are getting the previous value. When the <code>setState</code> is completed on the background it will update the value and you will have access to that value on the next render.</p>
+<p>If anyone is interested to understand this in detail. Here is a really good Conference talk on the topic.</p>
+<p><a href="https://www.youtube.com/watch?v=8aGhZQkoFbQ" rel="nofollow noreferrer">https://www.youtube.com/watch?v=8aGhZQkoFbQ</a></p>
+</div>
+<div class="ans"><p class="meta"><b>15 votes</b> · by Muhammad Imran Siddique · 2020-08-20 · <a href="https://stackoverflow.com/a/63504457">original</a></p><p>React's useEffect has its own state/lifecycle. It's related to mutation of state, and it will not update the state until the effect is destroyed.</p>
+<p>Just pass a single argument in parameters in useEffect params array or leave it a blank, it will work perfectly.</p>
+<pre class="lang-js prettyprint-override"><code>const [data, setData] = useState();
+useEffect(() =&gt; {
+  setData({
+    countries: [&quot;Aus&quot;, &quot;Bad&quot;],
+    projects: &quot;projects&quot;,
+    regions: &quot;regions&quot;,
+  });
+}, []);
+</code></pre>
+<p>Alternatively, you can try React.useRef() for instant change in the React hook.</p>
+<pre class="lang-js prettyprint-override"><code>const movies = React.useRef(null);
+useEffect(() =&gt; {
+  movies.current = &quot;values&quot;;
+  console.log(movies.current);
+}, []);
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 21 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

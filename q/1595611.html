@@ -1,0 +1,389 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How can I &quot;properly&quot; create a custom object in JavaScript?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How can I &quot;properly&quot; create a custom object in JavaScript?</h1>
+<p class="meta"><b>486 votes</b> · asked 2009-10-20 by Michael Stum · <span class="tag">javascript</span><span class="tag">object</span> · <a href="https://stackoverflow.com/questions/1595611/how-can-i-properly-create-a-custom-object-in-javascript">original on Stack Overflow</a></p>
+<p>I wonder about what the best way is to create an JavaScript object that has properties and methods.</p>
+<p>I have seen examples where the person used <code>var self = this</code> and then uses <code>self.</code> in all functions to make sure the scope is always correct.</p>
+<p>Then I have seen examples of using <code>.prototype</code> to add properties, while others do it inline.</p>
+<p>What is a proper example of a JavaScript object with some properties and methods?</p>
+
+<div class="ans acc"><p class="meta"><b>897 votes</b> · ✔ accepted answer · by bobince · 2009-10-20 · <a href="https://stackoverflow.com/a/1598077">original</a></p><p>There are two models for implementing classes and instances in JavaScript: the prototyping way, and the closure way. Both have advantages and drawbacks, and there are plenty of extended variations. Many programmers and libraries have different approaches and class-handling utility functions to paper over some of the uglier parts of the language.</p>
+<p>The result is that in mixed company you will have a mishmash of metaclasses, all behaving slightly differently. What's worse, most JavaScript tutorial material is terrible and serves up some kind of in-between compromise to cover all bases, leaving you very confused. (Probably the author is also confused. JavaScript's object model is very different to most programming languages, and in many places straight-up badly designed.)</p>
+<p>Let's start with <strong>the prototype way</strong>. This is the most JavaScript-native you can get: there is a minimum of overhead code and instanceof will work with instances of this kind of object.</p>
+<pre><code>function Shape(x, y) {
+    this.x = x;
+    this.y = y;
+}
+</code></pre>
+<p>We can add methods to the instance created by <code>new Shape</code> by writing them to the <code>prototype</code> lookup of this constructor function:</p>
+<pre><code>Shape.prototype.toString = function() {
+    return 'Shape at ' + this.x + ', ' + this.y;
+};
+</code></pre>
+<p>Now to subclass it, in as much as you can call what JavaScript does subclassing. We do that by completely replacing that weird magic <code>prototype</code> property:</p>
+<pre><code>function Circle(x, y, r) {
+    Shape.call(this, x, y); // Invoke the base class's constructor
+                            // function to take coordinates
+    this.r = r;
+}
+Circle.prototype = new Shape();
+</code></pre>
+<p>before adding methods to it:</p>
+<pre><code>Circle.prototype.toString = function() {
+    return 'Circular ' + Shape.prototype.toString.call(this) +
+           ' with radius ' + this.r;
+}
+</code></pre>
+<p>This example will work and you will see code like it in many tutorials. But man, that <code>new Shape()</code> is ugly: We're instantiating the base class even though no actual Shape is to be created. It happens to work in this simple case, because JavaScript is so sloppy: it allows zero arguments to be passed in, in which case <code>x</code> and <code>y</code> become <code>undefined</code> and are assigned to the prototype's <code>this.x</code> and <code>this.y</code>. If the constructor function were doing anything more complicated, it would fall flat on its face.</p>
+<p>So we need to find a way to create a prototype object which contains the methods and other members we want at a class level, without calling the base class's constructor function. To do this we are going to have to start writing helper code. This is the simplest approach I know of:</p>
+<pre><code>function subclassOf(base) {
+    _subclassOf.prototype = base.prototype;
+    return new _subclassOf();
+}
+function _subclassOf() {};
+</code></pre>
+<p>This transfers the base class's members in its prototype to a new constructor function which does nothing, then uses that constructor. Now we can simply write:</p>
+<pre><code>function Circle(x, y, r) {
+    Shape.call(this, x, y);
+    this.r = r;
+}
+Circle.prototype = subclassOf(Shape);
+</code></pre>
+<p>instead of the <code>new Shape()</code> wrongness. We now have an acceptable set of primitives to built classes.</p>
+<p>There are a few refinements and extensions we can consider under this model. For example, here is a syntactic sugar version:</p>
+<pre><code>Function.prototype.subclass = function(base) {
+    var c = Function.prototype.subclass.nonconstructor;
+    c.prototype = base.prototype;
+    this.prototype = new c();
+};
+Function.prototype.subclass.nonconstructor = function() {};
+
+...
+
+function Circle(x, y, r) {
+    Shape.call(this, x, y);
+    this.r = r;
+}
+Circle.subclass(Shape);
+</code></pre>
+<p>Either version has the drawback that the constructor function cannot be inherited, as it is in many languages. So even if your subclass adds nothing to the construction process, it must remember to call the base constructor with whatever arguments the base wanted. This can be slightly automated using <code>apply</code>, but still you have to write out:</p>
+<pre><code>function Point() {
+    Shape.apply(this, arguments);
+}
+Point.subclass(Shape);
+</code></pre>
+<p>So a common extension is to break out the initialisation stuff into its own function rather than the constructor itself. This function can then inherit from the base just fine:</p>
+<pre><code>function Shape() { this._init.apply(this, arguments); }
+Shape.prototype._init = function(x, y) {
+    this.x = x;
+    this.y = y;
+};
+
+function Point() { this._init.apply(this, arguments); }
+Point.subclass(Shape);
+// No need to write a new initialiser for Point!
+</code></pre>
+<p>Now we've just got the same constructor function boilerplate for each class. Maybe we can move that out into its own helper function, so we don't have to keep typing it, for example, instead of <code>Function.prototype.subclass</code>, turning it round and letting the base class's Function spit out subclasses:</p>
+<pre><code>Function.prototype.makeSubclass = function() {
+    function Class() {
+        if ('_init' in this)
+            this._init.apply(this, arguments);
+    }
+    Function.prototype.makeSubclass.nonconstructor.prototype =
+        this.prototype;
+    Class.prototype = new Function.prototype.makeSubclass.nonconstructor();
+    return Class;
+};
+Function.prototype.makeSubclass.nonconstructor = function() {};
+
+...
+
+Shape = Object.makeSubclass();
+Shape.prototype._init = function(x, y) {
+    this.x = x;
+    this.y = y;
+};
+
+Point = Shape.makeSubclass();
+
+Circle = Shape.makeSubclass();
+Circle.prototype._init = function(x, y, r) {
+    Shape.prototype._init.call(this, x, y);
+    this.r = r;
+};
+</code></pre>
+<p>...which is starting to look a bit more like other languages, albeit with slightly clumsier syntax. You can sprinkle in a few extra features if you like. Maybe you want <code>makeSubclass</code> to take and remember a class name and provide a default <code>toString</code> using it. Maybe you want to make the constructor detect when it has accidentally been called without the <code>new</code> operator (which would otherwise often result in very annoying debugging):</p>
+<pre><code>Function.prototype.makeSubclass = function() {
+    function Class() {
+        if (!(this instanceof Class))
+            throw('Constructor called without &quot;new&quot;');
+        ...
+</code></pre>
+<p>Maybe you want to pass in all the new members and have <code>makeSubclass</code> add them to the prototype, to save you having to write <code>Class.prototype...</code> quite so much. A lot of class systems do that, e.g.:</p>
+<pre><code>Circle = Shape.makeSubclass({
+    _init: function(x, y, z) {
+        Shape.prototype._init.call(this, x, y);
+        this.r = r;
+    },
+    ...
+});
+</code></pre>
+<p>There are a lot of potential features you might consider desirable in an object system and no one really agrees on one particular formula.</p>
+<hr />
+<p>The <strong>closure way</strong>, then. This avoids the problems of JavaScript's prototype-based inheritance, by not using inheritance at all. Instead:</p>
+<pre><code>function Shape(x, y) {
+    var that = this;
+
+    this.x = x;
+    this.y = y;
+
+    this.toString = function() {
+        return 'Shape at ' + that.x + ', ' + that.y;
+    };
+}
+
+function Circle(x, y, r) {
+    var that = this;
+
+    Shape.call(this, x, y);
+    this.r = r;
+
+    var _baseToString = this.toString;
+    this.toString = function() {
+        return 'Circular ' + _baseToString(that) +
+               ' with radius ' + that.r;
+    };
+};
+
+var mycircle = new Circle();
+</code></pre>
+<p>Now every single instance of <code>Shape</code> will have its own copy of the <code>toString</code> method (and any other methods or other class members we add).</p>
+<p>The bad thing about every instance having its own copy of each class member is that it's less efficient. If you are dealing with large numbers of subclassed instances, prototypical inheritance may serve you better. Also calling a method of the base class is slightly annoying as you can see: we have to remember what the method was before the subclass constructor overwrote it, or it gets lost.</p>
+<p>[Also because there isn’t any inheritance here, the <code>instanceof</code> operator won't work; you would have to provide your own mechanism for class-sniffing if you need it. Whilst you <em>could</em> fiddle the prototype objects in a similar way as with prototype inheritance, it's a bit tricky and not really worth it just to get <code>instanceof</code> working.]</p>
+<p>The good thing about every instance having its own method is that the method may then be bound to the specific instance that owns it. This is useful because of JavaScript's weird way of binding <code>this</code> in method calls, which has the upshot that if you detach a method from its owner:</p>
+<pre><code>var ts = mycircle.toString;
+alert(ts());
+</code></pre>
+<p>then <code>this</code> inside the method won't be the Circle instance as expected (it'll actually be the global <code>window</code> object, causing widespread debugging woe). In reality, this typically happens when a method is taken and assigned to a <code>setTimeout</code>, <code>onclick</code> or <code>EventListener</code> in general.</p>
+<p>With the prototype way, you have to include a closure for every such assignment:</p>
+<pre><code>setTimeout(function() {
+    mycircle.move(1, 1);
+}, 1000);
+</code></pre>
+<p>or, in the future (or now if you hack Function.prototype) you can also do it with <code>function.bind()</code>:</p>
+<pre><code>setTimeout(mycircle.move.bind(mycircle, 1, 1), 1000);
+</code></pre>
+<p>if your instances are done the closure way, the binding is done for free by the closure over the instance variable (usually called <code>that</code> or <code>self</code>, though personally I would advise against the latter as <code>self</code> already has another, different meaning in JavaScript). You don't get the arguments <code>1, 1</code> in the above snippet for free though, so you would still need another closure or a <code>bind()</code> if you need to do that.</p>
+<p>There are lots of variants on the closure method too. You may prefer to omit <code>this</code> completely, creating a new <code>that</code> and returning it instead of using the <code>new</code> operator:</p>
+<pre><code>function Shape(x, y) {
+    var that = {};
+
+    that.x = x;
+    that.y = y;
+
+    that.toString = function() {
+        return 'Shape at ' + that.x + ', ' + that.y;
+    };
+
+    return that;
+}
+
+function Circle(x, y, r) {
+    var that = Shape(x, y);
+
+    that.r = r;
+
+    var _baseToString = that.toString;
+    that.toString = function() {
+        return 'Circular ' + _baseToString(that) + ' with radius ' + r;
+    };
+
+    return that;
+};
+
+var mycircle = Circle(); // You can include `new` if you want, but it won't do anything
+</code></pre>
+<p>Which way is “proper”? Both. Which is “best”? That depends on your situation. For what it’s worth, I tend towards prototyping for real JavaScript inheritance when I'm doing strongly object-oriented stuff, and closures for simple throwaway page effects.</p>
+<p>But both ways are quite counterintuitive to most programmers. Both have many potential messy variations. You will meet both (as well as many in-between and generally broken schemes) if you use other people's code/libraries. There is no one generally-accepted answer. Welcome to the wonderful world of JavaScript objects.</p>
+<p>[This has been part 94 of Why JavaScript Is Not My Favourite Programming Language.]</p>
+</div>
+<div class="ans"><p class="meta"><b>90 votes</b> · by ShZ · 2009-10-20 · <a href="https://stackoverflow.com/a/1597560">original</a></p><p>I use this pattern fairly frequently. I've found that it gives me a pretty huge amount of flexibility when I need it.  In use it's rather similar to Java-style classes.</p>
+<pre><code>var Foo = function()
+{
+    var privateStaticMethod = function() {};
+    var privateStaticVariable = &quot;foo&quot;;
+
+    var constructor = function Foo(foo, bar)
+    {
+        var privateMethod = function() {};
+        this.publicMethod = function() {};
+    };
+
+    constructor.publicStaticMethod = function() {};
+
+    return constructor;
+}();
+</code></pre>
+<p>This uses an anonymous function that is called upon creation, returning a new constructor function.  Because the anonymous function is called only once, you can create private static variables in it (they're inside the <a href="https://en.wikipedia.org/wiki/Closure_(computer_programming)" rel="nofollow noreferrer">closure</a>, visible to the other members of the class).  The constructor function is basically a standard JavaScript object; you define private attributes inside of it, and public attributes are attached to the <code>this</code> variable.</p>
+<p>Basically, this approach combines the <a href="https://en.wikipedia.org/wiki/Douglas_Crockford" rel="nofollow noreferrer">Crockfordian</a> approach with standard JavaScript objects to create a more powerful class.</p>
+<p>You can use it just like you would any other JavaScript object:</p>
+<pre><code>Foo.publicStaticMethod(); // Calling a static method
+var test = new Foo();     // Instantiation
+test.publicMethod();      // Calling a method
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>25 votes</b> · by Diego Pino · 2009-10-20 · <a href="https://stackoverflow.com/a/1595876">original</a></p><p><a href="https://en.wikipedia.org/wiki/Douglas_Crockford" rel="nofollow noreferrer">Douglas Crockford</a> discusses that topic extensively in <em><a href="https://en.wikipedia.org/wiki/Douglas_Crockford#Bibliography" rel="nofollow noreferrer">The Good Parts</a></em>. He recommends to avoid the <strong>new</strong> operator to create new objects. Instead, he proposes to create customized constructors. For instance:</p>
+<pre><code>var mammal = function (spec) {
+   var that = {};
+   that.get_name = function (  ) {
+      return spec.name;
+   };
+   that.says = function (  ) {
+      return spec.saying || '';
+   };
+   return that;
+};
+
+var myMammal = mammal({name: 'Herb'});
+</code></pre>
+<p>In JavaScript, a function is an object, and can be used to construct objects out of together with the <strong>new</strong> operator. By convention, functions intended to be used as constructors start with a capital letter. You often see things like:</p>
+<pre><code>function Person() {
+   this.name = &quot;John&quot;;
+   return this;
+}
+
+var person = new Person();
+alert(&quot;name: &quot; + person.name);**
+</code></pre>
+<p>In case you forget to use the <strong>new</strong> operator while instantiating a new object, you get an ordinary function call, and <em>this</em> is bound to the global object instead to the new object.</p>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Naftali · 2016-03-17 · <a href="https://stackoverflow.com/a/36070922">original</a></p><p>To continue off of <a href="https://stackoverflow.com/a/1598077/561731">bobince's answer</a></p>
+
+<p>In es6 you can now actually create a <code>class</code></p>
+
+<p>So now you can do:</p>
+
+<pre><code>class Shape {
+    constructor(x, y) {
+        this.x = x;
+        this.y = y;
+    }
+
+    toString() {
+        return `Shape at ${this.x}, ${this.y}`;
+    }
+}
+</code></pre>
+
+<p>So extend to a circle (as in the other answer) you can do:</p>
+
+<pre><code>class Circle extends Shape {
+    constructor(x, y, r) {
+        super(x, y);
+        this.r = r;
+    }
+
+    toString() {
+        let shapeString = super.toString();
+        return `Circular ${shapeString} with radius ${this.r}`;
+    }
+}
+</code></pre>
+
+<p>Ends up a bit cleaner in es6 and a little easier to read.</p>
+
+<hr>
+
+<p>Here is a good example of it in action: </p>
+
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="false" data-babel="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>class Shape {
+  constructor(x, y) {
+    this.x = x;
+    this.y = y;
+  }
+
+  toString() {
+    return `Shape at ${this.x}, ${this.y}`;
+  }
+}
+
+class Circle extends Shape {
+  constructor(x, y, r) {
+    super(x, y);
+    this.r = r;
+  }
+
+  toString() {
+    let shapeString = super.toString();
+    return `Circular ${shapeString} with radius ${this.r}`;
+  }
+}
+
+let c = new Circle(1, 2, 4);
+
+console.log('' + c, c);</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Eino Gourdin · 2009-10-20 · <a href="https://stackoverflow.com/a/1595759">original</a></p><p>You can also do it this way, using structures:</p>
+<pre><code>function createCounter () {
+    var count = 0;
+
+    return {
+        increaseBy: function(nb) {
+            count += nb;
+        },
+        reset: function {
+            count = 0;
+        }
+    }
+}
+</code></pre>
+<p>Then:</p>
+<pre><code>var counter1 = createCounter();
+counter1.increaseBy(4);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Fluchtpunkt · 2013-06-06 · <a href="https://stackoverflow.com/a/16974673">original</a></p><p>Another way would be <a href="http://jsfiddle.net/nnUY4/" rel="noreferrer">http://jsfiddle.net/nnUY4/</a>
+(i dont know if this kind of handling object creation and revealing functions follow any specific pattern)</p>
+
+<pre><code>// Build-Reveal
+
+var person={
+create:function(_name){ // 'constructor'
+                        //  prevents direct instantiation 
+                        //  but no inheritance
+    return (function() {
+
+        var name=_name||"defaultname";  // private variable
+
+        // [some private functions]
+
+        function getName(){
+            return name;
+        }
+
+        function setName(_name){
+            name=_name;
+        }
+
+        return {    // revealed functions
+            getName:getName,    
+            setName:setName
+        }
+    })();
+   }
+  }
+
+  // … no (instantiated) person so far …
+
+  var p=person.create(); // name will be set to 'defaultname'
+  p.setName("adam");        // and overwritten
+  var p2=person.create("eva"); // or provide 'constructor parameters'
+  alert(p.getName()+":"+p2.getName()); // alerts "adam:eva"
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 15 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

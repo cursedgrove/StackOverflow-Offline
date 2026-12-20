@@ -1,0 +1,607 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Promise</title><link rel="stylesheet" href="../../../../../style.css"></head><body data-root="../../../../../" data-section="reference" data-tree="javascript" data-path="reference/global_objects/promise"><main><h1>Promise</h1><p>The <strong><code>Promise</code></strong> object represents the eventual completion (or failure) of an asynchronous operation and its resulting value.</p>
+<p>To learn about the way promises work and how you can use them, we advise you to read <a href="../../../guide/using_promises/index.html">Using promises</a> first.</p>
+<h2 id="description">Description</h2>
+<p>A <code>Promise</code> is a proxy for a value not necessarily known when the promise is created. It allows you to associate handlers with an asynchronous action's eventual success value or failure reason. This lets asynchronous methods return values like synchronous methods: instead of immediately returning the final value, the asynchronous method returns a <em>promise</em> to supply the value at some point in the future.</p>
+<p>A <code>Promise</code> is in one of these states:</p>
+<ul>
+<li><em>pending</em>: initial state, neither fulfilled nor rejected.</li>
+<li><em>fulfilled</em>: meaning that the operation was completed successfully.</li>
+<li><em>rejected</em>: meaning that the operation failed.</li>
+</ul>
+<p>The <em>eventual state</em> of a pending promise can either be <em>fulfilled</em> with a value or <em>rejected</em> with a reason (error).
+When either of these options occurs, the associated handlers queued up by a promise's <code>then</code> method are called. If the promise has already been fulfilled or rejected when a corresponding handler is attached, the handler will be called, so there is no race condition between an asynchronous operation completing and its handlers being attached.</p>
+<p>A promise is said to be <em>settled</em> if it is either fulfilled or rejected, but not pending.</p>
+<p><img src="promises.png" alt="Flowchart showing how the Promise state transitions between pending, fulfilled, and rejected via then/catch handlers. A pending promise can become either fulfilled or rejected. If fulfilled, the &quot;on fulfillment&quot; handler, or first parameter of the then() method, is executed and carries out further asynchronous actions. If rejected, the error handler, either passed as the second parameter of the then() method or as the sole parameter of the catch() method, gets executed." /></p>
+<p>You will also hear the term <em>resolved</em> used with promises — this means that the promise is settled or &quot;locked-in&quot; to match the eventual state of another promise, and further resolving or rejecting it has no effect. The <a href="https://github.com/domenic/promises-unwrapping/blob/master/docs/states-and-fates.md">States and fates</a> document from the original Promise proposal contains more details about promise terminology. Colloquially, &quot;resolved&quot; promises are often equivalent to &quot;fulfilled&quot; promises, but as illustrated in &quot;States and fates&quot;, resolved promises can be pending or rejected as well. For example:</p>
+<pre><code class="language-js">new Promise((resolveOuter) =&gt; {
+  resolveOuter(
+    new Promise((resolveInner) =&gt; {
+      setTimeout(resolveInner, 1000);
+    }),
+  );
+});
+</code></pre>
+<p>This promise is already <em>resolved</em> at the time when it's created (because the <code>resolveOuter</code> is called synchronously), but it is resolved with another promise, and therefore won't be <em>fulfilled</em> until 1 second later, when the inner promise fulfills. In practice, the &quot;resolution&quot; is often done behind the scenes and not observable, and only its fulfillment or rejection are.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Several other languages have mechanisms for lazy evaluation and deferring a computation, which they also call &quot;promises&quot;, e.g., Scheme. Promises in JavaScript represent processes that are already happening, which can be chained with callback functions. If you are looking to lazily evaluate an expression, consider using a function with no arguments e.g., <code>f = () =&gt; expression</code> to create the lazily-evaluated expression, and <code>f()</code> to evaluate the expression immediately.</p>
+</blockquote>
+<p><code>Promise</code> itself has no first-class protocol for cancellation, but you may be able to directly cancel the underlying asynchronous operation, typically using <a href="../../../../browser/abortcontroller/index.html"><code>AbortController</code></a>.</p>
+<h3 id="chained_promises">Chained Promises</h3>
+<p>The promise methods <a href="then/index.html"><code>then()</code></a>, <a href="catch/index.html"><code>catch()</code></a>, and <a href="finally/index.html"><code>finally()</code></a> are used to associate further action with a promise that becomes settled. The <code>then()</code> method takes up to two arguments; the first argument is a callback function for the fulfilled case of the promise, and the second argument is a callback function for the rejected case. The <code>catch()</code> and <code>finally()</code> methods call <code>then()</code> internally and make error handling less verbose. For example, a <code>catch()</code> is really just a <code>then()</code> without passing the fulfillment handler. As these methods return promises, they can be chained. For example:</p>
+<pre><code class="language-js">const myPromise = new Promise((resolve, reject) =&gt; {
+  setTimeout(() =&gt; {
+    resolve(&quot;foo&quot;);
+  }, 300);
+});
+
+myPromise
+  .then(handleFulfilledA, handleRejectedA)
+  .then(handleFulfilledB, handleRejectedB)
+  .then(handleFulfilledC, handleRejectedC);
+</code></pre>
+<p>We will use the following terminology: <em>initial promise</em> is the promise on which <code>then</code> is called; <em>new promise</em> is the promise returned by <code>then</code>. The two callbacks passed to <code>then</code> are called <em>fulfillment handler</em> and <em>rejection handler</em>, respectively.</p>
+<p>The settled state of the initial promise determines which handler to execute.</p>
+<ul>
+<li>If the initial promise is fulfilled, the fulfillment handler is called with the fulfillment value.</li>
+<li>If the initial promise is rejected, the rejection handler is called with the rejection reason.</li>
+</ul>
+<p>The completion of the handler determines the settled state of the new promise.</p>
+<ul>
+<li>If the handler returns a <a href="#thenables">thenable</a> value, the new promise settles in the same state as the returned value.</li>
+<li>If the handler returns a non-thenable value, the new promise is fulfilled with the returned value.</li>
+<li>If the handler throws an error, the new promise is rejected with the thrown error.</li>
+<li>If the initial promise has no corresponding handler attached, the new promise will settle to the same state as the initial promise — that is, without a rejection handler, a rejected promise stays rejected with the same reason.</li>
+</ul>
+<p>For example, in the code above, if <code>myPromise</code> rejects, <code>handleRejectedA</code> will be called, and if <code>handleRejectedA</code> completes normally (without throwing or returning a rejected promise), the promise returned by the first <code>then</code> will be fulfilled instead of staying rejected. Therefore, if an error must be handled immediately, but we want to maintain the error state down the chain, we must throw an error of some type in the rejection handler. On the other hand, in the absence of an immediate need, we can leave out error handling until the final <code>catch()</code> handler.</p>
+<pre><code class="language-js">myPromise
+  .then(handleFulfilledA)
+  .then(handleFulfilledB)
+  .then(handleFulfilledC)
+  .catch(handleRejectedAny);
+</code></pre>
+<p>Using <a href="../../functions/arrow_functions/index.html">arrow functions</a> for the callback functions, implementation of the promise chain might look something like this:</p>
+<pre><code class="language-js">myPromise
+  .then((value) =&gt; `${value} and bar`)
+  .then((value) =&gt; `${value} and bar again`)
+  .then((value) =&gt; `${value} and again`)
+  .then((value) =&gt; `${value} and again`)
+  .then((value) =&gt; {
+    console.log(value);
+  })
+  .catch((err) =&gt; {
+    console.error(err);
+  });
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+For faster execution, all synchronous actions should preferably be done within one handler, otherwise it would take several ticks to execute all handlers in sequence.</p>
+</blockquote>
+<p>JavaScript maintains a <a href="../../execution_model/index.html">job queue</a>. Each time, JavaScript picks a job from the queue and executes it to completion. The jobs are defined by the executor of the <code>Promise()</code> constructor, the handlers passed to <code>then</code>, or any platform API that returns a promise. The promises in a chain represent the dependency relationship between these jobs. When a promise settles, the respective handlers associated with it are added to the back of the job queue.</p>
+<p>A promise can participate in more than one chain. For the following code, the fulfillment of <code>promiseA</code> will cause both <code>handleFulfilled1</code> and <code>handleFulfilled2</code> to be added to the job queue. Because <code>handleFulfilled1</code> is registered first, it will be invoked first.</p>
+<pre><code class="language-js">const promiseA = new Promise(myExecutorFunc);
+const promiseB = promiseA.then(handleFulfilled1, handleRejected1);
+const promiseC = promiseA.then(handleFulfilled2, handleRejected2);
+</code></pre>
+<p>An action can be assigned to an already settled promise. In this case, the action is added immediately to the back of the job queue and will be performed when all existing jobs are completed. Therefore, an action for an already &quot;settled&quot; promise will occur only after the current synchronous code completes and at least one loop-tick has passed. This guarantees that promise actions are asynchronous.</p>
+<pre><code class="language-js">const promiseA = new Promise((resolve, reject) =&gt; {
+  resolve(777);
+});
+// At this point, &quot;promiseA&quot; is already settled.
+promiseA.then((val) =&gt; console.log(&quot;asynchronous logging has val:&quot;, val));
+console.log(&quot;immediate logging&quot;);
+
+// produces output in this order:
+// immediate logging
+// asynchronous logging has val: 777
+</code></pre>
+<h3 id="thenables">Thenables</h3>
+<p>The JavaScript ecosystem had made multiple Promise implementations long before it became part of the language. Despite being represented differently internally, at the minimum, all Promise-like objects implement the <em>Thenable</em> interface. A thenable implements the <a href="then/index.html"><code>.then()</code></a> method, which is called with two callbacks: one for when the promise is fulfilled, one for when it's rejected. Promises are thenables as well.</p>
+<p>To interoperate with the existing Promise implementations, the language allows using thenables in place of promises. For example, <a href="resolve/index.html"><code>Promise.resolve</code></a> will not only resolve promises, but also trace thenables.</p>
+<pre><code class="language-js">// This is not a Promises/A+ compliant thenable! It calls onFulfilled
+// synchronously. For demonstration only.
+const thenable = {
+  then(onFulfilled, onRejected) {
+    onFulfilled({
+      // The thenable is fulfilled with another thenable
+      then(onFulfilled, onRejected) {
+        onFulfilled(42);
+      },
+    });
+  },
+};
+
+Promise.resolve(thenable); // A promise fulfilled with 42
+</code></pre>
+<p>The <code>then()</code> method is responsible for scheduling the execution of the provided <code>onFulfilled</code> and <code>onRejected</code> callbacks. Its semantics, including error handling and asynchronicity, are precisely defined in the <a href="https://promisesaplus.com/">Promises/A+ specification</a>, and we shall not repeat them here. It's very rare that you need to implement a thenable yourself; even if you are not using native promises, you would probably be using a Promise library such as <a href="https://www.npmjs.com/package/bluebird">Bluebird</a>.</p>
+<h3 id="promise_concurrency">Promise concurrency</h3>
+<p>The <code>Promise</code> class offers four main static methods to facilitate async task <a href="https://en.wikipedia.org/wiki/Concurrent_computing">concurrency</a>:</p>
+<ul>
+<li><a href="all/index.html"><code>Promise.all()</code></a>
+<ul>
+<li class="def">Fulfills when <strong>all</strong> of the promises fulfill; rejects when <strong>any</strong> of the promises rejects.</li>
+</ul>
+</li>
+<li><a href="allsettled/index.html"><code>Promise.allSettled()</code></a>
+<ul>
+<li class="def">Fulfills when <strong>all</strong> promises settle.</li>
+</ul>
+</li>
+<li><a href="any/index.html"><code>Promise.any()</code></a>
+<ul>
+<li class="def">Fulfills when <strong>any</strong> of the promises fulfills; rejects when <strong>all</strong> of the promises reject.</li>
+</ul>
+</li>
+<li><a href="race/index.html"><code>Promise.race()</code></a>
+<ul>
+<li class="def">Settles when <strong>any</strong> of the promises settles. In other words, fulfills when any of the promises fulfills; rejects when any of the promises rejects.</li>
+</ul>
+</li>
+</ul>
+<p>All these methods take an <a href="../../iteration_protocols/index.html#the_iterable_protocol">iterable</a> of promises (<a href="#thenables">thenables</a>, to be exact) and return a new promise. They all support subclassing, which means they can be called on subclasses of <code>Promise</code>, and the result will be a promise of the subclass type. To do so, the subclass's constructor must implement the same signature as the <a href="promise/index.html"><code>Promise()</code></a> constructor — accepting a single <code>executor</code> function that can be called with the <code>resolve</code> and <code>reject</code> callbacks as parameters. The subclass must also have a <code>resolve</code> static method that can be called like <a href="resolve/index.html"><code>Promise.resolve()</code></a> to resolve values to promises.</p>
+<p>There are two other convenience static methods: <a href="allkeyed/index.html"><code>Promise.allKeyed()</code></a> and <a href="allsettledkeyed/index.html"><code>Promise.allSettledKeyed()</code></a>, that behave like <code>Promise.all()</code> and <code>Promise.allSettled()</code>, but take <em>objects</em> of promises and return promises that fulfill with <em>objects</em> of the same shape. By working with objects instead of arrays, you can associate results with semantically meaningful keys, instead of arbitrary array ordering which can be difficult to maintain.</p>
+<p>These methods attach handlers to each input promise using <a href="then/index.html"><code>then()</code></a>. Even when the resulting promise has settled early (such as when one input in <code>Promise.race()</code> settles), the other handlers are not removed. Repeatedly passing the same pending promise to concurrency methods can accumulate handlers even when those handlers are never used:</p>
+<pre><code class="language-js">const pendingPromise = new Promise(() =&gt; {});
+
+for (let i = 0; i &lt; 1000; i++) {
+  await Promise.race([Promise.resolve(0), pendingPromise]);
+}
+// All tasks have completed, but pendingPromise retains the
+// handlers attached by all 1000 races.
+</code></pre>
+<p>Promises do not provide a way to unsubscribe these handlers; they remain attached while the input promise is pending and reachable. Where possible, cancel the underlying operation by using an <a href="../../../../browser/abortsignal/index.html"><code>AbortSignal</code></a> when the pending promise is no longer useful.</p>
+<p>Note that JavaScript is <a href="https://developer.mozilla.org/en-US/docs/Glossary/Thread">single-threaded</a> by nature, so at a given instant, only one task will be executing, although control can shift between different promises, making execution of the promises appear concurrent. <a href="https://en.wikipedia.org/wiki/Parallel_computing">Parallel execution</a> in JavaScript can only be achieved through <a href="../../../../browser/web_workers_api/index.html">worker threads</a>.</p>
+<h2 id="constructor">Constructor</h2>
+<ul>
+<li><a href="promise/index.html"><code>Promise()</code></a>
+<ul>
+<li class="def">Creates a new <code>Promise</code> object. The constructor is primarily used to wrap functions that do not already support promises.</li>
+</ul>
+</li>
+</ul>
+<h2 id="static_properties">Static properties</h2>
+<ul>
+<li><a href="symbol.species/index.html"><code>Promise[Symbol.species]</code></a>
+<ul>
+<li class="def">Returns the constructor used to construct return values from promise methods.</li>
+</ul>
+</li>
+</ul>
+<h2 id="static_methods">Static methods</h2>
+<ul>
+<li><a href="all/index.html"><code>Promise.all()</code></a>
+<ul>
+<li class="def">Takes an iterable of promises as input and returns a single <code>Promise</code>. This returned promise fulfills when all of the input's promises fulfill (including when an empty iterable is passed), with an array of the fulfillment values. It rejects when any of the input's promises reject, with this first rejection reason.</li>
+</ul>
+</li>
+<li><a href="allkeyed/index.html"><code>Promise.allKeyed()</code></a> <em>(experimental)</em>
+<ul>
+<li class="def">Like <code>Promise.all()</code>, except that it takes an object of promises and returns a promise that fulfills with an object of the same shape, allowing you to associate results with semantically meaningful keys.</li>
+</ul>
+</li>
+<li><a href="allsettled/index.html"><code>Promise.allSettled()</code></a>
+<ul>
+<li class="def">Takes an iterable of promises as input and returns a single <code>Promise</code>. This returned promise fulfills when all of the input's promises settle (including when an empty iterable is passed), with an array of objects that describe the outcome of each promise.</li>
+</ul>
+</li>
+<li><a href="allsettledkeyed/index.html"><code>Promise.allSettledKeyed()</code></a> <em>(experimental)</em>
+<ul>
+<li class="def">Like <code>Promise.allSettled()</code>, except that it takes an object of promises and returns a promise that fulfills with an object of the same shape, allowing you to associate results with semantically meaningful keys.</li>
+</ul>
+</li>
+<li><a href="any/index.html"><code>Promise.any()</code></a>
+<ul>
+<li class="def">Takes an iterable of promises as input and returns a single <code>Promise</code>. This returned promise fulfills when any of the input's promises fulfill, with this first fulfillment value. It rejects when all of the input's promises reject (including when an empty iterable is passed), with an <a href="../aggregateerror/index.html"><code>AggregateError</code></a> containing an array of rejection reasons.</li>
+</ul>
+</li>
+<li><a href="race/index.html"><code>Promise.race()</code></a>
+<ul>
+<li class="def">Takes an iterable of promises as input and returns a single <code>Promise</code>. This returned promise settles with the eventual state of the first promise that settles.</li>
+</ul>
+</li>
+<li><a href="reject/index.html"><code>Promise.reject()</code></a>
+<ul>
+<li class="def">Returns a new <code>Promise</code> object that is rejected with the given reason.</li>
+</ul>
+</li>
+<li><a href="resolve/index.html"><code>Promise.resolve()</code></a>
+<ul>
+<li class="def">Returns a <code>Promise</code> object that is resolved with the given value. If the value is a thenable (i.e., has a <code>then</code> method), the returned promise will &quot;follow&quot; that thenable, adopting its eventual state; otherwise, the returned promise will be fulfilled with the value.</li>
+</ul>
+</li>
+<li><a href="try/index.html"><code>Promise.try()</code></a>
+<ul>
+<li class="def">Takes a callback of any kind (returns or throws, synchronously or asynchronously) and resolves its result to a <code>Promise</code>.</li>
+</ul>
+</li>
+<li><a href="withresolvers/index.html"><code>Promise.withResolvers()</code></a>
+<ul>
+<li class="def">Returns an object containing a new <code>Promise</code> object and two functions to resolve or reject it, corresponding to the two parameters passed to the executor of the <a href="promise/index.html"><code>Promise()</code></a> constructor.</li>
+</ul>
+</li>
+</ul>
+<h2 id="instance_properties">Instance properties</h2>
+<p>These properties are defined on <code>Promise.prototype</code> and shared by all <code>Promise</code> instances.</p>
+<ul>
+<li><a href="../object/constructor/index.html"><code>Promise.prototype.constructor</code></a>
+<ul>
+<li class="def">The constructor function that created the instance object. For <code>Promise</code> instances, the initial value is the <a href="promise/index.html"><code>Promise</code></a> constructor.</li>
+</ul>
+</li>
+<li><code>Promise.prototype[Symbol.toStringTag]</code>
+<ul>
+<li class="def">The initial value of the <a href="../symbol/tostringtag/index.html"><code>[Symbol.toStringTag]</code></a> property is the string <code>&quot;Promise&quot;</code>. This property is used in <a href="../object/tostring/index.html"><code>Object.prototype.toString()</code></a>.</li>
+</ul>
+</li>
+</ul>
+<h2 id="instance_methods">Instance methods</h2>
+<ul>
+<li><a href="catch/index.html"><code>Promise.prototype.catch()</code></a>
+<ul>
+<li class="def">Appends a rejection handler callback to the promise, and returns a new promise resolving to the return value of the callback if it is called, or to its original fulfillment value if the promise is instead fulfilled.</li>
+</ul>
+</li>
+<li><a href="finally/index.html"><code>Promise.prototype.finally()</code></a>
+<ul>
+<li class="def">Appends a handler to the promise, and returns a new promise that is resolved when the original promise is resolved. The handler is called when the promise is settled, whether fulfilled or rejected.</li>
+</ul>
+</li>
+<li><a href="then/index.html"><code>Promise.prototype.then()</code></a>
+<ul>
+<li class="def">Appends fulfillment and rejection handlers to the promise, and returns a new promise resolving to the return value of the called handler, or to its original settled value if the promise was not handled (i.e., if the relevant handler <code>onFulfilled</code> or <code>onRejected</code> is not a function).</li>
+</ul>
+</li>
+</ul>
+<h2 id="examples">Examples</h2>
+<h3 id="basic_example">Basic Example</h3>
+<p>In this example, we use <code>setTimeout(...)</code> to simulate async code.
+In reality, you will probably be using something like XHR or an HTML API.</p>
+<pre><code class="language-js">const myFirstPromise = new Promise((resolve, reject) =&gt; {
+  // We call resolve(...) when what we were doing asynchronously
+  // was successful, and reject(...) when it failed.
+  setTimeout(() =&gt; {
+    resolve(&quot;Success!&quot;); // Yay! Everything went well!
+  }, 250);
+});
+
+myFirstPromise.then((successMessage) =&gt; {
+  // successMessage is whatever we passed in the resolve(...) function above.
+  // It doesn't have to be a string, but if it is only a succeed message, it probably will be.
+  console.log(`Yay! ${successMessage}`);
+});
+</code></pre>
+<h3 id="example_with_diverse_situations">Example with diverse situations</h3>
+<p>This example shows diverse techniques for using Promise capabilities and diverse situations that can occur. To understand this, start by scrolling to the bottom of the code block, and examine the promise chain. Upon provision of an initial promise, a chain of promises can follow. The chain is composed of <code>.then()</code> calls, and typically (but not necessarily) has a single <code>.catch()</code> at the end, optionally followed by <code>.finally()</code>. In this example, the promise chain is initiated by a custom-written <code>new Promise()</code> construct; but in actual practice, promise chains more typically start with an API function (written by someone else) that returns a promise.</p>
+<p>The example function <code>tetheredGetNumber()</code> shows that a promise generator will utilize <code>reject()</code> while setting up an asynchronous call, or within the call-back, or both. The function <code>promiseGetWord()</code> illustrates how an API function might generate and return a promise in a self-contained manner.</p>
+<p>Note that the function <code>troubleWithGetNumber()</code> ends with a <code>throw</code>. That is forced because a promise chain goes through all the <code>.then()</code> promises, even after an error, and without the <code>throw</code>, the error would seem &quot;fixed&quot;. This is a hassle, and for this reason, it is common to omit <code>onRejected</code> throughout the chain of <code>.then()</code> promises, and just have a single <code>onRejected</code> in the final <code>catch()</code>.</p>
+<p>This code can be run under Node.js. Comprehension is enhanced by seeing the errors actually occur. To force more errors, change the <code>threshold</code> values.</p>
+<pre><code class="language-js">// To experiment with error handling, &quot;threshold&quot; values cause errors randomly
+const THRESHOLD_A = 8; // can use zero 0 to guarantee error
+
+function tetheredGetNumber(resolve, reject) {
+  setTimeout(() =&gt; {
+    const randomInt = Date.now();
+    const value = randomInt % 10;
+    if (value &lt; THRESHOLD_A) {
+      resolve(value);
+    } else {
+      reject(new RangeError(`Too large: ${value}`));
+    }
+  }, 500);
+}
+
+function determineParity(value) {
+  const isOdd = value % 2 === 1;
+  return { value, isOdd };
+}
+
+function troubleWithGetNumber(reason) {
+  const err = new Error(&quot;Trouble getting number&quot;, { cause: reason });
+  console.error(err);
+  throw err;
+}
+
+function promiseGetWord(parityInfo) {
+  return new Promise((resolve, reject) =&gt; {
+    const { value, isOdd } = parityInfo;
+    if (value &gt;= THRESHOLD_A - 1) {
+      reject(new RangeError(`Still too large: ${value}`));
+    } else {
+      parityInfo.wordEvenOdd = isOdd ? &quot;odd&quot; : &quot;even&quot;;
+      resolve(parityInfo);
+    }
+  });
+}
+
+new Promise(tetheredGetNumber)
+  .then(determineParity, troubleWithGetNumber)
+  .then(promiseGetWord)
+  .then((info) =&gt; {
+    console.log(`Got: ${info.value}, ${info.wordEvenOdd}`);
+    return info;
+  })
+  .catch((reason) =&gt; {
+    if (reason.cause) {
+      console.error(&quot;Had previously handled error&quot;);
+    } else {
+      console.error(`Trouble with promiseGetWord(): ${reason}`);
+    }
+  })
+  .finally((info) =&gt; console.log(&quot;All done&quot;));
+</code></pre>
+<h3 id="advanced_example">Advanced Example</h3>
+<p>This small example shows the mechanism of a <code>Promise</code>. The <code>testPromise()</code> method is called each time the <a href="../../../../html/reference/elements/button/index.html"><code>&lt;button&gt;</code></a> is clicked. It creates a promise that will be fulfilled, using <a href="../../../../browser/window/settimeout/index.html"><code>setTimeout()</code></a>, to the promise count (number starting from 1) every 1-3 seconds, at random. The <code>Promise()</code> constructor is used to create the promise.</p>
+<p>The fulfillment of the promise is logged, via a fulfill callback set using <a href="then/index.html"><code>p1.then()</code></a>. A few logs show how the synchronous part of the method is decoupled from the asynchronous completion of the promise.</p>
+<p>By clicking the button several times in a short amount of time, you'll even see the different promises being fulfilled one after another.</p>
+<h4 id="html">HTML</h4>
+<pre><code class="language-html">&lt;button id=&quot;make-promise&quot;&gt;Make a promise!&lt;/button&gt;
+&lt;div id=&quot;log&quot;&gt;&lt;/div&gt;
+</code></pre>
+<h4 id="javascript">JavaScript</h4>
+<pre><code class="language-js">&quot;use strict&quot;;
+
+let promiseCount = 0;
+
+function testPromise() {
+  const thisPromiseCount = ++promiseCount;
+  const log = document.getElementById(&quot;log&quot;);
+  // begin
+  log.insertAdjacentHTML(&quot;beforeend&quot;, `${thisPromiseCount}) Started&lt;br&gt;`);
+  // We make a new promise: we promise a numeric count of this promise,
+  // starting from 1 (after waiting 3s)
+  const p1 = new Promise((resolve, reject) =&gt; {
+    // The executor function is called with the ability
+    // to resolve or reject the promise
+    log.insertAdjacentHTML(
+      &quot;beforeend&quot;,
+      `${thisPromiseCount}) Promise constructor&lt;br&gt;`,
+    );
+    // This is only an example to create asynchronism
+    setTimeout(
+      () =&gt; {
+        // We fulfill the promise
+        resolve(thisPromiseCount);
+      },
+      Math.random() * 2000 + 1000,
+    );
+  });
+
+  // We define what to do when the promise is resolved with the then() call,
+  // and what to do when the promise is rejected with the catch() call
+  p1.then((val) =&gt; {
+    // Log the fulfillment value
+    log.insertAdjacentHTML(&quot;beforeend&quot;, `${val}) Promise fulfilled&lt;br&gt;`);
+  }).catch((reason) =&gt; {
+    // Log the rejection reason
+    console.log(`Handle rejected promise (${reason}) here.`);
+  });
+  // end
+  log.insertAdjacentHTML(&quot;beforeend&quot;, `${thisPromiseCount}) Promise made&lt;br&gt;`);
+}
+
+const btn = document.getElementById(&quot;make-promise&quot;);
+btn.addEventListener(&quot;click&quot;, testPromise);
+</code></pre>
+<h4 id="result">Result</h4>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:230px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;button id=&quot;make-promise&quot;&gt;Make a promise!&lt;/button&gt;
+&lt;div id=&quot;log&quot;&gt;&lt;/div&gt;
+&lt;script&gt;&quot;use strict&quot;;
+
+let promiseCount = 0;
+
+function testPromise() {
+  const thisPromiseCount = ++promiseCount;
+  const log = document.getElementById(&quot;log&quot;);
+  // begin
+  log.insertAdjacentHTML(&quot;beforeend&quot;, `${thisPromiseCount}) Started&lt;br&gt;`);
+  // We make a new promise: we promise a numeric count of this promise,
+  // starting from 1 (after waiting 3s)
+  const p1 = new Promise((resolve, reject) =&gt; {
+    // The executor function is called with the ability
+    // to resolve or reject the promise
+    log.insertAdjacentHTML(
+      &quot;beforeend&quot;,
+      `${thisPromiseCount}) Promise constructor&lt;br&gt;`,
+    );
+    // This is only an example to create asynchronism
+    setTimeout(
+      () =&gt; {
+        // We fulfill the promise
+        resolve(thisPromiseCount);
+      },
+      Math.random() * 2000 + 1000,
+    );
+  });
+
+  // We define what to do when the promise is resolved with the then() call,
+  // and what to do when the promise is rejected with the catch() call
+  p1.then((val) =&gt; {
+    // Log the fulfillment value
+    log.insertAdjacentHTML(&quot;beforeend&quot;, `${val}) Promise fulfilled&lt;br&gt;`);
+  }).catch((reason) =&gt; {
+    // Log the rejection reason
+    console.log(`Handle rejected promise (${reason}) here.`);
+  });
+  // end
+  log.insertAdjacentHTML(&quot;beforeend&quot;, `${thisPromiseCount}) Promise made&lt;br&gt;`);
+}
+
+const btn = document.getElementById(&quot;make-promise&quot;);
+btn.addEventListener(&quot;click&quot;, testPromise);
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<h3 id="loading_an_image_with_xhr">Loading an image with XHR</h3>
+<p>Another example using <code>Promise</code> and <a href="../../../../browser/xmlhttprequest/index.html"><code>XMLHttpRequest</code></a> to load an image is shown below.
+Each step is commented on and allows you to follow the Promise and XHR architecture closely.</p>
+<pre><code class="language-js">function imgLoad(url) {
+  // Create new promise with the Promise() constructor;
+  // This has as its argument a function with two parameters, resolve and reject
+  return new Promise((resolve, reject) =&gt; {
+    // XHR to load an image
+    const request = new XMLHttpRequest();
+    request.open(&quot;GET&quot;, url);
+    request.responseType = &quot;blob&quot;;
+    // When the request loads, check whether it was successful
+    request.onload = () =&gt; {
+      if (request.status === 200) {
+        // If successful, resolve the promise by passing back the request response
+        resolve(request.response);
+      } else {
+        // If it fails, reject the promise with an error message
+        reject(
+          Error(
+            `Image didn't load successfully; error code: + ${request.statusText}`,
+          ),
+        );
+      }
+    };
+    // Handle network errors
+    request.onerror = () =&gt; reject(new Error(&quot;There was a network error.&quot;));
+    // Send the request
+    request.send();
+  });
+}
+
+// Get a reference to the body element, and create a new image object
+const body = document.querySelector(&quot;body&quot;);
+const myImage = new Image();
+const imgUrl =
+  &quot;https://mdn.github.io/shared-assets/images/examples/round-balloon.png&quot;;
+
+// Call the function with the URL we want to load, then chain the
+// promise then() method with two callbacks
+imgLoad(imgUrl).then(
+  (response) =&gt; {
+    // The first runs when the promise resolves, with the request.response
+    // specified within the resolve() method.
+    const imageURL = URL.createObjectURL(response);
+    myImage.src = imageURL;
+    body.appendChild(myImage);
+  },
+  (error) =&gt; {
+    // The second runs when the promise
+    // is rejected, and logs the Error specified with the reject() method.
+    console.log(error);
+  },
+);
+</code></pre>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:270px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;h1&gt;Promise example&lt;/h1&gt;
+&lt;script&gt;function imgLoad(url) {
+  // Create new promise with the Promise() constructor;
+  // This has as its argument a function with two parameters, resolve and reject
+  return new Promise((resolve, reject) =&gt; {
+    // XHR to load an image
+    const request = new XMLHttpRequest();
+    request.open(&quot;GET&quot;, url);
+    request.responseType = &quot;blob&quot;;
+    // When the request loads, check whether it was successful
+    request.onload = () =&gt; {
+      if (request.status === 200) {
+        // If successful, resolve the promise by passing back the request response
+        resolve(request.response);
+      } else {
+        // If it fails, reject the promise with an error message
+        reject(
+          Error(
+            `Image didn&#x27;t load successfully; error code: + ${request.statusText}`,
+          ),
+        );
+      }
+    };
+    // Handle network errors
+    request.onerror = () =&gt; reject(new Error(&quot;There was a network error.&quot;));
+    // Send the request
+    request.send();
+  });
+}
+
+// Get a reference to the body element, and create a new image object
+const body = document.querySelector(&quot;body&quot;);
+const myImage = new Image();
+const imgUrl =
+  &quot;https://mdn.github.io/shared-assets/images/examples/round-balloon.png&quot;;
+
+// Call the function with the URL we want to load, then chain the
+// promise then() method with two callbacks
+imgLoad(imgUrl).then(
+  (response) =&gt; {
+    // The first runs when the promise resolves, with the request.response
+    // specified within the resolve() method.
+    const imageURL = URL.createObjectURL(response);
+    myImage.src = imageURL;
+    body.appendChild(myImage);
+  },
+  (error) =&gt; {
+    // The second runs when the promise
+    // is rejected, and logs the Error specified with the reject() method.
+    console.log(error);
+  },
+);
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<h3 id="incumbent_settings_object_tracking">Incumbent settings object tracking</h3>
+<p>A settings object is an <a href="https://html.spec.whatwg.org/multipage/webappapis.html#environment-settings-object">environment</a> that provides additional information when JavaScript code is running. This includes the realm and module map, as well as HTML specific information such as the origin. The incumbent settings object is tracked in order to ensure that the browser knows which one to use for a given piece of user code.</p>
+<p>To better picture this, we can take a closer look at how the realm might be an issue. A <strong>realm</strong> can be roughly thought of as the global object. What is unique about realms is that they hold all of the necessary information to run JavaScript code. This includes objects like <a href="../array/index.html"><code>Array</code></a> and <a href="../error/index.html"><code>Error</code></a>. Each settings object has its own &quot;copy&quot; of these and they are not shared. That can cause some unexpected behavior in relation to promises. In order to get around this, we track something called the <strong>incumbent settings object</strong>. This represents information specific to the context of the user code responsible for a certain function call.</p>
+<p>To illustrate this a bit further we can take a look at how an <a href="../../../../html/reference/elements/iframe/index.html"><code>&lt;iframe&gt;</code></a> embedded in a document communicates with its host. Since all web APIs are aware of the incumbent settings object, the following will work in all browsers:</p>
+<pre><code class="language-html">&lt;!doctype html&gt;
+&lt;iframe&gt;&lt;/iframe&gt;
+&lt;!-- we have a realm here --&gt;
+&lt;script&gt;
+  // we have a realm here as well
+  const bound = frames[0].postMessage.bind(frames[0], &quot;some data&quot;, &quot;*&quot;);
+  // bound is a built-in function — there is no user
+  // code on the stack, so which realm do we use?
+  setTimeout(bound);
+  // this still works, because we use the youngest
+  // realm (the incumbent) on the stack
+&lt;/script&gt;
+</code></pre>
+<p>The same concept applies to promises. If we modify the above example a little bit, we get this:</p>
+<pre><code class="language-html">&lt;!doctype html&gt;
+&lt;iframe&gt;&lt;/iframe&gt;
+&lt;!-- we have a realm here --&gt;
+&lt;script&gt;
+  // we have a realm here as well
+  const bound = frames[0].postMessage.bind(frames[0], &quot;some data&quot;, &quot;*&quot;);
+  // bound is a built in function — there is no user
+  // code on the stack — which realm do we use?
+  Promise.resolve(undefined).then(bound);
+  // this still works, because we use the youngest
+  // realm (the incumbent) on the stack
+&lt;/script&gt;
+</code></pre>
+<p>If we change this so that the <code>&lt;iframe&gt;</code> in the document is listening to post messages, we can observe the effect of the incumbent settings object:</p>
+<pre><code class="language-html">&lt;!-- y.html --&gt;
+&lt;!doctype html&gt;
+&lt;iframe src=&quot;x.html&quot;&gt;&lt;/iframe&gt;
+&lt;script&gt;
+  const bound = frames[0].postMessage.bind(frames[0], &quot;some data&quot;, &quot;*&quot;);
+  Promise.resolve(undefined).then(bound);
+&lt;/script&gt;
+</code></pre>
+<pre><code class="language-html">&lt;!-- x.html --&gt;
+&lt;!doctype html&gt;
+&lt;script&gt;
+  window.addEventListener(&quot;message&quot;, (event) =&gt; {
+    document.querySelector(&quot;#text&quot;).textContent = &quot;hello&quot;;
+    // this code will only run in browsers that track the incumbent settings object
+    console.log(event);
+  });
+&lt;/script&gt;
+</code></pre>
+<p>In the above example, the inner text of the <code>&lt;iframe&gt;</code> will be updated only if the incumbent settings object is tracked. This is because without tracking the incumbent, we may end up using the wrong environment to send the message.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Currently, incumbent realm tracking is fully implemented in Firefox, and has partial implementations in Chrome and Safari.</p>
+</blockquote>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://tc39.es/ecma262/multipage/control-abstraction-objects.html#sec-promise-objects">tc39.es/ecma262/multipage/control-abstraction-objects.html#sec-promise-objects</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>Promise</code></th><td class="yes">✔ Since 32</td><td class="yes">✔ Since 12</td><td class="yes">✔ Since 29</td><td class="yes">✔ Since 8</td><td class="yes">✔ Since 32</td><td class="yes">✔ Since 8</td></tr><tr><th>[Symbol.species]</th><td class="yes">✔ Since 51</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 48</td><td class="yes">✔ Since 10</td><td class="yes">✔ Since 51</td><td class="yes">✔ Since 10</td></tr><tr><th><code>Promise()</code> constructor</th><td class="yes">✔ Since 32</td><td class="yes">✔ Since 12</td><td class="yes">✔ Since 29</td><td class="yes">✔ Since 8</td><td class="yes">✔ Since 32</td><td class="yes">✔ Since 8</td></tr><tr><th><code>all()</code></th><td class="yes">✔ Since 32</td><td class="yes">✔ Since 12</td><td class="yes">✔ Since 29</td><td class="yes">✔ Since 8</td><td class="yes">✔ Since 32</td><td class="yes">✔ Since 8</td></tr><tr><th><code>allKeyed</code></th><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 155</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ No</td></tr><tr><th><code>allSettled()</code></th><td class="yes">✔ Since 76</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 71</td><td class="yes">✔ Since 13</td><td class="yes">✔ Since 76</td><td class="yes">✔ Since 13</td></tr><tr><th><code>allSettledKeyed</code></th><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 155</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ No</td></tr><tr><th><code>any</code></th><td class="yes">✔ Since 85</td><td class="yes">✔ Since 85</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 14</td><td class="yes">✔ Since 85</td><td class="yes">✔ Since 14</td></tr><tr><th><code>catch()</code></th><td class="yes">✔ Since 32</td><td class="yes">✔ Since 12</td><td class="yes">✔ Since 29</td><td class="yes">✔ Since 8</td><td class="yes">✔ Since 32</td><td class="yes">✔ Since 8</td></tr><tr><th><code>finally()</code></th><td class="yes">✔ Since 63</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 58</td><td class="yes">✔ Since 11.1</td><td class="yes">✔ Since 63</td><td class="yes">✔ Since 11.3</td></tr><tr><th>Incumbent settings object tracking</th><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 50</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ No</td></tr><tr><th><code>isPromise</code></th><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ Off by default</td><td class="no">✘ No</td><td class="no">✘ Off by default</td></tr><tr><th><code>race()</code></th><td class="yes">✔ Since 32</td><td class="yes">✔ Since 12</td><td class="yes">✔ Since 29</td><td class="yes">✔ Since 8</td><td class="yes">✔ Since 32</td><td class="yes">✔ Since 8</td></tr><tr><th><code>reject()</code></th><td class="yes">✔ Since 32</td><td class="yes">✔ Since 12</td><td class="yes">✔ Since 29</td><td class="yes">✔ Since 8</td><td class="yes">✔ Since 32</td><td class="yes">✔ Since 8</td></tr><tr><th><code>resolve()</code></th><td class="yes">✔ Since 32</td><td class="yes">✔ Since 12</td><td class="yes">✔ Since 29</td><td class="yes">✔ Since 8</td><td class="yes">✔ Since 32</td><td class="yes">✔ Since 8</td></tr><tr><th><code>then()</code></th><td class="yes">✔ Since 32</td><td class="yes">✔ Since 12</td><td class="yes">✔ Since 29</td><td class="yes">✔ Since 8</td><td class="yes">✔ Since 32</td><td class="yes">✔ Since 8</td></tr><tr><th><code>try</code></th><td class="yes">✔ Since 128</td><td class="yes">✔ Since 128</td><td class="yes">✔ Since 134</td><td class="yes">✔ Since 18.2</td><td class="yes">✔ Since 128</td><td class="yes">✔ Since 18.2</td></tr><tr><th><code>withResolvers</code></th><td class="yes">✔ Since 119</td><td class="yes">✔ Since 119</td><td class="yes">✔ Since 121</td><td class="yes">✔ Since 17.4</td><td class="yes">✔ Since 119</td><td class="yes">✔ Since 17.4</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="https://core-js.io/docs/features/ecmascript/promise">Polyfill of <code>Promise</code> in <code>core-js</code></a></li>
+<li><a href="../../../guide/using_promises/index.html">Using promises</a> guide</li>
+<li><a href="https://promisesaplus.com/">Promises/A+ specification</a></li>
+<li><a href="https://web.dev/articles/promises">JavaScript Promises: an introduction</a> on web.dev (2013)</li>
+<li><a href="https://www.slideshare.net/slideshow/callbacks-promises-and-coroutines-oh-my-the-evolution-of-asynchronicity-in-javascript/9953720">Callbacks, Promises, and Coroutines: Asynchronous Programming Patterns in JavaScript</a> slide show by Domenic Denicola (2011)</li>
+</ul>
+<hr><p class="meta">“Promise” by <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../../nav-javascript.js"></script><script src="../../../../../site.js"></script></body></html>

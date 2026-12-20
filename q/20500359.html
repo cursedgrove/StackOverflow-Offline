@@ -1,0 +1,178 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Can I detect if an arbitrary CSS transition has started</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../css.html">CSS</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Can I detect if an arbitrary CSS transition has started</h1>
+<p class="meta"><b>21 votes</b> · asked 2013-12-10 by wheresrhys · <span class="tag">javascript</span><span class="tag">css</span><span class="tag">events</span><span class="tag">css-transitions</span> · <a href="https://stackoverflow.com/questions/20500359/can-i-detect-if-an-arbitrary-css-transition-has-started">original on Stack Overflow</a></p>
+<p>In my close function I want to do all my DOM clean-up stuff after css transitions have finished running. But there might not be any transitions running/might be multi-stage ones - (maintaining the stylesheets is out of my hands).</p>
+
+<p>How would I go about writing a function something like the following</p>
+
+<pre><code>function close () {
+  myEl.removeClass('open');
+  if (animation is running/about to be run) {
+    // wait for transition to end, then recursively check to see if another 
+    // one has started, wait for that ...
+    // then
+    cleanUpDOM(); 
+  } else {
+    cleanUpDOM(); 
+  }
+}
+</code></pre>
+
+<p>My thoughts so far are to wrap the initial check in a timeout/requestAnimationFrame in order to give the animation a chance to start then checking to see if it's running. Unfortunately, without a <code>transitionstart</code> event I have no idea how to check if a transition has begun.</p>
+
+<p><em>edit</em> Answers recommending jquery are irrelevant as jquery animations are javascript animations, not CSS transitions</p>
+
+<div class="ans"><p class="meta"><b>1 votes</b> · by kidroca · 2025-01-14 · <a href="https://stackoverflow.com/a/79357376">original</a></p><p>I needed to do something similar - run code immediately or wait if there are any transitions.</p>
+<p>The answer here helped me: <a href="https://stackoverflow.com/a/72933360/4834103">https://stackoverflow.com/a/72933360/4834103</a></p>
+<p>Since I knew which element (a sidebar), might have a transition before running the specific code I use <a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/getAnimations" rel="nofollow noreferrer"><code>getAnimations</code></a> which would also contain CSS Transitions</p>
+<pre class="lang-js prettyprint-override"><code>const sidebar = wrapperRef.current?.closest(&quot;.AI-bar&quot;);
+const animations = sidebar?.getAnimations() ?? [];
+Promise
+  .all(animations.map(a =&gt; a.finished))
+  .finally(() =&gt; wrapperRef.current?.scrollIntoView({ behavior: &quot;auto&quot; }))
+</code></pre>
+<p><code>a.finished</code> is a promise resolved when the animation ends</p>
+<p>I suppose some adaptation can be made to query for a bunch of elements that might be animating and use <code>getAnimation</code> when you need to check e.g.</p>
+<pre class="lang-js prettyprint-override"><code>var elementsLikelyToAnimate = document.querySelectorAll(&quot;*&quot;)
+var animations = Array.from(elementsLikelyToAnimate).flatMap(el =&gt; el.getAnimations());
+</code></pre>
+<p>Using the <code>&quot;*&quot;</code> selector is definitely not optimal, but works as a starting point - at least for me swapping my specific sidebar logic for this &quot;detect any animation&quot; logic still works and I can't spot any performance issues</p>
+<p><em>Edit</em><br />
+<em>As @Kaiido pointed out in a comment below, to get all animation running ATM we can call <code>document.getAnimations()</code></em></p>
+<blockquote>
+<p>You can call <code>document.getAnimations()</code> directly to get all the Animations in the current doc. If you need to retrieve the animated element you can access it from <code>animation.effect.target</code>.</p>
+</blockquote>
+<p>Here are some sample results from <code>getAnimations()</code>
+<a href="https://i.sstatic.net/OlXvuys1.png" rel="nofollow noreferrer"><img src="https://i.sstatic.net/OlXvuys1.png" alt="CSSTransition properties" /></a><br />
+<a href="https://i.sstatic.net/TMunPiWJ.png" rel="nofollow noreferrer"><img src="https://i.sstatic.net/TMunPiWJ.png" alt="CSSAnimation properties" /></a></p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Alex · 2013-12-10 · <a href="https://stackoverflow.com/a/20513222">original</a></p><p><strong>About transitionStart and transitionEnd events:</strong></p>
+
+<p>The transition can't starts from nowhere. Usually transition starts after some event, where you change the state of DOM element by changing styles by class or something else. So <strong>you know when transition starts</strong> because you start it in your code.</p>
+
+<p>During the transition user I/O don't blocks, so transition is asynchronous and then transition will end you don't know right. So you needs <code>transitionEnd</code> event to do something then transition has finished in javascript.</p>
+
+<p><strong>About transitionEnd event:</strong>
+Just look the <a href="http://jsfiddle.net/rGECn/274/" rel="nofollow"><code>jsfiddle</code></a> </p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by wheresrhys · 2013-12-11 · <a href="https://stackoverflow.com/a/20518305">original</a></p><p>Here's my solution so far - a bit hacky and only works when which element might transition is known, and doesn't work with <code>transition-property: all</code>... but it's a promising start</p>
+
+<pre class="lang-js prettyprint-override"><code>function toCamelStyleProp (str) {
+    return str.replace(/(?:\-)([a-z])/gi, function ($0, $1) {
+        return $1.toUpperCase();
+    });
+}
+
+function toHyphenatedStyleProp (str) {
+    return str.replace(/([A-Z])/g, function (str,m1) {
+        return '-' + m1.toLowerCase();
+    }).replace(/^ms-/,'-ms-');
+}
+
+function getPrefixedStyleProp (prop) {
+    prop = toCamelStyleProp(prop);
+    prop = Modernizr.prefixed(prop);
+    return toHyphenatedStyleProp(prop);
+}
+
+function getStyleProperty (el, prop) {
+    return getComputedStyle(el,null).getPropertyValue(getPrefixedStyleProp(prop));
+}
+
+function doAfterTransition ($wrapper, cssClass, mode, $transitioningEl, callback) {
+    $transitioningEl = $transitioningEl || $wrapper;
+
+    var transitioningEl = $transitioningEl[0],
+        duration = +getStyleProperty(transitioningEl, 'transition-duration').replace(/[^\.\d]/g, ''),
+        transitioners = getStyleProperty(transitioningEl, 'transition-property').split(' '),
+        initialState = [],
+        changedState = [],
+        i,
+        callbackHasRun = false,
+
+        //makes sure callback doesn't get called twice by accident
+        singletonCallback = function () {
+            if (!callbackHasRun) {
+                callbackHasRun = true;
+                callback();
+            }
+        };
+
+    // if no transition defined just call the callback
+    if (duration === 0) {
+        $wrapper[mode + 'Class'](cssClass);
+        callback();
+        return;
+    }
+
+    for (i = transitioners.length - 1;i&gt;=0;i--) {
+        initialState.unshift(getStyleProperty(transitioningEl, transitioners[i]));
+    }
+
+    $wrapper[mode + 'Class'](cssClass);
+
+    setTimeout(function () {
+        for (i = transitioners.length - 1;i&gt;=0;i--) {
+            changedState.unshift(getStyleProperty(transitioningEl, transitioners[i]));
+        }
+
+        for (i = transitioners.length - 1;i&gt;=0;i--) {
+            if (changedState[i] !== initialState[i]) {
+                $transitioningEl.transitionEnd(singletonCallback);
+
+                // failsafe in case the transitionEnd event doesn't fire
+                setTimeout(singletonCallback, duration * 1000);
+                return;
+            }
+        }
+        singletonCallback();
+    }, 20);
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by PiniH · 2014-05-28 · <a href="https://stackoverflow.com/a/23911672">original</a></p><p>There is no way (that I know of) to detect if a transition is currently working in the background without knowing the element that is being transitioned.</p>
+
+<p>However, if you can move away from transition to key frame animations, then you'd have the so needed event - animationStart and animationEnd and then it will be easy to figure out if there are running animations.</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Jay Byford-Rew · 2015-02-23 · <a href="https://stackoverflow.com/a/28684579">original</a></p><p>Here is a function that waits for the page Html to become stable. i.e. when all animations are finished.  In the example below it waits for the Html to be unchanging for 200 milliseconds and a maximum timeout of 2 seconds.</p>
+
+<p>Call the function with ...</p>
+
+<pre><code>waitUntilHtmlStable(yourCallback, 200, 2000);
+</code></pre>
+
+<p>The function ...</p>
+
+<pre><code>waitUntilHtmlStable = function (callback, unchangedDuration, timeout, unchangedElapsed, html) {
+    var sleep = 50;
+    window.setTimeout(function () {
+        var newHtml = document.documentElement.innerHTML;
+        if (html != newHtml) unchangedElapsed = 0;
+        if (unchangedElapsed &lt; unchangedDuration &amp;&amp; timeout &gt; 0)
+            waitUntilHtmlStable(callback, unchangedDuration, timeout - interval, unchangedElapsed + interval, newHtml);
+        else
+            callback();
+    }, sleep);
+};
+</code></pre>
+
+<p>In my case I wanted to be sure new elements where present.  If you want to track animation movement then change the document.documentElement.innerHTML to</p>
+
+<pre><code>JSON.stringify(Array.prototype.slice.call(document.documentElement.getElementsByTagName("*"), 0)
+.map(function(e) {
+        var x = e;
+        var r = x.getBoundingClientRect();
+        while (r.width == 0 || r.height == 0) {
+            x = x.parentNode;
+            r = x.getBoundingClientRect();
+        }
+        return r;
+    }));
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Bundyo · 2015-07-03 · <a href="https://stackoverflow.com/a/31207147">original</a></p><p>There is an unprefixed transitionstart event in IE10+. It is even cancelable. </p>
+
+<p><a href="https://msdn.microsoft.com/library/dn632683%28v=vs.85%29.aspx" rel="nofollow">https://msdn.microsoft.com/library/dn632683%28v=vs.85%29.aspx</a></p>
+</div>
+<p class="meta">Showing 6 of 10 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,183 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>await using</title><link rel="stylesheet" href="../../../../../style.css"></head><body data-root="../../../../../" data-section="reference" data-tree="javascript" data-path="reference/statements/await_using"><main><h1>await using</h1><p>The <strong><code>await using</code></strong> declaration declares block-scoped local variables that are <em>asynchronously disposed</em>. Like <a href="../const/index.html"><code>const</code></a>, variables declared with <code>await using</code> must be initialized and cannot be reassigned. The variable's value must be either <code>null</code>, <code>undefined</code>, or an object with a <a href="../../global_objects/symbol/asyncdispose/index.html"><code>[Symbol.asyncDispose]()</code></a> or <a href="../../global_objects/symbol/dispose/index.html"><code>[Symbol.dispose]()</code></a> method. When the variable goes out of scope, the <code>[Symbol.asyncDispose]()</code> or <code>[Symbol.dispose]()</code> method of the object is called and awaited, to ensure that resources are freed.</p>
+<h2 id="syntax">Syntax</h2>
+<pre><code class="language-js-nolint">await using name1 = value1;
+await using name1 = value1, name2 = value2;
+await using name1 = value1, name2 = value2, /* …, */ nameN = valueN;
+</code></pre>
+<ul>
+<li><code>nameN</code>
+<ul>
+<li class="def">The name of the variable to declare. Each must be a legal JavaScript <a href="../../lexical_grammar/index.html#identifiers">identifier</a> and <em>not</em> a <a href="../../operators/destructuring/index.html">destructuring binding pattern</a>.</li>
+</ul>
+</li>
+<li><code>valueN</code>
+<ul>
+<li class="def">Initial value of the variable. It can be any legal expression but its value must be either <code>null</code>, <code>undefined</code>, or an object with a <a href="../../global_objects/symbol/asyncdispose/index.html"><code>[Symbol.asyncDispose]()</code></a> or <a href="../../global_objects/symbol/dispose/index.html"><code>[Symbol.dispose]()</code></a> method.</li>
+</ul>
+</li>
+</ul>
+<h2 id="description">Description</h2>
+<p>This declaration can only be used in places where both <a href="../../operators/await/index.html"><code>await</code></a> and <a href="../using/index.html"><code>using</code></a> can be used, which include:</p>
+<ul>
+<li>Inside a <a href="../block/index.html">block</a> (if the block is also in an async context)</li>
+<li>Inside an <a href="../async_function/index.html">async function</a> or async generator function body</li>
+<li>At the top level of a <a href="../../../guide/modules/index.html">module</a></li>
+<li>In the initializer of a <a href="../for/index.html"><code>for</code></a>, <a href="../for...of/index.html"><code>for...of</code></a> (if the <code>for</code> loop is also in an async context), or <a href="../for-await...of/index.html"><code>for await...of</code></a> loop</li>
+</ul>
+<p>An <code>await using</code> declares an async disposable resource that's tied to the lifetime of the variable's scope (block, function, module, etc.). When the scope exits, the resource is disposed of asynchronously. Its syntax may be somewhat confusing, because the <code>await</code> does not have an awaiting effect when the variable is first declared, but only when the variable goes out of scope.</p>
+<p>When a variable is first declared and its value is non-nullish, a <em>disposer</em> is retrieved from the object. The <code>[Symbol.asyncDispose]</code> property is tried first, and falls back to <code>[Symbol.dispose]</code> if <code>[Symbol.asyncDispose]</code> is <code>null</code> or <code>undefined</code>. If neither property contains a function, a <code>TypeError</code> is thrown. Notably, the <code>[Symbol.dispose]()</code> method is wrapped into a function that looks like <code>async () =&gt; { object[Symbol.dispose](); }</code>, which means if it returns a promise, that promise is <em>not</em> awaited. This disposer is saved to the scope.</p>
+<p>When the variable goes out of scope, the disposer is called and awaited. If the scope contains multiple <a href="../using/index.html"><code>using</code></a> or <code>await using</code> declarations, all disposers are run in sequence in the reverse order of declaration, regardless of the type of declaration. All disposers are guaranteed to run (much like the <code>finally</code> block in <a href="../try...catch/index.html"><code>try...catch...finally</code></a>). If multiple errors are thrown, including the initial error that caused the scope exit (if applicable), they are aggregated inside one <a href="../../global_objects/suppressederror/index.html"><code>SuppressedError</code></a>, with each earlier exception as the <code>suppressed</code> property and the later exception as the <code>error</code> property. The <code>SuppressedError</code> is thrown after disposal is complete.</p>
+<p>The variable is allowed to have value <code>null</code> or <code>undefined</code>, so the resource can be optionally present. As long as one <code>await using</code> variable is declared in this scope, at least one <code>await</code> is guaranteed to happen on scope exit, even if the variable actually has value <code>null</code> or <code>undefined</code>. This prevents the disposal from happening synchronously, causing timing issues (see <a href="../../operators/await/index.html#control_flow_effects_of_await">control flow effects of <code>await</code></a>).</p>
+<p><code>await using</code> ties resource management to lexical scopes, which is both convenient and sometimes confusing. See below for some examples where it may not behave how you expect. If you want to hand-manage resource disposal, while maintaining the same error handling guarantees, you can use <a href="../../global_objects/asyncdisposablestack/index.html"><code>AsyncDisposableStack</code></a> instead.</p>
+<h2 id="examples">Examples</h2>
+<p>You should also check <a href="../using/index.html"><code>using</code></a> for more examples, especially some general caveats with respect to scope-based resource management.</p>
+<h3 id="basic_usage">Basic usage</h3>
+<p>Usually, you use <code>await using</code> on some library-provided resource that already implements the async disposable protocol. For example, the Node.js <a href="https://nodejs.org/api/fs.html#filehandlesymbolasyncdispose"><code>FileHandle</code></a> is async disposable:</p>
+<pre><code class="language-js">import fs from &quot;node:fs/promises&quot;;
+
+async function example() {
+  await using file = await fs.open(&quot;example.txt&quot;, &quot;r&quot;);
+  console.log(await file.read());
+  // Before `file` goes out of scope, it is disposed by calling `file[Symbol.asyncDispose]()` and awaited.
+}
+</code></pre>
+<p>Note that there are two <code>await</code> operations in the declaration for <code>file</code>, which do different things and are both necessary. <code>await fs.open()</code> causes an await during <em>acquisition</em>: it waits for the file to be opened and unwraps the returned promise into a <code>FileHandle</code> object. <code>await using file</code> causes an await during <em>disposal</em>: it makes <code>file</code> disposed asynchronously when the variable goes out of scope.</p>
+<h3 id="await_using_with_for_await...of"><code>await using</code> with <code>for await...of</code></h3>
+<p>It's very easy to confuse the following three syntaxes:</p>
+<ul>
+<li><code>for await (using x of y) { ... }</code></li>
+<li><code>for (await using x of y) { ... }</code></li>
+<li><code>for (using x of await y) { ... }</code></li>
+</ul>
+<p>It may be even more confusing to know that they can be used together.</p>
+<pre><code class="language-js">for await (await using x of await y) {
+  // ...
+}
+</code></pre>
+<p>First, <code>await y</code> does what you expect: we <a href="../../operators/await/index.html"><code>await</code></a> the promise <code>y</code>, which is expected to resolve to an object we iterate over. Let us set this variant aside.</p>
+<p>The <a href="../for-await...of/index.html"><code>for await...of</code></a> loop requires the <code>y</code> object to be an <em>async iterable</em>. An async iterable has a <code>[Symbol.asyncIterator]</code> method that returns an <em>async iterator</em>, whose <code>next()</code> method returns a promise representing the result. This is for when the iterable doesn't know what the next value is, or even if it's done yet, until some async operation is complete. (If <code>[Symbol.asyncIterator]</code> is <code>null</code> or <code>undefined</code>, the loop uses <code>[Symbol.iterator]</code> instead, and wraps each result into a promise.)</p>
+<p>On the other hand, the <code>await using x</code> syntax requires the <code>x</code> object, as yielded from the iterable, to be an <em>async disposable</em>. An async disposable has a <code>[Symbol.asyncDispose]</code> method that returns a promise representing the disposal operation. (If <code>[Symbol.asyncDispose]</code> is <code>null</code> or <code>undefined</code>, <code>[Symbol.dispose]</code> is used instead.) This is a separate concern from the iteration itself, and the disposer is only called when the variable <code>x</code> goes out of scope.</p>
+<p>In other words, all of the following four combinations are valid and do different things:</p>
+<ul>
+<li><code>for (using x of y)</code>: <code>y</code> is synchronously iterated, yielding one result at a time, which can be disposed synchronously.</li>
+<li><code>for await (using x of y)</code>: <code>y</code> is asynchronously iterated, yielding one result at a time after awaiting, but the result value can be disposed synchronously.</li>
+<li><code>for (await using x of y)</code>: <code>y</code> is synchronously iterated, yielding one result at a time, but disposal of the result value is awaited.</li>
+<li><code>for await (await using x of y)</code>: <code>y</code> is asynchronously iterated, yielding one result at a time after awaiting, and disposal of the result value is awaited.</li>
+</ul>
+<p>Below, we create some fictitious values of <code>y</code> to demonstrate their use cases. For asynchronous APIs, we base our code on the Node.js <a href="https://nodejs.org/api/fs.html#promises-api"><code>fs/promises</code></a> module.</p>
+<pre><code class="language-js">const syncIterableOfSyncDisposables = [
+  stream1.getReader(),
+  stream2.getReader(),
+];
+for (using reader of syncIterableOfSyncDisposables) {
+  console.log(reader.read());
+}
+</code></pre>
+<pre><code class="language-js">async function* requestMany(urls) {
+  for (const url of urls) {
+    const res = await fetch(url);
+    yield res.body.getReader();
+  }
+}
+const asyncIterableOfSyncDisposables = requestMany([
+  &quot;https://example.com&quot;,
+  &quot;https://example.org&quot;,
+]);
+for await (using reader of asyncIterableOfSyncDisposables) {
+  console.log(reader.read());
+}
+</code></pre>
+<pre><code class="language-js">import fs from &quot;node:fs&quot;;
+import fsPromises from &quot;node:fs/promises&quot;;
+
+const syncIterableOfAsyncDisposables = await Promise.all(
+  fs.globSync(&quot;*.txt&quot;).map((path) =&gt; fsPromises.open(path, &quot;r&quot;)),
+);
+for (await using file of syncIterableOfAsyncDisposables) {
+  console.log(await file.readFile(&quot;utf8&quot;));
+}
+</code></pre>
+<pre><code class="language-js">import fs from &quot;node:fs/promises&quot;;
+
+async function* globHandles(pattern) {
+  for await (const path of fs.glob(pattern)) {
+    yield await fs.open(path, &quot;r&quot;);
+  }
+}
+const asyncIterableOfAsyncDisposables = globHandles(&quot;*.txt&quot;);
+for await (await using file of asyncIterableOfAsyncDisposables) {
+  console.log(await file.readFile(&quot;utf8&quot;));
+}
+</code></pre>
+<h3 id="implicit_await_on_scope_exit">Implicit await on scope exit</h3>
+<p>As soon as one <code>await using</code> is declared in a scope, the scope will always have an <code>await</code> on exit, even if the variable is <code>null</code> or <code>undefined</code>. This ensures stable execution order and error handling. The <a href="../../operators/await/index.html#control_flow_effects_of_await">Control flow effects of await</a> examples have more details on this.</p>
+<p>In the example below, the <code>example()</code> call below doesn't resolve until one tick after, because of an implicit <code>await</code> when the function returns.</p>
+<pre><code class="language-js">async function example() {
+  await using nothing = null;
+  console.log(&quot;Example call&quot;);
+}
+
+example().then(() =&gt; console.log(&quot;Example done&quot;));
+Promise.resolve().then(() =&gt; console.log(&quot;Microtask done&quot;));
+// Output:
+// Example call
+// Microtask done
+// Example done
+</code></pre>
+<p>Consider the same code but with a synchronous <a href="../using/index.html"><code>using</code></a> instead. This time, the <code>example()</code> call immediately resolves, so the two <code>then()</code> handlers are called in the same tick.</p>
+<pre><code class="language-js">async function example() {
+  using nothing = null;
+  console.log(&quot;Example call&quot;);
+}
+
+example().then(() =&gt; console.log(&quot;Example done&quot;));
+Promise.resolve().then(() =&gt; console.log(&quot;Microtask done&quot;));
+// Output:
+// Example call
+// Example done
+// Microtask done
+</code></pre>
+<p>For a more realistic example, consider two concurrent calls to a function:</p>
+<pre><code class="language-js">class Resource {
+  #name;
+  constructor(name) {
+    this.#name = name;
+  }
+  async [Symbol.asyncDispose]() {
+    console.log(`Disposing resource ${this.#name}`);
+  }
+}
+
+async function example(id, createOptionalResource) {
+  {
+    await using optional = createOptionalResource
+      ? new Resource(&quot;optional&quot;)
+      : null;
+  }
+  console.log(`Continuing ${id}`);
+}
+
+example(1, true);
+example(2, false);
+console.log(&quot;Both calls have started&quot;);
+// Output:
+// Disposing resource optional
+// Both calls have started
+// Continuing 1
+// Continuing 2
+</code></pre>
+<p>As you can see, the two <code>Continuing</code> messages are logged together. If the <code>optional</code> resource did not cause a redundant <code>await</code>, then the second call would have proceeded earlier, and <code>Continuing 2</code> would have appeared before <code>Both calls have started</code>.</p>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://tc39.es/proposal-async-explicit-resource-management/#sec-let-and-const-declarations">tc39.es/proposal-async-explicit-resource-management/#sec-let-and-const-declarations</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>await using</code> declaration</th><td class="yes">✔ Since 134</td><td class="yes">✔ Since 134</td><td class="yes">✔ Since 141</td><td class="yes">✔ Since 27.3</td><td class="yes">✔ Since 134</td><td class="yes">✔ Since 27.3</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../../../guide/resource_management/index.html">JavaScript resource management</a></li>
+<li><a href="../const/index.html"><code>const</code></a></li>
+<li><a href="../let/index.html"><code>let</code></a></li>
+<li><a href="../using/index.html"><code>using</code></a></li>
+<li><a href="../../global_objects/symbol/asyncdispose/index.html"><code>Symbol.asyncDispose</code></a></li>
+<li><a href="../../global_objects/asyncdisposablestack/index.html"><code>AsyncDisposableStack</code></a></li>
+</ul>
+<hr><p class="meta">“await using” by <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/await_using/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/await_using">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../../nav-javascript.js"></script><script src="../../../../../site.js"></script></body></html>

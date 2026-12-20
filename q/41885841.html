@@ -1,0 +1,181 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How can I mock the JavaScript &#x27;window&#x27; object using Jest?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How can I mock the JavaScript &#x27;window&#x27; object using Jest?</h1>
+<p class="meta"><b>257 votes</b> · asked 2017-01-26 by danny · <span class="tag">javascript</span><span class="tag">mocking</span><span class="tag">jestjs</span> · <a href="https://stackoverflow.com/questions/41885841/how-can-i-mock-the-javascript-window-object-using-jest">original on Stack Overflow</a></p>
+<p>I need to test a function which opens a new tab in the browser</p>
+<pre><code>openStatementsReport(contactIds) {
+  window.open(`a_url_${contactIds}`);
+}
+</code></pre>
+<p>I would like to mock <em>window</em>'s <code>open</code> function, so I can verify the correct URL is passed in to the <code>open</code> function.</p>
+<p>Using Jest, I don't know how to mock <code>window</code>. I tried to set <code>window.open</code> with a mock function, but this way doesn't work. Below is the test case:</p>
+<pre><code>it('the correct URL is called', () =&gt; {
+  window.open = jest.fn();
+  statementService.openStatementsReport(111);
+  expect(window.open).toBeCalled();
+});
+</code></pre>
+<p>But it gives me the error</p>
+<pre class="lang-none prettyprint-override"><code>expect(jest.fn())[.not].toBeCalled()
+
+jest.fn() value must be a mock function or spy.
+    Received:
+      function: [Function anonymous]
+</code></pre>
+<p>What should I do to the test case?</p>
+
+<div class="ans"><p class="meta"><b>235 votes</b> · by tvsbrent · 2019-07-11 · <a href="https://stackoverflow.com/a/56999581">original</a></p><p>The following method worked for me. This approach allowed me to test some code that should work both in the browser and in Node.js, as it allowed me to set <code>window</code> to <code>undefined</code>.</p>
+<p>This was with Jest 24.8 (I believe):</p>
+<pre><code>let windowSpy;
+
+beforeEach(() =&gt; {
+  windowSpy = jest.spyOn(window, &quot;window&quot;, &quot;get&quot;);
+});
+
+afterEach(() =&gt; {
+  windowSpy.mockRestore();
+});
+
+it('should return https://example.com', () =&gt; {
+  windowSpy.mockImplementation(() =&gt; ({
+    location: {
+      origin: &quot;https://example.com&quot;
+    }
+  }));
+
+  expect(window.location.origin).toEqual(&quot;https://example.com&quot;);
+});
+
+it('should be undefined.', () =&gt; {
+  windowSpy.mockImplementation(() =&gt; undefined);
+
+  expect(window).toBeUndefined();
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>136 votes</b> · by Andreas Köberle · 2017-01-26 · <a href="https://stackoverflow.com/a/41888736">original</a></p><p>Instead of <code>window</code>, use <code>global</code>:</p>
+<pre><code>it('the correct URL is called', () =&gt; {
+  global.open = jest.fn();
+  statementService.openStatementsReport(111);
+  expect(global.open).toBeCalled();
+});
+</code></pre>
+<p>You could also try:</p>
+<pre><code>const open = jest.fn()
+Object.defineProperty(window, 'open', open);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>41 votes</b> · by jmarceli · 2020-01-12 · <a href="https://stackoverflow.com/a/59704706">original</a></p><p>There are a couple of ways to mock globals in Jest:</p>
+<ol>
+<li><p>Use the <code>mockImplementation</code> approach (the most Jest-like way), but it will work only for those variables which has some default implementation provided by <code>jsdom</code>. <code>window.open</code> is one of them:</p>
+<pre class="lang-js prettyprint-override"><code>test('it works', () =&gt; {
+  // Setup
+  const mockedOpen = jest.fn();
+  // Without making a copy, you will have a circular dependency problem
+  const originalWindow = { ...window };
+  const windowSpy = jest.spyOn(global, &quot;window&quot;, &quot;get&quot;);
+  windowSpy.mockImplementation(() =&gt; ({
+    ...originalWindow, // In case you need other window properties to be in place
+    open: mockedOpen
+  }));
+
+  // Tests
+  statementService.openStatementsReport(111)
+  expect(mockedOpen).toBeCalled();
+
+  // Cleanup
+  windowSpy.mockRestore();
+});
+</code></pre>
+</li>
+<li><p>Assign the value directly to the global property. It is the most straightforward, but it may trigger error messages for some <code>window</code> variables, e.g. <code>window.href</code>.</p>
+<pre class="lang-js prettyprint-override"><code>test('it works', () =&gt; {
+  // Setup
+  const mockedOpen = jest.fn();
+  const originalOpen = window.open;
+  window.open = mockedOpen;
+
+  // Tests
+  statementService.openStatementsReport(111)
+  expect(mockedOpen).toBeCalled();
+
+  // Cleanup
+  window.open = originalOpen;
+});
+</code></pre>
+</li>
+<li><p>Don't use globals directly (requires a bit of refactoring)</p>
+<p>Instead of using the global value directly, it might be cleaner to import it from another file, so mocking will became trivial with Jest.</p>
+</li>
+</ol>
+<h3>File <em>./test.js</em></h3>
+<pre class="lang-js prettyprint-override"><code>jest.mock('./fileWithGlobalValueExported.js');
+import { windowOpen } from './fileWithGlobalValueExported.js';
+import { statementService } from './testedFile.js';
+
+// Tests
+test('it works', () =&gt; {
+  statementService.openStatementsReport(111)
+  expect(windowOpen).toBeCalled();
+});
+</code></pre>
+<h3>File <em>./fileWithGlobalValueExported.js</em></h3>
+<pre class="lang-js prettyprint-override"><code>export const windowOpen = window.open;
+</code></pre>
+<h3>File <em>./testedFile.js</em></h3>
+<pre class="lang-js prettyprint-override"><code>import { windowOpen } from './fileWithGlobalValueExported.js';
+export const statementService = {
+  openStatementsReport(contactIds) {
+    windowOpen(`a_url_${contactIds}`);
+  }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>30 votes</b> · by Sagar · 2020-09-04 · <a href="https://stackoverflow.com/a/63736620">original</a></p><p>I'm directly assigning <code>jest.fn()</code> to <code>window.open</code>.</p>
+<pre class="lang-js prettyprint-override"><code>window.open = jest.fn()
+// ...code
+expect(window.open).toHaveBeenCalledTimes(1)
+expect(window.open).toHaveBeenCalledWith('/new-tab','_blank')
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by Alonad · 2020-06-29 · <a href="https://stackoverflow.com/a/62643667">original</a></p><p>In my component I need access to <code>window.location.search</code>. This is what I did in the Jest test:</p>
+<pre><code>Object.defineProperty(global, &quot;window&quot;, {
+  value: {
+    location: {
+      search: &quot;test&quot;
+    }
+  }
+});
+</code></pre>
+<p>In case window properties must be different in different tests, we can put window mocking into a function, and make it writable in order to override for different tests:</p>
+<pre><code>function mockWindow(search, pathname) {
+  Object.defineProperty(global, &quot;window&quot;, {
+    value: {
+      location: {
+        search,
+        pathname
+      }
+    },
+    writable: true
+  });
+}
+</code></pre>
+<p>And reset after each test:</p>
+<pre><code>afterEach(() =&gt; {
+  delete global.window.location;
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>17 votes</b> · by user6150999 · 2018-05-30 · <a href="https://stackoverflow.com/a/50617304">original</a></p><p>We can also define it using <code>global</code> in <code>setupTests</code>:</p>
+<pre><code>// File 'setupTests.js'
+global.open = jest.fn()
+</code></pre>
+<p>And call it using <code>global</code> in the actual test:</p>
+<pre><code>// File 'yourtest.test.js'
+it('the correct URL is called', () =&gt; {
+    statementService.openStatementsReport(111);
+    expect(global.open).toBeCalled();
+});
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 17 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

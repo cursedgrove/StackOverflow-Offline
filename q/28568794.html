@@ -1,0 +1,198 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Amazon s3 Javascript- No &#x27;Access-Control-Allow-Origin&#x27; header is present on the requested resource</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Amazon s3 Javascript- No &#x27;Access-Control-Allow-Origin&#x27; header is present on the requested resource</h1>
+<p class="meta"><b>42 votes</b> · asked 2015-02-17 by John · <span class="tag">javascript</span><span class="tag">amazon-s3</span><span class="tag">upload</span><span class="tag">cors</span> · <a href="https://stackoverflow.com/questions/28568794/amazon-s3-javascript-no-access-control-allow-origin-header-is-present-on-the">original on Stack Overflow</a></p>
+<p>Am trying to upload my file via: </p>
+
+<pre><code>console.log("not broken til here");
+    scope.inputMemeIsFile=true;
+    var bucket = new AWS.S3({params: {Bucket: 'townhall.images'}});
+    file = image.file;
+    console.log(file);
+
+    var params = {Key: file.name, ContentType: file.type, Body: file};
+      bucket.upload(params, function (err, data) {
+        var result = err ? 'ERROR!' : 'UPLOADED.';
+        console.log(result);
+        console.log(err);
+      });
+</code></pre>
+
+<p>However, am getting the following error: </p>
+
+<pre><code>XMLHttpRequest cannot load https://s3.amazonaws.com/&lt;BUCKETNAME&gt;/favicon.jpg. No 'Access-Control-Allow-Origin' header is present on the requested resource. Origin 'http://127.0.0.1:5000' is therefore not allowed access.
+</code></pre>
+
+<p>with the proceedingError: <code>Network Failure {message: "Network Failure", code: "NetworkingError", time: Tue Feb 17 2015 13:37:06 GMT-0500 (EST), region: "us-east-1", hostname: "s3.amazonaws.com"…</code>}</p>
+
+<p>My CORS config looks like the following and I have tried a couple things with no luck.</p>
+
+<pre><code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;CORSConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"&gt;
+    &lt;CORSRule&gt;
+        &lt;AllowedOrigin&gt;http://*&lt;/AllowedOrigin&gt;
+        &lt;AllowedOrigin&gt;https://*&lt;/AllowedOrigin&gt;
+        &lt;AllowedMethod&gt;GET&lt;/AllowedMethod&gt;
+        &lt;AllowedMethod&gt;POST&lt;/AllowedMethod&gt;
+        &lt;AllowedMethod&gt;PUT&lt;/AllowedMethod&gt;
+        &lt;AllowedHeader&gt;*&lt;/AllowedHeader&gt;
+    &lt;/CORSRule&gt;
+&lt;/CORSConfiguration&gt;
+</code></pre>
+
+<p>Anyone have any idea whats wrong? I've looked at 5-6 similar posts but no one seems to be able to solve the problem. </p>
+
+<div class="ans acc"><p class="meta"><b>58 votes</b> · ✔ accepted answer · by jungy · 2015-02-17 · <a href="https://stackoverflow.com/a/28569557">original</a></p><blockquote>
+  <p>In order to upload files via browser, you should ensure that you have configured CORS for your Amazon S3 bucket and exposed the "ETag" header via the ETag declaration.</p>
+</blockquote>
+
+<p>I would suggest you start with an open test configuration and then modifying it to your needs:</p>
+
+<pre><code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;CORSConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"&gt;
+  &lt;CORSRule&gt;
+    &lt;AllowedOrigin&gt;*&lt;/AllowedOrigin&gt;
+    &lt;AllowedMethod&gt;HEAD&lt;/AllowedMethod&gt;
+    &lt;AllowedMethod&gt;GET&lt;/AllowedMethod&gt;
+    &lt;AllowedMethod&gt;PUT&lt;/AllowedMethod&gt;
+    &lt;AllowedMethod&gt;POST&lt;/AllowedMethod&gt;
+    &lt;AllowedMethod&gt;DELETE&lt;/AllowedMethod&gt;
+    &lt;AllowedHeader&gt;*&lt;/AllowedHeader&gt;
+    &lt;ExposeHeader&gt;ETag&lt;/ExposeHeader&gt;
+  &lt;/CORSRule&gt;
+&lt;/CORSConfiguration&gt;
+</code></pre>
+
+<p>Then check your bucket permissions and your <code>AWS</code> configuration (<code>accessKeyId</code>, <code>secretAccessKey</code>, and <code>region</code>) since none of these are present in your snippet.</p>
+
+<p>For testing, go to your IAM Management Console and create a new IAM user named <code>prefix-townhall-test</code> then create a group with this simple policy that grants access to a bucket:</p>
+
+<pre><code>{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket"],
+      "Resource": ["arn:aws:s3:::test-bucket-name"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": ["arn:aws:s3:::test-bucket-name/*"]
+    }
+  ]
+}
+</code></pre>
+
+<p>Make sure the user you created is using the new group with this policy.</p>
+
+<p>Now create a simple test script like the one used on amazon this:</p>
+
+<p><strong>HTML</strong></p>
+
+<pre><code>&lt;input id="file-chooser" type="file" /&gt;
+&lt;button id="upload-button"&gt;Upload&lt;/button&gt;
+&lt;p id="results"&gt;&lt;/p&gt;
+</code></pre>
+
+<p><strong>CODE (on DOM ready)</strong></p>
+
+<pre><code>// update credentials
+var credentials = {accessKeyId: 'new accessKeyId', secretAccessKey: 'new secretAccessKey'};
+AWS.config.update(credentials);
+AWS.config.region = 'us-west-1';
+
+// create bucket instance
+var bucket = new AWS.S3({params: {Bucket: 'test-bucket-name'}});
+
+var fileChooser = document.getElementById('file-chooser');
+var button = document.getElementById('upload-button');
+var results = document.getElementById('results');
+button.addEventListener('click', function() {
+    var file = fileChooser.files[0];
+    if (file) {
+        results.innerHTML = '';
+
+        var params = {Key: file.name, ContentType: file.type, Body: file};
+        bucket.upload(params, function (err, data) {
+            results.innerHTML = err ? 'ERROR!' : 'UPLOADED.';
+        });
+    } else {
+        results.innerHTML = 'Nothing to upload.';
+    }
+}, false);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>15 votes</b> · by Edu Lomeli · 2015-02-17 · <a href="https://stackoverflow.com/a/28569497">original</a></p><p>Some browsers, such as Chrome, do not support <code>localhost</code> or <code>127.0.0.1</code> for CORS requests.</p>
+
+<p>Try using instead: <code>http://lvh.me:5000/</code></p>
+
+<p>See <a href="https://stackoverflow.com/a/10892392/1464716">https://stackoverflow.com/a/10892392/1464716</a> for more.</p>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by Alphapico · 2022-01-14 · <a href="https://stackoverflow.com/a/70714091">original</a></p><p>The current answer is pretty outdated. So here's my sharing:</p>
+<p>First you need to setup CORS on your AWS S3 bucket</p>
+<pre><code>[
+    {
+        &quot;AllowedHeaders&quot;: [
+            &quot;*&quot;
+        ],
+        &quot;AllowedMethods&quot;: [
+            &quot;GET&quot;,
+            &quot;PUT&quot;,
+            &quot;POST&quot;,
+            &quot;DELETE&quot;,
+            &quot;HEAD&quot;
+        ],
+        &quot;AllowedOrigins&quot;: [
+            &quot;http://*&quot;,
+            &quot;https://*&quot;
+        ],
+        &quot;ExposeHeaders&quot;: [
+            &quot;Access-Control-Allow-Origin&quot;,
+            &quot;ETag&quot;
+        ],
+        &quot;MaxAgeSeconds&quot;: 3000
+    }
+]
+</code></pre>
+<p>Just a note on the cors for S3. When applying a policy, files already in the bucket are NOT updated. So make sure you apply a CORS policy to only new buckets, or re-add the content after applying the policy. Old content won't be affected by new CORS policy</p>
+<p>How amazon S3 evaluate CORS?</p>
+<ul>
+<li>The request's Origin header must match an AllowedOrigin element.</li>
+<li>The request method (for example, GET or PUT) or the Access-Control-Request-Method header in case of a preflight OPTIONS request must be one of the AllowedMethod elements.</li>
+<li>Every header listed in the request's Access-Control-Request-Headers header on the preflight request must match an AllowedHeader element.</li>
+</ul>
+<p>For the last step, You need to clear cache on browser also because browser might cache the previous pre-flight request</p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Jimmy Bernljung · 2015-02-17 · <a href="https://stackoverflow.com/a/28570933">original</a></p><p>Have you tried specifying your origin instead of using wildcard. I'm pretty sure we had similar problems in the past.</p>
+
+<pre><code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;CORSConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"&gt;
+    &lt;CORSRule&gt;
+        &lt;AllowedOrigin&gt;http://127.0.0.1:5000&lt;/AllowedOrigin&gt;
+        &lt;AllowedMethod&gt;GET&lt;/AllowedMethod&gt;
+        &lt;AllowedMethod&gt;POST&lt;/AllowedMethod&gt;
+        &lt;AllowedMethod&gt;PUT&lt;/AllowedMethod&gt;
+        &lt;AllowedHeader&gt;*&lt;/AllowedHeader&gt;
+    &lt;/CORSRule&gt;
+&lt;/CORSConfiguration&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by ermouth · 2015-02-17 · <a href="https://stackoverflow.com/a/28569502">original</a></p><p>Try <code>&lt;AllowedOrigin&gt;*&lt;/AllowedOrigin&gt;</code>, without protocol.</p>
+
+<p>If it has no effect – you probably have problem on client side. </p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by SickGuy · 2024-08-19 · <a href="https://stackoverflow.com/a/78888151">original</a></p><p>even after updating the CORS policy, I got cors errors, turns out</p>
+<pre><code>For all AWS Regions launched after March 20, 2019 you need to specify the endpoint-url and AWS Region with the request. For a list of all the Amazon S3 Regions and endpoints, see Regions and Endpoints in the AWS General Reference.
+</code></pre>
+<p><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/ShareObjectPreSignedURL.html" rel="nofollow noreferrer">https://docs.aws.amazon.com/AmazonS3/latest/userguide/ShareObjectPreSignedURL.html</a></p>
+<p>so using boto you need to:</p>
+<pre class="lang-py prettyprint-override"><code>s3 = boto3.client('s3', region_name='il-central-1', endpoint_url='https://s3.il-central-1.amazonaws.com')
+</code></pre>
+<p>using your endpoint</p>
+</div>
+<p class="meta">Showing 6 of 7 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

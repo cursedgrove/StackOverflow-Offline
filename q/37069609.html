@@ -1,0 +1,341 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Show loading screen when navigating between routes in Angular 2</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a> · <a href="../css.html">CSS</a></p>
+<h1>Show loading screen when navigating between routes in Angular 2</h1>
+<p class="meta"><b>140 votes</b> · asked 2016-05-06 by Zerium · <span class="tag">html</span><span class="tag">css</span><span class="tag">angular</span><span class="tag">angular2-routing</span> · <a href="https://stackoverflow.com/questions/37069609/show-loading-screen-when-navigating-between-routes-in-angular-2">original on Stack Overflow</a></p>
+<p>How do I show a loading screen when I change a route in Angular 2?</p>
+
+<div class="ans acc"><p class="meta"><b>220 votes</b> · ✔ accepted answer · by borislemke · 2016-07-27 · <a href="https://stackoverflow.com/a/38620817">original</a></p><p>The current Angular Router provides Navigation Events. You can subscribe to these and make UI changes accordingly. Remember to count in other Events such as <code>NavigationCancel</code> and <code>NavigationError</code> to stop your spinner in case router transitions fail.</p>
+
+<p><em>app.component.ts</em> - your root component</p>
+
+<pre><code>...
+import {
+  Router,
+  // import as RouterEvent to avoid confusion with the DOM Event
+  Event as RouterEvent,
+  NavigationStart,
+  NavigationEnd,
+  NavigationCancel,
+  NavigationError
+} from '@angular/router'
+
+@Component({})
+export class AppComponent {
+
+  // Sets initial value to true to show loading spinner on first load
+  loading = true
+
+  constructor(private router: Router) {
+    this.router.events.subscribe((e : RouterEvent) =&gt; {
+       this.navigationInterceptor(e);
+     })
+  }
+
+  // Shows and hides the loading spinner during RouterEvent changes
+  navigationInterceptor(event: RouterEvent): void {
+    if (event instanceof NavigationStart) {
+      this.loading = true
+    }
+    if (event instanceof NavigationEnd) {
+      this.loading = false
+    }
+
+    // Set loading state to false in both of the below events to hide the spinner in case a request fails
+    if (event instanceof NavigationCancel) {
+      this.loading = false
+    }
+    if (event instanceof NavigationError) {
+      this.loading = false
+    }
+  }
+}
+</code></pre>
+
+<p><em>app.component.html</em> - your root view</p>
+
+<pre><code>&lt;div class="loading-overlay" *ngIf="loading"&gt;
+    &lt;!-- show something fancy here, here with Angular 2 Material's loading bar or circle --&gt;
+    &lt;md-progress-bar mode="indeterminate"&gt;&lt;/md-progress-bar&gt;
+&lt;/div&gt;
+</code></pre>
+
+<p><strong>Performance Improved Answer</strong>: If you care about performance there is a better method, it is slightly more tedious to implement but the performance improvement will be worth the extra work. Instead of using <code>*ngIf</code> to conditionally show the spinner, we could leverage Angular's <code>NgZone</code> and <code>Renderer</code> to switch on / off the spinner which will bypass Angular's change detection when we change the spinner's state. I found this to make the animation smoother compared to using <code>*ngIf</code> or an <code>async</code> pipe.</p>
+
+<p>This is similar to my previous answer with some tweaks:</p>
+
+<p><em>app.component.ts</em> - your root component</p>
+
+<pre><code>...
+import {
+  Router,
+  // import as RouterEvent to avoid confusion with the DOM Event
+  Event as RouterEvent,
+  NavigationStart,
+  NavigationEnd,
+  NavigationCancel,
+  NavigationError
+} from '@angular/router'
+import {NgZone, Renderer, ElementRef, ViewChild} from '@angular/core'
+
+
+@Component({})
+export class AppComponent {
+
+  // Instead of holding a boolean value for whether the spinner
+  // should show or not, we store a reference to the spinner element,
+  // see template snippet below this script
+  @ViewChild('spinnerElement')
+  spinnerElement: ElementRef
+
+  constructor(private router: Router,
+              private ngZone: NgZone,
+              private renderer: Renderer) {
+    router.events.subscribe(this._navigationInterceptor)
+  }
+
+  // Shows and hides the loading spinner during RouterEvent changes
+  private _navigationInterceptor(event: RouterEvent): void {
+    if (event instanceof NavigationStart) {
+      // We wanna run this function outside of Angular's zone to
+      // bypass change detection
+      this.ngZone.runOutsideAngular(() =&gt; {
+        // For simplicity we are going to turn opacity on / off
+        // you could add/remove a class for more advanced styling
+        // and enter/leave animation of the spinner
+        this.renderer.setElementStyle(
+          this.spinnerElement.nativeElement,
+          'opacity',
+          '1'
+        )
+      })
+    }
+    if (event instanceof NavigationEnd) {
+      this._hideSpinner()
+    }
+    // Set loading state to false in both of the below events to
+    // hide the spinner in case a request fails
+    if (event instanceof NavigationCancel) {
+      this._hideSpinner()
+    }
+    if (event instanceof NavigationError) {
+      this._hideSpinner()
+    }
+  }
+
+  private _hideSpinner(): void {
+    // We wanna run this function outside of Angular's zone to
+    // bypass change detection,
+    this.ngZone.runOutsideAngular(() =&gt; {
+      // For simplicity we are going to turn opacity on / off
+      // you could add/remove a class for more advanced styling
+      // and enter/leave animation of the spinner
+      this.renderer.setElementStyle(
+        this.spinnerElement.nativeElement,
+        'opacity',
+        '0'
+      )
+    })
+  }
+}
+</code></pre>
+
+<p><em>app.component.html</em> - your root view</p>
+
+<pre><code>&lt;div class="loading-overlay" #spinnerElement style="opacity: 0;"&gt;
+    &lt;!-- md-spinner is short for &lt;md-progress-circle mode="indeterminate"&gt;&lt;/md-progress-circle&gt; --&gt;
+    &lt;md-spinner&gt;&lt;/md-spinner&gt;
+&lt;/div&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>42 votes</b> · by Ankit Singh · 2016-05-06 · <a href="https://stackoverflow.com/a/37070282">original</a></p><p><strong>UPDATE:3</strong> Now that I have upgraded to new Router, <strong>@borislemke</strong>'s approach will not work if you use <code>CanDeactivate</code> guard. I'm degrading to my old method, <code>ie:</code> this answer</p>
+
+<p><strong>UPDATE2</strong>: Router events in new-router look promising and <a href="https://stackoverflow.com/a/38620817/4367683">the answer</a> by <strong>@borislemke</strong> seems to cover the main aspect of spinner implementation, I havent't tested it but I recommend it.</p>
+
+<p><strong>UPDATE1:</strong> I wrote this answer in the era of <code>Old-Router</code>, when there used to be only one event <code>route-changed</code> notified via <code>router.subscribe()</code>. I also felt overload of the below approach and tried to do it using only <code>router.subscribe()</code>, and it <strong>backfired</strong> because there was no way to detect <code>canceled navigation</code>. So I had to revert back to lengthy approach(double work).</p>
+
+<hr>
+
+<p>If you know your way around in Angular2, this is what you'll need</p>
+
+<hr>
+
+<p><strong>Boot.ts</strong></p>
+
+<pre><code>import {bootstrap} from '@angular/platform-browser-dynamic';
+import {MyApp} from 'path/to/MyApp-Component';
+import { SpinnerService} from 'path/to/spinner-service';
+
+bootstrap(MyApp, [SpinnerService]);
+</code></pre>
+
+<p><strong>Root Component- (MyApp)</strong></p>
+
+<pre><code>import { Component } from '@angular/core';
+import { SpinnerComponent} from 'path/to/spinner-component';
+@Component({
+  selector: 'my-app',
+  directives: [SpinnerComponent],
+  template: `
+     &lt;spinner-component&gt;&lt;/spinner-component&gt;
+     &lt;router-outlet&gt;&lt;/router-outlet&gt;
+   `
+})
+export class MyApp { }
+</code></pre>
+
+<p><strong>Spinner-Component</strong> (will subscribe to Spinner-service to change the value of active accordingly)</p>
+
+<pre><code>import {Component} from '@angular/core';
+import { SpinnerService} from 'path/to/spinner-service';
+@Component({
+  selector: 'spinner-component',
+  'template': '&lt;div *ngIf="active" class="spinner loading"&gt;&lt;/div&gt;'
+})
+export class SpinnerComponent {
+  public active: boolean;
+
+  public constructor(spinner: SpinnerService) {
+    spinner.status.subscribe((status: boolean) =&gt; {
+      this.active = status;
+    });
+  }
+}
+</code></pre>
+
+<p><strong>Spinner-Service</strong> (bootstrap this service)</p>
+
+<p>Define an observable to be subscribed by spinner-component to change the status on change, and function to know and set the spinner active/inactive.</p>
+
+<pre><code>import {Injectable} from '@angular/core';
+import {Subject} from 'rxjs/Subject';
+import 'rxjs/add/operator/share';
+
+@Injectable()
+export class SpinnerService {
+  public status: Subject&lt;boolean&gt; = new Subject();
+  private _active: boolean = false;
+
+  public get active(): boolean {
+    return this._active;
+  }
+
+  public set active(v: boolean) {
+    this._active = v;
+    this.status.next(v);
+  }
+
+  public start(): void {
+    this.active = true;
+  }
+
+  public stop(): void {
+    this.active = false;
+  }
+}
+</code></pre>
+
+<p><strong>All Other Routes' Components</strong> </p>
+
+<p><em>(sample):</em></p>
+
+<pre><code>import { Component} from '@angular/core';
+import { SpinnerService} from 'path/to/spinner-service';
+@Component({
+   template: `&lt;div *ngIf="!spinner.active" id="container"&gt;Nothing is Loading Now&lt;/div&gt;`
+})
+export class SampleComponent {
+
+  constructor(public spinner: SpinnerService){} 
+
+  ngOnInit(){
+    this.spinner.stop(); // or do it on some other event eg: when xmlhttp request completes loading data for the component
+  }
+
+  ngOnDestroy(){
+    this.spinner.start();
+  }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by Milad · 2016-12-26 · <a href="https://stackoverflow.com/a/41337485">original</a></p><p>Why not just using simple css : </p>
+
+<pre><code>&lt;router-outlet&gt;&lt;/router-outlet&gt;
+&lt;div class="loading"&gt;&lt;/div&gt;
+</code></pre>
+
+<p>And in your styles : </p>
+
+<pre><code>div.loading{
+    height: 100px;
+    background-color: red;
+    display: none;
+}
+router-outlet + div.loading{
+    display: block;
+}
+</code></pre>
+
+<p>Or even we can do this for the first answer: </p>
+
+<pre><code>&lt;router-outlet&gt;&lt;/router-outlet&gt;
+&lt;spinner-component&gt;&lt;/spinner-component&gt;
+</code></pre>
+
+<p>And then simply just </p>
+
+<pre><code>spinner-component{
+   display:none;
+}
+router-outlet + spinner-component{
+    display: block;
+}
+</code></pre>
+
+<p>The trick here is, the new routes and components will always appear after <strong>router-outlet</strong> , so with a simple css selector we can show and hide the loading.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Simon_Weaver · 2018-06-13 · <a href="https://stackoverflow.com/a/50832361">original</a></p><p>If you have special logic required for the <em>first</em> route only you can do the following:</p>
+<h3>AppComponent</h3>
+<pre><code>    loaded = false;
+
+    constructor(private router: Router....) {
+       router.events.pipe(filter(e =&gt; e instanceof NavigationEnd), take(1))
+                    .subscribe((e) =&gt; {
+                       this.loaded = true;
+                       alert('loaded - this fires only once');
+                   });
+</code></pre>
+<p>I had a need for this to hide my page footer, which was otherwise appearing at the top of the page. Also if you only want a loader for the first page you can use this.</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Jonathan Pauw · 2024-04-28 · <a href="https://stackoverflow.com/a/78400746">original</a></p><p><strong>2024 addition to accepted answer</strong></p>
+<p>The accepted answer works like a charm, but needs a bit different typing to work in newer Angular versions:</p>
+<pre><code>private destroyRef = inject(DestroyRef);
+
+constructor(private router: Router) {
+    this.router.events
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe((e) =&gt; {
+            this.navigationInterceptor(e.type);
+        });
+}
+
+private navigationInterceptor(eventType: EventType): void {
+    if (eventType === EventType.NavigationStart) {
+        this.isNavigating = true;
+    }
+
+    if (eventType === EventType.NavigationEnd) {
+        this.isNavigating = false;
+    }
+
+    // Set loading state to false in both of the below events to hide the spinner in case a request fails
+    if (eventType === EventType.NavigationCancel) {
+        this.isNavigating = false;
+    }
+
+    if (eventType === EventType.NavigationError) {
+        this.isNavigating = false;
+    }
+}
+</code></pre>
+<p>Note that i added a pipe with a destroy reference to the RxJs bit which should be a common thing to do when handling RxJs subscriptions. This particular syntax with the <code>takeUntilDestroyed()</code> works from <strong>Angular 16</strong> onwards.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

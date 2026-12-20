@@ -1,0 +1,123 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to save a PNG image server-side, from a base64 data URI</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/images-and-galleries.html">Images and galleries</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to save a PNG image server-side, from a base64 data URI</h1>
+<p class="meta"><b>287 votes</b> · asked 2012-07-16 by Andrei Oniga · <span class="tag">php</span><span class="tag">javascript</span><span class="tag">base64</span><span class="tag">html5-canvas</span> · <a href="https://stackoverflow.com/questions/11511511/how-to-save-a-png-image-server-side-from-a-base64-data-uri">original on Stack Overflow</a></p>
+<p>I'm using Nihilogic's "Canvas2Image" JavaScript tool to convert canvas drawings to PNG images. 
+What I need now is to turn those base64 strings that this tool generates, into actual PNG files on the server, using PHP.</p>
+
+<p>In short, what I'm currently doing is to generate a file on the client side using Canvas2Image, then retrieve the base64-encoded data and send it to the server using AJAX:</p>
+
+<pre><code>// Generate the image file
+var image = Canvas2Image.saveAsPNG(canvas, true);   
+
+image.id = "canvasimage";
+canvas.parentNode.replaceChild(image, canvas);
+
+var url = 'hidden.php',
+data = $('#canvasimage').attr('src');
+
+$.ajax({ 
+    type: "POST", 
+    url: url,
+    dataType: 'text',
+    data: {
+        base64data : data
+    }
+});
+</code></pre>
+
+<p>At this point, "hidden.php" receives a data block that looks like <strong><em>data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABE...</em></strong></p>
+
+<p>From this point on, I'm pretty much stumped. From what I've read, I believe that I'm supposed to use PHP's <em>imagecreatefromstring</em> function, but I'm not sure how to actually create an actual PNG image from the base64-encoded string and store it on my server.
+Please aid!</p>
+
+<div class="ans acc"><p class="meta"><b>558 votes</b> · ✔ accepted answer · by drew010 · 2012-07-16 · <a href="https://stackoverflow.com/a/11511605">original</a></p><p>You need to extract the base64 image data from that string, decode it and then you can save it to disk, you don't need GD since it already is a png.</p>
+<pre><code>$data = 'data:image/png;base64,AAAFBfj42Pj4';
+
+list($type, $data) = explode(';', $data);
+list(, $data)      = explode(',', $data);
+$data = base64_decode($data);
+
+file_put_contents('/tmp/image.png', $data);
+</code></pre>
+<p>And as a one-liner:</p>
+<pre><code>$data = base64_decode(preg_replace('#^data:image/\w+;base64,#i', '', $data));
+</code></pre>
+<p>An efficient method for extracting, decoding, and checking for errors is:</p>
+<pre><code>if (preg_match('/^data:image\/(\w+);base64,/', $data, $type)) {
+    $data = substr($data, strpos($data, ',') + 1);
+    $type = strtolower($type[1]); // jpg, png, gif
+
+    if (!in_array($type, [ 'jpg', 'jpeg', 'gif', 'png' ])) {
+        throw new \Exception('invalid image type');
+    }
+    $data = str_replace( ' ', '+', $data );
+    $data = base64_decode($data);
+
+    if ($data === false) {
+        throw new \Exception('base64_decode failed');
+    }
+} else {
+    throw new \Exception('did not match data URI with image data');
+}
+
+file_put_contents(&quot;img.{$type}&quot;, $data);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>146 votes</b> · by Some Guy · 2012-07-16 · <a href="https://stackoverflow.com/a/11511552">original</a></p><p>Try this:</p>
+
+<pre><code>file_put_contents('img.png', base64_decode($base64string));
+</code></pre>
+
+<p><a href="http://php.net/manual/en/function.file-put-contents.php" rel="noreferrer">file_put_contents docs</a></p>
+</div>
+<div class="ans"><p class="meta"><b>56 votes</b> · by Ben · 2014-03-03 · <a href="https://stackoverflow.com/a/22147929">original</a></p><p>I had to replace spaces with plus symbols <code>str_replace(' ', '+', $img);</code> to get this working.</p>
+
+<p>Here is the full code</p>
+
+<pre><code>$img = $_POST['img']; // Your data 'data:image/png;base64,AAAFBfj42Pj4';
+$img = str_replace('data:image/png;base64,', '', $img);
+$img = str_replace(' ', '+', $img);
+$data = base64_decode($img);
+file_put_contents('/tmp/image.png', $data);
+</code></pre>
+
+<p>Hope that helps.</p>
+</div>
+<div class="ans"><p class="meta"><b>29 votes</b> · by Uladzimir Pasvistselik · 2016-05-18 · <a href="https://stackoverflow.com/a/37298445">original</a></p><p>It worth to say that discussed topic is documented in RFC 2397 - The &quot;data&quot; URL scheme (<a href="https://www.rfc-editor.org/rfc/rfc2397" rel="noreferrer">https://www.rfc-editor.org/rfc/rfc2397</a>)</p>
+<p>Because of this PHP has a native way to handle such data - &quot;data: stream wrapper&quot; (<a href="http://php.net/manual/en/wrappers.data.php" rel="noreferrer">http://php.net/manual/en/wrappers.data.php</a>)</p>
+<p>So you can easily manipulate your data with PHP streams:</p>
+<pre class="lang-php prettyprint-override"><code>$data = 'data:image/gif;base64,R0lGODlhEAAOALMAAOazToeHh0tLS/7LZv/0jvb29t/f3//Ub//ge8WSLf/rhf/3kdbW1mxsbP//mf///yH5BAAAAAAALAAAAAAQAA4AAARe8L1Ekyky67QZ1hLnjM5UUde0ECwLJoExKcppV0aCcGCmTIHEIUEqjgaORCMxIC6e0CcguWw6aFjsVMkkIr7g77ZKPJjPZqIyd7sJAgVGoEGv2xsBxqNgYPj/gAwXEQA7';
+
+$source = fopen($data, 'r');
+$destination = fopen('image.gif', 'w');
+
+stream_copy_to_stream($source, $destination);
+
+fclose($source);
+fclose($destination);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>15 votes</b> · by PolloZen · 2016-08-05 · <a href="https://stackoverflow.com/a/38794067">original</a></p><p>Taken the @dre010 idea, I have extended it to another function that works with any image type: PNG, JPG, JPEG or GIF and gives a unique name to the filename</p>
+
+<p>The function separate image data and image type</p>
+
+<pre><code>function base64ToImage($imageData){
+    $data = 'data:image/png;base64,AAAFBfj42Pj4';
+    list($type, $imageData) = explode(';', $imageData);
+    list(,$extension) = explode('/',$type);
+    list(,$imageData)      = explode(',', $imageData);
+    $fileName = uniqid().'.'.$extension;
+    $imageData = base64_decode($imageData);
+    file_put_contents($fileName, $imageData);
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by devil_io · 2015-01-18 · <a href="https://stackoverflow.com/a/28015463">original</a></p><p>Well your solution above depends on the image being a jpeg file. For a general solution i used</p>
+
+<pre><code>$img = $_POST['image'];
+$img = substr(explode(";",$img)[1], 7);
+file_put_contents('img.png', base64_decode($img));
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 17 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

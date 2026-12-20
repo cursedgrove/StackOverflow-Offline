@@ -1,0 +1,147 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>When is .then(success, fail) considered an antipattern for promises?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>When is .then(success, fail) considered an antipattern for promises?</h1>
+<p class="meta"><b>244 votes</b> · asked 2014-07-09 by user2127480 · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">promise</span><span class="tag">bluebird</span> · <a href="https://stackoverflow.com/questions/24662289/when-is-thensuccess-fail-considered-an-antipattern-for-promises">original on Stack Overflow</a></p>
+<p>I had a look at the <a href="https://github.com/petkaantonov/bluebird/wiki/Promise-anti-patterns" rel="nofollow noreferrer">bluebird promise FAQ</a>, in which it mentions that <a href="https://github.com/petkaantonov/bluebird/wiki/Promise-anti-patterns#the-thensuccess-fail-anti-pattern" rel="nofollow noreferrer"><code>.then(success, fail)</code> is an antipattern</a>. I don't quite understand its explanation as for the <code>try</code> and <code>catch</code>.
+What's wrong with the following?</p>
+<pre class="lang-js prettyprint-override"><code>some_promise_call()
+.then(function(res) { logger.info(res) }, function(err) { logger.warn(err) })
+</code></pre>
+<p>It seems that the example is suggesting the following to be the correct way.</p>
+<pre class="lang-js prettyprint-override"><code>some_promise_call()
+.then(function(res) { logger.info(res) })
+.catch(function(err) { logger.warn(err) })
+</code></pre>
+<p>What's the difference?</p>
+
+<div class="ans"><p class="meta"><b>265 votes</b> · by Bergi · 2014-07-09 · <a href="https://stackoverflow.com/a/24663315">original</a></p><blockquote>
+<p>What's the difference?</p>
+</blockquote>
+<p>The <code>.then()</code> call will return a promise that will be rejected in case the callback throws an error. This means, when your success <code>logger</code> fails, the error would be passed to the following <code>.catch()</code> callback, but not to the <code>fail</code> callback that goes alongside <code>success</code>.</p>
+<p>Here's a <strong>control flow</strong> diagram:</p>
+<p><img src="https://i.sstatic.net/WAcpP.png" alt="control flow diagram of then with two arguments" />
+<img src="https://i.sstatic.net/wX5mr.png" alt="control flow diagram of then catch chain" /></p>
+<p>To express it in synchronous code:</p>
+<pre><code>// some_promise_call().then(logger.info, logger.warn)
+then: {
+    try {
+        var results = await some_call();
+    } catch(e) {
+        logger.warn(e);
+        break then;
+    } // else
+        logger.info(results);
+}
+</code></pre>
+<p>The <code>logger.info</code> call (which is like the first argument to <code>.then()</code>) will only be executed in the case that no exception happened. The labelled block and the <code>break</code> statement feel a bit odd, this is actually what <a href="https://stackoverflow.com/q/16138232/1048572">python has <code>try-except-else</code> for</a> (recommended reading!).</p>
+<pre><code>// some_promise_call().then(logger.info).catch(logger.warn)
+try {
+    var results = await some_call();
+    logger.info(results);
+} catch(e) {
+    logger.warn(e);
+}
+</code></pre>
+<p>The <code>catch</code> logger will also handle exceptions from the success <code>logger.info</code> call.</p>
+<p>So much for the difference.</p>
+<blockquote>
+<p>I don't quite understand its explanation as for the try and catch</p>
+</blockquote>
+<p>The argument is that usually, you want to catch errors in every step of the processing and that you shouldn't use it in chains. The expectation is that you only have one final handler which handles all errors - while, when you use the &quot;antipattern&quot;, errors in some of the then-callbacks are not handled.</p>
+<p>However, this pattern is actually very useful: When you want to handle errors that happened in exactly this step, and you want to do something <em>entirely different</em> when no error happened - i.e. when the error is unrecoverable. <strong>Be aware</strong> that this is <strong>branching</strong> your control flow. Of course, this is sometimes desired.</p>
+</div>
+<div class="ans"><p class="meta"><b>44 votes</b> · by acjay · 2014-07-09 · <a href="https://stackoverflow.com/a/24663259">original</a></p><p>The two aren't quite identical. The difference is that the first example won't catch an exception that's thrown in your <code>success</code> handler. So if your method should only ever return resolved promises, as is often the case, you need a trailing <code>catch</code> handler (or yet another <code>then</code> with an empty <code>success</code> parameter). Sure, it may be that your <code>then</code> handler doesn't do anything that might potentially fail, in which case using one 2-parameter <code>then</code> could be fine.</p>
+
+<p>But I believe the point of the text you linked to is that <code>then</code> is mostly useful versus callbacks in its ability to chain a bunch of asynchronous steps, and when you actually do this, the 2-parameter form of <code>then</code> subtly doesn't behave quite as expected, for the above reason. It's particularly counterintuitive when used mid-chain.</p>
+
+<p>As someone who's done a lot of complex async stuff and bumped into corners like this more than I care to admit, I really recommend avoiding this anti-pattern and going with the separate handler approach.</p>
+</div>
+<div class="ans"><p class="meta"><b>24 votes</b> · by aWebDeveloper · 2016-03-20 · <a href="https://stackoverflow.com/a/36115273">original</a></p><p>By looking at advantages and disadvantages of both we can make a calculated guess as to which is appropriate for the situation.
+These are the two main approaches to implementing promises. Both have it's pluses and minus</p>
+<h2>Catch Approach</h2>
+<pre><code>some_promise_call()
+.then(function(res) { logger.info(res) })
+.catch(function(err) { logger.warn(err) })
+</code></pre>
+<p><strong>Advantages</strong></p>
+<ol>
+<li>All errors are handled by one catch block.</li>
+<li>Even catches any exception in the then block.</li>
+<li>Chaining of multiple success callbacks</li>
+</ol>
+<p><strong>Disadvantages</strong></p>
+<ol>
+<li>In case of chaining it becomes difficult to show different error messages.</li>
+</ol>
+<h2>Success/Error Approach</h2>
+<pre><code>some_promise_call()
+.then(function success(res) { logger.info(res) },
+      function error(err) { logger.warn(err) })
+</code></pre>
+<p><strong>Advantages</strong></p>
+<ol>
+<li>You get fine grained error control.</li>
+<li>You can have common error handling function for various categories of errors like db error, 500 error etc.</li>
+</ol>
+<p><strong>Disavantages</strong></p>
+<ol>
+<li>You will still need another <code>catch</code> if you wish to handler errors thrown by the success callback</li>
+</ol>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Shuai Li · 2018-11-16 · <a href="https://stackoverflow.com/a/53348246">original</a></p><p>Simple explain:</p>
+<p>In ES2018</p>
+<blockquote>
+<p>When the catch method is called with argument onRejected, the
+following steps are taken:</p>
+<ol>
+<li>Let promise be the this value.</li>
+<li>Return ? Invoke(promise, &quot;then&quot;, « undefined, onRejected »).</li>
+</ol>
+</blockquote>
+<p>that means:</p>
+<pre><code>promise.then(f1).catch(f2)
+</code></pre>
+<p>equals</p>
+<pre><code>promise.then(f1).then(undefiend, f2)
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Jayant Varshney · 2019-05-02 · <a href="https://stackoverflow.com/a/55959772">original</a></p><p>Using <code>.then().catch()</code> lets you enable <strong>Promise Chaining</strong> which is required to fulfil a workflow. You may need to read some information from database then you want to pass it to an async API then you want to manipulate the response. You may want to push the response back into the database. Handling all these workflows with your concept is doable but very hard to manage. The better solution will be <code>then().then().then().then().catch()</code> which receives all errors in just once catch and lets you keep the <strong>maintainability</strong> of the code. </p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Venkey · 2019-09-15 · <a href="https://stackoverflow.com/a/57947084">original</a></p><p>Using <code>then()</code> and <code>catch()</code> helps chain success and failure handler on the promise.<code>catch()</code> works on promise returned by <code>then()</code>. It handles, </p>
+
+<ol>
+<li>If promise was rejected. See #3 in the picture</li>
+<li>If error occurred in success handler of then(), between line numbers 4 to 7 below. See #2.a in the picture
+(Failure callback on <code>then()</code> does not handle this.)</li>
+<li>If error occurred in failure handler of then(), line number 8 below. See #3.b in the picture.</li>
+</ol>
+
+<p><code>
+ 1.  let promiseRef: Promise = this. aTimetakingTask (false);
+ 2.  promiseRef
+ 3.      .then( 
+ 4.      (result) =&gt; {
+ 5.         /* successfully, resolved promise.
+ 6.            Work on data here */ 
+ 7.      },
+ 8.      (error) =&gt; console.log(error)
+ 9.      )
+ 10.     .catch( (e) =&gt; {
+ 11.         /* successfully, resolved promise.
+ 12.            Work on data here */ 
+ 13.      });</code></p>
+
+<p><a href="https://i.sstatic.net/EQUeo.png" rel="nofollow noreferrer"><img src="https://i.sstatic.net/EQUeo.png" alt="enter image description here"></a></p>
+
+<blockquote>
+  <p><strong>Note</strong>: Many times, failure handler might not be defined if <code>catch()</code> is
+  written already. 
+  EDIT: <code>reject()</code> result in invoking <code>catch()</code> only if the error
+  handler in <code>then()</code> is <strong>not</strong> defined. Notice #3 in the picture to
+  the <code>catch()</code>. It is invoked when handler in line# 8 and 9 are not
+  defined. </p>
+</blockquote>
+
+<p>It makes sense because promise returned by <code>then()</code> does not have an error if a callback is taking care of it.</p>
+</div>
+<p class="meta">Showing 6 of 7 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

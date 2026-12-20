@@ -1,0 +1,154 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How can I delay page transition in jQuery Mobile until page data is ready?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../topics/phones-and-screen-sizes.html">Phones and screen sizes</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How can I delay page transition in jQuery Mobile until page data is ready?</h1>
+<p class="meta"><b>20 votes</b> · asked 2012-12-23 by Morten Mertner · <span class="tag">javascript</span><span class="tag">jquery-mobile</span><span class="tag">knockout.js</span> · <a href="https://stackoverflow.com/questions/14015684/how-can-i-delay-page-transition-in-jquery-mobile-until-page-data-is-ready">original on Stack Overflow</a></p>
+<p>I have a mobile single-page web application that is built using jquery-mobile (jqm) and knockout. The application itself has multiple pages but they are all contained within a single HTML document. </p>
+
+<p>Problem: after changing my "create view model for page" from sync to async behavior, I have the problem that jquery-mobile fires its events before the data is ready.</p>
+
+<p>Background: up until recently I had been working with sample data, basically a huge JSON blob, and everything worked smoothly. With the new async composition of view models from various sources, data is not ready immediately and my "buildViewModel" method takes a continuation callback instead of just synchronously returning data.</p>
+
+<p>I'm subscribing to the pagebeforecreate and pagebeforechange events, and fire off the code to populate the viewmodel here. The problem is that after returning from the event handler, jqm triggers the remaining chain of events before the data is available. This causes a page transition to an unprepared page, which is undesirable.</p>
+
+<p>I have tried to call <code>event.preventDefault</code> in all of the before-events and manually calling $.mobile.changePage once the page is ready to be a) enhanced and b) the page transition to occur, but without any luck.</p>
+
+<p>I've scanned the jquery-mobile source, but couldn't spot anything that looked like it would allow me to delay the <code>pagebeforeshow</code> event, which is essentially what I need in order to be able to render the page properly.</p>
+
+<p>How can I ensure that 1) data is available and 2) knockout has been applied to perform initial DOM manipulations, before jquery-mobile attempts to enhance the page and before it executes the in-transition to the page? </p>
+
+<p>I also considered using synchronous ajax to fetch resources, but this will (I think) not work for resources loaded from the device (using PhoneGap/Cordova), and has other negative consequences that I'd like to avoid.</p>
+
+<p>FWIW, I'd like to avoid having to manually handle all navigation events by wiring up click-handlers everywhere, but I'm open to all solutions if need be.</p>
+
+<p>Apologies if this is a duplicate; I've searched and read a ton of questions, but not found an answer or question that was quite the same. It just sounds incredible that I would be the first to hit this problem, as I imagine it is a common scenario..</p>
+
+<p>Update: clarified problem scenario description.</p>
+
+<div class="ans acc"><p class="meta"><b>13 votes</b> · ✔ accepted answer · by Jason Diamond · 2012-12-30 · <a href="https://stackoverflow.com/a/14096311">original</a></p><p>I had this exact same problem.</p>
+
+<p>The only solution I've been able to come up with is to write a <a href="http://jquerymobile.com/demos/1.2.0/docs/pages/page-customtransitions.html" rel="noreferrer">custom transition handler</a> that defers starting the transition until the Ajax request completes.</p>
+
+<p>Here's a <a href="http://jsfiddle.net/jdiamond/9yYae/" rel="noreferrer">fiddle</a> showing the technique. The fiddle doesn't use Knockout, but does show how to defer the transition.</p>
+
+<p>Basically, since <code>$.ajax()</code> returns a promise, I can pipe that into the promise returned by the default transition handler and return it from my new handler.</p>
+
+<p>In my pagebeforeshow handler, I attach the Ajax promise to the page so that the transition handler has access to it. Not sure if this is the best way, but I liked it better than using a global variable.</p>
+
+<p>The only thing I didn't like about this is that it delays the start of the transition until the Ajax response arrives so it could feel like the page has "hung" to the user making them click again. Manually showing the loading message makes it feel a bit more responsive.</p>
+
+<p>Hope this helps and please let me know if you find a better solution!</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Romain · 2013-01-02 · <a href="https://stackoverflow.com/a/14119291">original</a></p><p>Delaying the transition to a new page until its content is ready is a very common issue when facing dynamic content in jQuery Mobile. The most convenient ways to address this are:</p>
+
+<ul>
+<li><p>Instead of classic href type navigation, base the links on "click" actions that will first retrieve the content, build a new page in the DOM, and then initiate a transition to this new page through <code>$.mobile.changePage</code>. The advantage of this approach is that it is easy to put in place, the disadvantage is that you do not navigate with classic <code>href</code> links</p></li>
+<li><p>Bind the <code>pagebeforechange</code> event at the document level to detect if upon navigation the target page is one of your page that should contain dynamic content. In such a case, you can prevent default navigation from happening, take your time to generate the page, and transition upon success. This is described in the JQM docs <a href="http://jquerymobile.com/test/docs/pages/page-dynamic.html" rel="nofollow">on dynamically injected content</a>. The advantage is that you can still rely on standard <code>href</code> links navigation, but it requires a bit more code and design upstream to properly detect and act upon navigation to the pages.</p>
+
+<pre><code>$(document).on( "pagebeforechange", function( e, data ) {
+    if ( typeof data.toPage === "string" ) {
+         if ( data.toPage === "myDynamicPageName" ) {
+             e.preventDefault(); //used to stop transition to the page (for now)
+
+             /*
+                Here you can make your ajax call
+                In you callback, once you have generated the page you can call
+                $.mobile.changePage
+                (you can pass the Div of the new page instead of its name as
+                the changepage parameter to avoid interrupting again the page change) 
+             */
+          }
+      }
+});
+</code></pre></li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by donramos · 2013-01-03 · <a href="https://stackoverflow.com/a/14149487">original</a></p><p>Set your link to call a "load" function instead of doing a page transition. In your load function, display the "loading message" and make the JSON call. Finally, in the JSON callback function, change <em>page</em> to <strong>page2</strong></p>
+
+<p>The load function:</p>
+
+<pre><code>function loadPage2() {
+    /* show wait page */
+    $.mobile.loading( 'show', {
+            text: 'Loading massively huge dataset',
+            textVisible: true
+    });
+
+     /* perform JSON call then call callback */
+ }
+</code></pre>
+
+<p>Callback function</p>
+
+<pre><code>function callback() {
+    $.mobile.changePage("#page2");
+}
+</code></pre>
+
+<p>Here is a working JSFiddle: <a href="http://jsfiddle.net/8w7PM/" rel="nofollow noreferrer">http://jsfiddle.net/8w7PM/</a></p>
+
+<p>Note that if you don't want users to be able to update input fields in Page 1 while waiting, introduce a "wait page" between page 1 and page 2, with the init of "wait page" doing the same as "loadPage2".</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Khoi Nguyen · 2012-12-28 · <a href="https://stackoverflow.com/a/14072159">original</a></p><p>I think you have to fire again for all widget which you want to bind the data from response to </p>
+
+<p>For example, you will have to invoke <code>trigger</code> with <code>create</code> or <code>refrest</code>event for the element
+<code>$("#element").trigger('create');</code>
+JQuery Mobile will bind all default events to the element as it is</p>
+
+<p>--- EDIT ---</p>
+
+<p>I just created a sample code, I think it's same your issue, please try the link <a href="http://jsfiddle.net/ndkhoiits/BneqW/embedded/result/" rel="nofollow">http://jsfiddle.net/ndkhoiits/BneqW/embedded/result/</a></p>
+
+<p>Before rending the data, we have to invoke to service to get them for displaying, that why all events binded by jqm will be removed then.</p>
+
+<p>I have a workaround for this, don't make jqm fire anything on the element, we'll trigger it after all data is binded by knockoutjs
+Let try the fixed version
+<a href="http://jsfiddle.net/ndkhoiits/c5a2b/embedded/result/" rel="nofollow">http://jsfiddle.net/ndkhoiits/c5a2b/embedded/result/</a></p>
+
+<p>This is the code <a href="http://jsfiddle.net/ndkhoiits/c5a2b/" rel="nofollow">http://jsfiddle.net/ndkhoiits/c5a2b/</a></p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by andleer · 2012-12-31 · <a href="https://stackoverflow.com/a/14105221">original</a></p><p>I have a small jQuery Mobile / KnockoutJS application and have struggled with the very same issue. My app contains about 5 pages. All are contained in a single physical HTML document with the standard <code>&lt;div data-role="page"&gt;</code> markup separating individual pages.</p>
+
+<p>I finally went with click based navigation and fire <code>$.mobile.changePage()</code> as the result of <code>$.ajax</code> success.</p>
+
+<p>One of the downsides to this technique is that you will lose your button highlighting when relying on <code>onclick</code> vs <code>href</code> attributes. See my related post: <a href="https://stackoverflow.com/questions/13953768/">href vs scripted page transitions and button highlighting</a></p>
+
+<p>I later chose to supply both and rely on the <code>href</code> to perform the navigation while using <code>onclick</code> to invoke my JavaScript logic to load ViewModels etc. The only place that I have found this to be an issue is when there is possible validation required on the source page. If it fails, the transition has already started and the UI then flashes back to the source page. Ugly but this only happens in limited instance within my app.</p>
+
+<p>I don't think any of this is specific to Knockout. My exact solution may present issues for you in that your navigation is likely to complete before your model is fully loaded but if you rely on <code>$.mobile.changePage()</code>, it should all work and hide your page until after it is loaded. The transitions should work fine.</p>
+
+<pre><code>&lt;a href="#MyNewPage" data-bind="click:LoadNewPage" data-role="button"&gt;
+    Load Page
+&lt;/a&gt;
+
+$.ajax({
+    url: url,
+    cache: false,
+    dataType: "json",
+    data: requestData,
+    type: "POST",
+    async: true,
+    timeout: 10000,
+    success: function (data, textStatus, jqXHR) {
+        // use either href or changePage but not both
+        $.mobile.changePage("#NewPage");
+    },
+    error: function (jqXHR, textStatus, errorThrown) {
+        alert("AJAX Error. Status: " + textStatus);
+        // jqXHR.status
+        // http://www.w3.org/Protocols/rfc2616/rfc2616-sec10.html
+    }
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>-2 votes</b> · by Rob Farr · 2012-12-28 · <a href="https://stackoverflow.com/a/14073829">original</a></p><p>You should place the code for the page transition in a success function on the AJAX call.</p>
+
+<pre><code>$.ajax({
+    url:"request-url",
+    data: data,
+    type: "POST",
+    success: function(response){
+        // Add Transition Code Here
+    }  
+});
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

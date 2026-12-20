@@ -1,0 +1,772 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Express Tutorial Part 3: Using a Database (with Mongoose)</title><link rel="stylesheet" href="../../../../../style.css"></head><body data-root="../../../../../" data-section="course" data-tree="course" data-path="extensions/server-side/express_nodejs/mongoose"><main><h1>Express Tutorial Part 3: Using a Database (with Mongoose)</h1><p>This article briefly introduces databases, and how to use them with Node/Express apps. It then goes on to show how we can use <a href="https://mongoosejs.com/">Mongoose</a> to provide database access for the <a href="../tutorial_local_library_website/index.html">LocalLibrary</a> website. It explains how object schema and models are declared, the main field types, and basic validation. It also briefly shows a few of the main ways in which you can access model data.</p>
+<table>
+  <tbody>
+    <tr>
+      <th scope="row">Prerequisites:</th>
+      <td>
+        <a href="../skeleton_website/index.html">Express Tutorial Part 2: Creating a skeleton website</a>
+      </td>
+    </tr>
+    <tr>
+      <th scope="row">Objective:</th>
+      <td>To be able to design and create your own models using Mongoose.</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="overview">Overview</h2>
+<p>Library staff will use the Local Library website to store information about books and borrowers, while library members will use it to browse and search for books, find out whether there are any copies available, and then reserve or borrow them. In order to store and retrieve information efficiently, we will store it in a <em>database</em>.</p>
+<p>Express apps can use many different databases, and there are several approaches you can use for performing <strong>C</strong>reate, <strong>R</strong>ead, <strong>U</strong>pdate and <strong>D</strong>elete (CRUD) operations. This tutorial provides a brief overview of some of the available options and then goes on to show in detail the particular mechanisms selected.</p>
+<h3 id="what_databases_can_i_use">What databases can I use?</h3>
+<p><em>Express</em> apps can use any database supported by <em>Node</em> (<em>Express</em> itself doesn't define any specific additional behavior/requirements for database management). There are <a href="https://expressjs.com/en/guide/database-integration/">many popular options</a>, including PostgreSQL, MySQL, Redis, SQLite, and MongoDB.</p>
+<p>When choosing a database, you should consider things like time-to-productivity/learning curve, performance, ease of replication/backup, cost, community support, etc. While there is no single &quot;best&quot; database, almost any of the popular solutions should be more than acceptable for a small-to-medium-sized site like our Local Library.</p>
+<p>For more information on the options see <a href="https://expressjs.com/en/guide/database-integration/">Database integration</a> (Express docs).</p>
+<h3 id="what_is_the_best_way_to_interact_with_a_database">What is the best way to interact with a database?</h3>
+<p>There are two common approaches for interacting with a database:</p>
+<ul>
+<li>Using the databases' native query language, such as SQL.</li>
+<li>Using an Object Relational Mapper (&quot;ORM&quot;) or Object Document Mapper (&quot;ODM&quot;). These represent the website's data as JavaScript objects, which are then mapped to the underlying database. Some ORMs and ODMs are tied to a specific database, while others provide a database-agnostic backend.</li>
+</ul>
+<p>The very best <em>performance</em> can be gained by using SQL, or whatever query language is supported by the database. Object mappers are often slower because they use translation code to map between objects and the database format, which may not use the most efficient database queries (this is particularly true if the mapper supports different database backends, and must make greater compromises in terms of what database features are supported).</p>
+<p>The benefit of using an ORM/ODM is that programmers can continue to think in terms of JavaScript objects rather than database semantics — this is particularly true if you need to work with different databases (on either the same or different websites). They also provide an obvious place to perform data validation, and usually can derive TypeScript types from the data schema.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Using ODM/ORMs often results in lower costs for development and maintenance! Unless you're very familiar with the native query language or performance is paramount, you should strongly consider using an ODM.</p>
+</blockquote>
+<h3 id="what_ormodm_should_i_use">What ORM/ODM should I use?</h3>
+<p>There are many ODM/ORM solutions available on the npm package manager site (check out the <a href="https://www.npmjs.com/search?q=keywords:odm">odm</a> and <a href="https://www.npmjs.com/search?q=keywords:orm">orm</a> tags for a subset!).</p>
+<p>A few solutions that were popular at the time of writing are:</p>
+<ul>
+<li><a href="https://mongoosejs.com/">Mongoose</a>: Mongoose is a <a href="https://www.mongodb.com/">MongoDB</a> object modeling tool designed to work in an asynchronous environment.</li>
+<li><a href="https://www.prisma.io/orm">Prisma ORM</a>: Defines models in a dedicated schema file and generates a database client from them. This gives you autocomplete and type checking for queries against your own models, while migration tools help keep the database structure in sync with the schema.</li>
+<li><a href="https://orm.drizzle.team/docs/overview">Drizzle ORM</a>: Defines schemas directly in TypeScript and provides a query API that closely follows SQL. This lets developers familiar with SQL reuse that knowledge to write joins and other queries while getting inferred TypeScript types, without generating a separate database client.</li>
+<li><a href="https://typeorm.io/docs/guides/active-record-data-mapper/">TypeORM</a>: Maps database records to JavaScript or TypeScript classes. You can put query methods on the model classes themselves (Active Record), or keep database access in separate repositories (Data Mapper), giving you a choice of how to organize persistence and application logic.</li>
+<li><a href="https://sequelize.org/">Sequelize</a>: A promise-based ORM for Node.js and TypeScript. It supports the dialects PostgreSQL, MySQL, MariaDB, SQLite, and MSSQL and features solid transaction support, relations, read replication and more.</li>
+<li><a href="https://graphql.org/">GraphQL</a>: A query language for APIs, often used as an alternative to REST. A GraphQL server gets its data through resolver functions, which can use a database driver or an ORM.</li>
+</ul>
+<p>As a general rule, you should consider both the features provided and the &quot;community activity&quot; (downloads, contributions, bug reports, quality of documentation, etc.) when selecting a solution. Some other things to consider:</p>
+<ul>
+<li>Does the ORM require writing a separate schema declaration file, and does it need extra compilation steps to get the JavaScript glue code?</li>
+<li>Does it automatically generate strict TypeScript types?</li>
+<li>Is it performant enough for the application?</li>
+<li>Can it adequately describe the application's data model?</li>
+</ul>
+<p>At the time of writing, Mongoose is a reasonable choice when using MongoDB for your database.</p>
+<h3 id="using_mongoose_and_mongodb_for_the_locallibrary">Using Mongoose and MongoDB for the LocalLibrary</h3>
+<p>For the <em>Local Library</em> example (and the rest of this topic) we're going to use the <a href="https://www.npmjs.com/package/mongoose">Mongoose ODM</a> to access our library data. Mongoose acts as a front end to <a href="https://www.mongodb.com/company/what-is-mongodb">MongoDB</a>, an open source <a href="https://en.wikipedia.org/wiki/NoSQL">NoSQL</a> database that uses a document-oriented data model. A &quot;collection&quot; of &quot;documents&quot; in a MongoDB database <a href="https://www.mongodb.com/docs/manual/core/databases-and-collections/">is analogous to</a> a &quot;table&quot; of &quot;rows&quot; in a relational database.</p>
+<p>This ODM and database combination is extremely popular in the Node community, partially because the document storage and query system looks very much like JSON, and is hence familiar to JavaScript developers.</p>
+<blockquote>
+<p><strong>Note:</strong>
+You don't need to know MongoDB in order to use Mongoose, although parts of the <a href="https://mongoosejs.com/docs/guide.html">Mongoose documentation</a> <em>are</em> easier to use and understand if you are already familiar with MongoDB.</p>
+</blockquote>
+<p>The rest of this tutorial shows how to define and access the Mongoose schema and models for the <a href="../tutorial_local_library_website/index.html">LocalLibrary website</a> example.</p>
+<h2 id="designing_the_locallibrary_models">Designing the LocalLibrary models</h2>
+<p>Before you jump in and start coding the models, it's worth taking a few minutes to think about what data we need to store and the relationships between the different objects.</p>
+<p>We know that we need to store information about books (title, summary, author, genre, ISBN) and that we might have multiple copies available (with globally unique ids, availability statuses, etc.). We might need to store more information about the author than just their name, and there might be multiple authors with the same or similar names. We want to be able to sort information based on the book title, author, genre, and category.</p>
+<p>When designing your models it makes sense to have separate models for every &quot;object&quot; (a group of related information). In this case some obvious candidates for these models are books, book instances, and authors.</p>
+<p>You might also want to use models to represent selection-list options (e.g., like a drop-down list of choices), rather than hard-coding the choices into the website itself — this is recommended when all the options aren't known up front or may change. A good example is a genre (e.g., fantasy, science fiction, etc.).</p>
+<p>Once we've decided on our models and fields, we need to think about the relationships between them.</p>
+<p>With that in mind, the UML association diagram below shows the models we'll define in this case (as boxes). As discussed above, we've created models for the book (the generic details of the book), book instance (status of specific physical copies of the book available in the system), and author. We have also decided to have a model for the genre so that values can be created dynamically. We've decided not to have a model for the <code>BookInstance:status</code> — we will hard code the acceptable values because we don't expect these to change. Within each of the boxes, you can see the model name, the field names and types, and also the methods and their return types.</p>
+<p>The diagram also shows the relationships between the models, including their <em>multiplicities</em>. The multiplicities are the numbers on the diagram showing the numbers (maximum and minimum) of each model that may be present in the relationship. For example, the connecting line between the boxes shows that <code>Book</code> and a <code>Genre</code> are related. The numbers close to the <code>Book</code> model show that a <code>Genre</code> must have zero or more <code>Book</code>s (as many as you like), while the numbers on the other end of the line next to the <code>Genre</code> show that a book can have zero or more associated <code>Genre</code>s.</p>
+<blockquote>
+<p><strong>Note:</strong>
+As discussed in our <a href="#mongoose_primer">Mongoose primer</a> below it is often better to have the field that defines the relationship between the documents/models in just <em>one</em> model (you can still find the reverse relationship by searching for the associated <code>_id</code> in the other model). Below we have chosen to define the relationship between <code>Book</code>/<code>Genre</code> and <code>Book</code>/<code>Author</code> in the Book schema, and the relationship between the <code>Book</code>/<code>BookInstance</code> in the <code>BookInstance</code> Schema. This choice was somewhat arbitrary — we could equally well have had the field in the other schema.</p>
+</blockquote>
+<p><img src="library_website_-_mongoose_express.png" alt="Mongoose Library Model with correct cardinality" /></p>
+<blockquote>
+<p><strong>Note:</strong>
+The next section provides a basic primer explaining how models are defined and used. As you read it, consider how we will construct each of the models in the diagram above.</p>
+</blockquote>
+<h3 id="database_apis_are_asynchronous">Database APIs are asynchronous</h3>
+<p>Database methods to create, find, update, or delete records are asynchronous.
+What this means is that the methods return immediately, and the code to handle the success or failure of the method runs at a later time when the operation completes.
+Other code can execute while the server is waiting for the database operation to complete, so the server can remain responsive to other requests.</p>
+<p>JavaScript has a number of mechanisms for supporting asynchronous behavior.
+Historically JavaScript relied heavily on passing <a href="../../../async_js/introducing/index.html">callback functions</a> to asynchronous methods to handle the success and error cases.
+In modern JavaScript callbacks have largely been replaced by <a href="../../../../../reference/javascript/reference/global_objects/promise/index.html">Promises</a>.
+Promises are objects that are (immediately) returned by an asynchronous method that represent its future state.
+When the operation completes, the promise object is &quot;settled&quot;, and resolves an object that represents the result of the operation or an error.</p>
+<p>There are two main ways you can use promises to run code when a promise is settled, and we highly recommend that you read <a href="../../../async_js/promises/index.html">How to use promises</a> for a high-level overview of both approaches.
+In this tutorial, we'll primarily be using <a href="../../../../../reference/javascript/reference/operators/await/index.html"><code>await</code></a> to wait on promise completion within an <a href="../../../../../reference/javascript/reference/statements/async_function/index.html"><code>async function</code></a>, because this leads to more readable and understandable asynchronous code.</p>
+<p>The way this approach works is that you use the <code>async function</code> keyword to mark a function as asynchronous, and then inside that function apply <code>await</code> to any method that returns a promise.
+When the asynchronous function is executed its operation is paused at the first <code>await</code> method until the promise settles.
+From the perspective of the surrounding code the asynchronous function then returns and the code after it is able to run.
+Later when the promise settles, the <code>await</code> method inside the asynchronous function returns with the result, or an error is thrown if the promise was rejected.
+The code in the asynchronous function then executes until either another <code>await</code> is encountered, at which point it will pause again, or until all the code in the function has been run.</p>
+<p>You can see how this works in the example below.
+<code>myFunction()</code> is an asynchronous function that contains a <a href="../../../../../reference/javascript/reference/statements/try...catch/index.html"><code>try...catch</code></a> block around the <code>await</code> expressions.
+When <code>myFunction()</code> is run, code execution is paused at <code>methodThatReturnsPromise()</code> until the promise resolves, at which point the code continues to <code>functionThatReturnsPromise()</code> and waits again.
+The code in the <code>catch</code> block runs if an error is thrown in the asynchronous function, and this will happen if the promise returned by either of the methods is rejected.</p>
+<pre><code class="language-js">async function myFunction() {
+  try {
+    // …
+    await someObject.methodThatReturnsPromise();
+    // …
+    await functionThatReturnsPromise();
+    // …
+  } catch (e) {
+    // error handling code
+  }
+}
+
+myFunction();
+</code></pre>
+<p>An asynchronous function returns a promise that rejects if an error is not caught inside the function.
+To catch that error in the calling code, use the returned promise's <a href="../../../../../reference/javascript/reference/global_objects/promise/catch/index.html"><code>catch()</code></a> method, or <code>await</code> the function call inside a <code>try...catch</code> block.
+Calling the function inside a <code>try...catch</code> block without <code>await</code> does not catch the rejection because it is <code>await</code> that converts the returned rejected promise into a thrown error.</p>
+<p>The asynchronous methods above are run in sequence.
+If the methods don't depend on each other then you can run them in parallel and finish the whole operation more quickly.
+This is done using the <a href="../../../../../reference/javascript/reference/global_objects/promise/all/index.html"><code>Promise.all()</code></a> method, which takes an iterable of promises as input and returns a single <code>Promise</code>.
+This returned promise fulfills when all of the input's promises fulfill, with an array of the fulfillment values.
+It rejects when any of the input's promises rejects, with this first rejection reason.</p>
+<p>The code below shows how this works.
+First, we have two functions that return promises.
+We <code>await</code> on both of them to complete using the promise returned by <code>Promise.all()</code>.
+Once they both complete <code>await</code> returns and the results array is populated, the function then continues to the next <code>await</code>, and waits until the promise returned by <code>anotherFunctionThatReturnsPromise()</code> is settled.
+You would attach a <code>catch()</code> handler to the promise returned by <code>myFunction()</code> to catch any errors.</p>
+<pre><code class="language-js">async function myFunction() {
+  // …
+  const [resultFunction1, resultFunction2] = await Promise.all([
+    functionThatReturnsPromise1(),
+    functionThatReturnsPromise2(),
+  ]);
+  // …
+  await anotherFunctionThatReturnsPromise(resultFunction1);
+}
+</code></pre>
+<p>Promises with <code>await</code>/<code>async</code> allow both flexible and &quot;comprehensible&quot; control over asynchronous execution!</p>
+<h2 id="mongoose_primer">Mongoose primer</h2>
+<p>This section provides an overview of how to connect Mongoose to a MongoDB database, how to define a schema and a model, and how to make basic queries.</p>
+<blockquote>
+<p><strong>Note:</strong>
+This primer is heavily influenced by the <a href="https://www.npmjs.com/package/mongoose">Mongoose quick start</a> on <em>npm</em> and the <a href="https://mongoosejs.com/docs/guide.html">official documentation</a>.</p>
+</blockquote>
+<h3 id="installing_mongoose_and_mongodb">Installing Mongoose and MongoDB</h3>
+<p>Mongoose is installed in your project (<strong>package.json</strong>) like any other dependency — using npm.
+To install it, use the following command inside your project folder:</p>
+<pre><code class="language-bash">npm install mongoose
+</code></pre>
+<p>Installing <em>Mongoose</em> adds all its dependencies, including the MongoDB database driver, but it does not install MongoDB itself. If you want to install a MongoDB server then you can <a href="https://www.mongodb.com/try/download/community">download installers from here</a> for various operating systems and install it locally. You can also use cloud-based MongoDB instances.</p>
+<blockquote>
+<p><strong>Note:</strong>
+For this tutorial, we'll be using the <a href="https://www.mongodb.com/">MongoDB Atlas</a> cloud-based <em>database as a service</em> free tier to provide the database. This is suitable for development and makes sense for the tutorial because it makes &quot;installation&quot; operating system independent (database-as-a-service is also one approach you might use for your production database).</p>
+</blockquote>
+<h3 id="connecting_to_mongodb">Connecting to MongoDB</h3>
+<p><em>Mongoose</em> requires a connection to a MongoDB database.
+You can import Mongoose and connect to a locally hosted database with <code>mongoose.connect()</code> as shown below (for the tutorial we'll instead connect to an internet-hosted database).</p>
+<pre><code class="language-js">import mongoose from &quot;mongoose&quot;;
+
+// Define the database URL to connect to.
+const mongoDB = &quot;mongodb://127.0.0.1/my_database&quot;;
+
+// Wait for database to connect, logging an error if there is a problem
+main().catch((err) =&gt; console.log(err));
+async function main() {
+  await mongoose.connect(mongoDB);
+}
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+As discussed in the <a href="#database_apis_are_asynchronous">Database APIs are asynchronous</a> section, here we <code>await</code> on the promise returned by the <code>connect()</code> method within an <code>async</code> function.
+We use the promise <code>catch()</code> handler to handle any errors when trying to connect, but we might also have used <code>await main()</code> within a <code>try...catch</code> block in another <code>async</code> function.</p>
+</blockquote>
+<p>You can get the default <code>Connection</code> object with <code>mongoose.connection</code>.
+If you need to create additional connections you can use <code>mongoose.createConnection()</code>.
+This takes the same form of database URI (with host, database, port, options, etc.) as <code>connect()</code> and returns a <code>Connection</code> object.
+Note that <code>createConnection()</code> returns immediately; if you need to wait on the connection to be established you can call it with <code>asPromise()</code> to return a promise (<code>mongoose.createConnection(mongoDB).asPromise()</code>).</p>
+<h3 id="defining_and_creating_models">Defining and creating models</h3>
+<p>Models are <em>defined</em> using the <code>Schema</code> interface. The Schema allows you to define the fields stored in each document along with their validation requirements and default values. In addition, you can define static and instance helper methods to make it easier to work with your data types, and also virtual properties that you can use like any other field, but which aren't actually stored in the database (we'll discuss a bit further below).</p>
+<p>Schemas are then &quot;compiled&quot; into models using the <code>mongoose.model()</code> method. Once you have a model you can use it to find, create, update, and delete objects of the given type.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Each model maps to a <em>collection</em> of <em>documents</em> in the MongoDB database. The documents will contain the fields/schema types defined in the model <code>Schema</code>.</p>
+</blockquote>
+<h4 id="defining_schemas">Defining schemas</h4>
+<p>The code fragment below shows how you might define a simple schema. First you import mongoose, then use the Schema constructor to create a new schema instance, defining the various fields inside it in the constructor's object parameter.</p>
+<pre><code class="language-js">import mongoose from &quot;mongoose&quot;;
+
+// Define a schema
+const Schema = mongoose.Schema;
+
+const SomeModelSchema = new Schema({
+  a_string: String,
+  a_date: Date,
+});
+</code></pre>
+<p>In the case above we just have two fields, a string and a date. In the next sections, we will show some of the other field types, validation, and other methods.</p>
+<h4 id="creating_a_model">Creating a model</h4>
+<p>Models are created from schemas using the <code>mongoose.model()</code> method:</p>
+<pre><code class="language-js">// Define schema
+const Schema = mongoose.Schema;
+
+const SomeModelSchema = new Schema({
+  a_string: String,
+  a_date: Date,
+});
+
+// Compile model from schema
+const SomeModel = mongoose.model(&quot;SomeModel&quot;, SomeModelSchema);
+</code></pre>
+<p>The first argument is the singular name of the collection that will be created for your model (Mongoose will create the database collection for the model <em>SomeModel</em> above), and the second argument is the schema you want to use in creating the model.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Once you've defined your model classes you can use them to create, update, or delete records, and run queries to get all records or particular subsets of records. We'll show you how to do this in the <a href="#using_models">Using models</a> section, and when we create our views.</p>
+</blockquote>
+<h4 id="schema_types_fields">Schema types (fields)</h4>
+<p>A schema can have an arbitrary number of fields — each one represents a field in the documents stored in <em>MongoDB</em>.
+An example schema showing many of the common field types and how they are declared is shown below.</p>
+<pre><code class="language-js">const schema = new Schema({
+  name: String,
+  binary: Buffer,
+  living: Boolean,
+  updated: { type: Date, default: Date.now() },
+  age: { type: Number, min: 18, max: 65, required: true },
+  mixed: Schema.Types.Mixed,
+  _someId: Schema.Types.ObjectId,
+  array: [],
+  ofString: [String], // You can also have an array of each of the other types too.
+  nested: { stuff: { type: String, lowercase: true, trim: true } },
+});
+</code></pre>
+<p>Most of the <a href="https://mongoosejs.com/docs/schematypes.html">SchemaTypes</a> (the descriptors after &quot;type:&quot; or after field names) are self-explanatory. The exceptions are:</p>
+<ul>
+<li><code>ObjectId</code>: Represents specific instances of a model in the database. For example, a book might use this to represent its author object. This will actually contain the unique ID (<code>_id</code>) for the specified object. We can use the <code>populate()</code> method to pull in the associated information when needed.</li>
+<li><a href="https://mongoosejs.com/docs/schematypes.html#mixed"><code>Mixed</code></a>: An arbitrary schema type.</li>
+<li><code>[]</code>: An array of items. You can perform JavaScript array operations on these models (push, pop, unshift, etc.). The examples above show an array of objects without a specified type and an array of <code>String</code> objects, but you can have an array of any type of object.</li>
+</ul>
+<p>The code also shows both ways of declaring a field:</p>
+<ul>
+<li>Field <em>name</em> and <em>type</em> as a key-value pair (i.e., as done with fields <code>name</code>, <code>binary</code> and <code>living</code>).</li>
+<li>Field <em>name</em> followed by an object defining the <code>type</code>, and any other <em>options</em> for the field. Options include things like:
+<ul>
+<li>default values.</li>
+<li>built-in validators (e.g., max/min values) and custom validation functions.</li>
+<li>Whether the field is required</li>
+<li>Whether <code>String</code> fields should automatically be set to lowercase, uppercase, or trimmed (e.g., <code>{ type: String, lowercase: true, trim: true }</code>)</li>
+</ul>
+</li>
+</ul>
+<p>For more information about options see <a href="https://mongoosejs.com/docs/schematypes.html">SchemaTypes</a> (Mongoose docs).</p>
+<h4 id="validation">Validation</h4>
+<p>Mongoose provides built-in and custom validators, and synchronous and asynchronous validators. It allows you to specify both the acceptable range of values and the error message for validation failure in all cases.</p>
+<p>The built-in validators include:</p>
+<ul>
+<li>All <a href="https://mongoosejs.com/docs/schematypes.html">SchemaTypes</a> have the built-in <a href="https://mongoosejs.com/docs/api.html#schematype_SchemaType-required">required</a> validator. This is used to specify whether the field must be supplied in order to save a document.</li>
+<li><a href="https://mongoosejs.com/docs/api/schemanumber.html">Numbers</a> have <a href="https://mongoosejs.com/docs/api/schemanumber.html#SchemaNumber.prototype.min()">min</a> and <a href="https://mongoosejs.com/docs/api/schemanumber.html#SchemaNumber.prototype.max()">max</a> validators.</li>
+<li><a href="https://mongoosejs.com/docs/api/schemastring.html">Strings</a> have:
+<ul>
+<li><a href="https://mongoosejs.com/docs/api/schemastring.html#SchemaString.prototype.enum()">enum</a>: specifies the set of allowed values for the field.</li>
+<li><a href="https://mongoosejs.com/docs/api/schemastring.html#SchemaString.prototype.match()">match</a>: specifies a regular expression that the string must match.</li>
+<li><a href="https://mongoosejs.com/docs/api/schemastring.html#SchemaString.prototype.maxlength()">maxLength</a> and <a href="https://mongoosejs.com/docs/api/schemastring.html#SchemaString.prototype.minlength()">minLength</a> for the string.</li>
+</ul>
+</li>
+</ul>
+<p>The example below (slightly modified from the Mongoose documents) shows how you can specify some of the validator types and error messages:</p>
+<pre><code class="language-js">const breakfastSchema = new Schema({
+  eggs: {
+    type: Number,
+    min: [6, &quot;Too few eggs&quot;],
+    max: 12,
+    required: [true, &quot;Why no eggs?&quot;],
+  },
+  drink: {
+    type: String,
+    enum: [&quot;Coffee&quot;, &quot;Tea&quot;, &quot;Water&quot;],
+  },
+});
+</code></pre>
+<p>For complete information on field validation see <a href="https://mongoosejs.com/docs/validation.html">Validation</a> (Mongoose docs).</p>
+<h4 id="virtual_properties">Virtual properties</h4>
+<p>Virtual properties are document properties that you can get and set but that do not get persisted to MongoDB. The getters are useful for formatting or combining fields, while setters are useful for de-composing a single value into multiple values for storage. The example in the documentation constructs (and deconstructs) a full name virtual property from a first and last name field, which is easier and cleaner than constructing a full name every time one is used in a template.</p>
+<blockquote>
+<p><strong>Note:</strong>
+We will use a virtual property in the library to define a unique URL for each model record using a path and the record's <code>_id</code> value.</p>
+</blockquote>
+<p>For more information see <a href="https://mongoosejs.com/docs/guide.html#virtuals">Virtuals</a> (Mongoose documentation).</p>
+<h4 id="methods_and_query_helpers">Methods and query helpers</h4>
+<p>A schema can also have <a href="https://mongoosejs.com/docs/guide.html#methods">instance methods</a>, <a href="https://mongoosejs.com/docs/guide.html#statics">static methods</a>, and <a href="https://mongoosejs.com/docs/guide.html#query-helpers">query helpers</a>. The instance and static methods are similar, but with the obvious difference that an instance method is associated with a particular record and has access to the current object. Query helpers allow you to extend mongoose's <a href="https://mongoosejs.com/docs/queries.html">chainable query builder API</a> (for example, allowing you to add a query &quot;byName&quot; in addition to the <code>find()</code>, <code>findOne()</code> and <code>findById()</code> methods).</p>
+<h3 id="using_models">Using models</h3>
+<p>Once you've created a schema you can use it to create models. The model represents a collection of documents in the database that you can search, while the model's instances represent individual documents that you can save and retrieve.</p>
+<p>We provide a brief overview below. For more information see: <a href="https://mongoosejs.com/docs/models.html">Models</a> (Mongoose docs).</p>
+<blockquote>
+<p><strong>Note:</strong>
+Creation, update, deletion and querying of records are asynchronous operations that return a <a href="../../../../../reference/javascript/reference/global_objects/promise/index.html">promise</a>.
+The examples below show just the use of the relevant methods and <code>await</code> (i.e., the essential code for using the methods).
+The surrounding <code>async function</code> and <code>try...catch</code> block to catch errors are omitted for clarity.
+For more information on using <code>await/async</code> see <a href="#database_apis_are_asynchronous">Database APIs are asynchronous</a> above.</p>
+</blockquote>
+<h4 id="creating_and_modifying_documents">Creating and modifying documents</h4>
+<p>To create a record you can define an instance of the model and then call <a href="https://mongoosejs.com/docs/api/model.html#Model.prototype.save"><code>save()</code></a> on it.
+The examples below assume <code>SomeModel</code> is a model (with a single field <code>name</code>) that we have created from our schema.</p>
+<pre><code class="language-js">// Create an instance of model SomeModel
+const awesome_instance = new SomeModel({ name: &quot;awesome&quot; });
+
+// Save the new model instance asynchronously
+await awesome_instance.save();
+</code></pre>
+<p>You can also use <a href="https://mongoosejs.com/docs/api/model.html#Model.create"><code>create()</code></a> to define the model instance at the same time as you save it.
+Below we create just one, but you can create multiple instances by passing in an array of objects.</p>
+<pre><code class="language-js">await SomeModel.create({ name: &quot;also_awesome&quot; });
+</code></pre>
+<p>Every model has an associated connection (this will be the default connection when you use <code>mongoose.model()</code>). You create a new connection and call <code>.model()</code> on it to create the documents on a different database.</p>
+<p>You can access the fields in this new record using the dot syntax, and change the values. You have to call <code>save()</code> or <code>update()</code> to store modified values back to the database.</p>
+<pre><code class="language-js">// Access model field values using dot notation
+console.log(awesome_instance.name); // should log 'also_awesome'
+
+// Change record by modifying the fields, then calling save().
+awesome_instance.name = &quot;New cool name&quot;;
+await awesome_instance.save();
+</code></pre>
+<h4 id="searching_for_records">Searching for records</h4>
+<p>You can search for records using query methods, specifying the query conditions as a JSON document. The code fragment below shows how you might find all athletes in a database that play tennis, returning just the fields for athlete <em>name</em> and <em>age</em>. Here we just specify one matching field (sport) but you can add more criteria, specify regular expression criteria, or remove the conditions altogether to return all athletes.</p>
+<pre><code class="language-js">const Athlete = mongoose.model(&quot;Athlete&quot;, yourSchema);
+
+// find all athletes who play tennis, returning the 'name' and 'age' fields
+const tennisPlayers = await Athlete.find(
+  { sport: &quot;Tennis&quot; },
+  &quot;name age&quot;,
+).exec();
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+It is important to remember that not finding any results is <strong>not an error</strong> for a search — but it may be a fail-case in the context of your application.
+If your application expects a search to find a value you can check the number of entries returned in the result.</p>
+</blockquote>
+<p>Query APIs, such as <a href="https://mongoosejs.com/docs/api/model.html#Model.find()"><code>find()</code></a>, return a variable of type <a href="https://mongoosejs.com/docs/api/query.html">Query</a>.
+You can use a query object to build up a query in parts before executing it with the <a href="https://mongoosejs.com/docs/api/query.html#Query.prototype.exec"><code>exec()</code></a> method.
+<code>exec()</code> executes the query and returns a promise that you can <code>await</code> on for the result.</p>
+<pre><code class="language-js">// find all athletes that play tennis
+const query = Athlete.find({ sport: &quot;Tennis&quot; });
+
+// selecting the 'name' and 'age' fields
+query.select(&quot;name age&quot;);
+
+// limit our results to 5 items
+query.limit(5);
+
+// sort by age
+query.sort({ age: -1 });
+
+// execute the query at a later time
+query.exec();
+</code></pre>
+<p>Above we've defined the query conditions in the <a href="https://mongoosejs.com/docs/api/model.html#Model.find()"><code>find()</code></a> method. We can also do this using a <a href="https://mongoosejs.com/docs/api/model.html#Model.where()"><code>where()</code></a> function, and we can chain all the parts of our query together using the dot operator (.) rather than adding them separately.
+The code fragment below is the same as our query above, with an additional condition for the age.</p>
+<pre><code class="language-js">Athlete.find()
+  .where(&quot;sport&quot;)
+  .equals(&quot;Tennis&quot;)
+  .where(&quot;age&quot;)
+  .gt(17)
+  .lt(50) // Additional where query
+  .limit(5)
+  .sort({ age: -1 })
+  .select(&quot;name age&quot;)
+  .exec();
+</code></pre>
+<p>The <a href="https://mongoosejs.com/docs/api/model.html#Model.find()"><code>find()</code></a> method gets all matching records, but often you just want to get one match. The following methods query for a single record:</p>
+<ul>
+<li><a href="https://mongoosejs.com/docs/api/model.html#Model.findById()"><code>findById()</code></a>: Finds the document with the specified <code>id</code> (every document has a unique <code>id</code>).</li>
+<li><a href="https://mongoosejs.com/docs/api/model.html#Model.findOne()"><code>findOne()</code></a>: Finds a single document that matches the specified criteria.</li>
+<li><a href="https://mongoosejs.com/docs/api/model.html#Model.findByIdAndDelete()"><code>findByIdAndDelete()</code></a>, <a href="https://mongoosejs.com/docs/api/model.html#Model.findByIdAndUpdate()"><code>findByIdAndUpdate()</code></a>, <a href="https://mongoosejs.com/docs/api/model.html#Model.findOneAndRemove()"><code>findOneAndRemove()</code></a>, <a href="https://mongoosejs.com/docs/api/model.html#Model.findOneAndUpdate()"><code>findOneAndUpdate()</code></a>: Finds a single document by <code>id</code> or criteria and either updates or removes it. These are useful convenience functions for updating and removing records.</li>
+</ul>
+<blockquote>
+<p><strong>Note:</strong>
+There is also a <a href="https://mongoosejs.com/docs/api/model.html#Model.countDocuments()"><code>countDocuments()</code></a> method that you can use to get the number of items that match conditions. This is useful if you want to perform a count without actually fetching the records.</p>
+</blockquote>
+<p>There is a lot more you can do with queries. For more information see: <a href="https://mongoosejs.com/docs/queries.html">Queries</a> (Mongoose docs).</p>
+<h4 id="working_with_related_documents__population">Working with related documents — population</h4>
+<p>You can create references from one document/model instance to another using the <code>ObjectId</code> schema field, or from one document to many using an array of <code>ObjectIds</code>. The field stores the id of the related model. If you need the actual content of the associated document, you can use the <a href="https://mongoosejs.com/docs/populate.html"><code>populate()</code></a> method in a query to replace the id with the actual data.</p>
+<p>For example, the following schema defines authors and stories.
+Each author can have multiple stories, which we represent as an array of <code>ObjectId</code>.
+Each story can have a single author.
+The <code>ref</code> property tells the schema which model can be assigned to this field.</p>
+<pre><code class="language-js">import mongoose from &quot;mongoose&quot;;
+
+const Schema = mongoose.Schema;
+
+const authorSchema = new Schema({
+  name: String,
+  stories: [{ type: Schema.Types.ObjectId, ref: &quot;Story&quot; }],
+});
+
+const storySchema = new Schema({
+  author: { type: Schema.Types.ObjectId, ref: &quot;Author&quot; },
+  title: String,
+});
+
+const Story = mongoose.model(&quot;Story&quot;, storySchema);
+const Author = mongoose.model(&quot;Author&quot;, authorSchema);
+</code></pre>
+<p>We can save our references to the related document by assigning the <code>_id</code> value.
+Below we create an author, then a story, and assign the author id to our story's author field.</p>
+<pre><code class="language-js">const bob = new Author({ name: &quot;Bob Smith&quot; });
+
+await bob.save();
+
+// Bob now exists, so let's create a story
+const story = new Story({
+  title: &quot;Bob goes sledding&quot;,
+  author: bob._id, // assign the _id from our author Bob. This ID is created by default!
+});
+
+await story.save();
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+One great benefit of this style of programming is that we don't have to complicate the main path of our code with error checking.
+If any of the <code>save()</code> operations fail, the promise will reject and an error will be thrown.
+Our error handling code deals with that separately (usually in a <code>catch()</code> block), so the intent of our code is very clear.</p>
+</blockquote>
+<p>Our story document now has an author referenced by the author document's ID. In order to get the author information in the story results we use <a href="https://mongoosejs.com/docs/api/model.html#Model.populate"><code>populate()</code></a>, as shown below.</p>
+<pre><code class="language-js">Story.findOne({ title: &quot;Bob goes sledding&quot; })
+  .populate(&quot;author&quot;) // Replace the author id with actual author information in results
+  .exec();
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+Astute readers will have noted that we added an author to our story, but we didn't do anything to add our story to our author's <code>stories</code> array. How then can we get all stories by a particular author? One way would be to add our story to the stories array, but this would result in us having two places where the information relating authors and stories needs to be maintained.</p>
+<p>A better way is to get the <code>_id</code> of our <em>author</em>, then use <code>find()</code> to search for this in the author field across all stories.</p>
+<pre><code class="language-js">Story.find({ author: bob._id }).exec();
+</code></pre>
+</blockquote>
+<p>This is almost everything you need to know about working with related items <em>for this tutorial</em>. For more detailed information see <a href="https://mongoosejs.com/docs/populate.html">Population</a> (Mongoose docs).</p>
+<h3 id="one_schemamodel_per_file">One schema/model per file</h3>
+<p>While you can create schemas and models using any file structure you like, we highly recommend defining each model schema in its own module (file), then exporting the model.
+This is shown below:</p>
+<pre><code class="language-js">// File: ./models/some-model.js
+
+// Import Mongoose
+import mongoose from &quot;mongoose&quot;;
+
+// Define a schema
+const Schema = mongoose.Schema;
+
+const SomeModelSchema = new Schema({
+  a_string: String,
+  a_date: Date,
+});
+
+// Export model
+export default mongoose.model(&quot;SomeModel&quot;, SomeModelSchema);
+</code></pre>
+<p>You can then import and use the model immediately in other files. Below we show how you might use it to get all instances of the model.</p>
+<pre><code class="language-js">// Import the SomeModel model
+import SomeModel from &quot;../models/some-model.js&quot;;
+
+// Use the SomeModel object (model) to find all SomeModel records
+const modelInstances = await SomeModel.find().exec();
+</code></pre>
+<h2 id="setting_up_the_mongodb_database">Setting up the MongoDB database</h2>
+<p>Now that we understand something of what Mongoose can do and how we want to design our models, it's time to start work on the <em>LocalLibrary</em> website. The very first thing we want to do is set up a MongoDB database that we can use to store our library data.</p>
+<p>For this tutorial, we're going to use the <a href="https://www.mongodb.com/products/platform/atlas-database">MongoDB Atlas</a> cloud-hosted sandbox database. This database tier is not considered suitable for production websites because it has no redundancy, but it is great for development and prototyping. We're using it here because it is free and easy to set up, and because MongoDB Atlas is a popular <em>database as a service</em> vendor that you might reasonably choose for your production database (other popular choices at the time of writing include <a href="https://supabase.com/">Supabase</a>, <a href="https://firebase.google.com/docs/firestore">Firebase Firestore</a>, and <a href="https://developers.cloudflare.com/d1/">Cloudflare D1</a>).</p>
+<blockquote>
+<p><strong>Note:</strong>
+If you prefer, you can set up a MongoDB database locally by downloading and installing the <a href="https://www.mongodb.com/try/download/community-edition/releases">appropriate binaries for your system</a>. The rest of the instructions in this article would be similar, except for the database URL you would specify when connecting.
+In the <a href="../deployment/index.html">Express Tutorial Part 7: Deploying to Production</a> tutorial we host both the application and database on <a href="https://railway.com/">Railway</a>, but we could equally well have used a database on <a href="https://www.mongodb.com/products/platform/atlas-database">MongoDB Atlas</a>.</p>
+</blockquote>
+<p>You will first need to <a href="https://www.mongodb.com/cloud/atlas/register">create an account</a> with MongoDB Atlas (this is free, and just requires that you enter basic contact details and acknowledge their terms of service).</p>
+<p>After logging in, you'll be taken to the <a href="https://cloud.mongodb.com/v2">home</a> screen:</p>
+<ol>
+<li>
+<p>Click the <strong>+ Create</strong> button in the <em>Overview</em> section.</p>
+<p><img src="mongodb_atlas_-_createdatabase.jpg" alt="Create a database on MongoDB Atlas." /></p>
+</li>
+<li>
+<p>This will open the <em>Deploy your cluster</em> screen.
+Click on the <strong>M0 FREE</strong> option template.</p>
+<p><img src="mongodb_atlas_-_deploy.jpg" alt="Choose a deployment option when using MongoDB Atlas." /></p>
+</li>
+<li>
+<p>Scroll down the page to see the different options you can choose.
+<img src="mongodb_atlas_-_createsharedcluster.jpg" alt="Choose a cloud provider when using MongoDB Atlas." /></p>
+<ul>
+<li>You can change the name of your Cluster under <em>Cluster Name</em>.
+We are keeping it as <code>Cluster0</code> for this tutorial.</li>
+<li>Deselect the <em>Preload sample dataset</em> checkbox, as we'll import our own sample data later on</li>
+<li>Select any provider and region from the <em>Provider</em> and <em>Region</em> sections. Different regions offer different providers.</li>
+<li>Tags are optional. We will not use them here.</li>
+<li>Click the <strong>Create deployment</strong> button (creation of the cluster will take some minutes).</li>
+</ul>
+</li>
+<li>
+<p>This will open the <em>Security Quickstart</em> section.
+<img src="mongodb_atlas_-_securityquickstart.jpg" alt="Set up the Access Rules on the Security Quickstart screen on MongoDB Atlas." /></p>
+<ul>
+<li>
+<p>Enter a username and password for your application to use to access the database (above we have created a new login &quot;cooluser&quot;).
+Remember to copy and store the credentials safely as we will need them later on.
+Click the <strong>Create User</strong> button.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Avoid using special characters in your MongoDB user password as mongoose may not parse the connection string properly.</p>
+</blockquote>
+</li>
+<li>
+<p>Select <strong>Add by current IP address</strong> to allow access from your current computer</p>
+</li>
+<li>
+<p>Enter <code>0.0.0.0/0</code> in the IP Address field and then click the <strong>Add Entry</strong> button.
+This tells MongoDB that we want to allow access from anywhere.</p>
+<blockquote>
+<p><strong>Note:</strong>
+It is a best practice to limit the IP addresses that can connect to your database and other resources. Here we allow a connection from anywhere because we don't know where the request will come from after deployment.</p>
+</blockquote>
+</li>
+<li>
+<p>Click the <strong>Finish and Close</strong> button.</p>
+</li>
+</ul>
+</li>
+<li>
+<p>This will open the following screen. Click on the <strong>Go to Overview</strong> button.
+<img src="mongodb_atlas_-_accessrules.jpg" alt="Go to Databases after setting up Access Rules on MongoDB Atlas" /></p>
+</li>
+<li>
+<p>You will return to the <em>Overview</em> screen. Click on the <em>Database</em> section under the <em>Deployment</em> menu on the left. Click the <strong>Browse Collections</strong> button.
+<img src="mongodb_atlas_-_createcollection.jpg" alt="Set up a collection on MongoDB Atlas." /></p>
+</li>
+<li>
+<p>This will open the <em>Collections</em> section. Click the <strong>Add My Own Data</strong> button.
+<img src="mongodb_atlas_-_adddata.jpg" alt="Create a database on MongoDB Atlas." /></p>
+</li>
+<li>
+<p>This will open the <em>Create Database</em> screen.</p>
+<p><img src="mongodb_atlas_-_databasedetails.jpg" alt="Details during database creation on MongoDB Atlas." /></p>
+<ul>
+<li>Enter the name for the new database as <code>local_library</code>.</li>
+<li>Enter the name of the collection as <code>Collection0</code>.</li>
+<li>Click the <strong>Create</strong> button to create the database.</li>
+</ul>
+</li>
+<li>
+<p>You will return to the <em>Collections</em> screen with your database created.
+<img src="mongodb_atlas_-_databasecreated.jpg" alt="Database creation confirmation on MongoDB Atlas." /></p>
+<ul>
+<li>Click the <em>Overview</em> tab to return to the cluster overview.</li>
+</ul>
+</li>
+<li>
+<p>From the Cluster0 <em>Overview</em> screen click the <strong>Connect</strong> button.</p>
+<p><img src="mongodb_atlas_-_connectbutton.jpg" alt="Configure connection after setting up a cluster in MongoDB Atlas." /></p>
+</li>
+<li>
+<p>This will open the <em>Connect to Cluster0</em> screen.</p>
+<p><img src="mongodb_atlas_-_connectforshortsrv.jpg" alt="Choose the Short SRV connection when setting up a connection on MongoDB Atlas." /></p>
+<ul>
+<li>Select your database user.</li>
+<li>Select the <em>Drivers</em> category, then the <em>Driver</em> <strong>Node.js</strong> and <em>Version</em> as shown.</li>
+<li><strong>DO NOT</strong> install the driver as suggested.</li>
+<li>Click the <strong>Copy</strong> icon to copy the connection string.</li>
+<li>Paste this in your local text editor.</li>
+<li>Replace <code>&lt;password&gt;</code> placeholder in the connection string with your user's password.</li>
+<li>Insert the database name &quot;local_library&quot; in the path before the options (<code>...mongodb.net/local_library?retryWrites...</code>)</li>
+<li>Save the file containing this string somewhere safe.</li>
+</ul>
+</li>
+</ol>
+<p>You have now created the database, and have a URL (with username and password) that can be used to access it.
+This will look something like: <code>mongodb+srv://your_user_name:your_password@cluster0.cojoign.mongodb.net/local_library?retryWrites=true&amp;w=majority&amp;appName=Cluster0</code></p>
+<h2 id="install_mongoose">Install Mongoose</h2>
+<p>Open a command prompt and navigate to the directory where you created your <a href="../skeleton_website/index.html">skeleton Local Library website</a>.
+Enter the following command to install Mongoose (and its dependencies) and add it to your <strong>package.json</strong> file, unless you have already done so when reading the <a href="#installing_mongoose_and_mongodb">Mongoose Primer</a> above.</p>
+<pre><code class="language-bash">npm install mongoose
+</code></pre>
+<h2 id="connect_to_mongodb">Connect to MongoDB</h2>
+<p>Open <strong>server.js</strong> in the root of your project and add the Mongoose import alongside the other package imports at the top of the file:</p>
+<pre><code class="language-js">import mongoose from &quot;mongoose&quot;;
+</code></pre>
+<p>Then add the following code after <code>app.set(&quot;port&quot;, port);</code> and before <code>const server = createServer(app);</code>. Replace the database URL string (<code>&quot;insert_your_database_url_here&quot;</code>) with the URL for your database from <em>MongoDB Atlas</em>.</p>
+<pre><code class="language-js">const mongoDB = &quot;insert_your_database_url_here&quot;;
+
+mongoose.connection.on(&quot;error&quot;, (err) =&gt; {
+  console.error(&quot;MongoDB connection error:&quot;, err);
+});
+
+mongoose.connection.on(&quot;disconnected&quot;, () =&gt; {
+  console.warn(&quot;MongoDB disconnected&quot;);
+});
+
+await mongoose.connect(mongoDB);
+</code></pre>
+<p>As discussed in the <a href="#connecting_to_mongodb">Mongoose primer</a> above, this creates the default connection and reports connection errors. Because <strong>server.js</strong> is an ES module, it can use <a href="../../../../../reference/javascript/reference/operators/await/index.html#top-level_await">top-level <code>await</code></a>. Node waits for the connection before continuing to the server creation and listening code. If the initial connection fails, the module fails to load and Node exits without starting the HTTP server.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Keeping the database connection in <strong>server.js</strong> allows <strong>app.js</strong> to configure and export the application without connecting to a database or starting a server.</p>
+</blockquote>
+<blockquote>
+<p><strong>Warning:</strong>
+We are hardcoding the database credentials in the source code, which is extremely bad practice.
+We do it here because it shows the core connection code, and because during development there is no significant risk that leaking these details will expose or corrupt sensitive information.
+If you are committing and pushing your code to GitHub, <strong>stop committing right now</strong> until we finish this tutorial; if you commit the code, your database credentials will remain forever in the git history, and will be available to anyone who has access to your GitHub repository.
+We'll show you how to do this more safely when <a href="../deployment/index.html#database_configuration">deploying to production</a>!</p>
+<p>If you ever accidentally leak your database credentials in your published source code, immediately switch your database password.</p>
+</blockquote>
+<h2 id="defining_the_locallibrary_schema">Defining the LocalLibrary schema</h2>
+<p>We will define a separate module for each model, as <a href="#one_schemamodel_per_file">discussed above</a>.
+Start by creating a folder for our models in the project root (<strong>models/</strong>) and then create separate files for each of the models:</p>
+<pre><code class="language-plain">express-locallibrary-tutorial
+├── models
+│   ├── author.js
+│   ├── book.js
+│   ├── bookinstance.js
+│   └── genre.js
+...
+</code></pre>
+<p>If you are using Bash or a similar shell, you can create them all with this command:</p>
+<pre><code class="language-bash">mkdir models &amp;&amp; touch models/{author,book,bookinstance,genre}.js
+</code></pre>
+<h3 id="author_model">Author model</h3>
+<p>Copy the <code>Author</code> schema code shown below and paste it into your <strong>./models/author.js</strong> file.
+The schema defines an author as having <code>String</code> SchemaTypes for the first and family names (required, with a maximum of 100 characters), and <code>Date</code> fields for the dates of birth and death.</p>
+<pre><code class="language-js">import mongoose from &quot;mongoose&quot;;
+
+const Schema = mongoose.Schema;
+
+const AuthorSchema = new Schema({
+  first_name: { type: String, required: true, maxLength: 100 },
+  family_name: { type: String, required: true, maxLength: 100 },
+  date_of_birth: { type: Date },
+  date_of_death: { type: Date },
+});
+
+// Virtual for author's full name
+AuthorSchema.virtual(&quot;name&quot;).get(function () {
+  // To avoid errors in cases where an author does not have either a family name or first name
+  // We want to make sure we handle the exception by returning an empty string for that case
+  let fullname = &quot;&quot;;
+  if (this.first_name &amp;&amp; this.family_name) {
+    fullname = `${this.family_name}, ${this.first_name}`;
+  }
+
+  return fullname;
+});
+
+// Virtual for author's URL
+AuthorSchema.virtual(&quot;url&quot;).get(function () {
+  // We don't use an arrow function as we'll need the this object
+  return `/catalog/author/${this._id}`;
+});
+
+// Export model
+export default mongoose.model(&quot;Author&quot;, AuthorSchema);
+</code></pre>
+<p>We've also declared a <a href="#virtual_properties">virtual</a> for the AuthorSchema named &quot;url&quot; that returns the absolute URL required to get a particular instance of the model — we'll use the property in our templates whenever we need to get a link to a particular author.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Declaring our URLs as a virtual in the schema is a good idea because then the URL for an item only ever needs to be changed in one place.
+At this point, a link using this URL wouldn't work, because we haven't got any routes handling code for individual model instances.
+We'll set those up in a later article!</p>
+</blockquote>
+<p>At the end of the module, we export the model.</p>
+<h3 id="book_model">Book model</h3>
+<p>Copy the <code>Book</code> schema code shown below and paste it into your <strong>./models/book.js</strong> file.
+Most of this is similar to the author model — we've declared a schema with a number of string fields and a virtual for getting the URL of specific book records, and we've exported the model.</p>
+<pre><code class="language-js">import mongoose from &quot;mongoose&quot;;
+
+const Schema = mongoose.Schema;
+
+const BookSchema = new Schema({
+  title: { type: String, required: true },
+  author: { type: Schema.Types.ObjectId, ref: &quot;Author&quot;, required: true },
+  summary: { type: String, required: true },
+  isbn: { type: String, required: true },
+  genre: [{ type: Schema.Types.ObjectId, ref: &quot;Genre&quot; }],
+});
+
+// Virtual for book's URL
+BookSchema.virtual(&quot;url&quot;).get(function () {
+  // We don't use an arrow function as we'll need the this object
+  return `/catalog/book/${this._id}`;
+});
+
+// Export model
+export default mongoose.model(&quot;Book&quot;, BookSchema);
+</code></pre>
+<p>The main difference here is that we've created two references to other models:</p>
+<ul>
+<li>author is a reference to a single <code>Author</code> model object, and is required.</li>
+<li>genre is a reference to an array of <code>Genre</code> model objects. We haven't declared this object yet!</li>
+</ul>
+<h3 id="bookinstance_model">BookInstance model</h3>
+<p>Finally, copy the <code>BookInstance</code> schema code shown below and paste it into your <strong>./models/bookinstance.js</strong> file.
+The <code>BookInstance</code> represents a specific copy of a book that someone might borrow and includes information about whether the copy is available, on what date it is expected back, and &quot;imprint&quot; (or version) details.</p>
+<pre><code class="language-js">import mongoose from &quot;mongoose&quot;;
+
+const Schema = mongoose.Schema;
+
+const BookInstanceSchema = new Schema({
+  book: { type: Schema.Types.ObjectId, ref: &quot;Book&quot;, required: true }, // reference to the associated book
+  imprint: { type: String, required: true },
+  status: {
+    type: String,
+    required: true,
+    enum: [&quot;Available&quot;, &quot;Maintenance&quot;, &quot;Loaned&quot;, &quot;Reserved&quot;],
+    default: &quot;Maintenance&quot;,
+  },
+  due_back: { type: Date, default: Date.now },
+});
+
+// Virtual for bookinstance's URL
+BookInstanceSchema.virtual(&quot;url&quot;).get(function () {
+  // We don't use an arrow function as we'll need the this object
+  return `/catalog/bookinstance/${this._id}`;
+});
+
+// Export model
+export default mongoose.model(&quot;BookInstance&quot;, BookInstanceSchema);
+</code></pre>
+<p>The new things we show here are the field options:</p>
+<ul>
+<li><code>enum</code>: This allows us to set the allowed values of a string. In this case, we use it to specify the availability status of our books (using an enum means that we can prevent mis-spellings and arbitrary values for our status).</li>
+<li><code>default</code>: We use default to set the default status for newly created book instances to &quot;Maintenance&quot; and the default <code>due_back</code> date to <code>now</code> (note how you can call the Date function when setting the date!).</li>
+</ul>
+<p>Everything else should be familiar from our previous schema.</p>
+<h3 id="genre_model_-_challenge">Genre model - challenge</h3>
+<p>Open your <strong>./models/genre.js</strong> file and create a schema for storing genres (the category of book, e.g., whether it is fiction or non-fiction, romance or military history, etc.).</p>
+<p>The definition will be very similar to the other models:</p>
+<ul>
+<li>The model should have a <code>String</code> SchemaType called <code>name</code> to describe the genre.</li>
+<li>This name should be required and have between 3 and 100 characters.</li>
+<li>Declare a <a href="#virtual_properties">virtual</a> for the genre's URL, named <code>url</code>.</li>
+<li>Export the model.</li>
+</ul>
+<h2 id="testing__create_some_items">Testing — create some items</h2>
+<p>That's it. We now have all models for the site set up!</p>
+<p>In order to test the models (and to create some example books and other items that we can use in our next articles) we'll now run an <em>independent</em> script to create items of each type:</p>
+<ol>
+<li>
+<p>Download (or otherwise create) the file <a href="https://raw.githubusercontent.com/mdn/express-locallibrary-tutorial/main/populatedb.js">populatedb.js</a> inside your <em>express-locallibrary-tutorial</em> directory (in the same level as <code>package.json</code>).</p>
+<blockquote>
+<p><strong>Note:</strong>
+The code in <code>populatedb.js</code> may be useful in learning JavaScript, but understanding it is not necessary for this tutorial.</p>
+</blockquote>
+</li>
+<li>
+<p>Run the script using node in your command prompt, passing in the URL of your <em>MongoDB</em> database (the same one you replaced the <em>insert_your_database_url_here</em> placeholder with, inside <code>server.js</code> earlier):</p>
+<pre><code class="language-bash">node populatedb.js &quot;&lt;your MongoDB URL&gt;&quot;
+</code></pre>
+<p>Remember to wrap the URL in double quotes.</p>
+</li>
+<li>
+<p>The script should run through to completion, displaying items as it creates them in the terminal.</p>
+</li>
+</ol>
+<blockquote>
+<p><strong>Note:</strong>
+Go to your database on MongoDB Atlas (in the <em>Collections</em> tab).
+You should now be able to drill down into individual collections of Books, Authors, Genres and BookInstances, and check out individual documents.</p>
+</blockquote>
+<h2 id="summary">Summary</h2>
+<p>In this article, we've learned a bit about databases and ORMs on Node/Express, and a lot about how Mongoose schema and models are defined. We then used this information to design and implement <code>Book</code>, <code>BookInstance</code>, <code>Author</code> and <code>Genre</code> models for the <em>LocalLibrary</em> website.</p>
+<p>Last of all, we tested our models by creating a number of instances (using a standalone script). In the next article we'll look at creating some pages to display these objects.</p>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="https://expressjs.com/en/guide/database-integration/">Database integration</a> (Express docs)</li>
+<li><a href="https://mongoosejs.com/">Mongoose website</a> (Mongoose docs)</li>
+<li><a href="https://mongoosejs.com/docs/guide.html">Mongoose Guide</a> (Mongoose docs)</li>
+<li><a href="https://mongoosejs.com/docs/validation.html">Validation</a> (Mongoose docs)</li>
+<li><a href="https://mongoosejs.com/docs/schematypes.html">Schema Types</a> (Mongoose docs)</li>
+<li><a href="https://mongoosejs.com/docs/models.html">Models</a> (Mongoose docs)</li>
+<li><a href="https://mongoosejs.com/docs/queries.html">Queries</a> (Mongoose docs)</li>
+<li><a href="https://mongoosejs.com/docs/populate.html">Population</a> (Mongoose docs)</li>
+</ul>
+<hr><p class="meta">“Express Tutorial Part 3: Using a Database (with Mongoose)” by <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/Express_Nodejs/mongoose/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/Express_Nodejs/mongoose">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../../nav-course.js"></script><script src="../../../../../site.js"></script></body></html>

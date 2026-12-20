@@ -1,0 +1,157 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to run Gulp tasks sequentially one after the other</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to run Gulp tasks sequentially one after the other</h1>
+<p class="meta"><b>411 votes</b> · asked 2014-04-02 by iLemming · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">coffeescript</span><span class="tag">gulp</span> · <a href="https://stackoverflow.com/questions/22824546/how-to-run-gulp-tasks-sequentially-one-after-the-other">original on Stack Overflow</a></p>
+<p>in the snippet like this: </p>
+
+<pre><code>gulp.task "coffee", -&gt;
+    gulp.src("src/server/**/*.coffee")
+        .pipe(coffee {bare: true}).on("error",gutil.log)
+        .pipe(gulp.dest "bin")
+
+gulp.task "clean",-&gt;
+    gulp.src("bin", {read:false})
+        .pipe clean
+            force:true
+
+gulp.task 'develop',['clean','coffee'], -&gt;
+    console.log "run something else"
+</code></pre>
+
+<p>In <code>develop</code> task I want to run <code>clean</code> and after it's done, run <code>coffee</code> and when that's done, run something else. But I can't figure that out. This piece doesn't work. Please advise. </p>
+
+<div class="ans acc"><p class="meta"><b>136 votes</b> · ✔ accepted answer · by massanishi · 2015-07-09 · <a href="https://stackoverflow.com/a/31329150">original</a></p><p>It's not an official release yet, but the coming up Gulp 4.0 lets you easily do synchronous tasks with gulp.series. You can simply do it like this:</p>
+
+<pre><code>gulp.task('develop', gulp.series('clean', 'coffee'))
+</code></pre>
+
+<p>I found a good blog post introducing how to upgrade and make a use of those neat features:
+ <a href="https://blog.wearewizards.io/migrating-to-gulp-4-by-example" rel="noreferrer">migrating to gulp 4 by example</a></p>
+</div>
+<div class="ans"><p class="meta"><b>414 votes</b> · by OverZealous · 2014-04-02 · <a href="https://stackoverflow.com/a/22826429">original</a></p><p>By default, gulp runs tasks simultaneously, unless they have explicit dependencies.  This isn't very useful for tasks like <code>clean</code>, where you don't want to depend, but you need them to run before everything else.</p>
+
+<p>I wrote <a href="https://www.npmjs.org/package/run-sequence">the <code>run-sequence</code> plugin</a> specifically to fix this issue with gulp.  After you install it, use it like this:</p>
+
+<pre><code>var runSequence = require('run-sequence');
+
+gulp.task('develop', function(done) {
+    runSequence('clean', 'coffee', function() {
+        console.log('Run something else');
+        done();
+    });
+});
+</code></pre>
+
+<p>You can read the full instructions on the package README — it also supports running some sets of tasks simultaneously.</p>
+
+<p>Please note, this will be <a href="https://github.com/gulpjs/gulp/issues/355">(effectively) fixed in the next major release of gulp</a>, as they are completely eliminating the automatic dependency ordering, and providing tools similar to <code>run-sequence</code> to allow you to manually specify run order how you want.</p>
+
+<p>However, that is a major breaking change, so there's no reason to wait when you can use <code>run-sequence</code> today.</p>
+</div>
+<div class="ans"><p class="meta"><b>377 votes</b> · by Mathieu Borderé · 2014-10-15 · <a href="https://stackoverflow.com/a/26390567">original</a></p><p>The only good solution to this problem can be found in the gulp documentation:</p>
+<pre class="lang-js prettyprint-override"><code>var gulp = require('gulp');
+
+// takes in a callback so the engine knows when it'll be done
+gulp.task('one', function(cb) {
+  // do stuff -- async or otherwise
+  cb(err); // if err is not null and not undefined, the orchestration will stop, and 'two' will not run
+});
+
+// identifies a dependent task must be complete before this one begins
+gulp.task('two', ['one'], function() {
+  // task 'one' is done now
+});
+
+gulp.task('default', ['one', 'two']);
+// alternatively: gulp.task('default', ['two']);
+</code></pre>
+
+</div>
+<div class="ans"><p class="meta"><b>56 votes</b> · by Steve · 2015-04-20 · <a href="https://stackoverflow.com/a/29755873">original</a></p><p>I generated a node/gulp app using the <a href="https://github.com/yeoman/generator-gulp-webapp" rel="noreferrer">generator-gulp-webapp</a> Yeoman generator.  It handled the "clean conundrum" this way (translating to the original tasks mentioned in the question):</p>
+
+<pre><code>gulp.task('develop', ['clean'], function () {
+  gulp.start('coffee');
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>31 votes</b> · by thybzi · 2016-08-07 · <a href="https://stackoverflow.com/a/38818657">original</a></p><p><a href="https://www.npmjs.org/package/run-sequence" rel="noreferrer">run-sequence</a> is the most clear way (at least until Gulp 4.0 is released)</p>
+
+<p><strong>With run-sequence</strong>, your task will look like this:</p>
+
+<pre><code>var sequence = require('run-sequence');
+/* ... */
+gulp.task('develop', function (done) {
+    sequence('clean', 'coffee', done);
+});
+</code></pre>
+
+<p>But if you (for some reason) prefer not using it, <strong><code>gulp.start</code> method will help</strong>:</p>
+
+<pre><code>gulp.task('develop', ['clean'], function (done) {
+    gulp.on('task_stop', function (event) {
+        if (event.task === 'coffee') {
+            done();
+        }
+    });
+    gulp.start('coffee');
+});
+</code></pre>
+
+<p><strong>Note:</strong> <em>If you only start task without listening to result, <code>develop</code> task will finish earlier than <code>coffee</code>, and that may be confusing.</em></p>
+
+<p>You may also <strong>remove event listener</strong> when not needed</p>
+
+<pre><code>gulp.task('develop', ['clean'], function (done) {
+    function onFinish(event) {
+        if (event.task === 'coffee') {
+            gulp.removeListener('task_stop', onFinish);
+            done();
+        }
+    }
+    gulp.on('task_stop', onFinish);
+    gulp.start('coffee');
+});
+</code></pre>
+
+<p>Consider <strong>there is also <code>task_err</code> event</strong> you may want to listen to.
+<code>task_stop</code> is triggered on successful finish, while <code>task_err</code> appears when there is some error.</p>
+
+<p>You may also wonder why there is no official documentation for <code>gulp.start()</code>. This answer from gulp member explains the things: </p>
+
+<blockquote>
+  <p><code>gulp.start</code> is undocumented on purpose because it can lead to complicated build files and we don't want people using it</p>
+</blockquote>
+
+<p>(source: <a href="https://github.com/gulpjs/gulp/issues/426#issuecomment-41208007" rel="noreferrer">https://github.com/gulpjs/gulp/issues/426#issuecomment-41208007</a>) </p>
+</div>
+<div class="ans"><p class="meta"><b>26 votes</b> · by senornestor · 2015-08-24 · <a href="https://stackoverflow.com/a/32188928">original</a></p><p>According to the Gulp docs: </p>
+
+<blockquote>
+  <p>Are your tasks running before the dependencies are complete? Make sure your dependency tasks are correctly using the async run hints: take in a callback or return a promise or event stream.</p>
+</blockquote>
+
+<p>To run your sequence of tasks synchronously:</p>
+
+<ol>
+<li>Return the event stream (e.g. <code>gulp.src</code>) to <code>gulp.task</code> to inform
+the task of when the stream ends.</li>
+<li>Declare task dependencies in the second argument of <code>gulp.task</code>.</li>
+</ol>
+
+<p>See the revised code:</p>
+
+<pre><code>gulp.task "coffee", -&gt;
+    return gulp.src("src/server/**/*.coffee")
+        .pipe(coffee {bare: true}).on("error",gutil.log)
+        .pipe(gulp.dest "bin")
+
+gulp.task "clean", ['coffee'], -&gt;
+      return gulp.src("bin", {read:false})
+        .pipe clean
+            force:true
+
+gulp.task 'develop',['clean','coffee'], -&gt;
+    console.log "run something else"
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 15 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

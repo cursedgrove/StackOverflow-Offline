@@ -1,0 +1,565 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Representing dates &amp; times</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="javascript" data-path="guide/representing_dates_times"><main><h1>Representing dates &amp; times</h1><p>Dates and times are everywhere in web applications. Want to calculate how long since the last scheduled payment? Want to set a reminder for &quot;next Tuesday, 1 pm&quot; or &quot;My friend's birthday&quot;? Want to display the time when each file was created? This guide explains the details behind handling dates and times in JavaScript, and gives you a gentle introduction to the gigantic <a href="../../reference/global_objects/temporal/index.html"><code>Temporal</code></a> API.</p>
+<p>This guide introduces the API methods and properties and explains date mechanisms, especially calendars and time zones. If you are only interested in snippets for common use cases, see our <a href="cookbook/index.html">Temporal cookbook</a>.</p>
+<h2 id="instants">Instants</h2>
+<p>Most date-times identify a unique moment in time in the past, present, or future. Consider these examples:</p>
+<ul>
+<li>The <a href="https://github.com/mdn/content/commit/13e249a7051d637deb3c8fd3a25c397c401edf13">first commit to mdn/content</a> was made on <strong>September 15, 2020 at 11:43:01 EDT</strong> (the commit author was in the US Eastern time zone)</li>
+<li>The <a href="https://en.wikipedia.org/wiki/Storming_of_the_Bastille">Fall of the Bastille</a> happened in Paris on <strong>July 14, 1789</strong></li>
+<li>You may need to perform some maintenance to your app, so you tell your user that the app will be unavailable on <strong>November 13, 2026 from 05:00 UTC to 07:00 UTC</strong> (this is a &quot;future date&quot; at the time this doc was written; it may no longer be in the future when you are reading it!)</li>
+</ul>
+<p>There's immediately one problem: we rarely know the <em>precise time</em> of anything! Git commit timestamps only store the seconds, so we don't know the nanoseconds, or even milliseconds, of when this event occurred. Similarly, historic dates like July 14, 1789 rarely have specific times at all (and eventually we need to ask nonsensical questions like &quot;Did the Bastille fall when the first defender walked out or the last?&quot;). We can address this with some sensible defaults. For example, we can set all milliseconds and nanoseconds to 0, and assume that the Bastille fell at 17:00:00 UTC.</p>
+<blockquote>
+<p><strong>Note:</strong>
+These approximations are akin to how you approximate a country's population to the nearest million, a person's age to a whole number of years, etc.—as long as they preserve the behavior and meaning that your users care about (for example, &quot;Sort by date&quot; can work correctly, or &quot;x days ago&quot; displays the correct number), it won't be a problem.</p>
+</blockquote>
+<p>Anyway, such defaults enable us to define a precise <strong>instant</strong> in history, accurate to the nanosecond level (clocks can rarely measure more precisely than that). We can represent it as a single number: an offset from an agreed-upon instant, called the <em>epoch</em>. JavaScript—which follows the same Unix convention as many other pieces of software—uses the epoch <strong>January 1, 1970, 00:00:00 UTC</strong>. For example, we can construct an instant using a <a href="../../reference/global_objects/temporal/instant/index.html"><code>Temporal.Instant</code></a> object that's <code>1600184581000000000</code> nanoseconds (note: this is equivalent to 18520 days, 15 hours, 43 minutes, and 1 second) after the epoch, and then display that time in the US Eastern time zone (see <a href="../internationalization/index.html#date_and_time_formatting">Internationalization</a> to understand more about date-time formatting):</p>
+<pre><code class="language-js">const specialInstant = new Temporal.Instant(1600184581000000000n);
+
+console.log(
+  specialInstant.toLocaleString(&quot;en-US&quot;, { timeZone: &quot;America/New_York&quot; }),
+);
+// 9/15/2020, 11:43:01 AM
+</code></pre>
+<p>As you can see, the <code>specialInstant</code> now represents the aforementioned <strong>September 15, 2020 at 11:43:01 EDT</strong> instant.</p>
+<p>Similarly, we can construct an instant that's <code>5694908400000000000</code> nanoseconds (note: this is equivalent to 65913 days and 7 hours) <em>before</em> the epoch by using a negative number. When displayed in the Paris time zone, this happens to be <strong>July 14, 1789</strong>, at some odd time (see <a href="#understanding_the_time_zone">Understanding the time zone</a> for why it's 9 minutes and 21 seconds past the hour).</p>
+<pre><code class="language-js">const specialInstant = new Temporal.Instant(-5694908400000000000n);
+
+console.log(
+  specialInstant.toLocaleString(&quot;en-US&quot;, { timeZone: &quot;Europe/Paris&quot; }),
+);
+// 7/14/1789, 5:09:21 PM
+</code></pre>
+<p>The <a href="../../reference/global_objects/temporal/instant/index.html"><code>Temporal.Instant</code></a> object stores the nanosecond offset, which you can retrieve with <a href="../../reference/global_objects/temporal/instant/epochnanoseconds/index.html"><code>epochNanoseconds</code></a>. You can also use <a href="../../reference/global_objects/temporal/instant/epochmilliseconds/index.html"><code>epochMilliseconds</code></a> to get the same offset in milliseconds (which is nanoseconds divided by a million and floored to an integer). Representing instants as single numbers is very convenient for the computer—storing, computing differences, and comparing instants are all straightforward. Git, databases, JavaScript's <a href="../../reference/global_objects/date/index.html"><code>Date</code></a> object, and most software use similar approaches.</p>
+<p>Instants can be added/subtracted, compared, serialized, and displayed (see <a href="#deriving_new_times">Deriving new times</a>), but importantly, they do not give you information like &quot;what time of day it is&quot; or &quot;what date it is&quot;. Calculating such nuances requires additional metadata, which we'll look at next.</p>
+<h2 id="zoned_date-times">Zoned date-times</h2>
+<p>If we were designing the date-time notation system from scratch, we could represent &quot;18520 days, 15 hours, 43 minutes, and 1 second from the epoch&quot; as <code>18520 15:43:01</code>. But this format is not convenient for humans, for two reasons: we are not very good at processing large numbers like <code>18520</code>, and the time <code>15:43:01</code> does not correspond to the sun's position in the sky at a particular location (such as New York)—we are used to 00:00 being midnight, 12:00 being noon, etc. We have created two systems to fix these problems: the <em>calendar</em> and the <em>time zone</em>.</p>
+<p>For subsequent demonstrations, let's convert our two instant examples to <a href="../../reference/global_objects/temporal/zoneddatetime/index.html"><code>Temporal.ZonedDateTime</code></a> (ZDT) objects with the <a href="../../reference/global_objects/temporal/instant/tozoneddatetimeiso/index.html"><code>toZonedDateTimeISO()</code></a> method, which takes a time zone name. Now you can use the <a href="../../reference/global_objects/temporal/zoneddatetime/tolocalestring/index.html"><code>toLocaleString()</code></a> method to directly print out a user-friendly string, without providing a time zone like we previously did with <code>Instant</code>.</p>
+<pre><code class="language-js">const mdnCreationInst = new Temporal.Instant(1600184581000000000n);
+const bastilleFallInst = new Temporal.Instant(-5694908400000000000n);
+
+const mdnCreation = mdnCreationInst.toZonedDateTimeISO(&quot;America/New_York&quot;);
+const bastilleFall = bastilleFallInst.toZonedDateTimeISO(&quot;Europe/Paris&quot;);
+
+console.log(mdnCreation.toLocaleString(&quot;en-US&quot;)); // 9/15/2020, 11:43:01 AM EDT
+console.log(bastilleFall.toLocaleString(&quot;en-US&quot;)); // 7/14/1789, 5:09:21 PM GMT+0:09:21
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+The <code>Instant</code> does not have a time zone while the <code>ZonedDateTime</code> mandates one, so it must be provided during the <code>toZonedDateTimeISO()</code> conversion. However, the method does not take a calendar name, because its name &quot;ISO&quot; tells us that the ISO calendar will be used.</p>
+</blockquote>
+<p>Because a ZDT is a wrapper around the <code>Instant</code> object, everything you can do with an <code>Instant</code>, you can do so with a ZDT too: <a href="../../reference/global_objects/temporal/zoneddatetime/epochmilliseconds/index.html"><code>epochMilliseconds</code></a>, <a href="../../reference/global_objects/temporal/zoneddatetime/epochnanoseconds/index.html"><code>epochNanoseconds</code></a>, <a href="../../reference/global_objects/temporal/zoneddatetime/compare/index.html"><code>compare()</code></a>, <a href="../../reference/global_objects/temporal/zoneddatetime/add/index.html"><code>add()</code></a>/<a href="../../reference/global_objects/temporal/zoneddatetime/subtract/index.html"><code>subtract()</code></a>, <a href="../../reference/global_objects/temporal/zoneddatetime/since/index.html"><code>since()</code></a>/<a href="../../reference/global_objects/temporal/zoneddatetime/until/index.html"><code>until()</code></a>. You can also get the <code>Instant</code> back from the <code>ZonedDateTime</code> using <a href="../../reference/global_objects/temporal/zoneddatetime/toinstant/index.html"><code>toInstant()</code></a>.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Because the ZDT is aware of calendars, arithmetic works slightly differently (for example, it can give you answers in years and months, whereas <code>Instant</code> can only give you seconds). We'll ignore these differences for now.</p>
+</blockquote>
+<h3 id="understanding_the_calendar">Understanding the calendar</h3>
+<p>To break down large numbers of days, we invent <em>calendar units</em> like weeks, months, years, and sometimes eras. A <em>calendar system</em> answers questions like how many days are in a particular month and how many months are in a particular year. You probably already have a good understanding of how the Gregorian calendar works (12 months per year; 28–31 days per month; a leap year roughly every 4 years; leap years have an extra day in February; etc.), but it's important to remember that none of these assumptions may hold in other calendars, so you must be cautious when interpreting months and years. Today, the Gregorian calendar is ubiquitous and is widely used for cross-cultural communication. However, different cultures often use traditional calendars, for example for cultural, religious, or political purposes. The <a href="../../reference/global_objects/temporal/index.html#calendars"><code>Temporal</code> reference</a> details how different calendars work.</p>
+<p>The ISO 8601 calendar is based on the Gregorian calendar. They have identical month and year counting rules, but ISO 8601 does not use eras and has week numbering rules. The <code>toZonedDateTimeISO()</code> method produces <code>ZonedDateTime</code> objects in this calendar; you can tell from the <a href="../../reference/global_objects/temporal/zoneddatetime/calendarid/index.html"><code>calendarId</code></a>:</p>
+<pre><code class="language-js">console.log(mdnCreation.calendarId); // &quot;iso8601&quot;
+</code></pre>
+<p>In ISO 8601, the <a href="../../reference/global_objects/temporal/zoneddatetime/year/index.html"><code>year</code></a>, <a href="../../reference/global_objects/temporal/zoneddatetime/month/index.html"><code>month</code></a>, and <a href="../../reference/global_objects/temporal/zoneddatetime/day/index.html"><code>day</code></a> properties are identical to their Gregorian representations and give you what you'd expect.</p>
+<pre><code class="language-js">console.log(mdnCreation.year, mdnCreation.month, mdnCreation.day);
+// 2020 9 15
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+Years change monotonically, so for example the year before <code>1</code> (1 CE) is <code>0</code> (1 BCE), then <code>-1</code> (2 BCE), and so on.</p>
+</blockquote>
+<p>Year-month-day is not the only way to number days. ISO 8601 additionally provides year-week-day. For this you use <a href="../../reference/global_objects/temporal/zoneddatetime/yearofweek/index.html"><code>yearOfWeek</code></a>, <a href="../../reference/global_objects/temporal/zoneddatetime/weekofyear/index.html"><code>weekOfYear</code></a>, and <a href="../../reference/global_objects/temporal/zoneddatetime/dayofweek/index.html"><code>dayOfWeek</code></a>. For example, mdn/content was created on the Tuesday of the 38th week of 2020.</p>
+<pre><code class="language-js">console.log(
+  mdnCreation.yearOfWeek,
+  mdnCreation.weekOfYear,
+  mdnCreation.dayOfWeek,
+);
+// 2020 38 2
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+Although <code>yearOfWeek</code> and <code>year</code> are equal in this case, they may not always be. If a week crosses a year, there are additional rules to decide if it belongs to the next or the previous year, in which case a day may belong to the previous year when counting by months, but to the next year when counting by weeks, and vice versa.</p>
+</blockquote>
+<p>The third mode is year-day. For this you use <code>year</code> and <a href="../../reference/global_objects/temporal/zoneddatetime/dayofyear/index.html"><code>dayOfYear</code></a>. For example, mdn/content was created on the 259th day of 2020.</p>
+<pre><code class="language-js">console.log(mdnCreation.year, mdnCreation.dayOfYear); // 2020 259
+</code></pre>
+<p>Instead of a single monotonic year counter, many calendars group years into eras. ISO 8601 doesn't use this, but the Gregorian calendar does. It has two eras: CE and BCE, where years are numbered in the order of 3 BCE, 2 BCE, 1 BCE, 1 CE, 2 CE, ... So year numbers are always positive. You use <a href="../../reference/global_objects/temporal/zoneddatetime/era/index.html"><code>era</code></a> and <a href="../../reference/global_objects/temporal/zoneddatetime/erayear/index.html"><code>eraYear</code></a> to retrieve this information, and you can use them as a pair for every purpose that you use <code>year</code> for.</p>
+<pre><code class="language-js">const mdnCreationGreg = mdnCreation.withCalendar(&quot;gregory&quot;);
+console.log(mdnCreationGreg.era, mdnCreationGreg.eraYear); // ce 2020
+</code></pre>
+<p>Instead of identifying months by numbers, many languages/calendars give them names like &quot;January&quot;, &quot;February&quot;, etc. But there's one problem: some calendars use leap <em>months</em> (which adds an extra month) instead of leap <em>days</em> (which adds an extra day). Furthermore, this month can be added in the middle of the year. Take the <code>chinese</code> calendar as an example. It normally names each month using a number, so the first month is literally called &quot;month 1&quot; (一月), and so on. But when a leap month is needed, it just repeats a certain month. For example, year 2020 happens to be a leap year in the Chinese calendar (check with <a href="../../reference/global_objects/temporal/zoneddatetime/inleapyear/index.html"><code>inLeapYear</code></a>). In this year, &quot;month 4&quot; is repeated as &quot;leap month 4&quot; (闰四月), so the months in that year are named &quot;month 3&quot; (index 3), &quot;month 4&quot; (index 4), &quot;leap month 4&quot; (index 5), &quot;month 5&quot; (index 6), and so on. The mdn/content creation time falls on &quot;month 7&quot;, so its index is 8. But a month with the same name having index 7 in some years and index 8 in others causes problems for many use cases. Therefore, the <a href="../../reference/global_objects/temporal/zoneddatetime/monthcode/index.html"><code>monthCode</code></a> property allows you to identify months using the calendar convention—two months in different years with the same code are identical months, even if they have different index numbers in their respective years. You can use <code>monthCode</code> for every purpose that you use <code>month</code> for.</p>
+<pre><code class="language-js">const mdnCreationChi = mdnCreation.withCalendar(&quot;chinese&quot;);
+console.log(mdnCreationChi.inLeapYear); // true
+console.log(mdnCreationChi.month); // 8
+console.log(mdnCreationChi.monthCode); // &quot;M07&quot;
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+As you can see, this <code>monthCode</code> is not intended to be human-readable (and its format is standardized across calendars). You should use <a href="../../reference/global_objects/intl/datetimeformat/index.html"><code>Intl.DateTimeFormat</code></a> to provide a readable name in the target language. This property is purely for computation purposes.</p>
+</blockquote>
+<p>A group of properties—<a href="../../reference/global_objects/temporal/zoneddatetime/daysinmonth/index.html"><code>daysInMonth</code></a>, <a href="../../reference/global_objects/temporal/zoneddatetime/daysinweek/index.html"><code>daysInWeek</code></a>, <a href="../../reference/global_objects/temporal/zoneddatetime/daysinyear/index.html"><code>daysInYear</code></a>, and <a href="../../reference/global_objects/temporal/zoneddatetime/monthsinyear/index.html"><code>monthsInYear</code></a>—help you retrieve the counting rules for this calendar for the specific date.</p>
+<h3 id="understanding_the_time_zone">Understanding the time zone</h3>
+<p>The time <code>15:43:01</code> is based on an epoch representing midnight in UTC, whose time of day approximately follows the mean solar time at Greenwich, London. Each longitude has a different local time. The sun's apparent motion is not uniform, but it moves 360° around the Earth in 24 hours, so on average, two clocks 1° apart in longitude will have a 4-minute difference. The time kept by a clock that synchronizes with the local sun position, assuming uniform motion, is called the <em>local mean time</em>. Usually, an entire region uses the local time of a clock at some important location (it would be very inconvenient if two nearby towns had clocks that are a few minutes apart); this region is called a <em>time zone</em>. The difference between the time in that time zone and UTC is called the <em>time zone offset</em>.</p>
+<p>Each ZDT is associated with a time zone, identified by the <a href="../../reference/global_objects/temporal/zoneddatetime/timezoneid/index.html"><code>timeZoneId</code></a> (which uses the name of a city in that time zone). You can get its offset using the <a href="../../reference/global_objects/temporal/zoneddatetime/offsetnanoseconds/index.html"><code>offsetNanoseconds</code></a> property (which returns a number) or the <a href="../../reference/global_objects/temporal/zoneddatetime/offset/index.html"><code>offset</code></a> property (which returns a string).</p>
+<pre><code class="language-js">console.log(bastilleFall.timeZoneId); // &quot;Europe/Paris&quot;
+console.log(bastilleFall.offsetNanoseconds); // 561000000000
+console.log(bastilleFall.offset); // &quot;+00:09:21&quot;
+</code></pre>
+<p>The sun reaches its highest position in Paris roughly <strong>9 minutes</strong> before it does in London. Therefore, a clock keeping Paris mean time will be about 9 minutes ahead of a clock keeping Greenwich mean time so that they synchronize in tracking the sun's position. This is why our &quot;fall of the Bastille&quot; instant, which is <code>17:00:00</code> in UTC, becomes <code>17:09:21</code> in the local mean time used for Paris by the time zone database—that's 9 minutes 21 seconds ahead!</p>
+<p>Time zone offsets are not constant; for a given time zone, they can change multiple times, or even alternate throughout history. This is why two ZDTs representing different instants may report different offsets, despite being in the same time zone. There are many factors that affect the offset:</p>
+<ul>
+<li>
+<p>The <code>+00:09:21</code> offset explained above is the Paris mean time, used by Paris and the Metropolitan France in older times (like when the Bastille fell). Similarly, New York originally used the offset <code>-04:56:02</code>.</p>
+</li>
+<li>
+<p>During the late nineteenth and early twentieth centuries, as international travel became more common, having these irregular offsets turned out to be a great nuisance, especially when reading train time tables or adjusting watches. Countries increasingly adopted <strong>standardized time zones</strong>, often with offsets in whole hours from Greenwich Mean Time (GMT). For example, <a href="https://en.wikipedia.org/wiki/Time_in_France#history">Metropolitan France switched to GMT in 1911</a>. At what would have been midnight on March 11 under the old offset, clocks were set backward by 9 minutes 21 seconds to 23:50:39 on March 10:</p>
+<table>
+<thead>
+<tr>
+<th>UTC time</th>
+<th>Local time</th>
+<th>Offset</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1911-03-10 23:41:18</td>
+<td>1911-03-10 23:50:39</td>
+<td>+00:09:21</td>
+</tr>
+<tr>
+<td>1911-03-10 23:41:19</td>
+<td>1911-03-10 23:50:40</td>
+<td>+00:09:21</td>
+</tr>
+<tr>
+<td>1911-03-10 23:50:38</td>
+<td>1911-03-10 23:59:59</td>
+<td>+00:09:21</td>
+</tr>
+<tr>
+<td>1911-03-10 23:50:39</td>
+<td>1911-03-10 23:50:39</td>
+<td>+00:00:00</td>
+</tr>
+<tr>
+<td>1911-03-10 23:50:40</td>
+<td>1911-03-10 23:50:40</td>
+<td>+00:00:00</td>
+</tr>
+</tbody>
+</table>
+<p>Similarly, when <a href="https://en.wikipedia.org/wiki/History_of_time_in_the_United_States#Railway_time">the five-time-zone system of the US was standardized in 1883</a>, the Eastern time zone used the <code>-05:00</code> offset, which was the closest to <code>-04:56:02</code>.</p>
+<p>This standardized time zone is sometimes called the &quot;natural&quot; time zone because it still more or less reflects the local sun position in the anchor city. (The error may become greater as the region extends.)</p>
+</li>
+<li>
+<p>Two regions with frequent communications may wish to align their time zone offsets. For example, during WWII, German-occupied France adopted the Berlin offset <code>+01:00</code>, which persists to this day. Similarly, the Pacific island country of Samoa changed its offset from <code>-11:00</code> to <code>+13:00</code>, effectively skipping the calendar day of December 30, 2011, to stay on the same day as Australia.</p>
+</li>
+<li>
+<p><a href="https://en.wikipedia.org/wiki/Daylight_saving_time">Daylight saving time</a> is recorded as part of the time zone offset, so the offset can also alternate each year. For example, Paris changes its offset from <code>+01:00</code> to <code>+02:00</code> during each summer. Our mdn/content creation example also falls in the DST period in the Eastern time zone, so it reports an offset of <code>-04:00</code> instead of <code>-05:00</code>:</p>
+<pre><code class="language-js">console.log(mdnCreation.offsetNanoseconds); // -14400000000000
+console.log(mdnCreation.offset); // &quot;-04:00&quot;
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+Remember the mnemonic &quot;spring forward, fall back&quot;—the clocks jump forward by an hour in spring, and go back by an hour in fall.</p>
+</blockquote>
+</li>
+</ul>
+<p>A <strong>time zone database</strong> takes an instant and a region (identified by a city like <code>Europe/Paris</code>) and tells you what offset was used by clocks in that region at that particular instant. The <a href="../../reference/global_objects/temporal/now/timezoneid/index.html"><code>Temporal.Now.timeZoneId()</code></a> method gives you the time zone ID for your current JavaScript environment (which usually follows your system settings):</p>
+<pre><code class="language-js">console.log(Temporal.Now.timeZoneId()); // e.g.: &quot;Europe/Paris&quot;
+</code></pre>
+<p>The <a href="../../reference/global_objects/temporal/zoneddatetime/index.html#time_zones_and_offsets"><code>Temporal.ZonedDateTime</code> reference</a> also has a detailed explanation of the IANA time zone database used by JavaScript, including some caveats about corner cases involving time zone transitions. We <em>highly recommend</em> that you always keep these cases in mind. The <code>ZonedDateTime</code> object provides methods and properties including <a href="../../reference/global_objects/temporal/zoneddatetime/hoursinday/index.html"><code>hoursInDay</code></a> (not always 24!), <a href="../../reference/global_objects/temporal/zoneddatetime/startofday/index.html"><code>startOfDay()</code></a> (not always 00:00!), and <a href="../../reference/global_objects/temporal/zoneddatetime/gettimezonetransition/index.html"><code>getTimeZoneTransition()</code></a> to help you deal with such irregularities.</p>
+<p>Once a time zone is defined, retrieve the local time using <code>hour</code>, <code>minute</code>, <code>second</code>, <code>millisecond</code>, <code>microsecond</code>, and <code>nanosecond</code>.</p>
+<pre><code class="language-js">console.log(mdnCreation.hour, mdnCreation.minute, mdnCreation.second);
+// 11 43 1
+</code></pre>
+<h3 id="putting_the_three_pieces_together">Putting the three pieces together</h3>
+<p>Now we have a nanosecond offset from the epoch (which we can represent as a <a href="../../reference/global_objects/temporal/instant/index.html"><code>Temporal.Instant</code></a> object), a <a href="../../reference/global_objects/temporal/zoneddatetime/calendarid/index.html"><code>calendarId</code></a> to calculate the date part of it, and a <a href="../../reference/global_objects/temporal/zoneddatetime/timezoneid/index.html"><code>timeZoneId</code></a> to calculate the time part of it (which may also set the date back or forth by a day in some cases). Put these three together, and we have a <a href="../../reference/global_objects/temporal/zoneddatetime/index.html"><code>Temporal.ZonedDateTime</code></a> (ZDT) object. Indeed, that's how you construct such an object with the <a href="../../reference/global_objects/temporal/zoneddatetime/zoneddatetime/index.html"><code>Temporal.ZonedDateTime()</code></a> constructor.</p>
+<pre><code class="language-js">const mdnCreation = new Temporal.ZonedDateTime(
+  1600184581000000000n,
+  &quot;America/New_York&quot;,
+  &quot;gregory&quot;, // Defaults to &quot;iso8601&quot;
+);
+</code></pre>
+<h3 id="constructing_a_zoneddatetime_from_a_local_date-time">Constructing a ZonedDateTime from a local date-time</h3>
+<p>You rarely have an existing timestamp in the form of a nanosecond offset from the epoch. Above, we did the math ourselves to get numbers like <code>-5694908400000000000n</code>, but you are more likely to construct ZDTs directly from the local time. To do so, use <a href="../../reference/global_objects/temporal/zoneddatetime/from/index.html"><code>Temporal.ZonedDateTime.from()</code></a>:</p>
+<pre><code class="language-js">const mdnCreation = Temporal.ZonedDateTime.from({
+  timeZone: &quot;America/New_York&quot;, // Required
+  year: 2020, // Required
+  month: 9, // Required
+  day: 15, // Required
+  hour: 11, // Defaults to 0
+  minute: 43, // Defaults to 0
+  second: 1, // Defaults to 0
+  // The rest (millisecond, microsecond, nanosecond) default to 0
+  // calendar defaults to &quot;iso8601&quot;
+});
+
+console.log(mdnCreation.epochNanoseconds); // 1600184581000000000n
+</code></pre>
+<p>Other calendar date representations can be used too, if the calendar supports them. For example, you can pass <code>era</code> and <code>eraYear</code> instead of <code>year</code>, or <code>monthCode</code> instead of <code>month</code>.</p>
+<h2 id="plain_date-times_dates_and_times">Plain date-times, dates, and times</h2>
+<p>Zoned date-times are powerful but they are sometimes too powerful. In many situations, you actually only care about the date-time instead of the exact instant. For example:</p>
+<ul>
+<li>You set a reminder to celebrate New Year's Day on <strong>December 31, 2026 at 23:59</strong> regardless of where you are in the world</li>
+<li>You book a hotel from <strong>December 22, 2026</strong> to <strong>December 27, 2026</strong>, in whatever time zone your travel destination is and without a specified check-in/check-out time</li>
+<li>You set a daily alarm to wake up at <strong>8:00</strong> regardless of where you are in the world</li>
+</ul>
+<p>To represent these information-restricted situations, you use:</p>
+<ul>
+<li><a href="../../reference/global_objects/temporal/plaindatetime/index.html"><code>Temporal.PlainDateTime</code></a> = <code>ZonedDateTime</code> minus the <code>timeZoneId</code></li>
+<li><a href="../../reference/global_objects/temporal/plaindate/index.html"><code>Temporal.PlainDate</code></a> = <code>ZonedDateTime</code> minus the <code>timeZoneId</code> and time parts (<code>hour</code>, <code>minute</code>, etc.)</li>
+<li><a href="../../reference/global_objects/temporal/plaintime/index.html"><code>Temporal.PlainTime</code></a> = <code>ZonedDateTime</code> minus the <code>timeZoneId</code> and date parts (<code>calendarId</code>, <code>year</code>, <code>month</code>, etc.)</li>
+</ul>
+<p>If you already have a <code>ZonedDateTime</code> object, you can convert it to these three forms using the <a href="../../reference/global_objects/temporal/zoneddatetime/toplaindatetime/index.html"><code>toPlainDateTime()</code></a>, <a href="../../reference/global_objects/temporal/zoneddatetime/toplaindate/index.html"><code>toPlainDate()</code></a>, and <a href="../../reference/global_objects/temporal/zoneddatetime/toplaintime/index.html"><code>toPlainTime()</code></a> methods:</p>
+<pre><code class="language-js">const mdnCreationDateTime = mdnCreation.toPlainDateTime();
+const mdnCreationDate = mdnCreation.toPlainDate();
+const mdnCreationTime = mdnCreation.toPlainTime();
+
+console.log(mdnCreationDateTime.toLocaleString(&quot;en-US&quot;)); // &quot;9/15/2020, 11:43:01 AM&quot;
+console.log(mdnCreationDate.toLocaleString(&quot;en-US&quot;)); // &quot;9/15/2020&quot;
+console.log(mdnCreationTime.toLocaleString(&quot;en-US&quot;)); // &quot;11:43:01 AM&quot;
+</code></pre>
+<p>Or, you can use the methods <a href="../../reference/global_objects/temporal/plaindatetime/from/index.html"><code>Temporal.PlainDateTime.from()</code></a>, <a href="../../reference/global_objects/temporal/plaindate/from/index.html"><code>Temporal.PlainDate.from()</code></a>, <a href="../../reference/global_objects/temporal/plaintime/from/index.html"><code>Temporal.PlainTime.from()</code></a>, passing properties for each component:</p>
+<pre><code class="language-js">const mdnCreationDate = Temporal.PlainDate.from({
+  year: 2020,
+  month: 9,
+  day: 15,
+});
+</code></pre>
+<p>&quot;Why do I need a whole interface just to restrict myself,&quot; you might ask, &quot;I should just use <code>ZonedDateTime</code> and remind myself to not use the properties I don't need.&quot; There are a few good reasons why you should rely on the dedicated interface.</p>
+<p>First, there are minor differences about time calculations when using a <code>ZonedDateTime</code> versus a <code>PlainDateTime</code>, even when their date-times are the same. Consider a daylight saving transition. In the US, the day of November 3, 2024 was prolonged by 1 hour due to the clock being set back. That means if you have a time representing 00:00, November 3, 2024, and you ask &quot;what's the time 12 hours from now?&quot;, you'll be surprised that it's not 12:00:</p>
+<pre><code class="language-js">const time1 = Temporal.ZonedDateTime.from({
+  timeZone: &quot;America/New_York&quot;,
+  year: 2024,
+  month: 11,
+  day: 3,
+});
+const time2 = time1.add({ hours: 12 });
+console.log(time2.toLocaleString(&quot;en-US&quot;)); // 11/3/2024, 11:00:00 AM EST
+</code></pre>
+<p>If, however, you perform the calculation on the <em>plain</em> date-time instead, you'll get a different answer:</p>
+<pre><code class="language-js">const time1 = Temporal.ZonedDateTime.from({
+  timeZone: &quot;America/New_York&quot;,
+  year: 2024,
+  month: 11,
+  day: 3,
+});
+const plainTime1 = time1.toPlainDateTime();
+const plainTime2 = plainTime1.add({ hours: 12 });
+const time2 = plainTime2.toZonedDateTime(&quot;America/New_York&quot;);
+console.log(time2.toLocaleString(&quot;en-US&quot;)); // 11/3/2024, 12:00:00 PM EST
+</code></pre>
+<p>Which answer makes sense depends on what is more important for your use case—the resulting time or the duration. For example, if you need to cook a broth for 12 hours, the timer should go off exactly 12 hours from now, regardless of what the wall clock says. On the other hand, if you work a 12-hour shift, you should probably sit for another hour before signing off! Splitting these use cases into different classes makes the decision explicit.</p>
+<p>The next problem is that the unused date/time fields are arbitrary and may interact badly with arithmetic. Suppose you use a ZDT to represent a whole day. What should the result be when you subtract a second or add a second? That would cause the time interval to cross two dates, and it's unclear which date to use. For example, if you use midnight as the underlying time, then subtracting one second would shift the date but adding one would not—a leak of abstraction.</p>
+<pre><code class="language-js">const fakeDate = Temporal.ZonedDateTime.from({
+  timeZone: &quot;America/New_York&quot;,
+  year: 2020,
+  month: 9,
+  day: 15,
+  // Time fields default to 0
+});
+console.log(fakeDate.subtract({ seconds: 1 }).day); // 14
+console.log(fakeDate.add({ seconds: 1 }).day); // 15
+</code></pre>
+<p>By omitting the irrelevant information, you avoid accidentally leaking the abstraction.</p>
+<pre><code class="language-js">const realDate = Temporal.PlainDate.from({
+  year: 2020,
+  month: 9,
+  day: 15,
+});
+// Adding/subtracting durations less than a day is always ignored
+console.log(realDate.subtract({ seconds: 1 }).day); // 15
+console.log(realDate.add({ seconds: 1 }).day); // 15
+</code></pre>
+<p>The remaining information is exposed through the same interface:</p>
+<table>
+<thead>
+<tr>
+<td></td>
+<th><code>ZonedDateTime</code></th>
+<th><code>PlainDateTime</code></th>
+<th><code>PlainDate</code></th>
+<th><code>PlainTime</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>Calendar</th>
+<td><a href="../../reference/global_objects/temporal/zoneddatetime/calendarid/index.html"><code>calendarId</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaindatetime/calendarid/index.html"><code>calendarId</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaindate/calendarid/index.html"><code>calendarId</code></a></td>
+<td>N/A</td>
+</tr>
+<tr>
+<th>Year-related</th>
+<td><a href="../../reference/global_objects/temporal/zoneddatetime/era/index.html"><code>era</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/erayear/index.html"><code>eraYear</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/year/index.html"><code>year</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/inleapyear/index.html"><code>inLeapYear</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/monthsinyear/index.html"><code>monthsInYear</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/daysinyear/index.html"><code>daysInYear</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaindatetime/era/index.html"><code>era</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/erayear/index.html"><code>eraYear</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/year/index.html"><code>year</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/inleapyear/index.html"><code>inLeapYear</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/monthsinyear/index.html"><code>monthsInYear</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/daysinyear/index.html"><code>daysInYear</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaindate/era/index.html"><code>era</code></a><br><a href="../../reference/global_objects/temporal/plaindate/erayear/index.html"><code>eraYear</code></a><br><a href="../../reference/global_objects/temporal/plaindate/year/index.html"><code>year</code></a><br><a href="../../reference/global_objects/temporal/plaindate/inleapyear/index.html"><code>inLeapYear</code></a><br><a href="../../reference/global_objects/temporal/plaindate/monthsinyear/index.html"><code>monthsInYear</code></a><br><a href="../../reference/global_objects/temporal/plaindate/daysinyear/index.html"><code>daysInYear</code></a></td>
+<td>N/A</td>
+</tr>
+<tr>
+<th>Month-related</th>
+<td><a href="../../reference/global_objects/temporal/zoneddatetime/month/index.html"><code>month</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/monthcode/index.html"><code>monthCode</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/daysinmonth/index.html"><code>daysInMonth</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaindatetime/month/index.html"><code>month</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/monthcode/index.html"><code>monthCode</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/daysinmonth/index.html"><code>daysInMonth</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaindate/month/index.html"><code>month</code></a><br><a href="../../reference/global_objects/temporal/plaindate/monthcode/index.html"><code>monthCode</code></a><br><a href="../../reference/global_objects/temporal/plaindate/daysinmonth/index.html"><code>daysInMonth</code></a></td>
+<td>N/A</td>
+</tr>
+<tr>
+<th>Week-related</th>
+<td><a href="../../reference/global_objects/temporal/zoneddatetime/weekofyear/index.html"><code>weekOfYear</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/yearofweek/index.html"><code>yearOfWeek</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/daysinweek/index.html"><code>daysInWeek</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaindatetime/weekofyear/index.html"><code>weekOfYear</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/yearofweek/index.html"><code>yearOfWeek</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/daysinweek/index.html"><code>daysInWeek</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaindate/weekofyear/index.html"><code>weekOfYear</code></a><br><a href="../../reference/global_objects/temporal/plaindate/yearofweek/index.html"><code>yearOfWeek</code></a><br><a href="../../reference/global_objects/temporal/plaindate/daysinweek/index.html"><code>daysInWeek</code></a></td>
+<td>N/A</td>
+</tr>
+<tr>
+<th>Day-related</th>
+<td><a href="../../reference/global_objects/temporal/zoneddatetime/day/index.html"><code>day</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/dayofweek/index.html"><code>dayOfWeek</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/dayofyear/index.html"><code>dayOfYear</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaindatetime/day/index.html"><code>day</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/dayofweek/index.html"><code>dayOfWeek</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/dayofyear/index.html"><code>dayOfYear</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaindate/day/index.html"><code>day</code></a><br><a href="../../reference/global_objects/temporal/plaindate/dayofweek/index.html"><code>dayOfWeek</code></a><br><a href="../../reference/global_objects/temporal/plaindate/dayofyear/index.html"><code>dayOfYear</code></a></td>
+<td>N/A</td>
+</tr>
+<tr>
+<th>Time components</th>
+<td><a href="../../reference/global_objects/temporal/zoneddatetime/hour/index.html"><code>hour</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/minute/index.html"><code>minute</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/second/index.html"><code>second</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/millisecond/index.html"><code>millisecond</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/microsecond/index.html"><code>microsecond</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/nanosecond/index.html"><code>nanosecond</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaindatetime/hour/index.html"><code>hour</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/minute/index.html"><code>minute</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/second/index.html"><code>second</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/millisecond/index.html"><code>millisecond</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/microsecond/index.html"><code>microsecond</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/nanosecond/index.html"><code>nanosecond</code></a></td>
+<td>N/A</td>
+<td><a href="../../reference/global_objects/temporal/plaintime/hour/index.html"><code>hour</code></a><br><a href="../../reference/global_objects/temporal/plaintime/minute/index.html"><code>minute</code></a><br><a href="../../reference/global_objects/temporal/plaintime/second/index.html"><code>second</code></a><br><a href="../../reference/global_objects/temporal/plaintime/millisecond/index.html"><code>millisecond</code></a><br><a href="../../reference/global_objects/temporal/plaintime/microsecond/index.html"><code>microsecond</code></a><br><a href="../../reference/global_objects/temporal/plaintime/nanosecond/index.html"><code>nanosecond</code></a></td>
+</tr>
+</tbody>
+</table>
+<p>You may want to convert the plain time back to your local time when you have the extra information you need. For example, the New Year celebration reminder needs to know which instant to fire at. You can convert <code>PlainDateTime</code> and <code>PlainDate</code> objects back to <code>ZonedDateTime</code> by calling <a href="../../reference/global_objects/temporal/plaindatetime/tozoneddatetime/index.html"><code>toZonedDateTime()</code></a> and supplying the missing information (<code>timeZoneId</code> and, in the case of <code>PlainDate</code>, a <code>PlainTime</code>).</p>
+<pre><code class="language-js">const newYear = Temporal.PlainDate.from({
+  year: 2026,
+  month: 12,
+  day: 31,
+});
+const reminder = newYear.toZonedDateTime({
+  plainTime: { hour: 23, minute: 59 },
+  timeZone: Temporal.Now.timeZoneId(),
+});
+</code></pre>
+<h2 id="plain_year-months_and_month-days">Plain year-months and month-days</h2>
+<p>You can remove further information from plain dates. Sometimes you don't even care about the whole year-month-day triple; you might only need a whole month in a year, or a recurring date in every year. The <a href="../../reference/global_objects/temporal/plainyearmonth/index.html"><code>Temporal.PlainYearMonth</code></a> and <a href="../../reference/global_objects/temporal/plainmonthday/index.html"><code>Temporal.PlainMonthDay</code></a> objects provide such functionalities.</p>
+<pre><code class="language-js">// A special whole month
+const prideMonth2026 = Temporal.PlainYearMonth.from({ year: 2026, month: 6 });
+// A special calendar date for every year
+const remembranceDay = Temporal.PlainMonthDay.from({ month: 11, day: 11 });
+</code></pre>
+<p>Year-months and month-days still store a full plain date internally, which is mostly used to deal with non-ISO calendars. Read the two classes' references, especially <a href="../../reference/global_objects/temporal/plainyearmonth/from/index.html"><code>Temporal.PlainYearMonth.from()</code></a> and <a href="../../reference/global_objects/temporal/plainmonthday/from/index.html"><code>Temporal.PlainMonthDay.from()</code></a>, for more details about the reference day and what it does.</p>
+<p>You can also convert back-and-forth between year-months/month-days and dates.</p>
+<pre><code class="language-js">const juneteenth2026 = prideMonth2026.toPlainDate({ day: 19 }); // 2026-06-19
+const remembranceDay2026 = remembranceDay.toPlainDate({ year: 2026 }); // 2026-11-11
+const mdnCreationMonth = mdnCreationDate.toPlainYearMonth(); // 2020-09
+const bastilleDay = bastilleFall.toPlainDate().toPlainMonthDay(); // 07-14
+</code></pre>
+<h2 id="the_rfc_9557_format">The RFC 9557 format</h2>
+<p>Dates are often passed between different systems, such as being stored in browser storage like <a href="../../../browser/indexeddb_api/index.html">IndexedDB</a>, sent to your backend, etc. This requires a common serialization format. All <code>Temporal</code> objects implement the <a href="https://datatracker.ietf.org/doc/html/rfc9557">RFC 9557</a> format, based on <a href="https://datatracker.ietf.org/doc/html/rfc3339">ISO 8601 / RFC 3339</a>. To convert an object to an RFC 9557 string, call its <code>toString()</code> method.</p>
+<pre><code class="language-js">const bastilleFallStr = bastilleFall.toString();
+console.log(bastilleFallStr); // 1789-07-14T17:09:21+00:09[Europe/Paris]
+</code></pre>
+<p>Times and dates are most commonly data fields of bigger objects. All <code>Temporal</code> objects include a <code>toJSON()</code> method, so they are automatically JSON-serialized to the same format when the bigger object is serialized using <a href="../../reference/global_objects/json/stringify/index.html"><code>JSON.stringify()</code></a>.</p>
+<pre><code class="language-js">const mdnRepoHistory = JSON.stringify({ creation: mdnCreation });
+console.log(mdnRepoHistory); // {&quot;creation&quot;:&quot;2020-09-15T11:43:01-04:00[America/New_York]&quot;}
+</code></pre>
+<p>RFC 9557 strings can be converted back to their respective objects by passing them to the <code>from()</code> method:</p>
+<pre><code class="language-js">const bastilleFall2 = Temporal.ZonedDateTime.from(bastilleFallStr); // Another ZDT object
+</code></pre>
+<p>When you use <a href="../../reference/global_objects/json/parse/index.html"><code>JSON.parse()</code></a>, you can use the <code>reviver</code> to parse the date fields:</p>
+<pre><code class="language-js">const mdnRepoHistoryParsed = JSON.parse(mdnRepoHistory, (key, value) =&gt; {
+  if (key === &quot;creation&quot;) return Temporal.ZonedDateTime.from(value);
+  return value;
+});
+// { creation: ZonedDateTime {...} }
+</code></pre>
+<p>Each class supports a different subset of the RFC 9557 format (for example, plain date-times won't output the offset or time zone ID); each class reference page has an &quot;RFC 9557 format&quot; section that details the format it uses.</p>
+<h2 id="deriving_new_times">Deriving new times</h2>
+<p>So far, we've used dates to create an instant or a plain date-time (to various degrees of precision), store it in a variable, and display it to the user. The <code>Temporal</code> API can also derive new instants or plain date-times using arithmetic. We've already shown <code>compare()</code>, <code>add()</code>/<code>subtract()</code>, <code>since()</code>/<code>until()</code>, etc.; let's properly introduce the arithmetic methods on each <code>Temporal</code> object.</p>
+<table>
+<thead>
+<tr>
+<td></td>
+<th><code>Instant</code></th>
+<th><code>ZonedDateTime</code></th>
+<th><code>PlainDateTime</code></th>
+<th><code>PlainDate</code></th>
+<th><code>PlainTime</code></th>
+<th><code>PlainYearMonth</code></th>
+<th><code>PlainMonthDay</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>Arithmetic</th>
+<td><a href="../../reference/global_objects/temporal/instant/add/index.html"><code>add()</code></a><br><a href="../../reference/global_objects/temporal/instant/subtract/index.html"><code>subtract()</code></a><br><a href="../../reference/global_objects/temporal/instant/since/index.html"><code>since()</code></a><br><a href="../../reference/global_objects/temporal/instant/until/index.html"><code>until()</code></a></td>
+<td><a href="../../reference/global_objects/temporal/zoneddatetime/add/index.html"><code>add()</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/subtract/index.html"><code>subtract()</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/since/index.html"><code>since()</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/until/index.html"><code>until()</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaindatetime/add/index.html"><code>add()</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/subtract/index.html"><code>subtract()</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/since/index.html"><code>since()</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/until/index.html"><code>until()</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaindate/add/index.html"><code>add()</code></a><br><a href="../../reference/global_objects/temporal/plaindate/subtract/index.html"><code>subtract()</code></a><br><a href="../../reference/global_objects/temporal/plaindate/since/index.html"><code>since()</code></a><br><a href="../../reference/global_objects/temporal/plaindate/until/index.html"><code>until()</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaintime/add/index.html"><code>add()</code></a><br><a href="../../reference/global_objects/temporal/plaintime/subtract/index.html"><code>subtract()</code></a><br><a href="../../reference/global_objects/temporal/plaintime/since/index.html"><code>since()</code></a><br><a href="../../reference/global_objects/temporal/plaintime/until/index.html"><code>until()</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plainyearmonth/add/index.html"><code>add()</code></a><br><a href="../../reference/global_objects/temporal/plainyearmonth/subtract/index.html"><code>subtract()</code></a><br><a href="../../reference/global_objects/temporal/plainyearmonth/since/index.html"><code>since()</code></a><br><a href="../../reference/global_objects/temporal/plainyearmonth/until/index.html"><code>until()</code></a></td>
+<td>N/A</td>
+</tr>
+<tr>
+<th>Rounding</th>
+<td><a href="../../reference/global_objects/temporal/instant/round/index.html"><code>round()</code></a></td>
+<td><a href="../../reference/global_objects/temporal/zoneddatetime/round/index.html"><code>round()</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaindatetime/round/index.html"><code>round()</code></a></td>
+<td>N/A</td>
+<td><a href="../../reference/global_objects/temporal/plaintime/round/index.html"><code>round()</code></a></td>
+<td>N/A</td>
+<td>N/A</td>
+</tr>
+<tr>
+<th>Comparison</th>
+<td><a href="../../reference/global_objects/temporal/instant/equals/index.html"><code>equals()</code></a><br><a href="../../reference/global_objects/temporal/instant/compare/index.html"><code>Instant.compare()</code></a></td>
+<td><a href="../../reference/global_objects/temporal/zoneddatetime/equals/index.html"><code>equals()</code></a><br><a href="../../reference/global_objects/temporal/zoneddatetime/compare/index.html"><code>ZonedDateTime.compare()</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaindatetime/equals/index.html"><code>equals()</code></a><br><a href="../../reference/global_objects/temporal/plaindatetime/compare/index.html"><code>PlainDateTime.compare()</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaindate/equals/index.html"><code>equals()</code></a><br><a href="../../reference/global_objects/temporal/plaindate/compare/index.html"><code>PlainDate.compare()</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaintime/equals/index.html"><code>equals()</code></a><br><a href="../../reference/global_objects/temporal/plaintime/compare/index.html"><code>PlainTime.compare()</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plainyearmonth/equals/index.html"><code>equals()</code></a><br><a href="../../reference/global_objects/temporal/plainyearmonth/compare/index.html"><code>PlainYearMonth.compare()</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plainmonthday/equals/index.html"><code>equals()</code></a></td>
+</tr>
+</tbody>
+</table>
+<p>Addition and subtraction involve another object, <a href="../../reference/global_objects/temporal/duration/index.html"><code>Temporal.Duration</code></a>, representing the difference between two times. Its interface is relatively straightforward: it stores the number of <a href="../../reference/global_objects/temporal/duration/years/index.html"><code>years</code></a>, <a href="../../reference/global_objects/temporal/duration/months/index.html"><code>months</code></a>, <a href="../../reference/global_objects/temporal/duration/days/index.html"><code>days</code></a>, etc., all the way to <a href="../../reference/global_objects/temporal/duration/nanoseconds/index.html"><code>nanoseconds</code></a>. It can be either positive or negative. You can combine it with other times or durations:</p>
+<ul>
+<li><code>duration1.<a href="../../reference/global_objects/temporal/duration/add/index.html">add</a>(duration2)</code>, <code>duration1.<a href="../../reference/global_objects/temporal/duration/subtract/index.html">subtract</a>(duration2)</code>: Calculate new durations</li>
+<li><code>time.<a href="../../reference/global_objects/temporal/zoneddatetime/add/index.html">add</a>(duration)</code>, <code>time.<a href="../../reference/global_objects/temporal/zoneddatetime/subtract/index.html">subtract</a>(duration)</code>: Calculate new times (we show <code>ZonedDateTime</code> examples, but other time classes like <code>PlainDateTime</code> work similarly)</li>
+<li><code>time1.<a href="../../reference/global_objects/temporal/zoneddatetime/since/index.html">since</a>(time2)</code>, <code>time1.<a href="../../reference/global_objects/temporal/zoneddatetime/until/index.html">until</a>(time2)</code>: Calculate new durations (we show <code>ZonedDateTime</code> examples, but other time classes like <code>PlainDateTime</code> work similarly)</li>
+</ul>
+<blockquote>
+<p><strong>Note:</strong>
+You can't do arithmetic with <code>PlainMonthDay</code> objects because they represent recurring dates, not a unique date/time.</p>
+</blockquote>
+<p>For example, you can calculate the difference between two zoned date-times using <a href="../../reference/global_objects/temporal/zoneddatetime/since/index.html"><code>since()</code></a> and <a href="../../reference/global_objects/temporal/zoneddatetime/until/index.html"><code>until()</code></a>, which both give you <a href="../../reference/global_objects/temporal/duration/index.html"><code>Temporal.Duration</code></a> objects. By default, the duration only uses units of hours or smaller:</p>
+<pre><code class="language-js">const mdnCreation = Temporal.ZonedDateTime.from(
+  &quot;2020-09-15T11:43:01-04:00[America/New_York]&quot;,
+);
+const bastilleFall = Temporal.ZonedDateTime.from(
+  &quot;1789-07-14T17:00:00Z[Europe/Paris]&quot;,
+);
+
+const timeDiff = mdnCreation.since(bastilleFall);
+console.log(
+  `mdn/content was created ${timeDiff.toLocaleString(&quot;en-US&quot;)} after the fall of the Bastille!`,
+);
+// mdn/content was created 2,026,414 hr, 43 min, 1 sec after the fall of the Bastille!
+
+const timeDiff2 = bastilleFall.until(mdnCreation);
+console.log(Temporal.Duration.compare(timeDiff, timeDiff2)); // 0 (equal)
+</code></pre>
+<p>Be aware that different <code>Temporal</code> classes have different restrictions on the durations they can process. For example, <code>Instant</code> has no calendar, so it cannot process calendar duration units like months; it also has no time zone, so it cannot process day units (because they may not be 24 hours long during offset transitions). <code>PlainYearMonth</code> is only accurate to whole months; durations less than a month are rounded off.</p>
+<p>You can compare two times using the static <code>compare()</code> method, for example <a href="../../reference/global_objects/temporal/zoneddatetime/compare/index.html"><code>Temporal.ZonedDateTime.compare(a, b)</code></a>. This method returns a number with the same sign as <code>a.epochNanoseconds - b.epochNanoseconds</code>:</p>
+<pre><code class="language-js">if (Temporal.ZonedDateTime.compare(mdnCreation, bastilleFall) &gt; 0) {
+  console.log(&quot;mdn/content was created after the fall of the Bastille!&quot;);
+} else {
+  console.log(
+    &quot;What...? mdn/content is at least as old as the fall of the Bastille!&quot;,
+  );
+}
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+<code>PlainMonthDay</code> objects are also not orderable.</p>
+</blockquote>
+<p>Alternatively, you can use the <code>equals()</code> method to test if two objects store the same underlying data (this is stricter than just testing that they represent the same date/time). For <code>ZonedDateTime</code>, this requires their time zones and calendars to match; to compare only their instants, use <code>Temporal.ZonedDateTime.compare(a, b) === 0</code>.</p>
+<pre><code class="language-js">if (mdnCreation.equals(bastilleFall)) {
+  // This won't execute, because the ZDTs both represent different instants
+  // and have different time zone IDs
+  console.log(
+    &quot;mdn/content was created at the exact same instant as the fall of the Bastille!&quot;,
+  );
+}
+</code></pre>
+<p>Finally, for objects carrying time components (<code>Instant</code>, <code>ZonedDateTime</code>, <code>PlainDateTime</code>, <code>PlainTime</code>), the <code>round()</code> method allows you to round off time units:</p>
+<pre><code class="language-js">const mdnCreationHour = mdnCreation.round({ smallestUnit: &quot;hours&quot; });
+console.log(
+  `mdn/content was created at approximately ${mdnCreationHour.toLocaleString(&quot;en-US&quot;)}`,
+);
+// mdn/content was created at approximately 9/15/2020, 12:00:00 PM EDT
+</code></pre>
+<p>All <code>Temporal</code> objects are immutable, so the same object always has the exact same underlying data. If you want to replace a single component or change the calendar or time zone, each class provides &quot;with&quot; methods to create new objects.</p>
+<pre><code class="language-js">const mdnCreationNoon = mdnCreation.with({ hour: 12, minute: 0, second: 0 });
+const mdnCreationChi = mdnCreation.withCalendar(&quot;chinese&quot;);
+const mdnCreationParis = mdnCreation.withTimeZone(&quot;Europe/Paris&quot;);
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+If you can, prefer using arithmetic methods like <code>add()</code>/<code>subtract()</code> instead of manually setting components. This avoids dealing with overflows, time zone transitions, etc.</p>
+</blockquote>
+<h3 id="the_temporal.now_object">The Temporal.Now object</h3>
+<p>We've already shown <a href="../../reference/global_objects/temporal/now/timezoneid/index.html"><code>Temporal.Now.timeZoneId()</code></a>, which gives you the time zone ID of the current environment. You can also get the current time in various forms:</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Type</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../reference/global_objects/temporal/now/instant/index.html"><code>Temporal.Now.instant()</code></a></td>
+<td><a href="../../reference/global_objects/temporal/instant/index.html"><code>Temporal.Instant</code></a></td>
+</tr>
+<tr>
+<td><a href="../../reference/global_objects/temporal/now/zoneddatetimeiso/index.html"><code>Temporal.Now.zonedDateTimeISO()</code></a></td>
+<td><a href="../../reference/global_objects/temporal/zoneddatetime/index.html"><code>Temporal.ZonedDateTime</code></a></td>
+</tr>
+<tr>
+<td><a href="../../reference/global_objects/temporal/now/plaindatetimeiso/index.html"><code>Temporal.Now.plainDateTimeISO()</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaindatetime/index.html"><code>Temporal.PlainDateTime</code></a></td>
+</tr>
+<tr>
+<td><a href="../../reference/global_objects/temporal/now/plaindateiso/index.html"><code>Temporal.Now.plainDateISO()</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaindate/index.html"><code>Temporal.PlainDate</code></a></td>
+</tr>
+<tr>
+<td><a href="../../reference/global_objects/temporal/now/plaintimeiso/index.html"><code>Temporal.Now.plainTimeISO()</code></a></td>
+<td><a href="../../reference/global_objects/temporal/plaintime/index.html"><code>Temporal.PlainTime</code></a></td>
+</tr>
+</tbody>
+</table>
+<p>For example, you can get the current time in Paris, regardless of what time zone your system is in:</p>
+<pre><code class="language-js">const parisNow = Temporal.Now.zonedDateTimeISO(&quot;Europe/Paris&quot;);
+</code></pre>
+<h2 id="the_legacy_date_object">The legacy Date object</h2>
+<blockquote>
+<p><strong>Note:</strong>
+The <code>Date</code> object is now considered legacy and should be avoided in new code. This section is purely for those working with legacy code.</p>
+</blockquote>
+<p>To create a <code>Date</code> object:</p>
+<pre><code class="language-js">const dateObjectName = new Date();
+</code></pre>
+<p>You can pass parameters of various types:</p>
+<ul>
+<li>Nothing: creates today's date and time. For example, <code>today = new Date();</code>.</li>
+<li>A string representing a date, in many different forms. The exact forms supported differ among engines, but the following form is always supported: <code>YYYY-MM-DDTHH:mm:ss.sssZ</code>. For example, <code>xmas95 = new Date(&quot;1995-12-25&quot;)</code>. If you omit hours, minutes, or seconds, the value will be set to zero.</li>
+<li>A set of integer values for year, month, and day. For example, <code>xmas95 = new Date(1995, 11, 25)</code>.</li>
+<li>A set of integer values for year, month, day, hour, minute, and seconds. For example, <code>xmas95 = new Date(1995, 11, 25, 9, 30, 0);</code>.</li>
+</ul>
+<p>The <code>Date</code> object is similar to a <code>Temporal.ZonedDateTime</code> object, storing a millisecond epoch offset with the ISO 8601 calendar assumed. It represents the same instant in UTC and the local time zone. Methods for handling dates and times fall into these broad categories:</p>
+<ul>
+<li>&quot;set&quot; methods, for setting date and time values in <code>Date</code> objects.</li>
+<li>&quot;get&quot; methods, for getting date and time values from <code>Date</code> objects.</li>
+<li>&quot;to&quot; methods, for returning string values from <code>Date</code> objects.</li>
+<li>parse and UTC methods, for parsing <code>Date</code> strings.</li>
+</ul>
+<p>For example, suppose you define the following date:</p>
+<pre><code class="language-js">const xmas95 = new Date(&quot;1995-12-25&quot;);
+</code></pre>
+<p>Then <code>xmas95.getMonth()</code> returns 11, and <code>xmas95.getFullYear()</code> returns 1995.</p>
+<p>The <code>getTime</code> and <code>setTime</code> methods are useful for comparing dates. The <code>getTime</code> method returns the number of milliseconds since the epoch for a <code>Date</code> object.</p>
+<p>For example, the following code displays the number of days left in the current year:</p>
+<pre><code class="language-js">const today = new Date();
+const endYear = new Date(today.getFullYear(), 11, 31, 23, 59, 59, 999);
+const msPerDay = 24 * 60 * 60 * 1000; // Number of milliseconds per day
+let daysLeft = (endYear.getTime() - today.getTime()) / msPerDay;
+daysLeft = Math.round(daysLeft); // Returns days left in the year
+</code></pre>
+<p>This example creates a <code>Date</code> object named <code>today</code> that contains today's date. It then creates a <code>Date</code> object named <code>endYear</code> representing the end of the current year. Then, using the number of milliseconds per day, it computes the number of days between <code>today</code> and <code>endYear</code>, using <code>getTime</code> and rounding to a whole number of days.</p>
+<p>The <code>parse</code> method is useful for assigning values from date strings to existing <code>Date</code> objects. For example, the following code uses <code>parse</code> and <code>setTime</code> to assign a date value to the <code>ipoDate</code> object:</p>
+<pre><code class="language-js">const ipoDate = new Date();
+ipoDate.setTime(Date.parse(&quot;Aug 9, 1995&quot;));
+</code></pre>
+<p>There are many undesirable aspects of <code>Date</code> that led to it being abandoned. For example, <code>Date</code> objects are mutable; the string format accepted by the constructor and <code>Date.parse()</code> can't be standardized; it doesn't accept other fixed time zones, etc. The <code>Temporal</code> object is built from the ground up and represents standard industry practices for handling dates. Use <code>Temporal</code>, and install a polyfill if your environment doesn't support it.</p>
+<h2 id="cookbook">Cookbook</h2>
+<p>You can find snippets for handling common use cases in our <a href="cookbook/index.html">Temporal cookbook</a>.</p>
+<hr><p class="meta">“Representing dates &amp; times” by <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Representing_dates_times/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Representing_dates_times">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-javascript.js"></script><script src="../../../../site.js"></script></body></html>

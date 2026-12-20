@@ -1,0 +1,412 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Using shadow DOM</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="web_components/using_shadow_dom"><main><h1>Using shadow DOM</h1><p>An important aspect of custom elements is encapsulation, because a custom element, by definition, is a piece of reusable functionality: it might be dropped into any web page and be expected to work. So it's important that code running in the page should not be able to accidentally break a custom element by modifying its internal implementation. Shadow DOM enables you to attach a DOM tree to an element, and have the internals of this tree hidden from JavaScript and CSS running in the page.</p>
+<p>This article covers the basics of using the shadow DOM.</p>
+<h2 id="high-level_view">High-level view</h2>
+<p>This article assumes you are already familiar with the concept of the <a href="../../document_object_model/index.html">DOM (Document Object Model)</a> — a tree-like structure of connected nodes that represents the different elements and strings of text appearing in a markup document (usually an HTML document in the case of web documents). As an example, consider the following HTML fragment:</p>
+<pre><code class="language-html">&lt;html lang=&quot;en-US&quot;&gt;
+  &lt;head&gt;
+    &lt;meta charset=&quot;utf-8&quot; /&gt;
+    &lt;title&gt;DOM example&lt;/title&gt;
+  &lt;/head&gt;
+  &lt;body&gt;
+    &lt;section&gt;
+      &lt;img src=&quot;dinosaur.png&quot; alt=&quot;A red Tyrannosaurus Rex.&quot; /&gt;
+      &lt;p&gt;
+        Here we will add a link to the
+        &lt;a href=&quot;https://www.mozilla.org/&quot;&gt;Mozilla homepage&lt;/a&gt;
+      &lt;/p&gt;
+    &lt;/section&gt;
+  &lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+<p>This fragment produces the following DOM structure (excluding whitespace-only text nodes):</p>
+<pre><code class="language-plain">- HTML
+    - HEAD
+        - META charset=&quot;utf-8&quot;
+        - TITLE
+            - #text: DOM example
+    - BODY
+        - SECTION
+            - IMG src=&quot;dinosaur.png&quot; alt=&quot;A red Tyrannosaurus Rex.&quot;
+            - P
+                - #text: Here we will add a link to the
+                - A href=&quot;https://www.mozilla.org/&quot;
+                    - #text: Mozilla homepage
+</code></pre>
+<p><em>Shadow</em> DOM allows hidden DOM trees to be attached to elements in the regular DOM tree — this shadow DOM tree starts with a shadow root, underneath which you can attach any element, in the same way as the normal DOM.</p>
+<p><img src="shadowdom.svg" alt="SVG version of the diagram showing the interaction of document, shadow root and shadow host." /></p>
+<p>There are some bits of shadow DOM terminology to be aware of:</p>
+<ul>
+<li><strong>Shadow host</strong>: The regular DOM node that the shadow DOM is attached to.</li>
+<li><strong>Shadow tree</strong>: The DOM tree inside the shadow DOM.</li>
+<li><strong>Shadow boundary</strong>: the place where the shadow DOM ends, and the regular DOM begins.</li>
+<li><strong>Shadow root</strong>: The root node of the shadow tree.</li>
+</ul>
+<p>You can affect the nodes in the shadow DOM in exactly the same way as non-shadow nodes — for example appending children or setting attributes, styling individual nodes using element.style.foo, or adding style to the entire shadow DOM tree inside a <a href="../../../html/reference/elements/style/index.html"><code>&lt;style&gt;</code></a> element. The difference is that none of the code inside a shadow DOM can affect anything outside it, allowing for handy encapsulation.</p>
+<p>Before shadow DOM was made available to web developers, browsers were already using it to encapsulate the inner structure of an element. Think for example of a <a href="../../../html/reference/elements/video/index.html"><code>&lt;video&gt;</code></a> element, with the default browser controls exposed. All you see in the DOM is the <code>&lt;video&gt;</code> element, but it contains a series of buttons and other controls inside its shadow DOM. The shadow DOM spec enables you to manipulate the shadow DOM of your own custom elements.</p>
+<h3 id="attribute_inheritance">Attribute inheritance</h3>
+<p>Language and text directionality, set using <a href="../../../html/reference/global_attributes/lang/index.html"><code>lang</code></a> and <a href="../../../html/reference/global_attributes/dir/index.html"><code>dir</code></a>, are generally inherited from an element's parent node. When that parent is a shadow root, they are inherited from the shadow host instead.</p>
+<p>Assigning an element to a <a href="../../../html/reference/elements/slot/index.html"><code>&lt;slot&gt;</code></a> does not change its parent node, so an assigned element inherits from its parent outside the shadow tree, not from the slot. The slot and its fallback content inherit within the shadow tree, like any other element there:</p>
+<pre><code class="language-html">&lt;div dir=&quot;rtl&quot; lang=&quot;ar&quot;&gt;
+  &lt;!-- my-element's shadow tree:
+    &lt;div dir=&quot;ltr&quot; lang=&quot;en&quot;&gt;&lt;slot&gt;&lt;/slot&gt;&lt;/div&gt; --&gt;
+  &lt;my-element&gt;&lt;span&gt;Assigned content&lt;/span&gt;&lt;/my-element&gt;
+&lt;/div&gt;
+</code></pre>
+<p>The <code>&lt;span&gt;</code> matches <code>:dir(rtl)</code> and <code>:lang(ar)</code>, inherited from the <code>&lt;div&gt;</code> containing <code>&lt;my-element&gt;</code>. The <code>&lt;slot&gt;</code> matches <code>:dir(ltr)</code> and <code>:lang(en)</code>, inherited from its parent in the shadow tree.</p>
+<blockquote>
+<p><strong>Note:</strong>
+CSS inherits the <a href="../../../css/reference/properties/direction/index.html"><code>direction</code></a> property through the flattened tree, so an assigned element with no <code>dir</code> attribute of its own is <em>rendered</em> using the direction in effect at the slot, even though <a href="../../../css/reference/selectors/_colon_dir/index.html"><code>:dir</code></a> reports the direction inherited from its parent node.</p>
+</blockquote>
+<h2 id="creating_a_shadow_dom">Creating a shadow DOM</h2>
+<h3 id="imperatively_with_javascript">Imperatively with JavaScript</h3>
+<p>The following page contains two elements, a <a href="../../../html/reference/elements/div/index.html"><code>&lt;div&gt;</code></a> element with an <a href="../../../html/reference/global_attributes/id/index.html"><code>id</code></a> of <code>&quot;host&quot;</code>, and a <a href="../../../html/reference/elements/span/index.html"><code>&lt;span&gt;</code></a> element containing some text:</p>
+<pre><code class="language-html">&lt;div id=&quot;host&quot;&gt;&lt;/div&gt;
+&lt;span&gt;I'm not in the shadow DOM&lt;/span&gt;
+</code></pre>
+<p>We're going to use the <code>&quot;host&quot;</code> element as the shadow host. We call <a href="../../element/attachshadow/index.html"><code>attachShadow()</code></a> on the host to create the shadow DOM, and can then add nodes to the shadow DOM just like we would to the main DOM. In this example we add a single <code>&lt;span&gt;</code> element:</p>
+<pre><code class="language-js">const host = document.querySelector(&quot;#host&quot;);
+const shadow = host.attachShadow({ mode: &quot;open&quot; });
+const span = document.createElement(&quot;span&quot;);
+span.textContent = &quot;I'm in the shadow DOM&quot;;
+shadow.appendChild(span);
+</code></pre>
+<p>The result looks like this:</p>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:260px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;div id=&quot;host&quot;&gt;&lt;/div&gt;
+&lt;span&gt;I&#x27;m not in the shadow DOM&lt;/span&gt;
+&lt;script&gt;const host = document.querySelector(&quot;#host&quot;);
+const shadow = host.attachShadow({ mode: &quot;open&quot; });
+const span = document.createElement(&quot;span&quot;);
+span.textContent = &quot;I&#x27;m in the shadow DOM&quot;;
+shadow.appendChild(span);
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<h3 id="declaratively_with_html">Declaratively with HTML</h3>
+<p>Creating a shadow DOM via JavaScript API might be a good option for client-side rendered applications. For other applications, a server-side rendered UI might have better performance and, therefore, a better user experience. In such cases, you can use the <a href="../../../html/reference/elements/template/index.html"><code>&lt;template&gt;</code></a> element to declaratively define the shadow DOM. The key to this behavior is the <a href="https://developer.mozilla.org/en-US/docs/Glossary/enumerated">enumerated</a> <code>shadowrootmode</code> attribute, which can be set to either <code>open</code> or <code>closed</code>, the same values as the <code>mode</code> option of <a href="../../element/attachshadow/index.html"><code>attachShadow()</code></a> method.</p>
+<pre><code class="language-html">&lt;div id=&quot;host&quot;&gt;
+  &lt;template shadowrootmode=&quot;open&quot;&gt;
+    &lt;span&gt;I'm in the shadow DOM&lt;/span&gt;
+  &lt;/template&gt;
+&lt;/div&gt;
+</code></pre>
+<p><a href="https://mdn.github.io/dom-examples/shadow-dom/shadowrootmode/simple.html">Open the live example (needs internet)</a></p>
+<blockquote>
+<p><strong>Note:</strong>
+By default, contents of <code>&lt;template&gt;</code> are not displayed. In this case, because the <code>shadowrootmode=&quot;open&quot;</code> was included, the shadow root is rendered. In supporting browsers, the visible contents within that shadow root are displayed.</p>
+</blockquote>
+<p>After the browser parses the HTML, it replaces <a href="../../../html/reference/elements/template/index.html"><code>&lt;template&gt;</code></a> element with its content wrapped in a <a href="https://developer.mozilla.org/en-US/docs/Glossary/Shadow_tree">shadow root</a> that's attached to the parent element, the <code>&lt;div id=&quot;host&quot;&gt;</code> in our example. The resulting DOM tree looks like this (there's no <code>&lt;template&gt;</code> element in the DOM tree):</p>
+<pre><code class="language-plain">- DIV id=&quot;host&quot;
+  - #shadow-root
+    - SPAN
+      - #text: I'm in the shadow DOM
+</code></pre>
+<p>Note that in addition to the <code>shadowrootmode</code>, you can use <code>&lt;template&gt;</code> attributes such as <code>shadowrootclonable</code> and <code>shadowrootdelegatesfocus</code> to specify other properties of the generated shadow root.</p>
+<h2 id="encapsulation_from_javascript">Encapsulation from JavaScript</h2>
+<p>So far this might not look like much. But let's see what happens if code running in the page tries to access elements in the shadow DOM.</p>
+<p>This page is just like the last one, except we've added two <a href="../../../html/reference/elements/button/index.html"><code>&lt;button&gt;</code></a> elements.</p>
+<pre><code class="language-html">&lt;div id=&quot;host&quot;&gt;&lt;/div&gt;
+&lt;span&gt;I'm not in the shadow DOM&lt;/span&gt;
+&lt;br /&gt;
+
+&lt;button id=&quot;upper&quot; type=&quot;button&quot;&gt;Uppercase span elements&lt;/button&gt;
+&lt;button id=&quot;reload&quot; type=&quot;button&quot;&gt;Reload&lt;/button&gt;
+</code></pre>
+<p>Clicking the &quot;Uppercase span elements&quot; button finds all <code>&lt;span&gt;</code> elements in the page and changes their text to uppercase.
+Clicking the &quot;Reload&quot; button just reloads the page, so you can try again.</p>
+<pre><code class="language-js">const host = document.querySelector(&quot;#host&quot;);
+const shadow = host.attachShadow({ mode: &quot;open&quot; });
+const span = document.createElement(&quot;span&quot;);
+span.textContent = &quot;I'm in the shadow DOM&quot;;
+shadow.appendChild(span);
+
+const upper = document.querySelector(&quot;button#upper&quot;);
+upper.addEventListener(&quot;click&quot;, () =&gt; {
+  const spans = Array.from(document.querySelectorAll(&quot;span&quot;));
+  for (const span of spans) {
+    span.textContent = span.textContent.toUpperCase();
+  }
+});
+
+const reload = document.querySelector(&quot;#reload&quot;);
+reload.addEventListener(&quot;click&quot;, () =&gt; document.location.reload());
+</code></pre>
+<p>If you click &quot;Uppercase span elements&quot;, you'll see that <a href="../../document/queryselectorall/index.html"><code>Document.querySelectorAll()</code></a> doesn't find the elements in our shadow DOM: they are effectively hidden from JavaScript in the page:</p>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:260px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;div id=&quot;host&quot;&gt;&lt;/div&gt;
+&lt;span&gt;I&#x27;m not in the shadow DOM&lt;/span&gt;
+&lt;br /&gt;
+
+&lt;button id=&quot;upper&quot; type=&quot;button&quot;&gt;Uppercase span elements&lt;/button&gt;
+&lt;button id=&quot;reload&quot; type=&quot;button&quot;&gt;Reload&lt;/button&gt;
+&lt;script&gt;const host = document.querySelector(&quot;#host&quot;);
+const shadow = host.attachShadow({ mode: &quot;open&quot; });
+const span = document.createElement(&quot;span&quot;);
+span.textContent = &quot;I&#x27;m in the shadow DOM&quot;;
+shadow.appendChild(span);
+
+const upper = document.querySelector(&quot;button#upper&quot;);
+upper.addEventListener(&quot;click&quot;, () =&gt; {
+  const spans = Array.from(document.querySelectorAll(&quot;span&quot;));
+  for (const span of spans) {
+    span.textContent = span.textContent.toUpperCase();
+  }
+});
+
+const reload = document.querySelector(&quot;#reload&quot;);
+reload.addEventListener(&quot;click&quot;, () =&gt; document.location.reload());
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<h2 id="element.shadowroot_and_the_mode_option">Element.shadowRoot and the &quot;mode&quot; option</h2>
+<p>In the example above, we pass an argument <code>{ mode: &quot;open&quot; }</code> to <code>attachShadow()</code>. With <code>mode</code> set to <code>&quot;open&quot;</code>, the JavaScript in the page is able to access the internals of your shadow DOM through the <a href="../../element/shadowroot/index.html"><code>shadowRoot</code></a> property of the shadow host.</p>
+<p>In this example, as before, the HTML contains the shadow host, a <code>&lt;span&gt;</code> element in the main DOM tree, and two buttons:</p>
+<pre><code class="language-html">&lt;div id=&quot;host&quot;&gt;&lt;/div&gt;
+&lt;span&gt;I'm not in the shadow DOM&lt;/span&gt;
+&lt;br /&gt;
+
+&lt;button id=&quot;upper&quot; type=&quot;button&quot;&gt;Uppercase shadow DOM span elements&lt;/button&gt;
+&lt;button id=&quot;reload&quot; type=&quot;button&quot;&gt;Reload&lt;/button&gt;
+</code></pre>
+<p>This time the &quot;Uppercase&quot; button uses <code>shadowRoot</code> to find the <code>&lt;span&gt;</code> elements in the DOM:</p>
+<pre><code class="language-js">const host = document.querySelector(&quot;#host&quot;);
+const shadow = host.attachShadow({ mode: &quot;open&quot; });
+const span = document.createElement(&quot;span&quot;);
+span.textContent = &quot;I'm in the shadow DOM&quot;;
+shadow.appendChild(span);
+
+const upper = document.querySelector(&quot;button#upper&quot;);
+upper.addEventListener(&quot;click&quot;, () =&gt; {
+  const spans = Array.from(host.shadowRoot.querySelectorAll(&quot;span&quot;));
+  for (const span of spans) {
+    span.textContent = span.textContent.toUpperCase();
+  }
+});
+
+const reload = document.querySelector(&quot;#reload&quot;);
+reload.addEventListener(&quot;click&quot;, () =&gt; document.location.reload());
+</code></pre>
+<p>This time, the JavaScript running in the page can access the shadow DOM internals:</p>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:260px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;div id=&quot;host&quot;&gt;&lt;/div&gt;
+&lt;span&gt;I&#x27;m not in the shadow DOM&lt;/span&gt;
+&lt;br /&gt;
+
+&lt;button id=&quot;upper&quot; type=&quot;button&quot;&gt;Uppercase shadow DOM span elements&lt;/button&gt;
+&lt;button id=&quot;reload&quot; type=&quot;button&quot;&gt;Reload&lt;/button&gt;
+&lt;script&gt;const host = document.querySelector(&quot;#host&quot;);
+const shadow = host.attachShadow({ mode: &quot;open&quot; });
+const span = document.createElement(&quot;span&quot;);
+span.textContent = &quot;I&#x27;m in the shadow DOM&quot;;
+shadow.appendChild(span);
+
+const upper = document.querySelector(&quot;button#upper&quot;);
+upper.addEventListener(&quot;click&quot;, () =&gt; {
+  const spans = Array.from(host.shadowRoot.querySelectorAll(&quot;span&quot;));
+  for (const span of spans) {
+    span.textContent = span.textContent.toUpperCase();
+  }
+});
+
+const reload = document.querySelector(&quot;#reload&quot;);
+reload.addEventListener(&quot;click&quot;, () =&gt; document.location.reload());
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<p>The <code>{mode: &quot;open&quot;}</code> argument gives the page a way to break the encapsulation of your shadow DOM. If you don't want to give the page this ability, pass <code>{mode: &quot;closed&quot;}</code> instead, and then <code>shadowRoot</code> returns <code>null</code>.</p>
+<p>However, you should not consider this a strong security mechanism, because there are ways it can be evaded, for example by browser extensions running in the page. It's more of an indication that the page should not access the internals of your shadow DOM tree.</p>
+<h2 id="encapsulation_from_css">Encapsulation from CSS</h2>
+<p>In this version of the page, the HTML is the same as the original:</p>
+<pre><code class="language-html">&lt;div id=&quot;host&quot;&gt;&lt;/div&gt;
+&lt;span&gt;I'm not in the shadow DOM&lt;/span&gt;
+</code></pre>
+<p>In the JavaScript, we create the shadow DOM:</p>
+<pre><code class="language-js">const host = document.querySelector(&quot;#host&quot;);
+const shadow = host.attachShadow({ mode: &quot;open&quot; });
+const span = document.createElement(&quot;span&quot;);
+span.textContent = &quot;I'm in the shadow DOM&quot;;
+shadow.appendChild(span);
+</code></pre>
+<p>This time, we'll have some CSS targeting <code>&lt;span&gt;</code> elements in the page:</p>
+<pre><code class="language-css">span {
+  color: blue;
+  border: 1px solid black;
+}
+</code></pre>
+<p>The page CSS does not affect nodes inside the shadow DOM:</p>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:260px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}span {
+  color: blue;
+  border: 1px solid black;
+}
+&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;div id=&quot;host&quot;&gt;&lt;/div&gt;
+&lt;span&gt;I&#x27;m not in the shadow DOM&lt;/span&gt;
+&lt;script&gt;const host = document.querySelector(&quot;#host&quot;);
+const shadow = host.attachShadow({ mode: &quot;open&quot; });
+const span = document.createElement(&quot;span&quot;);
+span.textContent = &quot;I&#x27;m in the shadow DOM&quot;;
+shadow.appendChild(span);
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<h2 id="applying_styles_inside_the_shadow_dom">Applying styles inside the shadow DOM</h2>
+<p>In this section we'll look at two different ways to apply styles inside a shadow DOM tree:</p>
+<ul>
+<li><a href="#constructable_stylesheets"><em>Programmatically</em></a>, by constructing a <a href="../../cssstylesheet/index.html"><code>CSSStyleSheet</code></a> object and attaching it to the shadow root.</li>
+<li><a href="#adding_style_elements_in_template_declarations"><em>Declaratively</em></a>, by adding a <a href="../../../html/reference/elements/style/index.html"><code>&lt;style&gt;</code></a> element in a <a href="../../../html/reference/elements/template/index.html"><code>&lt;template&gt;</code></a> element's declaration.</li>
+</ul>
+<p>In both cases, the styles defined in the shadow DOM tree are scoped to that tree, so just as page styles don't affect elements in the shadow DOM, shadow DOM styles don't affect elements in the rest of the page.</p>
+<h3 id="constructable_stylesheets">Constructable stylesheets</h3>
+<p>To style page elements in the shadow DOM with constructable stylesheets, we can:</p>
+<ol>
+<li>Create an empty <a href="../../cssstylesheet/index.html"><code>CSSStyleSheet</code></a> object</li>
+<li>Set its content using <a href="../../cssstylesheet/replace/index.html"><code>CSSStyleSheet.replace()</code></a> or <a href="../../cssstylesheet/replacesync/index.html"><code>CSSStyleSheet.replaceSync()</code></a></li>
+<li>Add it to the shadow root by assigning it to <a href="../../shadowroot/adoptedstylesheets/index.html"><code>ShadowRoot.adoptedStyleSheets</code></a></li>
+</ol>
+<p>Rules defined in the <code>CSSStyleSheet</code> will be scoped to the shadow DOM tree, as well as any other DOM trees to which we have assigned it.</p>
+<p>Here, again, is the HTML containing our host and a <code>&lt;span&gt;</code>:</p>
+<pre><code class="language-html">&lt;div id=&quot;host&quot;&gt;&lt;/div&gt;
+&lt;span&gt;I'm not in the shadow DOM&lt;/span&gt;
+</code></pre>
+<p>This time we will create the shadow DOM and assign a <code>CSSStyleSheet</code> object to it:</p>
+<pre><code class="language-js">const sheet = new CSSStyleSheet();
+sheet.replaceSync(&quot;span { color: red; border: 2px dotted black;}&quot;);
+
+const host = document.querySelector(&quot;#host&quot;);
+
+const shadow = host.attachShadow({ mode: &quot;open&quot; });
+shadow.adoptedStyleSheets = [sheet];
+
+const span = document.createElement(&quot;span&quot;);
+span.textContent = &quot;I'm in the shadow DOM&quot;;
+shadow.appendChild(span);
+</code></pre>
+<p>The styles defined in the shadow DOM tree are not applied in the rest of the page:</p>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:260px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;div id=&quot;host&quot;&gt;&lt;/div&gt;
+&lt;span&gt;I&#x27;m not in the shadow DOM&lt;/span&gt;
+&lt;script&gt;const sheet = new CSSStyleSheet();
+sheet.replaceSync(&quot;span { color: red; border: 2px dotted black;}&quot;);
+
+const host = document.querySelector(&quot;#host&quot;);
+
+const shadow = host.attachShadow({ mode: &quot;open&quot; });
+shadow.adoptedStyleSheets = [sheet];
+
+const span = document.createElement(&quot;span&quot;);
+span.textContent = &quot;I&#x27;m in the shadow DOM&quot;;
+shadow.appendChild(span);
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<h3 id="adding_style_elements_in_template_declarations">Adding <code>&lt;style&gt;</code> elements in <code>&lt;template&gt;</code> declarations</h3>
+<p>An alternative to constructing <code>CSSStyleSheet</code> objects is to include a <a href="../../../html/reference/elements/style/index.html"><code>&lt;style&gt;</code></a> element inside the <a href="../../../html/reference/elements/template/index.html"><code>&lt;template&gt;</code></a> element used to define a web component.</p>
+<p>In this case the HTML includes the <code>&lt;template&gt;</code> declaration</p>
+<pre><code class="language-html">&lt;template id=&quot;my-element&quot;&gt;
+  &lt;style&gt;
+    span {
+      color: red;
+      border: 2px dotted black;
+    }
+  &lt;/style&gt;
+  &lt;span&gt;I'm in the shadow DOM&lt;/span&gt;
+&lt;/template&gt;
+
+&lt;div id=&quot;host&quot;&gt;&lt;/div&gt;
+&lt;span&gt;I'm not in the shadow DOM&lt;/span&gt;
+</code></pre>
+<p>In the JavaScript, we will create the shadow DOM and add the content of the <code>&lt;template&gt;</code> to it:</p>
+<pre><code class="language-js">const host = document.querySelector(&quot;#host&quot;);
+const shadow = host.attachShadow({ mode: &quot;open&quot; });
+const template = document.getElementById(&quot;my-element&quot;);
+
+shadow.appendChild(template.content);
+</code></pre>
+<p>Again, the styles defined in the <code>&lt;template&gt;</code> are applied only within the shadow DOM tree, and not in the rest of the page:</p>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:260px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;template id=&quot;my-element&quot;&gt;
+  &lt;style&gt;
+    span {
+      color: red;
+      border: 2px dotted black;
+    }
+  &lt;/style&gt;
+  &lt;span&gt;I&#x27;m in the shadow DOM&lt;/span&gt;
+&lt;/template&gt;
+
+&lt;div id=&quot;host&quot;&gt;&lt;/div&gt;
+&lt;span&gt;I&#x27;m not in the shadow DOM&lt;/span&gt;
+&lt;script&gt;const host = document.querySelector(&quot;#host&quot;);
+const shadow = host.attachShadow({ mode: &quot;open&quot; });
+const template = document.getElementById(&quot;my-element&quot;);
+
+shadow.appendChild(template.content);
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<h3 id="choosing_between_programmatic_and_declarative_options">Choosing between programmatic and declarative options</h3>
+<p>Which of these options to use is dependent on your application and personal preference.</p>
+<p>Creating a <code>CSSStyleSheet</code> and assigning it to the shadow root using <code>adoptedStyleSheets</code> allows you to create a single stylesheet and share it among many DOM trees. For example, a component library could create a single stylesheet and then share it among all the custom elements belonging to that library. The browser will parse that stylesheet once. Also, you can make dynamic changes to the stylesheet and have them propagate to all components that use the sheet.</p>
+<p>The approach of attaching a <code>&lt;style&gt;</code> element is great if you want to be declarative, have few styles, and don't need to share styles across different components.</p>
+<h2 id="shadow_dom_and_custom_elements">Shadow DOM and custom elements</h2>
+<p>Without the encapsulation provided by shadow DOM, <a href="../using_custom_elements/index.html">custom elements</a> would be impossibly fragile. It would be too easy for a page to accidentally break a custom element's behavior or layout by running some page JavaScript or CSS. As a custom element developer, you'd never know whether the selectors applicable inside your custom element conflicted with those that applied in a page that chose to use your custom element.</p>
+<p>Custom elements are implemented as a class which extends either the base <a href="../../htmlelement/index.html"><code>HTMLElement</code></a> or a built-in HTML element such as <a href="../../htmlparagraphelement/index.html"><code>HTMLParagraphElement</code></a>. Typically, the custom element itself is a shadow host, and the element creates multiple elements under that root, to provide the internal implementation of the element.</p>
+<p>The example below creates a <code>&lt;filled-circle&gt;</code> custom element that just renders a circle filled with a solid color.</p>
+<pre><code class="language-js">class FilledCircle extends HTMLElement {
+  constructor() {
+    super();
+  }
+  connectedCallback() {
+    // Create a shadow root
+    // The custom element itself is the shadow host
+    const shadow = this.attachShadow({ mode: &quot;open&quot; });
+
+    // create the internal implementation
+    const svg = document.createElementNS(&quot;http://www.w3.org/2000/svg&quot;, &quot;svg&quot;);
+    const circle = document.createElementNS(
+      &quot;http://www.w3.org/2000/svg&quot;,
+      &quot;circle&quot;,
+    );
+    circle.setAttribute(&quot;cx&quot;, &quot;50&quot;);
+    circle.setAttribute(&quot;cy&quot;, &quot;50&quot;);
+    circle.setAttribute(&quot;r&quot;, &quot;50&quot;);
+    circle.setAttribute(&quot;fill&quot;, this.getAttribute(&quot;color&quot;));
+    svg.appendChild(circle);
+
+    shadow.appendChild(svg);
+  }
+}
+
+customElements.define(&quot;filled-circle&quot;, FilledCircle);
+</code></pre>
+<pre><code class="language-html">&lt;filled-circle color=&quot;blue&quot;&gt;&lt;/filled-circle&gt;
+</code></pre>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:190px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;filled-circle color=&quot;blue&quot;&gt;&lt;/filled-circle&gt;
+&lt;script&gt;class FilledCircle extends HTMLElement {
+  constructor() {
+    super();
+  }
+  connectedCallback() {
+    // Create a shadow root
+    // The custom element itself is the shadow host
+    const shadow = this.attachShadow({ mode: &quot;open&quot; });
+
+    // create the internal implementation
+    const svg = document.createElementNS(&quot;http://www.w3.org/2000/svg&quot;, &quot;svg&quot;);
+    const circle = document.createElementNS(
+      &quot;http://www.w3.org/2000/svg&quot;,
+      &quot;circle&quot;,
+    );
+    circle.setAttribute(&quot;cx&quot;, &quot;50&quot;);
+    circle.setAttribute(&quot;cy&quot;, &quot;50&quot;);
+    circle.setAttribute(&quot;r&quot;, &quot;50&quot;);
+    circle.setAttribute(&quot;fill&quot;, this.getAttribute(&quot;color&quot;));
+    svg.appendChild(circle);
+
+    shadow.appendChild(svg);
+  }
+}
+
+customElements.define(&quot;filled-circle&quot;, FilledCircle);
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<p>For more examples, illustrating different aspects of custom element implementation, see our <a href="../using_custom_elements/index.html">guide to custom elements</a>.</p>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../using_custom_elements/index.html">Using custom elements</a></li>
+<li><a href="../using_templates_and_slots/index.html">Using templates and slots</a></li>
+<li><a href="../../element/attachshadow/index.html"><code>Element.attachShadow()</code></a></li>
+<li><a href="../../shadowroot/adoptedstylesheets/index.html"><code>ShadowRoot.adoptedStyleSheets</code></a></li>
+<li><a href="../../cssstylesheet/replace/index.html"><code>CSSStyleSheet.replace()</code></a></li>
+<li><a href="../../cssstylesheet/replacesync/index.html"><code>CSSStyleSheet.replaceSync()</code></a></li>
+<li><a href="../../../html/reference/elements/template/index.html"><code>&lt;template&gt;</code></a></li>
+<li><a href="../../../css/guides/scoping/index.html">CSS scoping</a> module</li>
+<li><a href="../../../css/reference/selectors/_colon_host/index.html"><code>:host</code></a></li>
+<li><a href="../../../css/reference/selectors/_colon_host_function/index.html"><code>:host()</code></a></li>
+<li><a href="../../../css/reference/selectors/_colon_host-context/index.html"><code>:host-context()</code></a></li>
+<li><a href="../../../css/reference/selectors/_doublecolon_slotted/index.html"><code>::slotted()</code></a></li>
+<li><a href="../../../css/guides/shadow_parts/index.html">CSS shadow parts</a> module</li>
+<li><a href="../../../css/reference/selectors/_doublecolon_part/index.html"><code>::part</code></a></li>
+</ul>
+<hr><p class="meta">“Using shadow DOM” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_components/Using_shadow_DOM/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_components/Using_shadow_DOM">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

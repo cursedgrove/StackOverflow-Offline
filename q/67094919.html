@@ -1,0 +1,132 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to fix dark mode background color flicker in NextJS?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/colors-fonts-and-dark-mode.html">Colors, fonts and dark mode</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to fix dark mode background color flicker in NextJS?</h1>
+<p class="meta"><b>7 votes</b> · asked 2021-04-14 by kyle_aoki · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">next.js</span><span class="tag">themes</span><span class="tag">user-experience</span> · <a href="https://stackoverflow.com/questions/67094919/how-to-fix-dark-mode-background-color-flicker-in-nextjs">original on Stack Overflow</a></p>
+<p>So my issue is that Next.js does not have access to <code>localStorage</code> on the client side and thus will ship HTML that by default either does or does not have <code>class=&quot;dark&quot;</code>.</p>
+<p>This means that when the user reloads the page, <code>&lt;html&gt;</code> briefly does not have <code>class=&quot;dark&quot;</code>, causing a flash of light background color, before some javascript executes and <code>class=&quot;dark&quot;</code> gets added to <code>&lt;html&gt;</code>. If I ship the HTML with <code>class=&quot;dark&quot;</code>, the same problem occurs but in reverse: then light mode users will experience a flash of dark background color before <code>class=&quot;dark&quot;</code> gets removed from <code>&lt;html&gt;</code>.</p>
+<p>Is there a way of executing some javascript <em>before</em> the page renders? Then I would be able to add or not add <code>class=&quot;dark&quot;</code> to <code>&lt;html&gt;</code> based on the user's <code>localStorage</code>.</p>
+
+<div class="ans acc"><p class="meta"><b>6 votes</b> · ✔ accepted answer · by Andrew Ross · 2021-04-14 · <a href="https://stackoverflow.com/a/67099496">original</a></p><p>Sure, add a <code>noflash.js</code> file to your public directory with the following contents</p>
+<pre class="lang-js prettyprint-override"><code>(function () {
+    // Change these if you use something different in your hook.
+    var storageKey = 'darkMode';
+    var classNameDark = 'dark-mode';
+    var classNameLight = 'light-mode';
+
+    function setClassOnDocumentBody(darkMode) {
+        document.body.classList.add(darkMode ? classNameDark : classNameLight);
+        document.body.classList.remove(darkMode ? classNameLight : classNameDark);
+    }
+
+    var preferDarkQuery = '(prefers-color-scheme: dark)';
+    var mql = window.matchMedia(preferDarkQuery);
+    var supportsColorSchemeQuery = mql.media === preferDarkQuery;
+    var localStorageTheme = null;
+    try {
+        localStorageTheme = localStorage.getItem(storageKey);
+    } catch (err) {}
+    var localStorageExists = localStorageTheme !== null;
+    if (localStorageExists) {
+        localStorageTheme = JSON.parse(localStorageTheme);
+    }
+
+    // Determine the source of truth
+    if (localStorageExists) {
+        // source of truth from localStorage
+        setClassOnDocumentBody(localStorageTheme);
+    } else if (supportsColorSchemeQuery) {
+        // source of truth from system
+        setClassOnDocumentBody(mql.matches);
+        localStorage.setItem(storageKey, mql.matches);
+    } else {
+        // source of truth from document.body
+        var isDarkMode = document.body.classList.contains(classNameDark);
+        localStorage.setItem(storageKey, JSON.stringify(isDarkMode));
+    }
+})();
+
+// https://github.com/donavon/use-dark-mode/blob/develop/noflash.js.txt
+</code></pre>
+<p>Then, add the following <code>script src</code> tag to the returned contents wrapped within the <code>Head</code> class of your <code>pages/_document</code> file</p>
+<pre><code>import Document, {
+    Head,
+    Html,
+    Main,
+    NextScript,
+    DocumentContext
+} from 'next/document';
+
+class MyDocument extends Document {
+    static async getInitialProps(ctx: DocumentContext) {
+        const initialProps = await Document.getInitialProps(ctx);
+        return { ...initialProps };
+    }
+    render() {
+        return (
+            &lt;Html lang='en-US'&gt;
+                &lt;Head&gt;
+                    &lt;meta charSet='utf-8' /&gt;
+                    &lt;script type=&quot;text/javascript&quot; src='/noflash.js' /&gt;
+                &lt;/Head&gt;
+                &lt;body className='loading'&gt;
+                    &lt;Main /&gt;
+                    &lt;NextScript /&gt;
+                &lt;/body&gt;
+            &lt;/Html&gt;
+        );
+    }
+}
+
+export default MyDocument;
+
+</code></pre>
+<p>This above approach works, but the following works perfectly with Nextv10+. It only requires the addition of the following config to your root next.config.js file.</p>
+<p><code>next.config.js</code></p>
+<pre class="lang-js prettyprint-override"><code>module.exports = {
+  env: {
+    noflash: fs.readFileSync('/noflash.js').toString()
+  }
+}
+</code></pre>
+<p>Then, change the following script tag in your <code>pages/_document</code> file as indicated below</p>
+<p><code>before</code></p>
+<pre class="lang-js prettyprint-override"><code>//
+        &lt;Head&gt;
+            &lt;meta charSet='utf-8' /&gt;
+            &lt;script type=&quot;text/javascript&quot; src='/noflash.js' /&gt;
+        &lt;/Head&gt;
+//
+</code></pre>
+<p><code>after</code></p>
+<pre class="lang-js prettyprint-override"><code>//
+        &lt;Head&gt;
+            &lt;meta charSet='utf-8' /&gt;
+            &lt;script type=&quot;text/javascript&quot; dangerouslySetInnerHTML={{ __html: process.env.noflash}} /&gt;
+        &lt;/Head&gt;
+//
+</code></pre>
+<p><a href="https://github.com/DopamineDriven/asross-portfolio" rel="noreferrer">Link to a repo where I use the first approach</a> (from autumn 2020, before tailwindcss had built in dark mode support)</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by beijingjazzpanda · 2022-10-19 · <a href="https://stackoverflow.com/a/74134368">original</a></p><p>My workaround is by conditional rendering in the first render,</p>
+<pre><code>function MyApp() {
+    const [theme, setTheme] = useState(null);
+
+    useEffect(() =&gt; {
+        let theme = localStorage.getItem('theme') || 'light';
+        setTheme(theme);
+    }, []);
+
+    if (!theme) {
+        return; // `theme` is null in the first render
+    }
+
+    return (
+        &lt;Component {...pageProps} /&gt;
+    );
+}
+</code></pre>
+<p>for more detail, please see <a href="https://stackoverflow.com/questions/56854429/how-do-i-make-sure-my-first-render-with-react-has-a-value-from-localstorage/74134298#74134298">my answer</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Faris Marouane · 2024-11-12 · <a href="https://stackoverflow.com/a/79182368">original</a></p><p>There's a simpler solution I believe that I found in this medium article: <a href="https://kulembetov.medium.com/preventing-flash-of-unstyled-content-fouc-in-next-js-applications-61b9a878f0f7" rel="nofollow noreferrer">https://kulembetov.medium.com/preventing-flash-of-unstyled-content-fouc-in-next-js-applications-61b9a878f0f7</a></p>
+<p>Basically, it consists of adding visibility: hidden; to the body element by default and then adding the visibility back client side once the main layout has mounted (like so for instance: document.body.classList.add('body-visible');</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

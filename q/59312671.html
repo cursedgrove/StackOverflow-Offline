@@ -1,0 +1,143 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mock only one function from module but leave rest with original functionality</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Mock only one function from module but leave rest with original functionality</h1>
+<p class="meta"><b>253 votes</b> · asked 2019-12-12 by spencer.sm · <span class="tag">javascript</span><span class="tag">unit-testing</span><span class="tag">jestjs</span> · <a href="https://stackoverflow.com/questions/59312671/mock-only-one-function-from-module-but-leave-rest-with-original-functionality">original on Stack Overflow</a></p>
+<p>I only want to mock a single function (named export) from a module but leave the rest of the module functions intact.</p>
+
+<p>Using <code>jest.mock('package-name')</code> makes all exported functions mocks, which I don't want.</p>
+
+<p>I tried spreading the named exports back into the mock object...</p>
+
+<pre><code>import * as utils from './utilities.js';
+
+jest.mock(utils, () =&gt; ({
+  ...utils
+  speak: jest.fn(),
+}));
+
+</code></pre>
+
+<p>but got this error:</p>
+
+<blockquote>
+  <p>The module factory of <code>jest.mock()</code> is not allowed to reference any out-of-scope variables.</p>
+</blockquote>
+
+<div class="ans"><p class="meta"><b>348 votes</b> · by Popsicle · 2020-10-17 · <a href="https://stackoverflow.com/a/64401168">original</a></p><p>The highlight of this answer is <strong>jest.requireActual()</strong>, this is a very useful utility that says to jest that &quot;Hey keep every original functionalities intact and import them&quot;.</p>
+<pre><code>jest.mock('./utilities.js', () =&gt; ({
+  ...jest.requireActual('./utilities.js'),
+  speak: jest.fn(),
+}));
+</code></pre>
+<p>Let's take another common scenario, you're using enzyme ShallowWrapper and it doesn't goes well with useContext() hook, so what're you gonna do? While i'm sure there are multiple ways, but this is the one I like:</p>
+<pre><code>import React from &quot;react&quot;;
+
+jest.mock(&quot;react&quot;, () =&gt; ({
+  ...jest.requireActual(&quot;react&quot;), // import and retain the original functionalities
+  useContext: jest.fn().mockReturnValue({foo: 'bar'}) // overwrite useContext
+}))
+</code></pre>
+<p>The perk of doing it this way is that you can still use
+<code>import React, { useContext } from &quot;react&quot;</code> in your original code without worrying about converting them into <strong>React.useContext()</strong> as you would if you're using <strong>jest.spyOn(React, 'useContext')</strong></p>
+</div>
+<div class="ans"><p class="meta"><b>73 votes</b> · by spencer.sm · 2019-12-12 · <a href="https://stackoverflow.com/a/59312672">original</a></p><p>The most straightforward way is to use <code>jest.spyOn</code> and then <code>.mockImplementation()</code>. This will allow all other functions in the module to continue working how they're defined.</p>
+
+<p>For packages:</p>
+
+<pre><code>import axios from 'axios';
+
+jest.spyOn(axios, 'get');
+axios.get.mockImplementation(() =&gt; { /* do thing */ });
+</code></pre>
+
+<p>For modules with named exports:</p>
+
+<pre><code>import * as utils from './utilities.js';
+
+jest.spyOn(utils, 'speak');
+utils.speak.mockImplementation(() =&gt; { /* do thing */ });
+</code></pre>
+
+<p>Docs here: <a href="https://jestjs.io/docs/en/jest-object#jestspyonobject-methodname" rel="noreferrer">https://jestjs.io/docs/en/jest-object#jestspyonobject-methodname</a></p>
+</div>
+<div class="ans"><p class="meta"><b>20 votes</b> · by Rico Kahler · 2021-11-30 · <a href="https://stackoverflow.com/a/70174052">original</a></p><p><code>jest.requireActual</code> inside of <code>jest.mock</code> seems like the way to go, however I needed to add a proxy instead of the object spread to prevent the type error <code>Cannot read properties of undefined (reading ...)</code> which can occur in certain import scenarios.</p>
+<p>This is the final result:</p>
+<pre class="lang-js prettyprint-override"><code>jest.mock('the-module-to-mock', () =&gt; {
+  const actualModule = jest.requireActual('the-module-to-mock')
+
+  return new Proxy(actualModule, {
+    get: (target, property) =&gt; {
+      switch (property) {
+        // add cases for exports you want to mock
+        // 👇👇👇
+        case 'foo': {
+          return jest.fn() // add `mockImplementation` etc
+        }
+        case 'bar': {
+          return jest.fn()
+        }
+        // fallback to the original module
+        default: {
+          return target[property]
+        }
+      }
+    },
+  })
+})
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by kkl · 2020-09-24 · <a href="https://stackoverflow.com/a/64051473">original</a></p><p>For me this worked:</p>
+<pre><code>const utils = require('./utilities.js');
+...
+jest.spyOn(utils, 'speak').mockImplementation(() =&gt; jest.fn());
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by niryo · 2022-04-06 · <a href="https://stackoverflow.com/a/71766222">original</a></p><p>I took Rico Kahler's answer and created this general purpose function:</p>
+<pre class="lang-js prettyprint-override"><code>function mockPartially(packageName: string, getMocks: (actualModule: any) =&gt; any) {
+  jest.doMock(packageName, () =&gt; {
+    const actualModule = jest.requireActual(packageName);
+    const mocks = getMocks(actualModule);
+
+    return new Proxy(actualModule, {
+      get: (target, property) =&gt; {
+        if (property in mocks) {
+          return mocks[property];
+        } else {
+          return target[property];
+        }
+      },
+    });
+  });
+}
+
+</code></pre>
+<p>and you use it like this for example to mock lodash:</p>
+<pre class="lang-js prettyprint-override"><code>mockPartially('lodash', (_actualLodash) =&gt; { //sometimes you need the actual module
+   return {
+      'isObject': () =&gt; true, //mock isObject
+      'isArray': () =&gt; true // mock isArray
+   }
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by dbailey · 2023-12-15 · <a href="https://stackoverflow.com/a/77665483">original</a></p><p>I would suggest considering that the mock be setup so that it continues to call the original until the mocks are explicitly reset and setup with the desired mock behaviour just before the test that is interested in the function being mocked.</p>
+<pre><code>jest.mock(&quot;fs&quot;, () =&gt; {
+  const originalFs = jest.requireActual(&quot;fs&quot;);
+
+  return {
+    __esModule: true,
+    ...originalFs,
+    // call original by default until specific tests as this avoids breaking
+    // any imports that might perform a readFileSync when loading.
+    readFileSync: jest.fn().mockImplementation((args) =&gt; originalFs.readFileSync(args)),
+  };
+});
+</code></pre>
+<p>To expand on why, most of the answers will work in most situations, however for any module from the core or an external library that is used by multiple other imports they can create a side effect.</p>
+<p>When you use <code>jest.mock(&quot;&lt;name&gt;&quot;)</code>, it applies before imports are actually executed. Looking at <a href="https://jestjs.io/docs/mock-functions#mocking-modules" rel="noreferrer">https://jestjs.io/docs/mock-functions#mocking-modules</a> you can see the mock is after the import, but it still works as expected. However in <a href="https://jestjs.io/docs/bypassing-module-mocks" rel="noreferrer">https://jestjs.io/docs/bypassing-module-mocks</a> the mock is created before which may not be obvious that it doesn't matter, even if afterwards jest hooks in early enough to apply the mock before what is in the import is processed.</p>
+<p>This means that anything that is imported and tries to create a concrete instance of an object to set as a module property, will get the mocked instance rather than the original.</p>
+<p>In some cases this might be what is intended, but more likely this will be surprising. By having the mock pass through to the original call initially, it allows for the function to used by other imports initial setup and can then be switched to use the needed mock implementation before testimg the function that calls it as well.</p>
+<p>Obviously if you are mocking something you've written this is less important, more for when working with libraries and frameworks that can have dependencies and behaviour you might not be fully aware of.</p>
+<p>In my case I got bitten by the context object in GitHub's <code>@actions/toolkit</code> looking to read a JSON file on load which only caused issues when the <code>GITHUB_EVENT_PATH</code> env var was set. <a href="https://github.com/actions/toolkit/blob/main/packages/github/src/context.ts" rel="noreferrer">https://github.com/actions/toolkit/blob/main/packages/github/src/context.ts</a></p>
+</div>
+<p class="meta">Showing 6 of 7 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

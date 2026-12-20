@@ -1,0 +1,191 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Create Book form</title><link rel="stylesheet" href="../../../../../../style.css"></head><body data-root="../../../../../../" data-section="course" data-tree="course" data-path="extensions/server-side/express_nodejs/forms/create_book_form"><main><h1>Create Book form</h1><p>This subarticle shows how to define a page/form to create <code>Book</code> objects. This is a little more complicated than the equivalent <code>Author</code> or <code>Genre</code> pages because we need to get and display available <code>Author</code> and <code>Genre</code> records in our <code>Book</code> form.</p>
+<h2 id="import_validation_and_sanitization_methods">Import validation and sanitization methods</h2>
+<p>Open <strong>controllers/bookController.js</strong>, and add the following line at the top of the file (before the route functions):</p>
+<pre><code class="language-js">import { body, validationResult } from &quot;express-validator&quot;;
+</code></pre>
+<h2 id="controllerget_route">Controller—get route</h2>
+<p>Find the exported <code>bookCreateGet()</code> controller method and replace it with the following code:</p>
+<pre><code class="language-js">// Display book create form on GET.
+export const bookCreateGet = async (req, res, next) =&gt; {
+  // Get all authors and genres, which we can use for adding to our book.
+  const [allAuthors, allGenres] = await Promise.all([
+    Author.find().sort({ family_name: 1 }).exec(),
+    Genre.find().sort({ name: 1 }).exec(),
+  ]);
+
+  res.render(&quot;book_form&quot;, {
+    title: &quot;Create Book&quot;,
+    authors: allAuthors,
+    genres: allGenres,
+  });
+};
+</code></pre>
+<p>This uses <code>await</code> on the result of <code>Promise.all()</code> to get all <code>Author</code> and <code>Genre</code> objects in parallel (the same approach used in <a href="../../displaying_data/index.html">Express Tutorial Part 5: Displaying library data</a>).
+These are then passed to the view <strong><code>book_form.pug</code></strong> as variables named <code>authors</code> and <code>genres</code> (along with the page <code>title</code>).</p>
+<h2 id="controllerpost_route">Controller—post route</h2>
+<p>Find the exported <code>bookCreatePost()</code> controller method and replace it with the following code.</p>
+<pre><code class="language-js">// Handle book create on POST.
+export const bookCreatePost = [
+  // Convert the genre to an array.
+  (req, res, next) =&gt; {
+    if (!Array.isArray(req.body.genre)) {
+      req.body.genre =
+        typeof req.body.genre === &quot;undefined&quot; ? [] : [req.body.genre];
+    }
+    next();
+  },
+
+  // Validate and sanitize fields.
+  body(&quot;title&quot;, &quot;Title must not be empty.&quot;)
+    .trim()
+    .isLength({ min: 1 })
+    .escape(),
+  body(&quot;author&quot;, &quot;Author must not be empty.&quot;)
+    .trim()
+    .isLength({ min: 1 })
+    .escape(),
+  body(&quot;summary&quot;, &quot;Summary must not be empty.&quot;)
+    .trim()
+    .isLength({ min: 1 })
+    .escape(),
+  body(&quot;isbn&quot;, &quot;ISBN must not be empty&quot;).trim().isLength({ min: 1 }).escape(),
+  body(&quot;genre.*&quot;).escape(),
+  // Process request after validation and sanitization.
+
+  async (req, res, next) =&gt; {
+    // Extract the validation errors from a request.
+    const errors = validationResult(req);
+
+    // Create a Book object with escaped and trimmed data.
+    const book = new Book({
+      title: req.body.title,
+      author: req.body.author,
+      summary: req.body.summary,
+      isbn: req.body.isbn,
+      genre: req.body.genre,
+    });
+
+    if (!errors.isEmpty()) {
+      // There are errors. Render form again with sanitized values/error messages.
+
+      // Get all authors and genres for form.
+      const [allAuthors, allGenres] = await Promise.all([
+        Author.find().sort({ family_name: 1 }).exec(),
+        Genre.find().sort({ name: 1 }).exec(),
+      ]);
+
+      // Mark our selected genres as checked.
+      for (const genre of allGenres) {
+        if (book.genre.includes(genre._id)) {
+          genre.checked = &quot;true&quot;;
+        }
+      }
+      res.render(&quot;book_form&quot;, {
+        title: &quot;Create Book&quot;,
+        authors: allAuthors,
+        genres: allGenres,
+        book,
+        errors: errors.array(),
+      });
+      return;
+    }
+
+    // Data from form is valid. Save book.
+    await book.save();
+    res.redirect(book.url);
+  },
+];
+</code></pre>
+<p>The structure and behavior of this code is almost exactly the same as the post route functions for the <a href="../create_genre_form/index.html"><code>Genre</code></a> and <a href="../create_author_form/index.html"><code>Author</code></a> forms. First we validate and sanitize the data. If the data is invalid then we re-display the form along with the data that was originally entered by the user and a list of error messages. If the data is valid, we then save the new <code>Book</code> record and redirect the user to the book detail page.</p>
+<p>The main difference with respect to the other form handling code is how we sanitize the genre information.
+The form returns an array of <code>Genre</code> items (while for other fields it returns a string).
+In order to validate the information we first convert the request to an array (required for the next step).</p>
+<pre><code class="language-js">[
+  // Convert the genre to an array.
+  (req, res, next) =&gt; {
+    if (!Array.isArray(req.body.genre)) {
+      req.body.genre =
+        typeof req.body.genre === &quot;undefined&quot; ? [] : [req.body.genre];
+    }
+    next();
+  },
+  // …
+];
+</code></pre>
+<p>We then use a wildcard (<code>*</code>) in the sanitizer to individually validate each of the genre array entries. The code below shows how - this translates to &quot;sanitize every item below key <code>genre</code>&quot;.</p>
+<pre><code class="language-js">[
+  // …
+  body(&quot;genre.*&quot;).escape(),
+  // …
+];
+</code></pre>
+<p>The final difference with respect to the other form handling code is that we need to pass in all existing genres and authors to the form.
+In order to mark the genres that were checked by the user we iterate through all the genres and add the <code>checked=&quot;true&quot;</code> parameter to those that were in our post data (as reproduced in the code fragment below).</p>
+<pre><code class="language-js">// Mark our selected genres as checked.
+for (const genre of allGenres) {
+  if (book.genre.includes(genre._id)) {
+    genre.checked = &quot;true&quot;;
+  }
+}
+</code></pre>
+<h2 id="view">View</h2>
+<p>Create <strong>views/book_form.pug</strong> and paste in the text below.</p>
+<pre><code class="language-pug">extends layout
+
+block content
+  h1= title
+
+  form(method='POST')
+    div.form-group
+      label(for='title') Title:
+      input#title.form-control(type='text', placeholder='Name of book' name='title' required value=(undefined===book ? '' : book.title) )
+    div.form-group
+      label(for='author') Author:
+      select#author.form-control(name='author' required)
+        option(value='') --Please select an author--
+        for author in authors
+          if book
+            if author._id.toString()===book.author._id.toString()
+              option(value=author._id selected) #{author.name}
+            else
+              option(value=author._id) #{author.name}
+          else
+            option(value=author._id) #{author.name}
+    div.form-group
+      label(for='summary') Summary:
+      textarea#summary.form-control(placeholder='Summary' name='summary' required)= undefined===book ? '' : book.summary
+    div.form-group
+      label(for='isbn') ISBN:
+      input#isbn.form-control(type='text', placeholder='ISBN13' name='isbn' value=(undefined===book ? '' : book.isbn) required)
+    div.form-group
+      label Genre:
+      div
+        for genre in genres
+          div(style='display: inline; padding-right:10px;')
+            if genre.checked
+              input.checkbox-input(type='checkbox', name='genre', id=genre._id, value=genre._id, checked)
+            else
+              input.checkbox-input(type='checkbox', name='genre', id=genre._id, value=genre._id)
+            label(for=genre._id) &amp;nbsp;#{genre.name}
+    button.btn.btn-primary(type='submit') Submit
+
+  if errors
+    ul
+      for error in errors
+        li!= error.msg
+</code></pre>
+<p>The view structure and behavior is almost the same as for the <strong>genre_form.pug</strong> template.</p>
+<p>The main differences are in how we implement the selection-type fields: <code>Author</code> and <code>Genre</code>.</p>
+<ul>
+<li>The set of genres are displayed as checkboxes, and use the <code>checked</code> value we set in the controller to determine whether or not the box should be selected.</li>
+<li>The set of authors are displayed as a single-selection alphabetically ordered drop-down list (the list passed to the template is already sorted, so we don't need to do that in the template).
+If the user has previously selected a book author (i.e., when fixing invalid field values after initial form submission, or when updating book details) the author will be re-selected when the form is displayed. Here we determine what author to select by comparing the id of the current author option with the value previously entered by the user (passed in via the <code>book</code> variable).</li>
+</ul>
+<blockquote>
+<p><strong>Note:</strong>
+If there is an error in the submitted form, then, when the form is to be re-rendered, the new book author's id and the existing books's authors ids are of type <code>Schema.Types.ObjectId</code>. So to compare them we must convert them to strings first.</p>
+</blockquote>
+<h2 id="what_does_it_look_like">What does it look like?</h2>
+<p>Run the application, open your browser to <code>http://localhost:3000/</code>, then select the <em>Create new book</em> link. If everything is set up correctly, your site should look something like the following screenshot. After you submit a valid book, it should be saved and you'll be taken to the book detail page.</p>
+<p><img src="locallibary_express_book_create_empty.png" alt="Screenshot of empty Local library Create Book form on localhost:3000. The page is divided into two columns. The narrow left column has a vertical navigation bar with 10 links separated into two sections by a light-colored horizontal line. The top section link to already created data. The bottom links go to create new data forms. The wide right column has the create book form with a 'Create Book' heading and four input fields labeled 'Title', 'Author', 'Summary', 'ISBN' and 'Genre' followed by four genre checkboxes: fantasy, science fiction, french poetry and action. There is a 'Submit' button at the bottom of the form." /></p>
+<hr><p class="meta">“Create Book form” by <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/Express_Nodejs/forms/Create_book_form/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/Express_Nodejs/forms/Create_book_form">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../../../nav-course.js"></script><script src="../../../../../../site.js"></script></body></html>

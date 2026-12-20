@@ -1,0 +1,84 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Can I use javascript to force the browser to &quot;flush&quot; any pending layout changes?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Can I use javascript to force the browser to &quot;flush&quot; any pending layout changes?</h1>
+<p class="meta"><b>12 votes</b> · asked 2011-08-05 by Guss · <span class="tag">javascript</span><span class="tag">dom</span><span class="tag">layout</span><span class="tag">browser</span> · <a href="https://stackoverflow.com/questions/6955912/can-i-use-javascript-to-force-the-browser-to-flush-any-pending-layout-changes">original on Stack Overflow</a></p>
+<p>I have a library that build UI using Javascript, and because of the dynamic content involved I sometimes want to put content out to the browser, examine how the layout was changed to support this and then do a different logic depending on the result. For example: detect if some text is overflowing and truncate it with an ellipsis.</p>
+
+<p>Usually I implement this by putting out the changes, then using window.setTimeout(0) to wait for the layout to update and invoke the rest of the logic. This is obviously sub-optimal as different browsers may either implement a minimal timeout that is too slow to prevent flicker or faster that uses a lot of CPU.</p>
+
+<p>Ideally I would like to do the DOM changes, then force the layout to update synchronously and run the "fix-up" logic immediately inline. Any ideas?</p>
+
+<div class="ans acc"><p class="meta"><b>3 votes</b> · ✔ accepted answer · by Thach Lockevn · 2011-10-13 · <a href="https://stackoverflow.com/a/7751294">original</a></p><p>We encountered a crazy problem with IE8 (Firefox, Chrome are fine). We use toggleClass('enoMyAddressesHide') on child element.</p>
+
+<pre><code>.enoMyAddressesHide{display:none}
+</code></pre>
+
+<p>But the parent(s) div container does not refresh/re-layout its height.</p>
+
+<p>setTimeout(), read position, read width and height of element do not help.
+Finally we can find out a working solution:</p>
+
+<pre><code>jQuery(document).ready(function ($) {
+    var RefreshIE8Layout = function () {
+        $('.enoAddressBook:first').css('height', 'auto');
+        var height = $('.enoAddressBook:first').height();
+        $('.enoAddressBook:first').css('height', height);
+    };
+
+    $(".enoRowAddressInfo .enoRowAddressInfoArea ul li img.enoMyAddresses").click(function () {
+        $(this).parent().find(".enoAllInfoInAddressBox,img.enoMyAddresses").toggleClass('enoMyAddressesHide');
+
+        RefreshIE8Layout(); // fix IE8 bug, not refresh the DOM dimension after using jQuery to manipulate DOM
+    });
+});
+</code></pre>
+
+<p>It looks stupid, but it works!</p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by Sean McMillan · 2011-08-05 · <a href="https://stackoverflow.com/a/6956049">original</a></p><p>My understanding is that reading any of the CSS properties will force a reflow. You should not need to <code>setTimeout</code> at all.</p>
+<p>Excerpt from <a href="http://www.phpied.com/rendering-repaint-reflowrelayout-restyle/" rel="noreferrer">Rendering: repaint, reflow/relayout, restyle</a>:</p>
+<blockquote>
+<p>But sometimes the script may prevent the browser from optimizing the reflows, and cause it to flush the queue and perform all batched changes. This happens when you request style information, such as</p>
+<pre><code> offsetTop, offsetLeft, offsetWidth, offsetHeight
+ scrollTop/Left/Width/Height
+ clientTop/Left/Width/Height
+ getComputedStyle(), or currentStyle in IE
+</code></pre>
+<p>All of these above are essentially requesting style information about a node, and any time you do it, the browser has to give you the most up-to-date value. In order to do so, it needs to apply all scheduled changes, flush the queue, bite the bullet and do the reflow.</p>
+</blockquote>
+<p><a href="https://gist.github.com/paulirish/5d52fb081b3570c81e3a" rel="noreferrer">Here's a list of the API calls/properties that will trigger a reflow</a>.</p>
+<p>(This answer used to link to a site that 404s now. <a href="https://web.archive.org/web/20180916041757/http://gent.ilcore.com/2011/03/how-not-to-trigger-layout-in-webkit.html" rel="noreferrer">Here's a link to it in the wayback machine</a>.)</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Roshan Jaikumar · 2014-11-04 · <a href="https://stackoverflow.com/a/26735784">original</a></p><p>Yes, you can!!</p>
+
+<p>Most browsers optimize the reflow process by queuing changes and performing them in batches. Flushing the render tree changes requires you to retrieve some layout information ( offset calculations, getComputedStyle(), and scroll values ).</p>
+
+<pre><code>var el = document.getElementById("my-element");
+var top = el.offsetTop;
+</code></pre>
+
+<p>The above code will force the browser to execute changes in rendering queue in order to return the correct values.</p>
+
+<p>Simple!!</p>
+</div>
+<div class="ans"><p class="meta"><b>-1 votes</b> · by Brian · 2011-08-05 · <a href="https://stackoverflow.com/a/6956592">original</a></p><p>I have no idea that this will actually work for your implementation, but:</p>
+
+<pre><code>var myDiv = document.getElementById("myDiv");
+myDiv.innerHTML = "".concat(myDiv.innerHTML);
+</code></pre>
+
+<p>I believe that setting innerHTML forces a DOM reload for a child element.  I have no idea what would happen if you scoped this to the whole site.  It sounds like you're pretty well hooked into the DOM all over the place though, and this method might force any node references you've already made to become undefined.  In other words:</p>
+
+<pre><code>var mySelect = document.getElementById("mySelect");// suppose this lives in myDiv.
+var myDiv = document.getElementById("myDiv");
+myDiv.innerHTML = "".concat(myDiv.innerHTML);
+</code></pre>
+
+<p>In the above instance, I believe you'll lose your reference to mySelect.  If you've got lots of this going on and you're using fields not getters (i.e., not getting each element you care about using $() or $get or document.getElementById(..) every time you access it) then there's a strong chance this type of flushing could hose you.</p>
+
+<p>You'd also most certainly lose any page state data you're not manually tracking/setting - textboxes with new text from the user, checkboxes newly checked by the user, etc, would reinitialize to their default state using this approach to flushing.</p>
+
+<p>Good luck - happy coding!</p>
+
+<p>B</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

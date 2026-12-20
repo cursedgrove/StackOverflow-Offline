@@ -1,0 +1,297 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to pass props to {this.props.children}</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to pass props to {this.props.children}</h1>
+<p class="meta"><b>1464 votes</b> · asked 2015-09-03 by plus- · <span class="tag">javascript</span><span class="tag">reactjs</span> · <a href="https://stackoverflow.com/questions/32370994/how-to-pass-props-to-this-props-children">original on Stack Overflow</a></p>
+<p>I'm trying to find the proper way to define some components which could be used in a generic way:</p>
+
+<pre><code>&lt;Parent&gt;
+  &lt;Child value="1"&gt;
+  &lt;Child value="2"&gt;
+&lt;/Parent&gt;
+</code></pre>
+
+<p>There is a logic going on for rendering between parent and children components of course, you can imagine <code>&lt;select&gt;</code> and <code>&lt;option&gt;</code> as an example of this logic.</p>
+
+<p>This is a dummy implementation for the purpose of the question:</p>
+
+<pre><code>var Parent = React.createClass({
+  doSomething: function(value) {
+  },
+  render: function() {
+    return (&lt;div&gt;{this.props.children}&lt;/div&gt;);
+  }
+});
+
+var Child = React.createClass({
+  onClick: function() {
+    this.props.doSomething(this.props.value); // doSomething is undefined
+  },
+  render: function() {
+    return (&lt;div onClick={this.onClick}&gt;&lt;/div&gt;);
+  }
+});
+</code></pre>
+
+<p>The question is whenever you use <code>{this.props.children}</code> to define a wrapper component, how do you pass down some property to all its children?</p>
+
+<div class="ans acc"><p class="meta"><b>1514 votes</b> · ✔ accepted answer · by nanobar · 2015-09-03 · <a href="https://stackoverflow.com/a/32371612">original</a></p><h2>Cloning children with new props</h2>
+<p>You can use <a href="https://react.dev/reference/react/Children" rel="noreferrer"><code>React.Children</code></a> to iterate over the children, and then clone each element with new props (shallow merged) using <a href="https://react.dev/reference/react/cloneElement" rel="noreferrer"><code>React.cloneElement</code></a>.</p>
+<p>See the code comment why I don't recommend this approach.</p>
+<blockquote>
+<p>Using cloneElement is uncommon and can lead to fragile code. See common alternatives.
+<a href="https://react.dev/reference/react/cloneElement" rel="noreferrer">source: react.dev</a></p>
+</blockquote>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="true">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const Child = ({ childName, sayHello }) =&gt; (
+  &lt;button onClick={() =&gt; sayHello(childName)}&gt;{childName}&lt;/button&gt;
+);
+
+function Parent({ children }) {
+  // We pass this `sayHello` function into the child elements.
+  function sayHello(childName) {
+    console.log(`Hello from ${childName} the child`);
+  }
+
+  const childrenWithProps = React.Children.map(children, child =&gt; {
+    // Checking isValidElement is the safe way and avoids a
+    // typescript error too.
+    if (React.isValidElement(child)) {
+      return React.cloneElement(child, { sayHello });
+    }
+    return child;
+  });
+
+  return &lt;div&gt;{childrenWithProps}&lt;/div&gt;
+}
+
+function App() {
+  // This approach is less type-safe and Typescript friendly since it
+  // looks like you're trying to render `Child` without `sayHello`.
+  // It's also confusing to readers of this code.
+  return (
+    &lt;Parent&gt;
+      &lt;Child childName="Billy" /&gt;
+      &lt;Child childName="Bob" /&gt;
+    &lt;/Parent&gt;
+  );
+}
+
+ReactDOM.render(&lt;App /&gt;, document.getElementById("container"));</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://unpkg.com/react@17/umd/react.production.min.js"&gt;&lt;/script&gt;
+&lt;script src="https://unpkg.com/react-dom@17/umd/react-dom.production.min.js"&gt;&lt;/script&gt;
+&lt;div id="container"&gt;&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+<h2>Calling children as a function</h2>
+<p>Alternatively, you can pass props to children via <a href="https://react.dev/reference/react/cloneElement#alternatives" rel="noreferrer">render props</a>. In this approach, the children (which can be <code>children</code> or any other prop name) is a function which can accept any arguments you want to pass and returns the actual children:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="true">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const Child = ({ childName, sayHello }) =&gt; (
+  &lt;button onClick={() =&gt; sayHello(childName)}&gt;{childName}&lt;/button&gt;
+);
+
+function Parent({ children }) {
+  function sayHello(childName) {
+    console.log(`Hello from ${childName} the child`);
+  }
+
+  // `children` of Parent must be a function
+  // which returns the actual children. We can pass
+  // it args to then pass into them as props (in this
+  // case we pass `sayHello`).
+  return &lt;div&gt;{children(sayHello)}&lt;/div&gt;
+}
+
+function App() {
+  // sayHello is the arg we passed in Parent, which
+  // we now pass through to Child.
+  return (
+    &lt;Parent&gt;
+      {(sayHello) =&gt; (
+        &lt;&gt;
+          &lt;Child childName="Billy" sayHello={sayHello} /&gt;
+          &lt;Child childName="Bob" sayHello={sayHello} /&gt;
+        &lt;/&gt;
+      )}
+    &lt;/Parent&gt;
+  );
+}
+
+ReactDOM.render(&lt;App /&gt;, document.getElementById("container"));</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://unpkg.com/react@17/umd/react.production.min.js"&gt;&lt;/script&gt;
+&lt;script src="https://unpkg.com/react-dom@17/umd/react-dom.production.min.js"&gt;&lt;/script&gt;
+&lt;div id="container"&gt;&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>566 votes</b> · by Andres F Garcia · 2016-01-30 · <a href="https://stackoverflow.com/a/35102287">original</a></p><p>For a slightly cleaner way to do it, try:</p>
+<pre><code>&lt;div&gt;
+    {React.cloneElement(this.props.children, { loggedIn: this.state.loggedIn })}
+&lt;/div&gt;
+</code></pre>
+<p>Edit:
+To use with multiple individual children (the child must itself be a component) you can do. Tested in 16.8.6</p>
+<pre><code>&lt;div&gt;
+    {React.cloneElement(this.props.children[0], { loggedIn: true, testPropB: true })}
+    {React.cloneElement(this.props.children[1], { loggedIn: true, testPropA: false })}
+&lt;/div&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>129 votes</b> · by 7puns · 2016-06-06 · <a href="https://stackoverflow.com/a/37660315">original</a></p><p>Try this</p>
+<pre><code>&lt;div&gt;{React.cloneElement(this.props.children, {...this.props})}&lt;/div&gt;
+</code></pre>
+<p>It worked for me using react-15.1.</p>
+<p>Use  <code>{...this.props}</code>  is suggested in <a href="https://reactjs.org/docs/jsx-in-depth.html#spread-attributes" rel="noreferrer">https://reactjs.org/docs/jsx-in-depth.html#spread-attributes</a></p>
+</div>
+<div class="ans"><p class="meta"><b>111 votes</b> · by Lyubomir · 2016-09-08 · <a href="https://stackoverflow.com/a/39401252">original</a></p><h2>Pass props to direct children.</h2>
+<p>See all other answers</p>
+<h2>Pass shared, global data through the component tree via <a href="https://facebook.github.io/react/docs/context.html" rel="noreferrer">context</a></h2>
+<blockquote>
+<p>Context is designed to share data that can be considered “global” for a tree of React components, such as the current authenticated user, theme, or preferred language. <sup>1</sup></p>
+</blockquote>
+<p><em>Disclaimer: This is an updated answer, the previous one used the old context API</em></p>
+<p>It is based on Consumer / Provide principle. First, create your context</p>
+<pre><code>const { Provider, Consumer } = React.createContext(defaultValue);
+</code></pre>
+<p>Then use via</p>
+<pre><code>&lt;Provider value={/* some value */}&gt;
+  {children} /* potential consumers */
+&lt;/Provider&gt;
+</code></pre>
+<p>and</p>
+<pre><code>&lt;Consumer&gt;
+  {value =&gt; /* render something based on the context value */}
+&lt;/Consumer&gt;
+</code></pre>
+<blockquote>
+<p>All Consumers that are descendants of a Provider will re-render whenever the Provider’s value prop changes. <strong>The propagation from Provider to its descendant Consumers is not subject to the shouldComponentUpdate method, so the Consumer is updated even when an ancestor component bails out of the update.</strong> <sup> 1 </sup></p>
+</blockquote>
+<p>Full example, semi-pseudo code.</p>
+<pre><code>import React from 'react';
+
+const { Provider, Consumer } = React.createContext({ color: 'white' });
+
+class App extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = {
+      value: { color: 'black' },
+    };
+  }
+
+  render() {
+    return (
+      &lt;Provider value={this.state.value}&gt;
+        &lt;Toolbar /&gt;
+      &lt;/Provider&gt;
+    );
+  }
+}
+
+class Toolbar extends React.Component {
+  render() {
+    return ( 
+      &lt;div&gt;
+        &lt;p&gt; Consumer can be arbitrary levels deep &lt;/p&gt;
+        &lt;Consumer&gt; 
+          {value =&gt; &lt;p&gt; The toolbar will be in color {value.color} &lt;/p&gt;}
+        &lt;/Consumer&gt;
+      &lt;/div&gt;
+    );
+  }
+}
+</code></pre>
+<p><sup>1</sup> <a href="https://facebook.github.io/react/docs/context.html" rel="noreferrer">https://facebook.github.io/react/docs/context.html</a></p>
+</div>
+<div class="ans"><p class="meta"><b>79 votes</b> · by Kenneth Truong · 2018-04-08 · <a href="https://stackoverflow.com/a/49726454">original</a></p><h2>Passing Props to Nested Children</h2>
+<p>With the update to React Hooks you can now use <strong>React.createContext</strong> and <strong>useContext</strong>.</p>
+<pre><code>import * as React from 'react';
+
+// React.createContext accepts a defaultValue as the first param
+const MyContext = React.createContext(); 
+
+functional Parent(props) {
+  const doSomething = React.useCallback((childName) =&gt; {
+    // Do something here with value
+  }, []);
+
+  return (
+     &lt;MyContext.Provider value={{ doSomething }}&gt;
+       {props.children}
+     &lt;/MyContext.Provider&gt;
+  );
+}
+ 
+function Child(props: { childName: string }) {
+  const myContext = React.useContext(MyContext);
+
+  const onClick = React.useCallback(() =&gt; {
+    myContext.doSomething(props.childName);
+  }, [props.childName, myContext.doSomething]);
+
+  return (
+    &lt;div onClick={onClick}&gt;{props.childName}&lt;/div&gt;
+  );
+}
+</code></pre>
+<hr />
+<pre><code>// Example of using Parent and Child
+
+import * as React from 'react';
+
+function SomeComponent() {
+  return (
+    &lt;Parent&gt;
+      &lt;Child childName=&quot;Billy&quot; /&gt;
+      &lt;Child childName=&quot;Bob&quot; /&gt;
+    &lt;/Parent&gt;
+  );
+}
+</code></pre>
+<p><strong>React.createContext</strong> shines where <strong>React.cloneElement</strong> case couldn't handle nested components</p>
+<pre><code>function SomeComponent() {
+  return (
+    &lt;Parent&gt;
+      &lt;Child childName=&quot;Billy&quot; /&gt;
+      &lt;SomeOtherComp&gt;
+        &lt;Child childName=&quot;Bob&quot; /&gt;
+      &lt;/SomeOtherComp&gt;
+    &lt;/Parent&gt;
+  );
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>53 votes</b> · by Nick · 2019-02-05 · <a href="https://stackoverflow.com/a/54534202">original</a></p><p>The best way, which allows you to make property transfer is <code>children</code> like a function pattern
+<a href="https://medium.com/merrickchristensen/function-as-child-components-5f3920a9ace9" rel="noreferrer">https://medium.com/merrickchristensen/function-as-child-components-5f3920a9ace9</a></p>
+<p>Code snippet: <a href="https://stackblitz.com/edit/react-fcmubc" rel="noreferrer">https://stackblitz.com/edit/react-fcmubc</a></p>
+<p>Example:</p>
+<pre class="lang-js prettyprint-override"><code>const Parent = ({ children }) =&gt; {
+    const somePropsHere = {
+      style: {
+        color: &quot;red&quot;
+      }
+      // any other props here...
+    }
+    return children(somePropsHere)
+}
+
+const ChildComponent = props =&gt; &lt;h1 {...props}&gt;Hello world!&lt;/h1&gt;
+
+const App = () =&gt; {
+  return (
+    &lt;Parent&gt;
+      {props =&gt; (
+        &lt;ChildComponent {...props}&gt;
+          Bla-bla-bla
+        &lt;/ChildComponent&gt;
+      )}
+    &lt;/Parent&gt;
+  )
+}
+
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 33 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

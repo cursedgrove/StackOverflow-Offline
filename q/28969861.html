@@ -1,0 +1,277 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Managing jQuery plugin dependency in webpack</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Managing jQuery plugin dependency in webpack</h1>
+<p class="meta"><b>503 votes</b> · asked 2015-03-10 by booleanhunter · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">amd</span><span class="tag">webpack</span> · <a href="https://stackoverflow.com/questions/28969861/managing-jquery-plugin-dependency-in-webpack">original on Stack Overflow</a></p>
+<p>I'm using Webpack in my application, in which I create two entry points - bundle.js for all my JavaScript files/codes, and vendors.js for all libraries like jQuery and React. What do I do in order to use plugins which have jQuery as their dependencies and I want to have them also in vendors.js? What if those plugins have multiple dependencies?</p>
+
+<p>Currently I'm trying to use this jQuery plugin here - <a href="https://github.com/mbklein/jquery-elastic" rel="noreferrer">https://github.com/mbklein/jquery-elastic</a>. The Webpack documentation mentions <a href="https://webpack.js.org/plugins/provide-plugin/" rel="noreferrer">providePlugin</a> and imports-loader. I used providePlugin, but still the jQuery object is not available. Here is how my webpack.config.js looks like-</p>
+
+<pre><code>var webpack = require('webpack');
+var bower_dir = __dirname + '/bower_components';
+var node_dir = __dirname + '/node_modules';
+var lib_dir = __dirname + '/public/js/libs';
+
+var config = {
+    addVendor: function (name, path) {
+        this.resolve.alias[name] = path;
+        this.module.noParse.push(new RegExp(path));
+    },
+    plugins: [
+        new webpack.ProvidePlugin({
+            $: "jquery",
+            jquery: "jQuery",
+            "window.jQuery": "jquery"
+        }),
+        new webpack.optimize.CommonsChunkPlugin('vendors', 'vendors.js', Infinity)
+    ],
+    entry: {
+        app: ['./public/js/main.js'],
+        vendors: ['react','jquery']
+    },
+    resolve: {
+        alias: {
+            'jquery': node_dir + '/jquery/dist/jquery.js',
+            'jquery.elastic': lib_dir + '/jquery.elastic.source.js'
+        }
+    },
+    output: {
+        path: './public/js',
+        filename: 'bundle.js'
+    },
+    module: {
+        loaders: [
+            { test: /\.js$/, loader: 'jsx-loader' },
+            { test: /\.jquery.elastic.js$/, loader: 'imports-loader' }
+        ]
+    }
+};
+config.addVendor('react', bower_dir + '/react/react.min.js');
+config.addVendor('jquery', node_dir + '/jquery/dist/jquery.js');
+config.addVendor('jquery.elastic', lib_dir +'/jquery.elastic.source.js');
+
+module.exports = config;
+</code></pre>
+
+<p>But in spite of this, it still throws an error in the browser console:</p>
+
+<blockquote>
+  <p>Uncaught ReferenceError: jQuery is not defined</p>
+</blockquote>
+
+<p>Similarly, when I use the imports-loader, it throws an error,</p>
+
+<blockquote>
+  <p>require is not defined'</p>
+</blockquote>
+
+<p>in this line:</p>
+
+<pre><code>var jQuery = require("jquery")
+</code></pre>
+
+<p>However, I could use the same plugin when I don't add it to my vendors.js file and instead required it in the normal AMD way as how I include my other JavaScript code files, like-</p>
+
+<pre><code>define(
+[
+    'jquery',
+    'react',
+    '../../common-functions',
+    '../../libs/jquery.elastic.source'
+],function($,React,commonFunctions){
+    $("#myInput").elastic() //It works
+
+});
+</code></pre>
+
+<p>But this is not what I want to do, as this would mean that jquery.elastic.source.js is bundled along with my JavaScript code in bundle.js, and I want all my jQuery plugins to be in the vendors.js bundle. So how do I go about achieving this?</p>
+
+<div class="ans acc"><p class="meta"><b>830 votes</b> · ✔ accepted answer · by Johannes Ewald · 2015-03-11 · <a href="https://stackoverflow.com/a/28989476">original</a></p><p>You've mixed different approaches how to include legacy vendor modules. This is how I'd tackle it:</p>
+<h2>1. Prefer unminified CommonJS/AMD over <code>dist</code></h2>
+<p>Most modules link the <code>dist</code> version in the <code>main</code> field of their <code>package.json</code>. While this is useful for most developers, for webpack it is better to alias the <code>src</code> version because this way webpack is able to optimize dependencies better (e.g. when using the <a href="http://webpack.github.io/docs/list-of-plugins.html#dedupeplugin" rel="noreferrer"><code>DedupePlugin</code></a>).</p>
+<pre><code>// webpack.config.js
+
+module.exports = {
+    ...
+    resolve: {
+        alias: {
+            jquery: &quot;jquery/src/jquery&quot;
+        }
+    }
+};
+</code></pre>
+<p>However, in most cases the <code>dist</code> version works just fine as well.</p>
+<hr />
+<h2>2. Use the <a href="https://webpack.js.org/plugins/provide-plugin" rel="noreferrer"><code>ProvidePlugin</code></a> to inject implicit globals</h2>
+<p>Most legacy modules rely on the presence of specific globals, like jQuery plugins do on <code>$</code> or <code>jQuery</code>. In this scenario you can configure webpack, to prepend <code>var $ = require(&quot;jquery&quot;)</code> everytime it encounters the global <code>$</code> identifier.</p>
+<pre><code>var webpack = require(&quot;webpack&quot;);
+
+    ...
+    
+    plugins: [
+        new webpack.ProvidePlugin({
+            $: &quot;jquery&quot;,
+            jQuery: &quot;jquery&quot;
+        })
+    ]
+</code></pre>
+<hr />
+<h2>3. Use the <a href="https://github.com/webpack/imports-loader" rel="noreferrer">imports-loader</a> to configure <code>this</code></h2>
+<p>Some legacy modules rely on <code>this</code> being the <code>window</code> object. This becomes a problem when the module is executed in a CommonJS context where <code>this</code> equals <code>module.exports</code>. In this case you can override <code>this</code> with the <a href="https://github.com/webpack/imports-loader" rel="noreferrer">imports-loader</a>.</p>
+<p>Run <code>npm i imports-loader --save-dev</code> and then</p>
+<pre><code>module: {
+    loaders: [
+        {
+            test: /[\/\\]node_modules[\/\\]some-module[\/\\]index\.js$/,
+            loader: &quot;imports-loader?this=&gt;window&quot;
+        }
+    ]
+}
+</code></pre>
+<p>The imports-loader can also be used to manually inject variables of all kinds. But most of the time the <code>ProvidePlugin</code> is more useful when it comes to implicit globals.</p>
+<hr />
+<h2>4. Use the <a href="https://github.com/webpack/imports-loader" rel="noreferrer">imports-loader</a> to disable AMD</h2>
+<p>There are modules that support different module styles, like AMD, CommonJS and legacy. However, most of the time they first check for <code>define</code> and then use some quirky code to export properties. In these cases, it could help to force the CommonJS path by setting <code>define = false</code>.</p>
+<pre><code>module: {
+    loaders: [
+        {
+            test: /[\/\\]node_modules[\/\\]some-module[\/\\]index\.js$/,
+            loader: &quot;imports-loader?define=&gt;false&quot;
+        }
+    ]
+}
+</code></pre>
+<hr />
+<h2>5. Use the <a href="https://github.com/webpack/script-loader" rel="noreferrer">script-loader</a> (no longer mantained) to globally import scripts</h2>
+<p>If you don't care about global variables and just want legacy scripts to work, you can also use the script-loader. It executes the module in a global context, just as if you had included them via the <code>&lt;script&gt;</code> tag.</p>
+<hr />
+<h2>6. Use <code>noParse</code> to include large dists</h2>
+<p>When there is no AMD/CommonJS version of the module and you want to include the <code>dist</code>, you can flag this module as <code>noParse</code>. Then webpack will just include the module without parsing it, which can be used to improve the build time. This means that any feature requiring the <a href="http://en.wikipedia.org/wiki/Abstract_syntax_tree" rel="noreferrer">AST</a>, like the <code>ProvidePlugin</code>, will not work.</p>
+<pre><code>module: {
+    noParse: [
+        /[\/\\]node_modules[\/\\]angular[\/\\]angular\.js$/
+    ]
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>97 votes</b> · by arcseldon · 2015-12-18 · <a href="https://stackoverflow.com/a/34354301">original</a></p><p>For global access to jquery then several options exist. In my most recent webpack project, I wanted global access to jquery so I added the following to my plugins declarations:</p>
+
+<pre><code> plugins: [
+    new webpack.ProvidePlugin({
+      $: "jquery",
+      jQuery: "jquery"
+    })
+  ]
+</code></pre>
+
+<p>This then means that jquery is accessible from within the JavaScript source code via global references $ and jQuery.</p>
+
+<p>Of course, you need to have also installed jquery via npm:</p>
+
+<pre><code>$ npm i jquery --save
+</code></pre>
+
+<p>For a working example of this approach please feel free to fork my app on <a href="https://github.com/arcseldon/react-babel-webpack-starter-app" rel="noreferrer">github</a></p>
+</div>
+<div class="ans"><p class="meta"><b>61 votes</b> · by sanfilippopablo · 2015-05-19 · <a href="https://stackoverflow.com/a/30331983">original</a></p><p>I don't know if I understand very well what you are trying to do, but I had to use jQuery plugins that required jQuery to be in the global context (window) and I put the following in my <code>entry.js</code>:</p>
+
+<pre><code>var $ = require('jquery');
+window.jQuery = $;
+window.$ = $;
+</code></pre>
+
+<p>The I just have to require wherever i want the <code>jqueryplugin.min.js</code> and <code>window.$</code> is extended with the plugin as expected.</p>
+</div>
+<div class="ans"><p class="meta"><b>33 votes</b> · by HarlemSquirrel · 2017-10-25 · <a href="https://stackoverflow.com/a/46937798">original</a></p><p>I got things working nicely while exposing <code>$</code> and <code>jQuery</code> as global variables with Webpack 3.8.1 and the following.</p>
+
+<p>Install jQuery as a project dependency. You can omit <code>@3.2.1</code> to install the latest version or specify another version.</p>
+
+<pre><code>npm install --save jquery@3.2.1
+</code></pre>
+
+<p>Install <code>expose-loader</code> as a development dependency if not installed already.</p>
+
+<pre><code>npm install expose-loader --save-dev
+</code></pre>
+
+<p>Configure Webpack to load and expose jQuery for us.</p>
+
+<pre><code>// webpack.config.js
+const webpack = require('webpack')
+
+module.exports = {
+  entry: [
+    // entry bits
+  ],
+  output: {
+    // output bits
+  },
+  module: {
+    rules: [
+      // any other rules
+      {
+        // Exposes jQuery for use outside Webpack build
+        test: require.resolve('jquery'),
+        use: [{
+          loader: 'expose-loader',
+          options: 'jQuery'
+        },{
+          loader: 'expose-loader',
+          options: '$'
+        }]
+      }
+    ]
+  },
+  plugins: [
+    // Provides jQuery for other JS bundled with Webpack
+    new webpack.ProvidePlugin({
+      $: 'jquery',
+      jQuery: 'jquery'
+    })
+  ]
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>33 votes</b> · by ashwini · 2018-05-19 · <a href="https://stackoverflow.com/a/50427028">original</a></p><p><strong>In your webpack.config.js file add below:</strong></p>
+
+<pre><code> var webpack = require("webpack");
+ plugins: [
+    new webpack.ProvidePlugin({
+        $: "jquery",
+        jQuery: "jquery"
+    })
+ ],
+</code></pre>
+
+<p><strong>Install jQuery using npm:</strong></p>
+
+<pre><code>$ npm i jquery --save
+</code></pre>
+
+<p><strong>In app.js file add below lines:</strong></p>
+
+<pre><code>import $ from 'jquery';
+window.jQuery = $;
+window.$ = $;
+</code></pre>
+
+<p>This worked for me. :)</p>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by KhaledMohamedP · 2016-08-25 · <a href="https://stackoverflow.com/a/39149318">original</a></p><p>Add this to your plugins array in webpack.config.js</p>
+
+<pre><code>new webpack.ProvidePlugin({
+    'window.jQuery': 'jquery',
+    'window.$': 'jquery',
+})
+</code></pre>
+
+<p>then require jquery normally </p>
+
+<pre><code>require('jquery');
+</code></pre>
+
+<p>If pain persists getting other scripts to see it, try explicitly placing it in the global context via (in the entry js)</p>
+
+<pre><code>window.$ = jQuery;
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 12 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

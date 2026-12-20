@@ -1,0 +1,568 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How can I display a modal dialog in Redux that performs asynchronous actions?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/popups-and-modals.html">Popups and modals</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How can I display a modal dialog in Redux that performs asynchronous actions?</h1>
+<p class="meta"><b>271 votes</b> · asked 2016-02-25 by carlesba · <span class="tag">javascript</span><span class="tag">modal-dialog</span><span class="tag">redux</span><span class="tag">react-redux</span> · <a href="https://stackoverflow.com/questions/35623656/how-can-i-display-a-modal-dialog-in-redux-that-performs-asynchronous-actions">original on Stack Overflow</a></p>
+<p>I'm building an app that needs to show a confirm dialog in some situations.</p>
+
+<p>Let's say I want to remove something, then I'll dispatch an action like <code>deleteSomething(id)</code> so some reducer will catch that event and will fill the dialog reducer in order to show it.</p>
+
+<p>My doubt comes when this dialog submits.</p>
+
+<ul>
+<li>How can this component dispatch the proper action according to the first action dispatched?</li>
+<li>Should the action creator handle this logic?</li>
+<li>Can we add actions inside the reducer?</li>
+</ul>
+
+<p>edit:</p>
+
+<p>to make it clearer:</p>
+
+<pre><code>deleteThingA(id) =&gt; show dialog with Questions =&gt; deleteThingARemotely(id)
+
+createThingB(id) =&gt; Show dialog with Questions =&gt; createThingBRemotely(id)
+</code></pre>
+
+<p>So I'm trying to reuse the dialog component. Showing/hiding the dialog it's not the problem as this can be easily done in the reducer. What I'm trying to specify is how to dispatch the action from the right side according to the action that starts the flow in the left side.</p>
+
+<div class="ans acc"><p class="meta"><b>109 votes</b> · ✔ accepted answer · by Sebastien Lorber · 2016-10-03 · <a href="https://stackoverflow.com/a/39828187">original</a></p><p><strong>Update</strong>: React 16.0 introduced portals through <code>ReactDOM.createPortal</code> <a href="https://reactjs.org/blog/2017/09/26/react-v16.0.html#portals" rel="noreferrer">link</a></p>
+
+<p><strong>Update</strong>: next versions of React (Fiber: probably 16 or 17) will include a method to create portals: <code>ReactDOM.unstable_createPortal()</code> <a href="https://github.com/facebook/react/blob/a27e4f3361caf6461ef51a71855903578604ace0/src/renderers/dom/fiber/__tests__/ReactDOMFiber-test.js#L254" rel="noreferrer">link</a></p>
+
+<hr>
+
+<h1>Use portals</h1>
+
+<p>Dan Abramov answer first part is fine, but involves a lot of boilerplate. As he said, you can also use portals. I'll expand a bit on that idea.</p>
+
+<p>The advantage of a portal is that the popup and the button remain very close into the React tree, with very simple parent/child communication using props: you can easily handle async actions with portals, or let the parent customize the portal.</p>
+
+<h2>What is a portal?</h2>
+
+<p>A portal permits you to render directly inside <code>document.body</code> an element that is deeply nested in your React tree.</p>
+
+<p>The idea is that for example you render into body the following React tree:</p>
+
+<pre><code>&lt;div className="layout"&gt;
+  &lt;div className="outside-portal"&gt;
+    &lt;Portal&gt;
+      &lt;div className="inside-portal"&gt;
+        PortalContent
+      &lt;/div&gt;
+    &lt;/Portal&gt;
+  &lt;/div&gt;
+&lt;/div&gt;
+</code></pre>
+
+<p>And you get as output:</p>
+
+<pre><code>&lt;body&gt;
+  &lt;div class="layout"&gt;
+    &lt;div class="outside-portal"&gt;
+    &lt;/div&gt;
+  &lt;/div&gt;
+  &lt;div class="inside-portal"&gt;
+    PortalContent
+  &lt;/div&gt;
+&lt;/body&gt;
+</code></pre>
+
+<p>The <code>inside-portal</code> node has been translated inside <code>&lt;body&gt;</code>, instead of its normal, deeply-nested place. </p>
+
+<h1>When to use a portal</h1>
+
+<p>A portal is particularly helpful for displaying elements that should go on top of your existing React components: popups, dropdowns, suggestions, hotspots</p>
+
+<h1>Why use a portal</h1>
+
+<p><strong>No z-index problems anymore</strong>: a portal permits you to render to <code>&lt;body&gt;</code>. If you want to display a popup or dropdown, this is a really nice idea if you don't want to have to fight against z-index problems. The portal elements get added do <code>document.body</code> in mount order, which means that unless you play with <code>z-index</code>, the default behavior will be to stack portals on top of each others, in mounting order. In practice, it means that you can safely open a popup from inside another popup, and be sure that the 2nd popup will be displayed on top of the first, without having to even think about <code>z-index</code>.</p>
+
+<h1>In practice</h1>
+
+<p><strong>Most simple: use local React state:</strong> if you think, for a simple delete confirmation popup, it's not worth to have the Redux boilerplate, then you can use a portal and it greatly simplifies your code. For such a use case, where the interaction is very local and is actually quite an implementation detail, do you really care about hot-reloading, time-traveling, action logging and all the benefits Redux brings you? Personally, I don't and use local state in this case. The code becomes as simple as:</p>
+
+<pre><code>class DeleteButton extends React.Component {
+  static propTypes = {
+    onDelete: PropTypes.func.isRequired,
+  };
+
+  state = { confirmationPopup: false };
+
+  open = () =&gt; {
+    this.setState({ confirmationPopup: true });
+  };
+
+  close = () =&gt; {
+    this.setState({ confirmationPopup: false });
+  };
+
+  render() {
+    return (
+      &lt;div className="delete-button"&gt;
+        &lt;div onClick={() =&gt; this.open()}&gt;Delete&lt;/div&gt;
+        {this.state.confirmationPopup &amp;&amp; (
+          &lt;Portal&gt;
+            &lt;DeleteConfirmationPopup
+              onCancel={() =&gt; this.close()}
+              onConfirm={() =&gt; {
+                this.close();
+                this.props.onDelete();
+              }}
+            /&gt;
+          &lt;/Portal&gt;
+        )}
+      &lt;/div&gt;
+    );
+  }
+}
+</code></pre>
+
+<p><strong>Simple: you can still use Redux state</strong>: if you really want to, you can still use <code>connect</code> to choose whether or not the <code>DeleteConfirmationPopup</code> is shown or not. As the portal remains deeply nested in your React tree, it is very simple to customize the behavior of this portal because your parent can pass props to the portal. If you don't use portals, you usually have to render your popups at the top of your React tree for <code>z-index</code> reasons, and usually have to think about things like "how do I customize the generic DeleteConfirmationPopup I built according to the use case". And usually you'll find quite hacky solutions to this problem, like dispatching an action that contains nested confirm/cancel actions, a translation bundle key, or even worse, a render function (or something else unserializable). You don't have to do that with portals, and can just pass regular props, since <code>DeleteConfirmationPopup</code> is just a child of the <code>DeleteButton</code></p>
+
+<h2>Conclusion</h2>
+
+<p>Portals are very useful to simplify your code. I couldn't do without them anymore. </p>
+
+<p>Note that portal implementations can also help you with other useful features like:</p>
+
+<ul>
+<li>Accessibility</li>
+<li>Espace shortcuts to close the portal</li>
+<li>Handle outside click (close portal or not)</li>
+<li>Handle link click (close portal or not)</li>
+<li>React Context made available in portal tree</li>
+</ul>
+
+<p><a href="https://github.com/tajo/react-portal" rel="noreferrer">react-portal</a> or <a href="https://github.com/reactjs/react-modal" rel="noreferrer">react-modal</a> are nice for popups, modals, and overlays that should be full-screen, generally centered in the middle of the screen.</p>
+
+<p><a href="https://github.com/souporserious/react-tether" rel="noreferrer">react-tether</a> is unknown to most React developers, yet it's one of the most useful tools you can find out there. <a href="http://tether.io/" rel="noreferrer">Tether</a> permits you to create portals, but will position automatically the portal, relative to a given target. This is perfect for tooltips, dropdowns, hotspots, helpboxes... If you have ever had any problem with position <code>absolute</code>/<code>relative</code> and <code>z-index</code>, or your dropdown going outside of your viewport, Tether will solve all that for you.</p>
+
+<p>You can, for example, easily implement onboarding hotspots, that expands to a tooltip once clicked:</p>
+
+<p><a href="https://i.sstatic.net/5tNa8.png" rel="noreferrer"><img src="https://i.sstatic.net/5tNa8.png" alt="Onboarding hotspot"></a></p>
+
+<p>Real production code here. Can't be any simpler :)</p>
+
+<pre><code>&lt;MenuHotspots.contacts&gt;
+  &lt;ContactButton/&gt;
+&lt;/MenuHotspots.contacts&gt;
+</code></pre>
+
+<hr>
+
+<p><strong>Edit</strong>: just discovered <a href="https://github.com/cloudflare/react-gateway" rel="noreferrer">react-gateway</a> which permits to render portals into the node of your choice (not necessarily body)</p>
+
+<p><strong>Edit</strong>: it seems <a href="https://github.com/souporserious/react-popper" rel="noreferrer">react-popper</a> can be a decent alternative to react-tether. <a href="https://github.com/FezVrasta/popper.js/" rel="noreferrer">PopperJS</a> is a library that only computes an appropriate position for an element, without touching the DOM directly, letting the user choose where and when he wants to put the DOM node, while Tether appends directly to the body.</p>
+
+<p><strong>Edit</strong>: there's also <a href="https://github.com/camwest/react-slot-fill" rel="noreferrer">react-slot-fill</a> which is interesting and can help solve similar problems by allowing to render an element to a reserved element slot that you put anywhere you want in your tree</p>
+</div>
+<div class="ans"><p class="meta"><b>556 votes</b> · by Dan Abramov · 2016-02-25 · <a href="https://stackoverflow.com/a/35641680">original</a></p><p>The approach I suggest is a bit verbose but I found it to scale pretty well into complex apps. When you want to show a modal, fire an action describing <em>which</em> modal you'd like to see:</p>
+
+<h2>Dispatching an Action to Show the Modal</h2>
+
+<pre><code>this.props.dispatch({
+  type: 'SHOW_MODAL',
+  modalType: 'DELETE_POST',
+  modalProps: {
+    postId: 42
+  }
+})
+</code></pre>
+
+<p>(Strings can be constants of course; I’m using inline strings for simplicity.)</p>
+
+<h2>Writing a Reducer to Manage Modal State</h2>
+
+<p>Then make sure you have a reducer that just accepts these values:</p>
+
+<pre><code>const initialState = {
+  modalType: null,
+  modalProps: {}
+}
+
+function modal(state = initialState, action) {
+  switch (action.type) {
+    case 'SHOW_MODAL':
+      return {
+        modalType: action.modalType,
+        modalProps: action.modalProps
+      }
+    case 'HIDE_MODAL':
+      return initialState
+    default:
+      return state
+  }
+}
+
+/* .... */
+
+const rootReducer = combineReducers({
+  modal,
+  /* other reducers */
+})
+</code></pre>
+
+<p>Great! Now, when you dispatch an action, <code>state.modal</code> will update to include the information about the currently visible modal window.</p>
+
+<h2>Writing the Root Modal Component</h2>
+
+<p>At the root of your component hierarchy, add a <code>&lt;ModalRoot&gt;</code> component that is connected to the Redux store. It will listen to <code>state.modal</code> and display an appropriate modal component, forwarding the props from the <code>state.modal.modalProps</code>.</p>
+
+<pre><code>// These are regular React components we will write soon
+import DeletePostModal from './DeletePostModal'
+import ConfirmLogoutModal from './ConfirmLogoutModal'
+
+const MODAL_COMPONENTS = {
+  'DELETE_POST': DeletePostModal,
+  'CONFIRM_LOGOUT': ConfirmLogoutModal,
+  /* other modals */
+}
+
+const ModalRoot = ({ modalType, modalProps }) =&gt; {
+  if (!modalType) {
+    return &lt;span /&gt; // after React v15 you can return null here
+  }
+
+  const SpecificModal = MODAL_COMPONENTS[modalType]
+  return &lt;SpecificModal {...modalProps} /&gt;
+}
+
+export default connect(
+  state =&gt; state.modal
+)(ModalRoot)
+</code></pre>
+
+<p>What have we done here? <code>ModalRoot</code> reads the current <code>modalType</code> and <code>modalProps</code> from <code>state.modal</code> to which it is connected, and renders a corresponding component such as <code>DeletePostModal</code> or <code>ConfirmLogoutModal</code>. Every modal is a component!</p>
+
+<h2>Writing Specific Modal Components</h2>
+
+<p>There are no general rules here. They are just React components that can dispatch actions, read something from the store state, <strong>and just happen to be modals</strong>.</p>
+
+<p>For example, <code>DeletePostModal</code> might look like:</p>
+
+<pre><code>import { deletePost, hideModal } from '../actions'
+
+const DeletePostModal = ({ post, dispatch }) =&gt; (
+  &lt;div&gt;
+    &lt;p&gt;Delete post {post.name}?&lt;/p&gt;
+    &lt;button onClick={() =&gt; {
+      dispatch(deletePost(post.id)).then(() =&gt; {
+        dispatch(hideModal())
+      })
+    }}&gt;
+      Yes
+    &lt;/button&gt;
+    &lt;button onClick={() =&gt; dispatch(hideModal())}&gt;
+      Nope
+    &lt;/button&gt;
+  &lt;/div&gt;
+)
+
+export default connect(
+  (state, ownProps) =&gt; ({
+    post: state.postsById[ownProps.postId]
+  })
+)(DeletePostModal)
+</code></pre>
+
+<p>The <code>DeletePostModal</code> is connected to the store so it can display the post title and works like any connected component: it can dispatch actions, including <code>hideModal</code> when it is necessary to hide itself.</p>
+
+<h2>Extracting a Presentational Component</h2>
+
+<p>It would be awkward to copy-paste the same layout logic for every “specific” modal. But you have components, right? So you can extract a <a href="https://medium.com/@dan_abramov/smart-and-dumb-components-7ca2f9a7c7d0" rel="noreferrer">presentational</a> <code>&lt;Modal&gt;</code> component that doesn’t know what particular modals do, but handles how they look.</p>
+
+<p>Then, specific modals such as <code>DeletePostModal</code> can use it for rendering:</p>
+
+<pre><code>import { deletePost, hideModal } from '../actions'
+import Modal from './Modal'
+
+const DeletePostModal = ({ post, dispatch }) =&gt; (
+  &lt;Modal
+    dangerText={`Delete post ${post.name}?`}
+    onDangerClick={() =&gt;
+      dispatch(deletePost(post.id)).then(() =&gt; {
+        dispatch(hideModal())
+      })
+    })
+  /&gt;
+)
+
+export default connect(
+  (state, ownProps) =&gt; ({
+    post: state.postsById[ownProps.postId]
+  })
+)(DeletePostModal)
+</code></pre>
+
+<p>It is up to you to come up with a set of props that <code>&lt;Modal&gt;</code> can accept in your application but I would imagine that you might have several kinds of modals (e.g. info modal, confirmation modal, etc), and several styles for them.</p>
+
+<h2>Accessibility and Hiding on Click Outside or Escape Key</h2>
+
+<p>The last important part about modals is that generally we want to hide them when the user clicks outside or presses Escape.</p>
+
+<p>Instead of giving you advice on implementing this, I suggest that you just don’t implement it yourself. It is hard to get right considering accessibility.</p>
+
+<p>Instead, I would suggest you to use an <strong>accessible</strong> off-the-shelf modal component such as <a href="https://github.com/reactjs/react-modal" rel="noreferrer"><code>react-modal</code></a>. It is completely customizable, you can put anything you want inside of it, but it handles accessibility correctly so that blind people can still use your modal.</p>
+
+<p>You can even wrap <code>react-modal</code> in your own <code>&lt;Modal&gt;</code> that accepts props specific to your applications and generates child buttons or other content. It’s all just components!</p>
+
+<h2>Other Approaches</h2>
+
+<p>There is more than one way to do it.</p>
+
+<p>Some people don’t like the verbosity of this approach and prefer to have a <code>&lt;Modal&gt;</code> component that they can render <strong>right inside their components</strong> with a technique called “portals”. Portals let you render a component inside yours while <em>actually</em> it will render at a predetermined place in the DOM, which is very convenient for modals.</p>
+
+<p>In fact <a href="https://github.com/reactjs/react-modal" rel="noreferrer"><code>react-modal</code></a> I linked to earlier already does that internally so technically you don’t even need to render it from the top. I still find it nice to decouple the modal I want to show from the component showing it, but you can also use <code>react-modal</code> directly from your components, and skip most of what I wrote above.</p>
+
+<p>I encourage you to consider both approaches, experiment with them, and pick what you find works best for your app and for your team.</p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by fckt · 2016-11-07 · <a href="https://stackoverflow.com/a/40461655">original</a></p><p>A lot of good solutions and valuable commentaries by known experts from JS community on the topic could be found here. It could be an indicator that it's not that trivial problem as it may seem. I think this is why it could be the source of doubts and uncertainty on the issue.</p>
+
+<p>Fundamental problem here is that in React you're only allowed to mount component to its parent, which is not always the desired behavior. But how to address this issue?</p>
+
+<p>I propose the solution, addressed to fix this issue. More detailed problem definition, src and examples can be found here: <a href="https://github.com/fckt/react-layer-stack#rationale" rel="noreferrer">https://github.com/fckt/react-layer-stack#rationale</a></p>
+
+<blockquote>
+  <h3>Rationale</h3>
+  
+  <p><code>react</code>/<code>react-dom</code> comes comes with 2 basic assumptions/ideas:</p>
+  
+  <ul>
+  <li>every UI is hierarchical naturally. This why we have the idea of <code>components</code> which wrap each other</li>
+  <li><code>react-dom</code> mounts (physically) child component to its parent DOM node by default</li>
+  </ul>
+  
+  <p>The problem is that sometimes the second property isn't what you want
+  in your case. Sometimes you want to mount your component into
+  different physical DOM node and hold logical connection between
+  parent and child at the same time.</p>
+  
+  <p>Canonical example is Tooltip-like component: at some point of
+  development process you could find that you need to add some
+  description for your <code>UI element</code>: it'll render in fixed layer and
+  should know its coordinates (which are that <code>UI element</code> coord or
+  mouse coords) and at the same time it needs information whether it
+  needs to be shown right now or not, its content and some context from
+  parent components. This example shows that sometimes logical hierarchy
+  isn't match with the physical DOM hierarchy.</p>
+</blockquote>
+
+<p>Take a look at <a href="https://github.com/fckt/react-layer-stack/blob/master/README.md#real-world-usage-example" rel="noreferrer">https://github.com/fckt/react-layer-stack/blob/master/README.md#real-world-usage-example</a> to see the concrete example which is answer to your question:</p>
+
+<pre><code>import { Layer, LayerContext } from 'react-layer-stack'
+// ... for each `object` in array of `objects`
+  const modalId = 'DeleteObjectConfirmation' + objects[rowIndex].id
+  return (
+    &lt;Cell {...props}&gt;
+        // the layer definition. The content will show up in the LayerStackMountPoint when `show(modalId)` be fired in LayerContext
+        &lt;Layer use={[objects[rowIndex], rowIndex]} id={modalId}&gt; {({
+            hideMe, // alias for `hide(modalId)`
+            index } // useful to know to set zIndex, for example
+            , e) =&gt; // access to the arguments (click event data in this example)
+          &lt;Modal onClick={ hideMe } zIndex={(index + 1) * 1000}&gt;
+            &lt;ConfirmationDialog
+              title={ 'Delete' }
+              message={ "You're about to delete to " + '"' + objects[rowIndex].name + '"' }
+              confirmButton={ &lt;Button type="primary"&gt;DELETE&lt;/Button&gt; }
+              onConfirm={ this.handleDeleteObject.bind(this, objects[rowIndex].name, hideMe) } // hide after confirmation
+              close={ hideMe } /&gt;
+          &lt;/Modal&gt; }
+        &lt;/Layer&gt;
+
+        // this is the toggle for Layer with `id === modalId` can be defined everywhere in the components tree
+        &lt;LayerContext id={ modalId }&gt; {({showMe}) =&gt; // showMe is alias for `show(modalId)`
+          &lt;div style={styles.iconOverlay} onClick={ (e) =&gt; showMe(e) }&gt; // additional arguments can be passed (like event)
+            &lt;Icon type="trash" /&gt;
+          &lt;/div&gt; }
+        &lt;/LayerContext&gt;
+    &lt;/Cell&gt;)
+// ...
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by kskkido · 2018-11-27 · <a href="https://stackoverflow.com/a/53511836">original</a></p><p>In my opinion the bare minimum implementation has two requirements. A state that keeps track of whether the modal is open or not, and a portal to render the modal outside of the standard react tree.</p>
+
+<p>The ModalContainer component below implements those requirements along with corresponding render functions for the modal and the trigger, which is responsible for executing the callback to open the modal.</p>
+
+<pre><code>import React from 'react';
+import PropTypes from 'prop-types';
+import Portal from 'react-portal';
+
+class ModalContainer extends React.Component {
+  state = {
+    isOpen: false,
+  };
+
+  openModal = () =&gt; {
+    this.setState(() =&gt; ({ isOpen: true }));
+  }
+
+  closeModal = () =&gt; {
+    this.setState(() =&gt; ({ isOpen: false }));
+  }
+
+  renderModal() {
+    return (
+      this.props.renderModal({
+        isOpen: this.state.isOpen,
+        closeModal: this.closeModal,
+      })
+    );
+  }
+
+  renderTrigger() {
+     return (
+       this.props.renderTrigger({
+         openModal: this.openModal
+       })
+     )
+  }
+
+  render() {
+    return (
+      &lt;React.Fragment&gt;
+        &lt;Portal&gt;
+          {this.renderModal()}
+        &lt;/Portal&gt;
+        {this.renderTrigger()}
+      &lt;/React.Fragment&gt;
+    );
+  }
+}
+
+ModalContainer.propTypes = {
+  renderModal: PropTypes.func.isRequired,
+  renderTrigger: PropTypes.func.isRequired,
+};
+
+export default ModalContainer;
+</code></pre>
+
+<p>And here's a simple use case...</p>
+
+<pre><code>import React from 'react';
+import Modal from 'react-modal';
+import Fade from 'components/Animations/Fade';
+import ModalContainer from 'components/ModalContainer';
+
+const SimpleModal = ({ isOpen, closeModal }) =&gt; (
+  &lt;Fade visible={isOpen}&gt; // example use case with animation components
+    &lt;Modal&gt;
+      &lt;Button onClick={closeModal}&gt;
+        close modal
+      &lt;/Button&gt;
+    &lt;/Modal&gt;
+  &lt;/Fade&gt;
+);
+
+const SimpleModalButton = ({ openModal }) =&gt; (
+  &lt;button onClick={openModal}&gt;
+    open modal
+  &lt;/button&gt;
+);
+
+const SimpleButtonWithModal = () =&gt; (
+   &lt;ModalContainer
+     renderModal={props =&gt; &lt;SimpleModal {...props} /&gt;}
+     renderTrigger={props =&gt; &lt;SimpleModalButton {...props} /&gt;}
+   /&gt;
+);
+
+export default SimpleButtonWithModal;
+</code></pre>
+
+<p>I use render functions, because I want to isolate state management and boilerplate logic from the implementation of the rendered modal and  trigger component. This allows the rendered components to be whatever you want them to be. In your case, I suppose the modal component could be a connected component that receives a callback function that dispatches an asynchronous action. </p>
+
+<p>If you need to send dynamic props to the modal component from the trigger component, which hopefully doesn't happen too often, I recommend wrapping the ModalContainer with a container component that manages the dynamic props in its own state and enhance the original render methods like so.</p>
+
+<pre><code>import React from 'react'
+import partialRight from 'lodash/partialRight';
+import ModalContainer from 'components/ModalContainer';
+
+class ErrorModalContainer extends React.Component {
+  state = { message: '' }
+
+  onError = (message, callback) =&gt; {
+    this.setState(
+      () =&gt; ({ message }),
+      () =&gt; callback &amp;&amp; callback()
+    );
+  }
+
+  renderModal = (props) =&gt; (
+    this.props.renderModal({
+       ...props,
+       message: this.state.message,
+    })
+  )
+
+  renderTrigger = (props) =&gt; (
+    this.props.renderTrigger({
+      openModal: partialRight(this.onError, props.openModal)
+    })
+  )
+
+  render() {
+    return (
+      &lt;ModalContainer
+        renderModal={this.renderModal}
+        renderTrigger={this.renderTrigger}
+      /&gt;
+    )
+  }
+}
+
+ErrorModalContainer.propTypes = (
+  ModalContainer.propTypes
+);
+
+export default ErrorModalContainer;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by gazdagergo · 2019-01-24 · <a href="https://stackoverflow.com/a/54348976">original</a></p><p>Wrap the modal into a connected container and perform the async operation in here. This way you can reach both the dispatch to trigger actions and the onClose prop too. To reach <code>dispatch</code> from props, do <strong>not</strong> pass <code>mapDispatchToProps</code> function to <code>connect</code>.</p>
+
+<pre class="lang-js prettyprint-override"><code>class ModalContainer extends React.Component {
+  handleDelete = () =&gt; {
+    const { dispatch, onClose } = this.props;
+    dispatch({type: 'DELETE_POST'});
+
+    someAsyncOperation().then(() =&gt; {
+      dispatch({type: 'DELETE_POST_SUCCESS'});
+      onClose();
+    })
+  }
+
+  render() {
+    const { onClose } = this.props;
+    return &lt;Modal onClose={onClose} onSubmit={this.handleDelete} /&gt;
+  }
+}
+
+export default connect(/* no map dispatch to props here! */)(ModalContainer);
+</code></pre>
+
+
+
+<p>The App where the modal is rendered and its visibility state is set:</p>
+
+<pre class="lang-js prettyprint-override"><code>class App extends React.Component {
+  state = {
+    isModalOpen: false
+  }
+
+  handleModalClose = () =&gt; this.setState({ isModalOpen: false });
+
+  ...
+
+  render(){
+    return (
+      ...
+      &lt;ModalContainer onClose={this.handleModalClose} /&gt;  
+      ...
+    )
+  }
+
+}
+</code></pre>
+
+
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,165 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>show Tooltip only when the ellipsis is active</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/popups-and-modals.html">Popups and modals</a> · <a href="../html.html">HTML</a> · <a href="../css.html">CSS</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>show Tooltip only when the ellipsis is active</h1>
+<p class="meta"><b>9 votes</b> · asked 2019-07-30 by Rahul · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">css</span><span class="tag">angular</span><span class="tag">typescript</span> · <a href="https://stackoverflow.com/questions/57269431/show-tooltip-only-when-the-ellipsis-is-active">original on Stack Overflow</a></p>
+<p>HTML:</p>
+
+<pre class="lang-html prettyprint-override"><code>&lt;td mat-cell [attr.id]="hospital.organizational_id + '_hospitalname'" 
+    *matCellDef="let hospital"&gt;
+    &lt;div id="hospital_name" class="truncate" 
+        [matTooltip]="hospital.organization_name.length &gt; 32 ? 
+        hospital.organization_name: '' "&gt;
+        {{hospital.organization_name}}
+    &lt;/div&gt;
+&lt;/td&gt;
+</code></pre>
+
+<p>CSS:</p>
+
+<pre class="lang-css prettyprint-override"><code>.truncate {
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+    display: block !important;
+}
+</code></pre>
+
+<p>I want a tool-tip to be displayed dynamically purely depending on the ellipsis.But the problem is tool-tip displayed but it is also getting displayed for the data which doesn't have ellipsis.I'm using angular-material</p>
+
+<p>I have written some CSS after referring some sites</p>
+
+<p>The expected behaviour is should get tool-tip only for the data which has ellipsis otherwise it should be hidden and u can see I'm using angular material.</p>
+
+<p>I have seen some solutions with jquery and it doesn't work for me.
+Is there a way to solve this?</p>
+
+<p>Thanks in advance</p>
+
+<div class="ans acc"><p class="meta"><b>11 votes</b> · ✔ accepted answer · by Romain Deneau · 2019-07-30 · <a href="https://stackoverflow.com/a/57271700">original</a></p><p>Overflow of an element can be detected in JavaScript with this helper, using Angular <code>ElementRef</code> and a formula from this <a href="https://stackoverflow.com/a/19156627/8634147">answer</a>:</p>
+
+<pre class="lang-js prettyprint-override"><code>function isTextTruncated(element: ElementRef): boolean {
+  const e = element.nativeElement;
+  return e.scrollWidth &gt; e.clientWidth;
+}
+</code></pre>
+
+<p>Then, in your component, use it referencing the element with a "<code>@ViewChild</code>" property:</p>
+
+<pre class="lang-js prettyprint-override"><code>  @ViewChild('hospitalName') hospitalNameElement: ElementRef;
+
+  isHospitalNameTruncated(): boolean {
+    return isTextTruncated(this.hospitalNameElement);
+  }
+</code></pre>
+
+<p>Finally, in the template, add the identifier <code>#hospitalName</code> and call <code>isHospitalNameTruncated()</code> to customize the tooltip text:</p>
+
+<pre class="lang-html prettyprint-override"><code>&lt;td mat-cell [attr.id]="hospital.organizational_id + '_hospitalname'"
+    *matCellDef="let hospital"&gt;
+  &lt;div id="hospital_name" #hospitalName class="truncate"
+       [matTooltip]="isHospitalNameTruncated() ? hospital.organization_name : null "&gt;
+    {{hospital.organization_name}}
+  &lt;/div&gt;
+&lt;/td&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Egor Kolesnikov · 2020-04-16 · <a href="https://stackoverflow.com/a/61249197">original</a></p><p>Based on the Romain Deneau answer I created a small directive</p>
+
+<pre><code>@Directive({
+  selector: '[matTooltip][appShowIfTruncated]'
+})
+export class ShowIfTruncatedDirective implements OnInit {
+  constructor(
+    private matTooltip: MatTooltip,
+    private elementRef: ElementRef&lt;HTMLElement&gt;
+  ) {
+  }
+
+  public ngOnInit(): void {
+    // Wait for DOM update
+    setTimeout(() =&gt; {
+      const element = this.elementRef.nativeElement;
+      this.matTooltip.disabled = element.scrollWidth &lt;= element.clientWidth;
+    });
+  }
+}
+</code></pre>
+
+<p>You can use it a little bit easier</p>
+
+<pre><code>&lt;td mat-cell [attr.id]="hospital.organizational_id + '_hospitalname'" *matCellDef="let hospital"&gt;
+  &lt;div id="hospital_name" class="truncate" [matTooltip]="hospital.organization_name" appShowIfTruncated&gt;
+    {{hospital.organization_name}}
+  &lt;/div&gt;
+&lt;/td&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>15 votes</b> · by noamyg · 2020-09-09 · <a href="https://stackoverflow.com/a/63806720">original</a></p><p>Another improvement; Egor's answers is beautiful but unfortunately <code>ngOnInit</code> might not be enough. Examples:</p>
+<ul>
+<li>When the element surrounding <code>[matTooltip]</code> is resizeable</li>
+<li>When the text itself can be changed dynamically</li>
+<li>When CSS selectors change the element padding/font-weight/font-size etc. and as a result truncates the text after initiation</li>
+</ul>
+<p>Therefor the result is to bind to <code>mouseenter</code> (At that point, <code>setTimeout</code> becomes redundant):</p>
+<pre><code>import { Directive, ElementRef, HostListener } from '@angular/core';
+import { MatTooltip } from '@angular/material';
+
+@Directive({
+  selector: '[matTooltip][showIfTruncated]'
+})
+export class ShowIfTruncatedDirective {
+  
+  constructor(
+    private matTooltip: MatTooltip,
+    private elementRef: ElementRef&lt;HTMLElement&gt;
+  ) {}
+
+  @HostListener('mouseenter', ['$event'])
+  setTooltipState(): void {
+      const element = this.elementRef.nativeElement;
+      this.matTooltip.disabled = element.scrollWidth &lt;= element.clientWidth;
+  }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by PHAM Cong Cuong · 2021-08-13 · <a href="https://stackoverflow.com/a/68769065">original</a></p><p>The approch of mmcorrelo is not reusable but works well for element inside bootstap dropdown. In my opinion we should distinguish <code>matTooltip</code> and <code>matTooltipDisabled</code>:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;td mat-cell [attr.id]="hospital.organizational_id + '_hospitalname'"
+    *matCellDef="let hospital"&gt;
+  &lt;div id="hospital_name" #el class="truncate"
+       [matTooltip]="hospital.organization_name"
+       [matTooltipDisabled]="el.scrollWidth &lt; el.clientWidth"&gt;
+    {{hospital.organization_name}}
+  &lt;/div&gt;
+&lt;/td&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Anton Laptev · 2020-08-26 · <a href="https://stackoverflow.com/a/63595702">original</a></p><p>istead of</p>
+<pre><code>public ngOnInit(): void {
+// Wait for DOM update
+  setTimeout(() =&gt; {
+    const element = this.elementRef.nativeElement;
+    this.matTooltip.disabled = element.scrollWidth &lt;= element.clientWidth;
+  });
+}
+</code></pre>
+<p>use</p>
+<pre><code>public ngAfterViewInit(): void {
+  const element = this.elementRef.nativeElement;
+  this.matTooltip.disabled = element.scrollWidth &lt;= element.clientWidth;
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by mmcorrelo · 2021-06-30 · <a href="https://stackoverflow.com/a/68193497">original</a></p><p>Reusing the Romain Deneau answer I would simplify the code to something like this</p>
+<pre><code>&lt;td mat-cell [attr.id]=&quot;hospital.organizational_id + '_hospitalname'&quot;
+    *matCellDef=&quot;let hospital&quot;&gt;
+  &lt;div id=&quot;hospital_name&quot; #el class=&quot;truncate&quot;
+       [matTooltip]=&quot;(el.scrollWidth &gt; el.clientWidth) ? hospital.organization_name : ''&quot;&gt;
+    {{hospital.organization_name}}
+  &lt;/div&gt;
+&lt;/td&gt;
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

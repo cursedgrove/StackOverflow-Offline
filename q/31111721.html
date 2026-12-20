@@ -1,0 +1,255 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pass a variable from content script to popup</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/popups-and-modals.html">Popups and modals</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Pass a variable from content script to popup</h1>
+<p class="meta"><b>26 votes</b> · asked 2015-06-29 by Tetsuo_and_Youth · <span class="tag">javascript</span><span class="tag">google-chrome</span><span class="tag">google-chrome-extension</span> · <a href="https://stackoverflow.com/questions/31111721/pass-a-variable-from-content-script-to-popup">original on Stack Overflow</a></p>
+<p>I'm messing around (trying to learn) how to make a chrome extension. Right now I'm just making super simple one where it counts instances of a certain word on a page. I have this part working.</p>
+
+<p>What I want to do is send this information to the pop so I can use it to do some other stuff.</p>
+
+<p>Here is what I have so far:</p>
+
+<p>manifest.json</p>
+
+<pre><code>{
+    "manifest_version": 2,
+    "name": "WeedKiller",
+    "description": "Totally serious $100% legit extension",
+    "version": "0.1",
+
+    "background": {
+        "persistent": false,
+        "scripts": ["background.js"]
+    },
+
+    "permissions":[
+        "tabs",
+        "storage"
+    ],
+    "browser_action": {
+    "default_icon": "icon.png",
+    "default_title": "WeedKiller",
+    "default_popup": "popup.html"
+    },
+    "content_scripts": [
+        {
+            "matches": [
+                "http://*/*",
+                "https://*/*"
+            ],
+            "js": [
+                "content.js"
+            ],
+            "run_at": "document_end"
+        }
+    ]
+}
+</code></pre>
+
+<p>content.js</p>
+
+<pre><code>var elements = document.getElementsByTagName('*');
+var count = 0;
+
+function tokeCounter(){
+    for (var i = 0; i &lt; elements.length; i++) {
+        var element = elements[i];
+
+        for (var j = 0; j &lt; element.childNodes.length; j++) {
+            var node = element.childNodes[j];
+
+            if (node.nodeType === 3) {
+                var text = node.nodeValue;
+                if(text == '420'){
+                    count++; 
+                }
+
+                var replacedText = text.replace(/420/, '+1');
+
+                if (replacedText !== text) {
+                    element.replaceChild(document.createTextNode(replacedText), node);
+                }
+            }
+        }    
+    }
+}
+
+tokeCounter();
+</code></pre>
+
+<p>So what I want to happen is to send the <code>count</code> variable to the popup so that I can use it there. </p>
+
+<p>I have looked around and found that I need to do something with <code>chrome.runtime.sendMessage</code>.</p>
+
+<p>I have it so I add this line to the end of content.js:</p>
+
+<pre><code> chrome.runtime.sendMessage(count);
+</code></pre>
+
+<p>and then in background.js:</p>
+
+<pre><code>chrome.runtime.onMessage.addListener(
+    function(response, sender, sendResponse){      
+       temp = response;
+    }
+);
+</code></pre>
+
+<p>I'm sort of stuck here as I'm not sure how to send this information to popup and use it.</p>
+
+<div class="ans acc"><p class="meta"><b>96 votes</b> · ✔ accepted answer · by Xan · 2015-06-29 · <a href="https://stackoverflow.com/a/31112456">original</a></p><p>As you have properly noticed, you can't send data directly to the popup when it's closed. So, you're sending data to the background page.</p>
+
+<p>Then, <em>when</em> you open the popup, you want the data there. So, what are the options?</p>
+
+<p><strong>Please note:</strong> this answer will give bad advice first, and then improve on it. Since OP is learning, it's important to show the thought process and the roadbumps.</p>
+
+<hr>
+
+<p>First solution that comes to mind is the following: ask the background page, using Messaging again. <strong>Early warning: this will not work or work poorly</strong></p>
+
+<p>First off, establish that there can be different types of messages. Modifying your current messaging code:</p>
+
+<pre><code>// content.js
+chrome.runtime.sendMessage({type: "setCount", count: count});
+
+// background.js
+chrome.runtime.onMessage.addListener(
+    function(message, sender, sendResponse) {
+        switch(message.type) {
+            case "setCount":
+                temp = message.count;
+                break;
+            default:
+                console.error("Unrecognised message: ", message);
+        }
+    }
+);
+</code></pre>
+
+<p>And now, you could in theory ask that in the popup:</p>
+
+<pre><code>// popup.js
+chrome.runtime.sendMessage({type: "getCount"}, function(count) {
+    if(typeof count == "undefined") {
+        // That's kind of bad
+    } else {
+        // Use count
+    }
+});
+
+// background.js
+chrome.runtime.onMessage.addListener(
+    function(message, sender, sendResponse) {
+        switch(message.type) {
+            case "setCount":
+                temp = message.count;
+                break;
+            case "getCount":
+                sendResponse(temp);
+                break;
+            default:
+                console.error("Unrecognised message: ", message);
+        }
+    }
+);
+</code></pre>
+
+<p>Now, what are the problems with this?</p>
+
+<ol>
+<li><p>What's the lifetime of <code>temp</code>? You have explicitly stated <a href="https://developer.chrome.com/extensions/event_pages" rel="noreferrer"><code>"persistent": false</code> in your manifest</a>. As a result, the background page can be unloaded at any time, wiping state such as <code>temp</code>.</p>
+
+<p>You could fix it with <code>"persistent": true</code>, but keep reading.</p></li>
+<li><p>Which tab's count do you expect to see? <code>temp</code> will have the last data written to it, which may very well not be the current tab.</p>
+
+<p>You could fix it with keeping tabs <em>(see what I did there?)</em> on which tab sent the data, e.g. by using:</p>
+
+<pre><code>// background.js
+/* ... */
+  case "setCount":
+      temp[sender.tab.id] = message.count;
+      break;
+  case "getCount":
+      sendResponse(temp[message.id]);
+      break;
+
+// popup.js
+chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
+    // tabs is a single-element array after this filtering
+    chrome.runtime.sendMessage({type: "getCount", id: tabs[0].id}, function(count) {
+        /* ... */
+    });
+});
+</code></pre>
+
+<p>It's a lot of work though, isn't it? <strong>This solution works fine though for non-tab-specific data, after fixing 1.</strong></p></li>
+</ol>
+
+<hr>
+
+<p>Next improvement to consider: do we need the background page to store the result for us? After all, <a href="https://developer.chrome.com/extensions/storage" rel="noreferrer"><code>chrome.storage</code> is a thing</a>; it's a persistent storage that all extension scripts (including content scripts) can access.</p>
+
+<p>This cuts the background (and Messaging) out of the picture:</p>
+
+<pre><code>// content.js
+chrome.storage.local.set({count: count});
+
+// popup.js
+chrome.storage.local.get("count", function(data) {
+    if(typeof data.count == "undefined") {
+        // That's kind of bad
+    } else {
+        // Use data.count
+    }
+});
+</code></pre>
+
+<p>This looks cleaner, and completely bypasses problem 1 from above, but problem 2 gets trickier. <a href="https://stackoverflow.com/q/28952599/934239">You can't directly set/read</a> something like <code>count[id]</code> in the storage, you'll need to read <code>count</code> out, modify it and write it back. It can get slow and messy.</p>
+
+<p>Add to that that content scripts are not really aware of their tab ID; you'll need to message background just to learn it. Ugh. Not pretty. <strong>Again, this is a great solution for non-tab-specific data.</strong></p>
+
+<hr>
+
+<p>Then the next question to ask: why do we even need a central location to store the (tab-specific) result? The content script's lifetime is the page's lifetime. You can ask the content script directly at any point. Including from the popup.</p>
+
+<p><em>Wait, wait, didn't you say at the very top you can't send data to the popup?</em> Well, yes, <em>kinda</em>: when you don't know if it's there listening. But if the popup asks, then it must be ready to get a response, no?</p>
+
+<p><strong>So, let's reverse the content script logic. Instead of immediately sending the data, wait and listen for requests:</strong></p>
+
+<pre><code>chrome.runtime.onMessage.addListener(
+    function(message, sender, sendResponse) {
+        switch(message.type) {
+            case "getCount":
+                sendResponse(count);
+                break;
+            default:
+                console.error("Unrecognised message: ", message);
+        }
+    }
+);
+</code></pre>
+
+<p>Then, in the popup, we need to query the <em>tab</em> that contains the content script. It's a different messaging function, and we have to specify the tab ID.</p>
+
+<pre><code>    chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
+        chrome.tabs.sendMessage(tabs[0].id, {type: "getCount"}, function(count) {
+            /* ... */
+        });
+    });
+</code></pre>
+
+<p><strong>Now that's much cleaner.</strong> Problem 2 is solved: we query the tab we want to hear from. Problem 1 seems to be solved: as long as a script counted what we need, it can answer.</p>
+
+<p>Do note, as a final complication, that content scripts are not always injected when you expect them to: they only start to activate on navigation <em>after</em> the extension was (re)loaded. Here's <a href="https://stackoverflow.com/a/23895822/934239">an answer</a> explaining that in great detail. It can be worked around if you wish, but for now just a code path for it:</p>
+
+<pre><code>function(count) {
+    if(typeof count == "undefined") {
+        // That's kind of bad
+        if(chrome.runtime.lastError) {
+            // We couldn't talk to the content script, probably it's not there
+        }
+    } else {
+        // Use count
+    }
+}
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,179 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fetch API request timeout?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Fetch API request timeout?</h1>
+<p class="meta"><b>332 votes</b> · asked 2017-10-25 by Akshay Lokur · <span class="tag">javascript</span><span class="tag">ajax</span><span class="tag">fetch-api</span> · <a href="https://stackoverflow.com/questions/46946380/fetch-api-request-timeout">original on Stack Overflow</a></p>
+<p>I have a <code>fetch-api</code> <code>POST</code> request:</p>
+<pre><code>fetch(url, {
+  method: 'POST',
+  body: formData,
+  credentials: 'include'
+})
+</code></pre>
+<p>I want to know what is the default timeout for this? and how can we set it to a particular value like 3 seconds or indefinite seconds?</p>
+
+<div class="ans acc"><p class="meta"><b>101 votes</b> · ✔ accepted answer · by shakeel · 2017-10-25 · <a href="https://stackoverflow.com/a/46946573">original</a></p><h2>Edit 1</h2>
+<p>As pointed out in comments, the code in the original answer keeps running the timer even after the promise is resolved/rejected.</p>
+<p>The code below fixes that issue.</p>
+<pre class="lang-js prettyprint-override"><code>function timeout(ms, promise) {
+  return new Promise((resolve, reject) =&gt; {
+    const timer = setTimeout(() =&gt; {
+      reject(new Error('TIMEOUT'))
+    }, ms)
+
+    promise
+      .then(value =&gt; {
+        clearTimeout(timer)
+        resolve(value)
+      })
+      .catch(reason =&gt; {
+        clearTimeout(timer)
+        reject(reason)
+      })
+  })
+}
+
+</code></pre>
+<hr />
+<h2>Original answer</h2>
+<p>It doesn't have a specified default; <a href="https://fetch.spec.whatwg.org/" rel="noreferrer">the specification</a> doesn't discuss timeouts at all.</p>
+<p>You can implement your own timeout wrapper for promises in general:</p>
+<pre><code>// Rough implementation. Untested.
+function timeout(ms, promise) {
+  return new Promise(function(resolve, reject) {
+    setTimeout(function() {
+      reject(new Error(&quot;timeout&quot;))
+    }, ms)
+    promise.then(resolve, reject)
+  })
+}
+
+timeout(1000, fetch('/hello')).then(function(response) {
+  // process response
+}).catch(function(error) {
+  // might be a timeout error
+})
+</code></pre>
+<p>As described in <a href="https://github.com/github/fetch/issues/175" rel="noreferrer">https://github.com/github/fetch/issues/175</a>
+Comment by <a href="https://github.com/mislav" rel="noreferrer">https://github.com/mislav</a></p>
+</div>
+<div class="ans"><p class="meta"><b>468 votes</b> · by Endless · 2018-04-30 · <a href="https://stackoverflow.com/a/50101022">original</a></p><p>Nowadays, you can simply use the newly added <a href="https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout" rel="noreferrer">AbortSignal.timeout(5000)</a>:</p>
+<pre><code>fetch(url, { signal: AbortSignal.timeout(5000) })
+</code></pre>
+<p>Notes:</p>
+<ul>
+<li><p>You will lose control over manually closing the request. Both upload and download will have to finish within a total time of 5s.</p>
+</li>
+<li><p>It shouldn't be needed nowadays, but for older browsers, if needed, a polyfill for it would be:</p>
+<pre><code>AbortSignal.timeout ??= function timeout(ms) {
+  const ctrl = new AbortController()
+  setTimeout(() =&gt; ctrl.abort(), ms)
+  return ctrl.signal
+}
+</code></pre>
+</li>
+<li><p>Older answer: Using a promise race solution will leave the request hanging and still consume bandwidth in the background and lower the max allowed concurrent request being made while it's still in process.</p>
+<p>Instead use the <a href="https://developer.mozilla.org/en-US/docs/Web/API/AbortController" rel="noreferrer">AbortController</a> to actually abort the request, Here is an example</p>
+<pre><code>const controller = new AbortController()
+
+// 5 second timeout:
+
+const timeoutId = setTimeout(() =&gt; controller.abort(), 5000)
+
+fetch(url, { signal: controller.signal }).then(response =&gt; {
+  // completed request before timeout fired
+
+  // If you only wanted to timeout the request, not the response, add:
+  // clearTimeout(timeoutId)
+})
+</code></pre>
+</li>
+<li><p>AbortController can be used for other things as well, not only fetch but for readable/writable streams as well. More newer functions (specially promise based ones) will use this more and more. It can be used as a mean to stop multiple things at once when you for instance leave a SPA. NodeJS have also implemented AbortController into its streams/filesystem as well. I know web bluetooth are looking into it also. Now it can also be used with addEventListener option and have it stop listening when the signal ends.</p>
+</li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>185 votes</b> · by Karl Adler · 2018-04-16 · <a href="https://stackoverflow.com/a/49857905">original</a></p><p><strong>Update</strong> since my original answer is a bit outdated I recommend using abort controller like implemented here: <a href="https://stackoverflow.com/a/57888548/1059828">https://stackoverflow.com/a/57888548/1059828</a> or take a look at this really good post explaining abort controller with fetch: <a href="31061838.html">How do I cancel an HTTP fetch() request?</a></p>
+<h2>outdated original answer:</h2>
+<p>I really like the clean approach from this <a href="https://gist.github.com/davej/728b20518632d97eef1e5a13bf0d05c7" rel="noreferrer">gist</a> using <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/race" rel="noreferrer">Promise.race</a></p>
+<p><em>fetchWithTimeout.js</em></p>
+<pre><code>export default function (url, options, timeout = 7000) {
+    return Promise.race([
+        fetch(url, options),
+        new Promise((_, reject) =&gt;
+            setTimeout(() =&gt; reject(new Error('timeout')), timeout)
+        )
+    ]);
+}
+</code></pre>
+<p><em>main.js</em></p>
+<pre><code>import fetch from './fetchWithTimeout'
+
+// call as usual or with timeout as 3rd argument
+
+// throw after max 5 seconds timeout error
+fetch('http://google.com', options, 5000) 
+.then((result) =&gt; {
+    // handle result
+})
+.catch((e) =&gt; {
+    // handle errors and timeout error
+})
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>91 votes</b> · by Aadit M Shah · 2019-09-11 · <a href="https://stackoverflow.com/a/57888548">original</a></p><p>Building on Endless' excellent <a href="https://stackoverflow.com/a/50101022/783743">answer</a>, I created a helpful utility function.</p>
+<pre class="lang-js prettyprint-override"><code>const fetchTimeout = (url, ms, { signal, ...options } = {}) =&gt; {
+  const controller = new AbortController();
+  const promise = fetch(url, { signal: controller.signal, ...options });
+  if (signal) signal.addEventListener(&quot;abort&quot;, () =&gt; controller.abort());
+  const timeout = setTimeout(() =&gt; controller.abort(), ms);
+  return promise.finally(() =&gt; clearTimeout(timeout));
+};
+</code></pre>
+<ol>
+<li>If the timeout is reached before the resource is fetched then the fetch is aborted.</li>
+<li>If the resource is fetched before the timeout is reached then the timeout is cleared.</li>
+<li>If the input signal is aborted then the fetch is aborted and the timeout is cleared.</li>
+</ol>
+<pre class="lang-js prettyprint-override"><code>const controller = new AbortController();
+
+document
+  .querySelector(&quot;button.cancel&quot;)
+  .addEventListener(&quot;click&quot;, () =&gt; controller.abort());
+
+const { signal } = controller;
+
+try {
+  const response = await fetchTimeout(&quot;example.json&quot;, 5000, { signal });
+  const data = await response.json();
+  console.log(data);
+} catch (error) {
+  if (error.name === &quot;AbortError&quot;) {
+    // fetch aborted either due to timeout or
+    // due to user clicking the cancel button
+  } else {
+    // network error or json parsing error
+  }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>46 votes</b> · by aGuegu · 2022-05-26 · <a href="https://stackoverflow.com/a/72393994">original</a></p><p>A cleaner way to do it is actually in MDN: <a href="https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal#aborting_a_fetch_operation_with_a_timeout" rel="noreferrer">https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal#aborting_a_fetch_operation_with_a_timeout</a></p>
+<pre class="lang-js prettyprint-override"><code>try {
+    await fetch(url, { signal: AbortSignal.timeout(5000) });
+} catch (e) {
+    if (e.name === &quot;TimeoutError&quot;) {
+        console.log('5000 ms timeout');
+    }
+}
+
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by Harikrishnan · 2020-06-19 · <a href="https://stackoverflow.com/a/62470009">original</a></p><p>If you haven't configured timeout in your code, It will be the default request timeout of your browser.</p>
+
+<p><strong>1) Firefox - 90 seconds</strong></p>
+
+<p>Type <code>about:config</code> in Firefox URL field. Find the value corresponding to key <code>network.http.connection-timeout</code></p>
+
+<p><strong>2) Chrome - 300 seconds</strong></p>
+
+<p><a href="https://source.chromium.org/chromium/chromium/src/+/master:net/socket/client_socket_pool.cc;drc=0924470b2bde605e2054a35e78526994ec58b8fa;l=28?originalUrl=https:%2F%2Fcs.chromium.org%2F" rel="noreferrer">Source</a></p>
+</div>
+<p class="meta">Showing 6 of 18 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

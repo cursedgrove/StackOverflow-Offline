@@ -1,0 +1,160 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Secure random token in Node.js</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Secure random token in Node.js</h1>
+<p class="meta"><b>384 votes</b> · asked 2012-01-13 by Hubert OG · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">base64</span><span class="tag">securestring</span> · <a href="https://stackoverflow.com/questions/8855687/secure-random-token-in-node-js">original on Stack Overflow</a></p>
+<p>In <a href="https://stackoverflow.com/questions/8838624/nodejs-send-email-on-registration/8842959#8842959">this question</a> Erik needs to generate a secure random token in Node.js. There's the method <code>crypto.randomBytes</code> that generates a random Buffer. However, the base64 encoding in node is not url-safe, it includes <code>/</code> and <code>+</code> instead of <code>-</code> and <code>_</code>. Therefore, the easiest way to generate such token I've found is</p>
+
+<pre><code>require('crypto').randomBytes(48, function(ex, buf) {
+    token = buf.toString('base64').replace(/\//g,'_').replace(/\+/g,'-');
+});
+</code></pre>
+
+<p>Is there a more elegant way?</p>
+
+<div class="ans acc"><p class="meta"><b>480 votes</b> · ✔ accepted answer · by thejh · 2012-01-13 · <a href="https://stackoverflow.com/a/8856177">original</a></p><p>Try <a href="https://nodejs.org/api/crypto.html#crypto_crypto_randombytes_size_callback" rel="nofollow noreferrer">crypto.randomBytes()</a>:</p>
+<pre class="lang-js prettyprint-override"><code>require('crypto').randomBytes(48, function(err, buffer) {
+  var token = buffer.toString('hex');
+});
+</code></pre>
+<p>The 'hex' encoding works in node v0.6.x or newer.</p>
+<p><strong>Updates for ES2021+</strong> using Buffer</p>
+<pre class="lang-js prettyprint-override"><code>import {randomBytes} from &quot;node:crypto&quot;;
+
+function tokenGenerate(length=56) {
+    return Buffer.from(randomBytes(length)).toString('hex');
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>357 votes</b> · by phoenix2010 · 2014-08-13 · <a href="https://stackoverflow.com/a/25292026">original</a></p><p>Synchronous option in-case if you are not a JS expert like me. Had to spend some time on how to access the inline function variable</p>
+
+<pre><code>var token = crypto.randomBytes(64).toString('hex');
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>114 votes</b> · by Yves M. · 2014-09-05 · <a href="https://stackoverflow.com/a/25690754">original</a></p><h2>1. Using nanoid third party library [NEW!]</h2>
+<hr />
+<blockquote>
+<p>A tiny, secure, URL-friendly, unique string ID generator for JavaScript</p>
+</blockquote>
+<p><a href="https://github.com/ai/nanoid" rel="noreferrer">https://github.com/ai/nanoid</a></p>
+<pre><code>import { nanoid } from &quot;nanoid&quot;;
+const id = nanoid(48);
+</code></pre>
+<br>
+<h2>2. Base 64 Encoding with URL and Filename Safe Alphabet</h2>
+<hr />
+<p><a href="https://www.rfc-editor.org/rfc/rfc4648#page-7" rel="noreferrer">Page 7 of RCF 4648</a> describes how to encode in base 64 with URL safety.</p>
+<p>This is <a href="https://github.com/nodejs/node/issues/26512" rel="noreferrer">natively supported by Node.js</a> &gt;=v14.18.0:</p>
+<pre class="lang-js prettyprint-override"><code>const crypto = require(&quot;crypto&quot;);
+
+/** Sync */
+function randomStringAsBase64Url(size) {
+  return crypto.randomBytes(size).toString(&quot;base64url&quot;);
+}
+</code></pre>
+<p>Usage example:</p>
+<pre class="lang-js prettyprint-override"><code>randomStringAsBase64Url(20);
+// Returns &quot;AXSGpLVjne_f7w5Xg-fWdoBwbfs&quot; which is 27 characters length.
+</code></pre>
+<p>Note that the returned string length will not match with the size argument (size != final length).</p>
+<p>If you are using Node.js &lt;v14.18.0 you can use an existing library like <a href="https://www.npmjs.org/package/base64url" rel="noreferrer">base64url</a> to do the job. The function will be:</p>
+<pre class="lang-js prettyprint-override"><code>const crypto = require(&quot;crypto&quot;);
+const base64url = require(&quot;base64url&quot;);
+    
+/** Sync */
+function randomStringAsBase64Url(size) {
+  return base64url(crypto.randomBytes(size));
+}
+</code></pre>
+<br>
+<h2>3. Crypto random values from limited set of characters</h2>
+<hr />
+<blockquote>
+<p>Beware that with this solution the generated random string is not uniformly distributed.</p>
+</blockquote>
+<p>You can also build a strong random string from a limited set of characters like that:</p>
+<pre><code>const crypto = require(&quot;crypto&quot;);
+
+/** Sync */
+function randomString(length, chars) {
+  if (!chars) {
+    throw new Error(&quot;Argument 'chars' is undefined&quot;);
+  }
+
+  const charsLength = chars.length;
+  if (charsLength &gt; 256) {
+    throw new Error(&quot;Argument 'chars' should not have more than 256 characters&quot;
+      + &quot;, otherwise unpredictability will be broken&quot;);
+  }
+
+  const randomBytes = crypto.randomBytes(length);
+  let result = new Array(length);
+
+  let cursor = 0;
+  for (let i = 0; i &lt; length; i++) {
+    cursor += randomBytes[i];
+    result[i] = chars[cursor % charsLength];
+  }
+
+  return result.join(&quot;&quot;);
+}
+
+/** Sync */
+function randomAsciiString(length) {
+  return randomString(length,
+    &quot;abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789&quot;);
+}
+</code></pre>
+<p>Usage example:</p>
+<pre><code>randomAsciiString(20);
+// Returns &quot;rmRptK5niTSey7NlDk5y&quot; which is 20 characters length.
+
+randomString(20, &quot;ABCDEFG&quot;);
+// Returns &quot;CCBAAGDGBBEGBDBECDCE&quot; which is 20 characters length.
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by Inkling · 2021-12-11 · <a href="https://stackoverflow.com/a/70320282">original</a></p><p>As of Node.js 14.18 and 15.7, url-safe base64 encoding support <a href="https://nodejs.org/api/buffer.html#buffers-and-character-encodings" rel="noreferrer">is built-in</a>:</p>
+<pre class="lang-js prettyprint-override"><code>const token = crypto.randomBytes(48).toString('base64url');
+</code></pre>
+<p>If you want to use the async version (because the function may have to wait for entropy), it can be promisified to align better with modern patterns:</p>
+<pre class="lang-js prettyprint-override"><code>const randomBytesAsync = util.promisify(crypto.randomBytes);
+
+const token = (await randomBytesAsync(48)).toString('base64url');
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by real_ate · 2017-05-09 · <a href="https://stackoverflow.com/a/43866992">original</a></p><p>The up-to-date <em>right way</em> to do this asynchronously using ES 2016 standards of async and await (as of Node 7) would be the following:</p>
+
+<pre><code>const crypto = require('crypto');
+
+function generateToken({ stringBase = 'base64', byteLength = 48 } = {}) {
+  return new Promise((resolve, reject) =&gt; {
+    crypto.randomBytes(byteLength, (err, buffer) =&gt; {
+      if (err) {
+        reject(err);
+      } else {
+        resolve(buffer.toString(stringBase));
+      }
+    });
+  });
+}
+
+async function handler(req, res) {
+   // default token length
+   const newToken = await generateToken();
+   console.log('newToken', newToken);
+
+   // pass in parameters - adjust byte length
+   const shortToken = await generateToken({byteLength: 20});
+   console.log('newToken', shortToken);
+}
+</code></pre>
+
+<p>This works out of the box in Node 7 without any Babel transformations</p>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by Kedem · 2016-03-15 · <a href="https://stackoverflow.com/a/36008760">original</a></p><p>Random URL and filename string safe (1 liner)</p>
+
+<pre class="lang-js prettyprint-override"><code>Crypto.randomBytes(48).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/\=/g, '');
+</code></pre>
+
+
+</div>
+<p class="meta">Showing 6 of 16 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

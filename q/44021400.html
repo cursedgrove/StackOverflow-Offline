@@ -1,0 +1,150 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to run reCaptcha ONLY if HTML5 validation has passed?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/forms-and-buttons.html">Forms and buttons</a> · <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to run reCaptcha ONLY if HTML5 validation has passed?</h1>
+<p class="meta"><b>35 votes</b> · asked 2017-05-17 by Andrea Ligios · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">validation</span><span class="tag">recaptcha</span> · <a href="https://stackoverflow.com/questions/44021400/how-to-run-recaptcha-only-if-html5-validation-has-passed">original on Stack Overflow</a></p>
+<p>Usually, HTML5 form validation runs <em>before</em> the <code>submit</code> event.</p>
+
+
+
+<p>With this</p>
+
+<pre class="lang-xml prettyprint-override"><code>&lt;form id="myForm"&gt;
+    &lt;input  type="text" name="foo" required /&gt;
+
+    &lt;button type="submit"&gt; Submit &lt;/button&gt;
+
+&lt;/form&gt;
+
+&lt;script&gt;
+    $("#myForm").on('submit',function(){
+        console.log("I'm entering the submit event handler");
+    });
+&lt;/script&gt;
+</code></pre>
+
+<p>if the input field is empty, the submit event handler doesn't run.
+It will be triggered only if the HTML5 validation (the <code>required</code> attribute, in this case) has passed.</p>
+
+<p>I'd expect a captcha to run <strong><em>after</em></strong> the HTML5 validation too; why do I have to annoy the user compiling a captcha if later on I'd warn him there are missing fields ? <em>First</em> I should force the user to do everything in the right way, <em>then</em> ensure it's a human and not a bot, IMHO.</p>
+
+<p>Appearently, reCaptcha does something on the form it attaches on, removing the HTML5 validation feature. </p>
+
+<p>For example, using the latest <a href="https://developers.google.com/recaptcha/docs/invisible" rel="noreferrer">Invisible reCaptcha</a>:</p>
+
+<pre class="lang-xml prettyprint-override"><code>&lt;form id="myForm"&gt;
+    &lt;input  type="text" name="foo" required /&gt;
+
+    &lt;button type="submit"
+           class="g-recaptcha" 
+    data-sitekey="your_site_key" 
+   data-callback='myCallback'&gt; Submit &lt;/button&gt;
+
+&lt;/form&gt;
+
+&lt;script&gt;
+    function myCallback(token){
+        $("#myForm").submit();
+    }
+
+    $("#myForm").on('submit',function(){
+        console.log("I'm entering the submit event handler");
+    });
+&lt;/script&gt;
+</code></pre>
+
+<p>The form will be submitted with the empty field, without notifying the user about its obligatoriness.</p>
+
+<p>Any clue on why it acts like this ? Is there a way I can instruct reCaptcha to let HTML5 form validation run before taking control ?</p>
+
+<div class="ans acc"><p class="meta"><b>55 votes</b> · ✔ accepted answer · by maechler · 2017-05-17 · <a href="https://stackoverflow.com/a/44026198">original</a></p>
+
+<p>Instead of attaching the reCAPTCHA attributes to the button directly you have to add them to a div and then use <code>grecaptcha.execute();</code> on form submit.</p>
+
+<pre class="lang-html prettyprint-override"><code>&lt;script src="https://www.google.com/recaptcha/api.js" async defer&gt;&lt;/script&gt;
+
+&lt;form id="myForm"&gt;
+    Name: (required) &lt;input id="field" name="field" required&gt;
+    &lt;div id='recaptcha' class="g-recaptcha"
+         data-sitekey="your_site_key"
+         data-callback="onCompleted"
+         data-size="invisible"&gt;&lt;/div&gt;
+    &lt;button id='submit'&gt;submit&lt;/button&gt;
+&lt;/form&gt;
+&lt;script&gt;
+    $('#myForm').submit(function(event) {
+        console.log('validation completed.');
+
+        event.preventDefault(); //prevent form submit before captcha is completed
+        grecaptcha.execute();
+    });
+
+    onCompleted = function() {
+        console.log('captcha completed.');
+    }
+&lt;/script&gt;
+</code></pre>
+
+<p>When you add the reCAPTCHA attributes to the button as you did, Google simply adds a click listener to the button and executes the reCAPTCHA when the button is clicked. There is no submit listener added. The HTML5 validation is only triggered by a click on a submit button and runs <em>before</em> the submit event. That is why we must make sure that reCAPTCHA runs <em>after</em> the submit event. Apparently the click event, which reCAPTCHA subscribes to, is dealt with before the internal HTML5 validation would get triggered. The validation is also not triggered when you submit a form using <code>submit()</code>. That is just how that function got defined. Because you call the function in your callback, validation gets not triggered. However even if you did not call the <code>submit()</code> function in the callback it seems that reCAPTCHA stops the event from its default behaviour and thus stops validation completely.</p>
+
+<p><strong>Submit form after reCAPTCHA completion</strong></p>
+
+<p>If you want to get the form submitted after the reCAPTCHA is completed, you can check for the result of <code>grecaptcha.getResponse()</code>.</p>
+
+<pre class="lang-html prettyprint-override"><code>&lt;script src="https://www.google.com/recaptcha/api.js" async defer&gt;&lt;/script&gt;
+
+&lt;form id="myForm"&gt;
+    Name: (required) &lt;input id="field" name="field" required&gt;
+    &lt;div id='recaptcha' class="g-recaptcha"
+         data-sitekey="your_site_key"
+         data-callback="onCompleted"
+         data-size="invisible"&gt;&lt;/div&gt;
+    &lt;input type="submit" value="submit" /&gt;
+&lt;/form&gt;
+&lt;script&gt;
+    $('#myForm').submit(function(event) {
+        console.log('form submitted.');
+
+        if (!grecaptcha.getResponse()) {
+            console.log('captcha not yet completed.');
+
+            event.preventDefault(); //prevent form submit
+            grecaptcha.execute();
+        } else {
+            console.log('form really submitted.');
+        }
+    });
+
+    onCompleted = function() {
+        console.log('captcha completed.');
+        $('#myForm').submit();
+        alert('wait to check for "captcha completed" in the console.');
+    }
+&lt;/script&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by lauchness · 2019-03-29 · <a href="https://stackoverflow.com/a/55426222">original</a></p><p>maechler's answer is excellent, however, if one does not want to use jQuery, you can add the event listener with an iife </p>
+
+<pre><code>(function() {
+    document.getElementById("my-form").addEventListener("submit", function(event) {
+        console.log('form submitted.');
+        if (!grecaptcha.getResponse()) {
+            console.log('captcha not yet completed.');
+
+            event.preventDefault(); //prevent form submit
+            grecaptcha.execute();
+        } else {
+            console.log('form really submitted.');
+        }
+      });
+  })();
+</code></pre>
+
+<p>I hope that helps.</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by u936293 · 2023-11-24 · <a href="https://stackoverflow.com/a/77547046">original</a></p><p>Add the following control inside the form:</p>
+<pre><code>&lt;input type=&quot;submit&quot; id=&quot;reallySubmit&quot; style=&quot;display:none&quot; /&gt;
+</code></pre>
+<p>Then in that <code>onSubmit</code> event handler in that Google script, instead of <code>submit</code>ting the form, do:</p>
+<pre><code>document.getElementById(&quot;reallySubmit&quot;).click();
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

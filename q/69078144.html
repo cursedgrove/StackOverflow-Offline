@@ -1,0 +1,141 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Next.js context provider wrapping App component with page specific layout component giving undefined data</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Next.js context provider wrapping App component with page specific layout component giving undefined data</h1>
+<p class="meta"><b>11 votes</b> · asked 2021-09-06 by hellomello · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">react-hooks</span><span class="tag">next.js</span> · <a href="https://stackoverflow.com/questions/69078144/next-js-context-provider-wrapping-app-component-with-page-specific-layout-compon">original on Stack Overflow</a></p>
+<p>I have an auth context component where I'm wrapping my main app component, but at the same time I'm also trying to do page specific layout component per Next.js documentation here: <a href="https://nextjs.org/docs/basic-features/layouts#per-page-layouts" rel="noreferrer">https://nextjs.org/docs/basic-features/layouts#per-page-layouts</a></p>
+<p>Am I doing this correctly, because I can't seem to be getting the data from my Context provider.</p>
+<p><strong>/context/AuthContext.js</strong></p>
+<pre><code>const UserContext = createContext({});
+
+export default function AuthContext({children}) {
+  // .. code
+  return (
+    &lt;UserContext.Provider value={{ user, setUser }}&gt;
+      {children}
+    &lt;/UserContext.Provider&gt;
+  );
+}
+
+export const useUser = () =&gt; useContext(UserContext);
+</code></pre>
+<p><strong>/_app.js</strong></p>
+<pre><code>function MyApp({ Component, pageProps }) {    
+
+  const getLayout = Component.getLayout || ((page) =&gt; page);
+
+  return getLayout(
+    &lt;div&gt;
+      &lt;AuthContext&gt;
+        &lt;Component {...pageProps} /&gt;
+      &lt;/AuthContext&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default MyApp;
+</code></pre>
+<p><strong>/components/Project/List.js</strong></p>
+<pre><code>import { useUser } from &quot;../../context/AuthContext&quot;;
+
+const ProjectList = () =&gt; {
+  const { user } = useUser();
+  console.log(&quot;get user data&quot;, user);
+
+  return (
+    &lt;&gt;
+      test
+    &lt;/&gt;
+  );
+};
+
+export default ProjectList;
+</code></pre>
+<p>I'm trying to console log the user, but it's giving me undefined. I'm thinking it's because the way it's wrapped as a layout component? I could be doing this wrong. But I did console log inside my <code>AuthContext</code> for user, and the information there is correct.</p>
+<p><strong>/pages/projects/index.js</strong></p>
+<pre><code>const Projects = () =&gt; {
+  // code goes here
+  return (
+    &lt;div&gt;
+      code goes here
+    &lt;/div&gt; 
+  )
+}
+
+export default Projects;
+
+Projects.getLayout = function getLayout(page) {
+  return &lt;ProjectLayout&gt;{page}&lt;/ProjectLayout&gt;;
+};
+</code></pre>
+<p>When I remove the <code>Projects.getLayout</code> block of code, the data comes back, but when I add this code, data is gone.</p>
+<p><strong>/components/Project/Layout.js</strong></p>
+<pre><code>const ProjectLayout = ({children}) =&gt; {
+  return (
+    &lt;&gt;
+      &lt;ProjectList /&gt;
+      {children}
+    &lt;/&gt;
+  }
+
+export default ProjectLayout
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>34 votes</b> · ✔ accepted answer · by juliomalves · 2021-09-06 · <a href="https://stackoverflow.com/a/69079558">original</a></p><p>With your current structure <code>ProjectLayout</code> isn't getting wrapped by the <code>AuthContext</code>, meaning you won't have access to its context.</p>
+<p>You can modify your <code>_app</code>'s structure and move the <code>getLayout</code> call around so that the context wraps it properly.</p>
+<pre class="lang-js prettyprint-override"><code>function MyApp({ Component, pageProps }) {    
+    const getLayout = Component.getLayout || ((page) =&gt; page);
+
+    return (
+        &lt;AuthContext&gt;
+            {getLayout(&lt;Component {...pageProps} /&gt;)}
+        &lt;/AuthContext&gt;
+    );
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Benjamín V · 2022-11-02 · <a href="https://stackoverflow.com/a/74292554">original</a></p><p>Note that calling <code>getLayout</code> inside the Context could lead to errors <strong>if the <code>getLayout</code> function uses hooks or stuff that depends on a parent element</strong>.</p>
+<p>It will be calling <code>getLayout</code> first and then the context, so the value of it will be initially the default (fallback) value (it's like doing <code>foo(bar())</code> and expecting that <code>foo</code> will be called before <code>bar</code>).</p>
+<p>To avoid this, <strong>return directly the component</strong> (using <code>getLayout</code> as a function that generates a component):</p>
+<pre><code>// /pages/projects/index.js
+Projects.getLayout = (children) =&gt; (
+  // can't use hooks here, return the component immediately
+  &lt;ProjectLayout&gt;{children}&lt;/ProjectLayout&gt;;
+);
+</code></pre>
+<p>or use the layout as a component:</p>
+<pre class="lang-js prettyprint-override"><code>// /pages/projects/index.js
+Projects.Layout = ({ children }) =&gt; {
+  return &lt;ProjectLayout&gt;{children}&lt;/ProjectLayout&gt;;
+};
+
+// /pages/_app.js
+export default function App({ Component, pageProps }) {    
+  const Layout = Component.Layout || (({ children }) =&gt; children);
+  return (
+     &lt;AuthContext&gt;
+       &lt;Layout&gt;
+          &lt;Component {...pageProps} /&gt;
+       &lt;/Layout&gt;
+     &lt;/AuthContext&gt;
+  );
+}
+</code></pre>
+<hr />
+<p>Edit: The difference is more visible without JSX</p>
+<pre><code>// incorrect
+return React.createElement(AuthContext, null,
+  // getLayout is called before AuthContext
+  getLayout(
+    React.createElement(Component, pageProps)
+  )
+)
+
+// correct
+return React.createElement(AuthContext, null,
+  // Layout is called after AuthContext
+  React.createElement(Layout, null,
+    React.createElement(Component, pageProps)
+  )
+)
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,101 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Storage API</title><link rel="stylesheet" href="../../../style.css"></head><body data-root="../../../" data-section="reference" data-tree="browser" data-path="storage_api"><main><h1>Storage API</h1><p class="meta"><b>Needs a secure page:</b> works on <code>https://</code> sites and on <code>localhost</code>.</p>
+<p class="meta">Also works in web workers.</p>
+<p>The <a href="https://storage.spec.whatwg.org/">Storage Standard</a> defines a shared storage system designed to be used by all APIs and technologies that websites can use to store data in a user's browser.</p>
+<p>The data stored for a website which is managed by the Storage Standard usually includes <a href="../indexeddb_api/index.html">IndexedDB databases</a> and <a href="../cache/index.html">Cache API data</a>, but may include other kind of site-accessible data such as <a href="../web_storage_api/index.html">Web Storage API data</a>.</p>
+<p>The Storage API gives websites the ability to find out how much space they can use, how much they are already using, and even control whether or not they need to be alerted before the <a href="https://developer.mozilla.org/en-US/docs/Glossary/user_agent">user agent</a> disposes of data in order to make room for other things.</p>
+<p>This article gives an overview of the way user agents store and maintain websites' data. For more information about storage limits and eviction, see <a href="storage_quotas_and_eviction_criteria/index.html">Browser storage quotas and eviction criteria</a>.</p>
+<p>This article also gives an overview of the <a href="../storagemanager/index.html"><code>StorageManager</code></a> interface used to estimate available storage for a site.</p>
+<h2 id="concepts_and_usage">Concepts and usage</h2>
+<h3 id="storage_buckets">Storage buckets</h3>
+<p>The storage system described by the Storage Standard, where site data is stored, usually consists of a single <em>bucket</em> for each <a href="https://developer.mozilla.org/en-US/docs/Glossary/origin">origin</a>.</p>
+<p>In essence, every website has its own storage space into which its data gets placed. In some cases however, user agents may decide to store a single origin's data in multiple different buckets, for example when this origin is embedded in different third-party origins.</p>
+<p>To learn more, see <a href="storage_quotas_and_eviction_criteria/index.html#how_do_browsers_separate_data_from_different_websites">How do browsers separate data from different websites?</a></p>
+<h3 id="bucket_modes">Bucket modes</h3>
+<p>Each site storage bucket has a <em>mode</em> that describes the data retention policy for that bucket. There are two modes:</p>
+<ul>
+<li><code>&quot;best-effort&quot;</code>
+<ul>
+<li class="def">The user agent will try to retain the data contained in the bucket for as long as it can, <em>but will not warn users</em> if storage space runs low and it becomes necessary to clear the bucket in order to relieve the storage pressure.</li>
+</ul>
+</li>
+<li><code>&quot;persistent&quot;</code>
+<ul>
+<li class="def">The user agent will retain the data as long as possible, clearing all <code>&quot;best-effort&quot;</code> buckets before considering clearing a bucket marked <code>&quot;persistent&quot;</code>. If it becomes necessary to consider clearing persistent buckets, the user agent will notify the user and provide a way to clear one or more persistent buckets as needed.</li>
+</ul>
+</li>
+</ul>
+<p>You can change an origin's storage bucket mode by using the <a href="../storagemanager/persist/index.html"><code>navigator.storage.persist()</code></a> method, which requires the <code>&quot;persistent-storage&quot;</code> <a href="../permissions_api/index.html">user permission</a>.</p>
+<pre><code class="language-js">if (navigator.storage &amp;&amp; navigator.storage.persist) {
+  navigator.storage.persist().then((persistent) =&gt; {
+    if (persistent) {
+      console.log(&quot;Storage will not be cleared except by explicit user action&quot;);
+    } else {
+      console.log(&quot;Storage may be cleared by the UA under storage pressure.&quot;);
+    }
+  });
+}
+</code></pre>
+<p>You can also use the <a href="../storagemanager/persisted/index.html"><code>navigator.storage.persisted()</code></a> method to know whether an origin's storage is persistent or not:</p>
+<pre><code class="language-js">if (navigator.storage &amp;&amp; navigator.storage.persist) {
+  navigator.storage.persisted().then((persistent) =&gt; {
+    if (persistent) {
+      console.log(&quot;Storage will not be cleared except by explicit user action&quot;);
+    } else {
+      console.log(&quot;Storage may be cleared by the UA under storage pressure.&quot;);
+    }
+  });
+}
+</code></pre>
+<p>To learn more, see <a href="storage_quotas_and_eviction_criteria/index.html#does_browser-stored_data_persist">Does browser-stored data persist?</a>.</p>
+<h3 id="quotas_and_usage_estimates">Quotas and usage estimates</h3>
+<p>The user agent determines, using whatever mechanism it chooses, the maximum amount of storage a given site can use. This maximum is the origin's <strong>quota</strong>. The amount of this space which is in use by the site is called its <strong>usage</strong>. Both of these values are estimates; there are several reasons why they're not precise:</p>
+<ul>
+<li>User agents are encouraged to obscure the exact size of the data used by a given origin, to prevent these values from being used for <a href="https://developer.mozilla.org/en-US/docs/Glossary/Fingerprinting">fingerprinting</a> purposes.</li>
+<li>De-duplication, compression, and other methods to reduce the physical size of the stored data may be used.</li>
+<li>Quotas are conservative estimates of the space available for the origin's use, and should be less than the available space on the device to help prevent overruns.</li>
+</ul>
+<p>To determine the estimated quota and usage values for a given origin, use the <a href="../storagemanager/estimate/index.html"><code>navigator.storage.estimate()</code></a> method, which returns a promise that, when resolved, receives an object that contains these figures. For example:</p>
+<pre><code class="language-js">navigator.storage.estimate().then((estimate) =&gt; {
+  // estimate.quota is the estimated quota
+  // estimate.usage is the estimated number of bytes used
+});
+</code></pre>
+<p>For more information about how much data an origin can store, see <a href="storage_quotas_and_eviction_criteria/index.html#how_much_data_can_be_stored">How much data can be stored?</a>.</p>
+<h3 id="data_eviction">Data eviction</h3>
+<p>Data eviction is the process by which a user agent deletes an origin's stored data. This can happen, for example, when the device used to store the data is running low on storage space.</p>
+<p>When clearing the data stored by an origin, the origin's bucket is treated as a single entity. The entire data stored by this origin is cleared.</p>
+<p>If a bucket is marked as <code>&quot;persistent&quot;</code>, the contents won't be cleared by the user agent without either the data's origin itself or the user specifically doing so. This includes scenarios such as the user selecting a &quot;Clear Caches&quot; or &quot;Clear Recent History&quot; option. The user will be asked specifically for permission to remove persistent site storage buckets.</p>
+<p>To learn more, see <a href="storage_quotas_and_eviction_criteria/index.html#when_is_data_evicted">When is data evicted?</a>.</p>
+<h2 id="interfaces">Interfaces</h2>
+<ul>
+<li><a href="../storagemanager/index.html"><code>StorageManager</code></a>
+<ul>
+<li class="def">Provides an interface for managing persistence permissions and estimating available storage.</li>
+</ul>
+</li>
+</ul>
+<h3 id="extensions_to_other_interfaces">Extensions to other interfaces</h3>
+<ul>
+<li><a href="../navigator/storage/index.html"><code>Navigator.storage</code></a> <em>(read-only)</em>
+<ul>
+<li class="def">Returns the singleton <a href="../storagemanager/index.html"><code>StorageManager</code></a> object used for managing persistence permissions and estimating available storage on a site-by-site/app-by-app basis.</li>
+</ul>
+</li>
+<li><a href="../workernavigator/storage/index.html"><code>WorkerNavigator.storage</code></a> <em>(read-only)</em>
+<ul>
+<li class="def">Returns a <a href="../storagemanager/index.html"><code>StorageManager</code></a> interface for managing persistence permissions and estimating available storage.</li>
+</ul>
+</li>
+</ul>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://storage.spec.whatwg.org/#storagemanager">storage.spec.whatwg.org/#storagemanager</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>StorageManager</code></th><td class="yes">✔ Since 55</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 57</td><td class="yes">✔ Since 15.2</td><td class="yes">✔ Since 55</td><td class="yes">✔ Since 15.2</td></tr><tr><th><code>estimate</code></th><td class="yes">✔ Since 61</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 57</td><td class="yes">✔ Since 17</td><td class="yes">✔ Since 61</td><td class="yes">✔ Since 17</td></tr><tr><th><code>getDirectory</code></th><td class="yes">✔ Since 86</td><td class="yes">✔ Since 86</td><td class="yes">✔ Since 111</td><td class="yes">✔ Since 15.2</td><td class="yes">✔ Since 109</td><td class="yes">✔ Since 15.2</td></tr><tr><th><code>persist</code></th><td class="yes">✔ Since 55</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 57</td><td class="yes">✔ Since 15.2</td><td class="yes">✔ Since 55</td><td class="yes">✔ Since 15.2</td></tr><tr><th><code>persisted</code></th><td class="yes">✔ Since 55</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 57</td><td class="yes">✔ Since 15.2</td><td class="yes">✔ Since 55</td><td class="yes">✔ Since 15.2</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../permissions_api/using_the_permissions_api/index.html">Using the Permissions API</a></li>
+<li><a href="https://web.dev/articles/storage-for-the-web">Storage for the web on web.dev</a></li>
+<li><a href="https://web.dev/articles/persistent-storage">Persistent storage on web.dev</a></li>
+<li><a href="https://docs.google.com/document/d/19QemRTdIxYaJ4gkHYf2WWBNPbpuZQDNMpUVf8dQxj4U/edit">Chrome Web Storage and Quota Concepts</a></li>
+</ul>
+<hr><p class="meta">“Storage API” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Storage_API">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../nav-browser.js"></script><script src="../../../site.js"></script></body></html>

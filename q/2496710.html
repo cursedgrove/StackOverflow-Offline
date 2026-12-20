@@ -1,0 +1,124 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Writing to files in Node.js</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Writing to files in Node.js</h1>
+<p class="meta"><b>2128 votes</b> · asked 2010-03-22 by Gjorgji · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">file</span><span class="tag">express</span><span class="tag">fs</span> · <a href="https://stackoverflow.com/questions/2496710/writing-to-files-in-node-js">original on Stack Overflow</a></p>
+<p>I've been trying to find a way to write to a file when using Node.js, but with no success. How can I do that?</p>
+
+<div class="ans acc"><p class="meta"><b>3031 votes</b> · ✔ accepted answer · by Brian McKenna · 2010-03-22 · <a href="https://stackoverflow.com/a/2497040">original</a></p><p>There are a lot of details in the <a href="http://nodejs.org/docs/latest/api/fs.html" rel="noreferrer">File System API</a>. The most common way is:</p>
+
+<pre class="lang-js prettyprint-override"><code>const fs = require('fs');
+
+fs.writeFile("/tmp/test", "Hey there!", function(err) {
+    if(err) {
+        return console.log(err);
+    }
+    console.log("The file was saved!");
+}); 
+
+// Or
+fs.writeFileSync('/tmp/test-sync', 'Hey there!');
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>628 votes</b> · by Gabriel Llamas · 2012-04-28 · <a href="https://stackoverflow.com/a/10368255">original</a></p><p>Currently there are three ways to write a file:</p>
+<ol>
+<li><p><a href="http://nodejs.org/api/fs.html#fs_fs_write_fd_buffer_offset_length_position_callback" rel="noreferrer"><code>fs.write(fd, buffer, offset, length, position, callback</code>)</a></p>
+<p>You need to wait for the callback to ensure that the buffer is written to disk. It's not buffered.</p>
+</li>
+<li><p><a href="https://nodejs.org/api/fs.html#fs_fs_writefile_file_data_options_callback" rel="noreferrer"><code>fs.writeFile(filename, data, [encoding], callback)</code></a></p>
+<p>All data must be stored at the same time; you cannot perform sequential writes.</p>
+</li>
+<li><p><a href="http://nodejs.org/api/fs.html#fs_fs_createwritestream_path_options" rel="noreferrer"><code>fs.createWriteStream(path, [options]</code>)</a></p>
+<p>Creates a <a href="https://github.com/joyent/node/blob/master/lib/fs.js#L1623" rel="noreferrer"><code>WriteStream</code></a>, which is convenient because you don't need to wait for a callback. But again, it's not buffered.</p>
+</li>
+</ol>
+<p>A <a href="https://github.com/joyent/node/blob/master/lib/fs.js#L1623" rel="noreferrer"><code>WriteStream</code></a>, as the name says, is a stream. A stream by definition is “a buffer” containing data which moves in one direction (source ► destination). But a writable stream is not necessarily “buffered”. A stream is “buffered” when you write <code>n</code> times, and at time <code>n+1</code>, the stream sends the buffer to the kernel (because it's full and needs to be flushed).</p>
+<p><strong>In other words:</strong> “A buffer” is the object. Whether or not it “is buffered” is a property of that object.</p>
+<p>If you look at the code, the <code>WriteStream</code> inherits from a writable <code>Stream</code> object. If you pay attention, you’ll see how they flush the content; they don't have any buffering system.</p>
+<p>If you write a string, it’s converted to a buffer, and then sent to the native layer and written to disk. When writing strings, they're not filling up any buffer. So, if you do:</p>
+
+<pre class="lang-js prettyprint-override"><code>write(&quot;a&quot;)
+write(&quot;b&quot;)
+write(&quot;c&quot;)
+</code></pre>
+<p>You're doing:</p>
+<pre class="lang-js prettyprint-override"><code>fs.write(new Buffer(&quot;a&quot;))
+fs.write(new Buffer(&quot;b&quot;))
+fs.write(new Buffer(&quot;c&quot;))
+</code></pre>
+<p>That’s <em>three</em> calls to the I/O layer. Although you're using “buffers”, the data is not buffered. A buffered stream would do: <code>fs.write(new Buffer (&quot;abc&quot;))</code>, one call to the I/O layer.</p>
+<p>As of now, in Node.js v0.12 (stable version announced 02/06/2015) now supports two functions:
+<a href="http://nodejs.org/docs/v0.11.5/api/stream.html#stream_writable_cork" rel="noreferrer"><code>cork()</code></a> and
+<a href="http://nodejs.org/docs/v0.11.5/api/stream.html#stream_writable_uncork" rel="noreferrer"><code>uncork()</code></a>. It seems that these functions will finally allow you to buffer/flush the write calls.</p>
+<p>For example, in Java there are some classes that provide buffered streams (<code>BufferedOutputStream</code>, <code>BufferedWriter</code>...). If you write three bytes, these bytes will be stored in the buffer (memory) instead of doing an I/O call just for three bytes. When the buffer is full the content is flushed and saved to disk. This improves performance.</p>
+<p>I'm not discovering anything, just remembering how a disk access should be done.</p>
+</div>
+<div class="ans"><p class="meta"><b>318 votes</b> · by Fredrik Andersson · 2011-08-05 · <a href="https://stackoverflow.com/a/6958773">original</a></p><p>You can of course make it a little more advanced. Non-blocking, writing bits and pieces, not writing the whole file at once:</p>
+
+<pre><code>var fs = require('fs');
+var stream = fs.createWriteStream("my_file.txt");
+stream.once('open', function(fd) {
+  stream.write("My first row\n");
+  stream.write("My second row\n");
+  stream.end();
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>115 votes</b> · by Moriarty · 2018-05-16 · <a href="https://stackoverflow.com/a/50384209">original</a></p><p><strong>Synchronous Write</strong></p>
+<blockquote>
+<p>fs.writeFileSync(file, data[, options])</p>
+</blockquote>
+<pre><code>fs = require('fs');
+
+fs.writeFileSync(&quot;foo.txt&quot;, &quot;bar&quot;);
+</code></pre>
+<p><strong>Asynchronous Write</strong></p>
+<blockquote>
+<p>fs.writeFile(file, data[, options], callback)</p>
+</blockquote>
+<pre><code>fs = require('fs');
+
+fs.writeFile('foo.txt', 'bar', (err) =&gt; { if (err) throw err; });
+</code></pre>
+<p><strong>Where</strong></p>
+<pre><code>file &lt;string&gt; | &lt;Buffer&gt; | &lt;URL&gt; | &lt;integer&gt; filename or file descriptor
+data &lt;string&gt; | &lt;Buffer&gt; | &lt;Uint8Array&gt;
+options &lt;Object&gt; | &lt;string&gt;
+callback &lt;Function&gt;
+</code></pre>
+<p>Worth reading the offical File System (fs) <a href="https://nodejs.org/docs/latest/api/fs.html" rel="noreferrer">docs</a>.</p>
+<p><strong>Update: async/await</strong></p>
+<pre><code>fs = require('fs');
+util = require('util');
+writeFile = util.promisify(fs.writeFile);
+
+fn = async () =&gt; { await writeFile('foo.txt', 'bar'); }
+
+fn()
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>61 votes</b> · by Mister P · 2013-12-16 · <a href="https://stackoverflow.com/a/20613517">original</a></p><pre><code>var path = 'public/uploads/file.txt',
+buffer = new Buffer("some content\n");
+
+fs.open(path, 'w', function(err, fd) {
+    if (err) {
+        throw 'error opening file: ' + err;
+    }
+
+    fs.write(fd, buffer, 0, buffer.length, null, function(err) {
+        if (err) throw 'error writing file: ' + err;
+        fs.close(fd, function() {
+            console.log('file written');
+        })
+    });
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>45 votes</b> · by TrevTheDev · 2019-04-27 · <a href="https://stackoverflow.com/a/55887717">original</a></p><p>The answers provided are dated and a newer way to do this is:</p>
+
+<pre><code>const fsPromises = require('fs').promises
+await fsPromises.writeFile('/path/to/file.txt', 'data to write')
+</code></pre>
+
+<p><a href="https://nodejs.org/api/fs.html#fs_fspromises_writefile_file_data_options" rel="noreferrer">see documents here for more info</a></p>
+</div>
+<p class="meta">Showing 6 of 19 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

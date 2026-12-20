@@ -1,0 +1,109 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to bring a gRPC defined API to the web browser</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to bring a gRPC defined API to the web browser</h1>
+<p class="meta"><b>85 votes</b> · asked 2016-01-28 by Oliver · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">protocol-buffers</span><span class="tag">microservices</span><span class="tag">grpc</span> · <a href="https://stackoverflow.com/questions/35065875/how-to-bring-a-grpc-defined-api-to-the-web-browser">original on Stack Overflow</a></p>
+<p>We want to build a Javascript/HTML gui for our gRPC-microservices. Since gRPC is not supported on the browser side, we thought of using web-sockets to connect to a node.js server, which calls the target service via grpc. 
+We struggle to find an elegant solution to do this. Especially, since we use gRPC streams to push events between our micro-services.
+It seems that we need a second RPC system, just to communicate between the front end and the node.js server. This seems to be a lot of overhead and additional code that must be maintained.</p>
+
+<p>Does anyone have experience doing something like this or has an idea how this could be solved?</p>
+
+<div class="ans acc"><p class="meta"><b>46 votes</b> · ✔ accepted answer · by Marcus · 2017-07-26 · <a href="https://stackoverflow.com/a/45335922">original</a></p><p><strong>Edit: Since Oct 23,2018 the <a href="https://grpc.io/blog/grpc-web-ga" rel="nofollow noreferrer">gRPC-Web project is Generally Available</a>, which might be the most official/standardized way to solve your problem. (Even if it's already 2018 now... ;) )</strong></p>
+<p><strong>From the GA-Blog: <em>&quot;gRPC-Web, just like gRPC, lets you define the service “contract” between client (web) and backend gRPC services using Protocol Buffers. The client can then be auto generated. [...]&quot;</em></strong></p>
+<p>We recently built gRPC-Web (<a href="https://github.com/improbable-eng/grpc-web" rel="nofollow noreferrer">https://github.com/improbable-eng/grpc-web</a>) - a browser client and server wrapper that follows the proposed gRPC-Web protocol. The example in that repo should provide a good starting point.</p>
+<p>It requires either a standalone proxy or a wrapper for your gRPC server if you're using Golang. The proxy/wrapper modifies the response to package the trailers in the response body so that they can be read by the browser.</p>
+<p>Disclosure: I'm a maintainer of the project.</p>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Nicolas Noble · 2016-02-02 · <a href="https://stackoverflow.com/a/35166533">original</a></p><p>Unfortunately, there isn't any good answer for you yet.</p>
+
+<p>Supporting streaming RPCs from the browser fully requires HTTP2 trailers to be supported by the browsers, and at the time of the writing of this answer, they aren't.</p>
+
+<p>See <a href="https://github.com/grpc/grpc/issues/2786">this issue</a> for the discussion on the topic.</p>
+
+<p>Otherwise, yes, you'd require a full translation system between WebSockets and gRPC. Maybe getting inspiration from <a href="https://github.com/gengo/grpc-gateway">grpc-gateway</a> could be the start of such a project, but that's still a very long shot.</p>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by Cody A. Ray · 2018-03-24 · <a href="https://stackoverflow.com/a/49473285">original</a></p><p>An official grpc-web (beta) implementation was released on 3/23/2018. You can find it at</p>
+
+<blockquote>
+  <blockquote>
+    <p><a href="https://github.com/grpc/grpc-web" rel="noreferrer">https://github.com/grpc/grpc-web</a></p>
+  </blockquote>
+</blockquote>
+
+<p>The following instructions are taken from the README:</p>
+
+<h2>Define your gRPC service:</h2>
+
+<pre><code>service EchoService {
+  rpc Echo(EchoRequest) returns (EchoResponse);
+
+  rpc ServerStreamingEcho(ServerStreamingEchoRequest)
+      returns (stream ServerStreamingEchoResponse);
+}
+</code></pre>
+
+<h2>Build the server in whatever language you want.</h2>
+
+<h2>Create your JS client to make calls from the browser:</h2>
+
+<pre><code>var echoService = new proto.grpc.gateway.testing.EchoServiceClient(
+  'http://localhost:8080');
+</code></pre>
+
+<h3>Make a unary RPC call</h3>
+
+<pre><code>var unaryRequest = new proto.grpc.gateway.testing.EchoRequest();
+unaryRequest.setMessage(msg);
+echoService.echo(unaryRequest, {},
+  function(err, response) {
+    console.log(response.getMessage());
+  });
+</code></pre>
+
+<h3>Streams from the server to the browser are supported:</h3>
+
+<pre><code>var stream = echoService.serverStreamingEcho(streamRequest, {});
+stream.on('data', function(response) {
+  console.log(response.getMessage());
+});
+</code></pre>
+
+<h3>Bidirectional streams are NOT supported:</h3>
+
+<p>This is a work in progress and on the <a href="https://github.com/grpc/grpc-web/blob/master/ROADMAP.md#bidi-support" rel="noreferrer">grpc-web roadmap</a>. While there is an <a href="https://github.com/grpc/grpc-web/blob/master/net/grpc/gateway/examples/echo/echo.proto#L96" rel="noreferrer">example protobuf</a> showing bidi streaming, <a href="https://github.com/grpc/grpc-web/issues/24#issuecomment-303285538" rel="noreferrer">this comment</a> make it clear that this example  doesn't actually work yet.</p>
+
+<p>Hopefully this will change soon. :)</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by tmc · 2016-10-14 · <a href="https://stackoverflow.com/a/40048703">original</a></p><p><a href="https://github.com/tmc/grpc-websocket-proxy" rel="noreferrer">https://github.com/tmc/grpc-websocket-proxy</a> sounds like it may meet your needs. This translates json over web sockets to grpc (layer on top of grpc-gateway).</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by RickyA · 2016-12-20 · <a href="https://stackoverflow.com/a/41243005">original</a></p><p>The grpc people at <a href="https://github.com/grpc/" rel="nofollow noreferrer">https://github.com/grpc/</a> are currently building a js <a href="https://github.com/grpc/grpc/issues/8682" rel="nofollow noreferrer">implementation</a>.</p>
+
+<p>The repro is at <a href="https://github.com/grpc/grpc-web" rel="nofollow noreferrer">https://github.com/grpc/grpc-web</a> (gives 404 ->) which is currently (2016-12-20) in early access so you need to <a href="https://docs.google.com/forms/u/0/d/15iRDHoP-VBenc4hWgKn7bk7IirJLgs0uh88nw1vi_Hc" rel="nofollow noreferrer">request access</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Gabriel Grant · 2017-07-18 · <a href="https://stackoverflow.com/a/45183089">original</a></p><p>GRPC Bus WebSocket Proxy does exactly this by proxying all GRPC calls over a WebSocket connection to give you something that looks very similar to the Node GRPC API in the browser. Unlike GRPC-Gateway, it works with both streaming requests and streaming responses, as well as non-streaming calls. </p>
+
+<p>There is both a server and client component.
+The <a href="https://github.com/gabrielgrant/grpc-bus-websocket-proxy-server" rel="nofollow noreferrer">GRPC Bus WebSocket Proxy server</a> can be run with Docker by doing <code>docker run gabrielgrant/grpc-bus-websocket-proxy</code></p>
+
+<p>On the browser side, you'll need to install the <a href="https://github.com/gabrielgrant/grpc-bus-websocket-proxy-client" rel="nofollow noreferrer">GRPC Bus WebSocket Proxy client</a> with <code>npm install grpc-bus-websocket-client</code></p>
+
+<p>and then create a new GBC object with: <code>new GBC(&lt;grpc-bus-websocket-proxy address&gt;, &lt;protofile-url&gt;, &lt;service map&gt;)</code></p>
+
+<p>For example:</p>
+
+<pre><code>var GBC = require("grpc-bus-websocket-client");
+
+new GBC("ws://localhost:8080/", 'helloworld.proto', {helloworld: {Greeter: 'localhost:50051'}})
+  .connect()
+  .then(function(gbc) {
+    gbc.services.helloworld.Greeter.sayHello({name: 'Gabriel'}, function(err, res){
+      console.log(res);
+    });  // --&gt; Hello Gabriel
+  });
+</code></pre>
+
+<p>The client library expects to be able to download the <code>.proto</code> file with an AJAX request. The <code>service-map</code> provides the URLs of the different services defined in your proto file as seen by the proxy server.</p>
+
+<p>For more details, see the <a href="https://github.com/gabrielgrant/grpc-bus-websocket-proxy-client" rel="nofollow noreferrer">GRPC Bus WebSocket Proxy client README</a></p>
+</div>
+<p class="meta">Showing 6 of 8 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

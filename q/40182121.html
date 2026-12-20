@@ -1,0 +1,154 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>What&#x27;s the cause of the error &#x27;getaddrinfo EAI_AGAIN&#x27;?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>What&#x27;s the cause of the error &#x27;getaddrinfo EAI_AGAIN&#x27;?</h1>
+<p class="meta"><b>380 votes</b> · asked 2016-10-21 by ThomasReggi · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">error-handling</span><span class="tag">dns</span><span class="tag">shopify</span> · <a href="https://stackoverflow.com/questions/40182121/whats-the-cause-of-the-error-getaddrinfo-eai-again">original on Stack Overflow</a></p>
+<p>My server threw this today, which is a Node.js error I've never seen before:</p>
+
+<pre><code>Error: getaddrinfo EAI_AGAIN my-store.myshopify.com:443
+    at Object.exports._errnoException (util.js:870:11)
+    at errnoException (dns.js:32:15)
+    at GetAddrInfoReqWrap.onlookup [as oncomplete] (dns.js:78:26)
+</code></pre>
+
+<p>I'm wondering if this is related to the DynDns DDOS attack which affected Shopify and many other services today. <a href="http://thenextweb.com/security/2016/10/21/massive-ddos-attack-dyn-dns-causing-havoc-online/" rel="noreferrer">Here's an article about that.</a></p>
+
+<p>My main question is what does <code>dns.js</code> do? What part of node is it a part of? How can I recreate this error with a different domain?</p>
+
+<div class="ans acc"><p class="meta"><b>289 votes</b> · ✔ accepted answer · by xerq · 2016-10-21 · <a href="https://stackoverflow.com/a/40182520">original</a></p><p>EAI_AGAIN is a DNS lookup timed out error, means it is a network connectivity error or proxy related error. </p>
+
+<blockquote>
+  <p>My main question is what does dns.js do?</p>
+</blockquote>
+
+<ul>
+<li>The dns.js is there for node to get ip address of the domain(in brief).</li>
+</ul>
+
+<p>Some more info:
+<a href="http://www.codingdefined.com/2015/06/nodejs-error-errno-eaiagain.html" rel="noreferrer">http://www.codingdefined.com/2015/06/nodejs-error-errno-eaiagain.html</a></p>
+</div>
+<div class="ans"><p class="meta"><b>215 votes</b> · by bastien · 2019-03-12 · <a href="https://stackoverflow.com/a/55132016">original</a></p><p>If you get this error with Firebase Cloud Functions, this is due to the limitations of the free tier (<em>outbound networking only allowed to Google services</em>). </p>
+
+<p>Upgrade to the <strong>Flame</strong> or <strong>Blaze</strong> plans for it to work.</p>
+
+<p><a href="https://i.sstatic.net/DoCWy.png" rel="noreferrer"><img src="https://i.sstatic.net/DoCWy.png" alt="enter image description here"></a></p>
+</div>
+<div class="ans"><p class="meta"><b>63 votes</b> · by Diego P. Steiner · 2020-05-22 · <a href="https://stackoverflow.com/a/61955468">original</a></p><p>If you get this error <strong>from within a docker container</strong>, e.g. when running <code>npm install</code> inside of an alpine container, the cause could be that the network changed since the container was started.</p>
+
+<p>To solve this, just <strong>stop and restart the container</strong></p>
+
+<pre><code>docker-compose down
+docker-compose up
+</code></pre>
+
+<p>Source: <a href="https://github.com/moby/moby/issues/32106#issuecomment-578725551" rel="noreferrer">https://github.com/moby/moby/issues/32106#issuecomment-578725551</a></p>
+</div>
+<div class="ans"><p class="meta"><b>63 votes</b> · by Marcos Casagrande · 2022-09-02 · <a href="https://stackoverflow.com/a/73581100">original</a></p><p>For those who perform thousand or millions of requests per day, and need a solution to this issue:</p>
+<p>It's quite normal to get <code>getaddrinfo EAI_AGAIN</code> errors when performing a lot of requests on your server. Node.js itself doesn't perform any DNS caching, it delegates everything DNS related to the OS.</p>
+<p>You need to have in mind that every http/https request performs a DNS lookup, this can become quite expensive, to avoid this bottleneck and <code>getaddrinfo</code> errors, you can implement a DNS cache.</p>
+<p><a href="https://nodejs.org/api/http.html#httprequestoptions-callback" rel="noreferrer"><code>http.request</code></a> (and https) accepts a <code>lookup</code> property which defaults to <a href="https://nodejs.org/api/dns.html#dnslookuphostname-options-callback" rel="noreferrer"><code>dns.lookup()</code></a></p>
+<pre><code>http.get('http://example.com', { lookup: yourLookupImplementation }, response =&gt; {
+    // do something here with response
+});
+</code></pre>
+<p>I <strong>strongly recommend</strong> to use an already tested module, instead of writing a DNS cache yourself, since you'll have to handle TTL correctly, among other things to avoid hard to track bugs.</p>
+<p>I personally use <a href="https://www.npmjs.com/package/cacheable-lookup" rel="noreferrer"><code>cacheable-lookup</code></a> which is the one that <a href="https://www.npmjs.com/package/got" rel="noreferrer"><code>got</code></a> uses (see <a href="https://github.com/sindresorhus/got/blob/main/documentation/2-options.md#dnscache" rel="noreferrer"><code>dnsCache</code></a> option).</p>
+<p>You can use it on specific requests</p>
+<pre><code>const http = require('http');
+const CacheableLookup = require('cacheable-lookup');
+
+const cacheable = new CacheableLookup();
+
+http.get('http://example.com', {lookup: cacheable.lookup}, response =&gt; {
+    // Handle the response here
+});
+</code></pre>
+<p>or globally</p>
+<pre><code>const http = require('http');
+const https = require('https');
+const CacheableLookup = require('cacheable-lookup');
+
+const cacheable = new CacheableLookup();
+
+cacheable.install(http.globalAgent);
+cacheable.install(https.globalAgent);
+</code></pre>
+<p>NOTE: have in mind that if a request is not performed through Node.js <code>http/https</code> module, using <code>.install</code> on the global agent won't have any effect on said request, for example requests made using <a href="https://undici.nodejs.org" rel="noreferrer"><code>undici</code></a></p>
+<hr />
+<p>If you're using <code>undici</code> you can use <a href="https://undici.nodejs.org/#/?id=undicisetglobaldispatcherdispatcher" rel="noreferrer"><code>undici.setGlobalDispatcher()</code></a></p>
+<pre><code>import { Agent, setGlobalDispatcher } from 'undici';
+import CacheableLookup from 'cacheable-lookup';
+
+const cacheable = new CacheableLookup();
+
+const agent = new Agent({
+    connect: {
+        lookup: cacheable.lookup
+    }
+});
+
+setGlobalDispatcher(agent);
+
+await fetch('https://google.com'); // will be cached
+</code></pre>
+<p>If you don't want to set it for all requests, you could do the following:</p>
+<pre><code>await fetch('https://google.com', {
+    dispatcher: agent
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>28 votes</b> · by mikemaccana · 2020-10-07 · <a href="https://stackoverflow.com/a/64246530">original</a></p><p>As <a href="https://stackoverflow.com/a/40182520/123671">xerq's excellent answer</a> explains, this is a DNS timeout issue.</p>
+<p>I wanted to contribute another possible answer for those of you using <strong>Windows Subsystem for Linux - there are some cases where something seems to be askew in the client OS after Windows resumes from sleep</strong>. Restarting the host OS will fix these issues (it's also likely restarting the WSL service will do the same).</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by John · 2021-11-18 · <a href="https://stackoverflow.com/a/70026431">original</a></p><p>I was having this issue on docker-compose. Turns out I forgot to add my custom isolated named network to my service which couldn't be found.</p>
+<p>TLDR; Make sure, in your compose file, you have your <a href="https://docs.docker.com/compose/networking/#specify-custom-networks" rel="noreferrer">custom-networks</a> defined on both services that need to talk to each other.</p>
+<p>My error looked like this: <code>Error: getaddrinfo EAI_AGAIN minio-service</code>. The error was coming from my server's backend when making a call to the <code>minio-service</code> using the <code>minio-service</code> hostname. This tells me that <code>minio-service</code>'s running service, was not reachable by my <code>server</code>'s running service. The way I was able to fix this issue is I changed the minio-service in my docker-compose from this:</p>
+<ul>
+<li><strong>docker-compose.yml</strong></li>
+</ul>
+<pre class="lang-yaml prettyprint-override"><code>version: &quot;3.8&quot;
+
+# ...
+
+services:
+  server:
+    # ...
+    networks:
+      my-network:
+    # ...
+  minio-service:
+    # ... (missing networks: section)
+
+# ...
+
+networks:
+  my-network:
+</code></pre>
+<p>To include my custom isolated named network, like this:</p>
+<ul>
+<li><strong>docker-compose.yml</strong></li>
+</ul>
+<pre class="lang-yaml prettyprint-override"><code>version: &quot;3.8&quot;
+
+# ...
+
+services:
+  server:
+    # ...
+    networks:
+      my-network:
+    # ...
+  minio-service:
+    # ...   
+    networks:
+      my-network:
+    # ...
+
+# ...
+
+networks:
+  my-network:
+</code></pre>
+<p><a href="https://docs.docker.com/compose/networking/" rel="noreferrer">More details on docker-compose networking can be found here.</a></p>
+</div>
+<p class="meta">Showing 6 of 16 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,134 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vue 2 - Mutating props vue-warn</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Vue 2 - Mutating props vue-warn</h1>
+<p class="meta"><b>316 votes</b> · asked 2016-10-05 by Dariusz Chowański · <span class="tag">javascript</span><span class="tag">vue.js</span><span class="tag">vuejs2</span> · <a href="https://stackoverflow.com/questions/39868963/vue-2-mutating-props-vue-warn">original on Stack Overflow</a></p>
+<p>I started <a href="https://laracasts.com/series/learning-vue-step-by-step" rel="noreferrer">https://laracasts.com/series/learning-vue-step-by-step</a> series. I stopped on the lesson <strong>Vue, Laravel, and AJAX</strong> with this error:</p>
+<blockquote>
+<p>vue.js:2574 [Vue warn]: Avoid mutating a prop directly since the value will be overwritten whenever the parent component re-renders. Instead, use a data or computed property based on the prop's value. Prop being mutated: &quot;list&quot; (found in component )</p>
+</blockquote>
+<p>I have this code in <strong>main.js</strong></p>
+<pre class="lang-vue prettyprint-override"><code>Vue.component('task', {
+    template: '#task-template',
+    props: ['list'],
+    created() {
+        this.list = JSON.parse(this.list);
+    }
+});
+new Vue({
+    el: '.container'
+})
+</code></pre>
+<p>I know that the problem is in <strong>created()</strong> when I overwrite the list prop, but I am a newbie in Vue, so I totally don't know how to fix it. Does anyone know how (and please explain why) to fix it?</p>
+
+<div class="ans acc"><p class="meta"><b>381 votes</b> · ✔ accepted answer · by iraklisg · 2016-10-06 · <a href="https://stackoverflow.com/a/39910248">original</a></p><p>This has to do with the fact that <em><a href="https://eslint.vuejs.org/rules/no-mutating-props.html" rel="noreferrer">mutating a prop locally is considered an anti-pattern in Vue 2</a></em></p>
+<p>What you should do now, in case you want to <em>mutate a prop locally</em>, is to declare a field in your <code>data</code> that uses the <code>props</code> value as its initial value and then mutate the copy:</p>
+<pre><code>Vue.component('task', {
+    template: '#task-template',
+    props: ['list'],
+    data: function () {
+        return {
+            mutableList: JSON.parse(this.list);
+        }
+    }
+});
+</code></pre>
+<p>You can read more about this on <a href="https://v2.vuejs.org/v2/guide/components-props.html#One-Way-Data-Flow" rel="noreferrer">Vue.js official guide</a></p>
+<hr />
+<p><strong>Note 1:</strong> Please note that <em><a href="http://forum.vuejs.org/t/questions-regarding-handling-immutable-props-and-mutable-data-props/967/2?u=iraklisg" rel="noreferrer">you should <strong>not</strong> use the same name for your <code>prop</code> and <code>data</code></a></em>, i.e.:</p>
+<pre><code>data: function () { return { list: JSON.parse(this.list) } } // WRONG!!
+</code></pre>
+<p><strong>Note 2:</strong> Since <a href="https://forum.vuejs.org/t/update-data-when-prop-changes-data-derived-from-prop/1517" rel="noreferrer">I feel there is some confusion</a> regarding <code>props</code> and <em>reactivity</em>, I suggest you to have a look on <a href="https://github.com/vuejs/vuejs.org/pull/862" rel="noreferrer">this</a> thread</p>
+</div>
+<div class="ans"><p class="meta"><b>121 votes</b> · by chris · 2018-08-07 · <a href="https://stackoverflow.com/a/51722100">original</a></p><p>The Vue pattern is <code>props</code> down and <code>events</code> up.  It sounds simple, but is easy to forget when writing a custom component.</p>
+<p>As of Vue 2.2.0 you can use <a href="https://v2.vuejs.org/v2/guide/forms.html#v-model-with-Components" rel="noreferrer">v-model</a> (with <a href="https://v2.vuejs.org/v2/guide/computed.html" rel="noreferrer">computed properties</a>).  I have found this combination creates a simple, clean, and consistent interface between components:</p>
+<ul>
+<li>Any <code>props</code> passed to your component remains reactive (i.e., it's not cloned nor does it require a <code>watch</code> function to update a local copy when changes are detected).</li>
+<li>Changes are automatically emitted to the parent.</li>
+<li>Can be used with multiple levels of components.</li>
+</ul>
+<p>A computed property permits the setter and getter to be separately defined.  This allows the <code>Task</code> component to be rewritten as follows:</p>
+<pre><code>Vue.component('Task', {
+    template: '#task-template',
+    props: ['list'],
+    model: {
+        prop: 'list',
+        event: 'listchange'
+    },
+    computed: {
+        listLocal: {
+            get: function() {
+                return this.list
+            },
+            set: function(value) {
+                this.$emit('listchange', value)
+            }
+        }
+    }
+})  
+</code></pre>
+<p>The <a href="https://v2.vuejs.org/v2/api/#model" rel="noreferrer">model</a> property defines which <code>prop</code> is associated with <code>v-model</code>, and which event will be emitted on changes.  You can then call this component from the parent as follows:</p>
+<pre><code>&lt;Task v-model=&quot;parentList&quot;&gt;&lt;/Task&gt;
+</code></pre>
+<p>The <code>listLocal</code> computed property provides a simple getter and setter interface within the component (think of it like being a private variable).  Within <code>#task-template</code> you can render <code>listLocal</code> and it will remain reactive (i.e., if <code>parentList</code> changes it will update the <code>Task</code> component).  You can also mutate <code>listLocal</code> by calling the setter (e.g., <code>this.listLocal = newList</code>) and it will emit the change to the parent.</p>
+<p>What's great about this pattern is that you can pass <code>listLocal</code> to a child component of <code>Task</code> (using <code>v-model</code>), and changes from the child component will propagate to the top level component.</p>
+<p>For example, say we have a separate <code>EditTask</code> component for doing some type of modification to the task data.  By using the same <code>v-model</code> and computed properties pattern we can pass <code>listLocal</code> to the component (using <code>v-model</code>):</p>
+<pre><code>&lt;script type=&quot;text/x-template&quot; id=&quot;task-template&quot;&gt;
+    &lt;div&gt;
+        &lt;EditTask v-model=&quot;listLocal&quot;&gt;&lt;/EditTask&gt;
+    &lt;/div&gt;
+&lt;/script&gt;
+</code></pre>
+<p>If <code>EditTask</code> emits a change it will appropriately call <code>set()</code> on <code>listLocal</code> and thereby propagate the event to the top level.  Similarly, the <code>EditTask</code> component could also call other child components (such as form elements) using <code>v-model</code>.</p>
+</div>
+<div class="ans"><p class="meta"><b>47 votes</b> · by sealla · 2016-10-05 · <a href="https://stackoverflow.com/a/39869897">original</a></p><p>Vue just warns you: you change the prop in the component, but when parent component re-renders, "list" will be overwritten and you lose all your changes. So it is dangerous to do so.</p>
+
+<p>Use computed property instead like this:</p>
+
+<pre><code>Vue.component('task', {
+    template: '#task-template',
+    props: ['list'],
+    computed: {
+        listJson: function(){
+            return JSON.parse(this.list);
+        }
+    }
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>31 votes</b> · by For the Name · 2017-07-21 · <a href="https://stackoverflow.com/a/45244551">original</a></p><p>If you're using Lodash, you can clone the prop before returning it. This pattern is helpful if you modify that prop on both the parent and child.</p>
+<p>Let's say we have prop <em>list</em> on component <em>grid</em>.</p>
+<p><strong>In Parent Component</strong></p>
+<pre class="lang-html prettyprint-override"><code>&lt;grid :list.sync=&quot;list&quot;&gt;&lt;/grid&gt;
+</code></pre>
+<p><strong>In Child Component</strong></p>
+<pre><code>props: ['list'],
+methods:{
+    doSomethingOnClick(entry){
+        let modifiedList = _.clone(this.list)
+        modifiedList = _.uniq(modifiedList) // Removes duplicates
+        this.$emit('update:list', modifiedList)
+    }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>25 votes</b> · by edison xue · 2017-08-15 · <a href="https://stackoverflow.com/a/45693452">original</a></p><p>Props down, events up. That's Vue's Pattern. The point is that if you try to mutate props passing from a parent. It won't work and it just gets overwritten repeatedly by the parent component. Child component can only emit an event to notify parent component to do sth. If you don't like these restrict, you can use VUEX(actually this pattern will suck in complex components structure, you should use VUEX!)</p>
+</div>
+<div class="ans"><p class="meta"><b>20 votes</b> · by Potato Running · 2017-10-24 · <a href="https://stackoverflow.com/a/46908405">original</a></p><p>You should not change the props's value in child component.
+If you really need to change it you can use <code>.sync</code>.
+Just like this</p>
+
+<p><code>&lt;your-component :list.sync="list"&gt;&lt;/your-component&gt;</code></p>
+
+<pre><code>Vue.component('task', {
+    template: '#task-template',
+    props: ['list'],
+    created() {
+        this.$emit('update:list', JSON.parse(this.list))
+    }
+});
+new Vue({
+    el: '.container'
+})
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 29 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

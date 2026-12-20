@@ -1,0 +1,228 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calling a JSON API with Node.js</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Calling a JSON API with Node.js</h1>
+<p class="meta"><b>94 votes</b> · asked 2012-08-06 by Sven · <span class="tag">javascript</span><span class="tag">json</span><span class="tag">node.js</span><span class="tag">http</span> · <a href="https://stackoverflow.com/questions/11826384/calling-a-json-api-with-node-js">original on Stack Overflow</a></p>
+<p>I am trying to get the facebook profile picture of the user logged into my application. Facebook's API states that <code>http://graph.facebook.com/517267866/?fields=picture</code> returns the correct URL as a JSON object. </p>
+
+<p>I want to get the URL to the picture out of my code. I tried the following but I am missing something here.</p>
+
+<pre><code> var url = 'http://graph.facebook.com/517267866/?fields=picture';
+
+ http.get(url, function(res) {
+      var fbResponse = JSON.parse(res)
+      console.log("Got response: " + fbResponse.picture);
+    }).on('error', function(e) {
+      console.log("Got error: " + e.message);
+ });
+</code></pre>
+
+<p>Running this code results in the following:</p>
+
+<pre><code>undefined:1
+
+^
+SyntaxError: Unexpected token o
+    at Object.parse (native)
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>164 votes</b> · ✔ accepted answer · by Laurent Perrin · 2012-08-06 · <a href="https://stackoverflow.com/a/11826486">original</a></p><p>The <code>res</code> argument in the <code>http.get()</code> callback is not the body, but rather an <a href="http://nodejs.org/api/http.html#http_http_clientresponse" rel="noreferrer">http.ClientResponse</a> object. You need to assemble the body:</p>
+
+<pre><code>var url = 'http://graph.facebook.com/517267866/?fields=picture';
+
+http.get(url, function(res){
+    var body = '';
+
+    res.on('data', function(chunk){
+        body += chunk;
+    });
+
+    res.on('end', function(){
+        var fbResponse = JSON.parse(body);
+        console.log("Got a response: ", fbResponse.picture);
+    });
+}).on('error', function(e){
+      console.log("Got an error: ", e);
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>57 votes</b> · by rsp · 2016-09-21 · <a href="https://stackoverflow.com/a/39612292">original</a></p><h2>Problems with other answers:</h2>
+
+<ul>
+<li>unsafe <code>JSON.parse</code></li>
+<li>no response code checking</li>
+</ul>
+
+<p>All of the answers here use <code>JSON.parse()</code> in an <strong>unsafe way</strong>.
+You should always put all calls to <code>JSON.parse()</code> in a <code>try/catch</code> block <strong>especially</strong> when you parse JSON coming from an external source, like you do here.</p>
+
+<p>You can use <code>request</code> to parse the JSON automatically which wasn't mentioned here in other answers. There is already an answer using <code>request</code> module but it uses <code>JSON.parse()</code> to manually parse JSON - which should <strong>always</strong> be run inside a <code>try {} catch {}</code> block to handle errors of incorrect JSON or otherwise the entire app will crash. And incorrect JSON happens, trust me.</p>
+
+<p>Other answers that use <code>http</code> also use <code>JSON.parse()</code> without checking for exceptions that can happen and crash your application.</p>
+
+<p>Below I'll show few ways to handle it safely.</p>
+
+<p>All examples use a public GitHub API so everyone can try that code safely.</p>
+
+<h2>Example with <code>request</code></h2>
+
+<p>Here's a working example with <code>request</code> that automatically parses JSON:</p>
+
+<pre><code>'use strict';
+var request = require('request');
+
+var url = 'https://api.github.com/users/rsp';
+
+request.get({
+    url: url,
+    json: true,
+    headers: {'User-Agent': 'request'}
+  }, (err, res, data) =&gt; {
+    if (err) {
+      console.log('Error:', err);
+    } else if (res.statusCode !== 200) {
+      console.log('Status:', res.statusCode);
+    } else {
+      // data is already parsed as JSON:
+      console.log(data.html_url);
+    }
+});
+</code></pre>
+
+<h2>Example with <code>http</code> and <code>try/catch</code></h2>
+
+<p>This uses <code>https</code> - just change <code>https</code> to <code>http</code> if you want HTTP connections:</p>
+
+<pre><code>'use strict';
+var https = require('https');
+
+var options = {
+    host: 'api.github.com',
+    path: '/users/rsp',
+    headers: {'User-Agent': 'request'}
+};
+
+https.get(options, function (res) {
+    var json = '';
+    res.on('data', function (chunk) {
+        json += chunk;
+    });
+    res.on('end', function () {
+        if (res.statusCode === 200) {
+            try {
+                var data = JSON.parse(json);
+                // data is available here:
+                console.log(data.html_url);
+            } catch (e) {
+                console.log('Error parsing JSON!');
+            }
+        } else {
+            console.log('Status:', res.statusCode);
+        }
+    });
+}).on('error', function (err) {
+      console.log('Error:', err);
+});
+</code></pre>
+
+<h2>Example with <code>http</code> and <code>tryjson</code></h2>
+
+<p>This example is similar to the above but uses the <a href="https://www.npmjs.com/package/tryjson" rel="noreferrer"><code>tryjson</code></a> module. (Disclaimer: I am the author of that module.)</p>
+
+<pre><code>'use strict';
+var https = require('https');
+var tryjson = require('tryjson');
+
+var options = {
+    host: 'api.github.com',
+    path: '/users/rsp',
+    headers: {'User-Agent': 'request'}
+};
+
+https.get(options, function (res) {
+    var json = '';
+
+    res.on('data', function (chunk) {
+        json += chunk;
+    });
+
+    res.on('end', function () {
+        if (res.statusCode === 200) {
+            var data = tryjson.parse(json);
+            console.log(data ? data.html_url : 'Error parsing JSON!');
+        } else {
+            console.log('Status:', res.statusCode);
+        }
+    });
+}).on('error', function (err) {
+      console.log('Error:', err);
+});
+</code></pre>
+
+<h2>Summary</h2>
+
+<p>The example that uses <code>request</code> is the simplest. But if for some reason you don't want to use it then remember to always check the response code and to parse JSON safely.</p>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by Michał Perłakowski · 2015-08-30 · <a href="https://stackoverflow.com/a/32302622">original</a></p><p>I think that for simple HTTP requests like this it's better to use the <a href="https://github.com/request/request"><code>request</code> module</a>. You need to install it with npm (<code>npm install request</code>) and then your code can look like this:</p>
+
+<pre><code>const request = require('request')
+     ,url = 'http://graph.facebook.com/517267866/?fields=picture'
+
+request(url, (error, response, body)=&gt; {
+  if (!error &amp;&amp; response.statusCode === 200) {
+    const fbResponse = JSON.parse(body)
+    console.log("Got a response: ", fbResponse.picture)
+  } else {
+    console.log("Got an error: ", error, ", status code: ", response.statusCode)
+  }
+})
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by Benjamin RD · 2017-12-31 · <a href="https://stackoverflow.com/a/48044214">original</a></p><p>I'm using <a href="https://www.npmjs.com/package/get-json" rel="noreferrer">get-json</a> very simple to use:</p>
+
+<pre><code>$ npm install get-json --save
+</code></pre>
+
+<p>Import <code>get-json</code></p>
+
+<pre><code>var getJSON = require('get-json')
+</code></pre>
+
+<p>To do a <code>GET</code> request you would do something like:</p>
+
+<pre><code>getJSON('http://api.listenparadise.org', function(error, response){
+    console.log(response);
+})
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Washington Guedes · 2020-04-04 · <a href="https://stackoverflow.com/a/61036231">original</a></p><p>Another solution is to user <a href="https://github.com/axios/axios" rel="nofollow noreferrer">axios</a>:</p>
+
+<pre><code>npm install axios
+</code></pre>
+
+<p>Code will be like:</p>
+
+<pre><code>const url = `${this.env.someMicroservice.address}/v1/my-end-point`;
+
+const { data } = await axios.get&lt;MyInterface&gt;(url, {
+  auth: {
+    username: this.env.auth.user,
+    password: this.env.auth.pass
+  }
+});
+
+return data;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Michał Perłakowski · 2016-05-15 · <a href="https://stackoverflow.com/a/37238866">original</a></p><p><a href="https://github.com/Mashape/unirest-nodejs" rel="nofollow">Unirest library</a> simplifies this a lot. If you want to use it, you have to install <code>unirest</code> npm package. Then your code could look like this:</p>
+
+<pre><code>unirest.get("http://graph.facebook.com/517267866/?fields=picture")
+  .send()
+  .end(response=&gt; {
+    if (response.ok) {
+      console.log("Got a response: ", response.body.picture)
+    } else {
+      console.log("Got an error: ", response.error)
+    }
+  })
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

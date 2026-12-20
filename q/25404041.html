@@ -1,0 +1,77 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Is there a way to disable js/css validation when using System.Web.Optimization Bundling minimisation?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/forms-and-buttons.html">Forms and buttons</a> · <a href="../css.html">CSS</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Is there a way to disable js/css validation when using System.Web.Optimization Bundling minimisation?</h1>
+<p class="meta"><b>6 votes</b> · asked 2014-08-20 by Matas Vaitkevicius · <span class="tag">c#</span><span class="tag">javascript</span><span class="tag">css</span><span class="tag">.net-4.5</span><span class="tag">bundling-and-minification</span> · <a href="https://stackoverflow.com/questions/25404041/is-there-a-way-to-disable-js-css-validation-when-using-system-web-optimization-b">original on Stack Overflow</a></p>
+<p>I am working with .NET 4.5 <code>System.Web.Optimization</code> bundling. When bundling files with minimisation turned on I have spotted that some CSS and JavaScript do not get minimised for not passing validation mechanisms. These files get messages written like   </p>
+
+<pre><code>/* Minification failed. Returning unminified contents.
+(5616,18): run-time error CSS1036: Expected expression, found '@Arial'
+</code></pre>
+
+<p>because class had <code>font-family: @Arial Unicode MS;</code><br>
+or Javascript that didn't have <code>window</code> in front of global variable produced following errors.</p>
+
+<pre><code>/* Minification failed. Returning unminified contents.
+(210,13-20): run-time error JS1300: Strict-mode does not allow assignment to undefined variables: PageObj
+(189,13-20): run-time error JS1300: Strict-mode does not allow assignment to undefined variables: PageObj
+ */
+</code></pre>
+
+<p>I do understand that proper solution was to fix the errors, however having many files with lots of errors like these can be a hassle to fix sometimes. <strong>Is there a way to disable validation of css/js when bundling</strong> or one would have to use custom <code>IBundleTransform</code> writer that would remove things like <code>"use strict"</code> from javascript files that are being bundled and minified?</p>
+
+<div class="ans acc"><p class="meta"><b>6 votes</b> · ✔ accepted answer · by MikeSmithDev · 2014-08-20 · <a href="https://stackoverflow.com/a/25409651">original</a></p><p>You can accomplish this by writing your own class that inherits from <code>IBundleBuilder</code>.</p>
+
+<p>The code below is an adaptation of a related NuGet package <a href="https://www.nuget.org/packages/LicensedBundler/" rel="noreferrer">LicensedBundler</a>, which preserves important comments and minifies files while not minifying files with errors, instead moving them and their error to the top of the bundle (the default functionality of the ASP.NET bundling is to not minify anything). As you can see, in the <code>CssSettings</code> there is an option to ignore all errors:</p>
+
+<pre><code>public class LicensedStyleBundle : Bundle
+{
+    public LicensedStyleBundle(string virtualPath)
+        : base(virtualPath)
+    {
+        this.Builder = new LicencedStyleBuilder();
+    }
+
+    public LicensedStyleBundle(string virtualPath, string cdnPath)
+        : base(virtualPath, cdnPath)
+    {
+        this.Builder = new LicencedStyleBuilder();
+    }
+}
+
+public class LicencedStyleBuilder : IBundleBuilder
+{
+    public virtual string BuildBundleContent(Bundle bundle, BundleContext context, IEnumerable&lt;BundleFile&gt; files)
+    {
+        var content = new StringBuilder();
+        foreach (var file in files)
+        {
+            FileInfo f = new FileInfo(HttpContext.Current.Server.MapPath(file.VirtualFile.VirtualPath));
+            CssSettings settings = new CssSettings();
+            settings.IgnoreAllErrors = true; //this is what you want
+            settings.CommentMode = Microsoft.Ajax.Utilities.CssComment.Important;
+            var minifier = new Microsoft.Ajax.Utilities.Minifier();
+            string readFile = Read(f);
+            string res = minifier.MinifyStyleSheet(readFile, settings);
+            content.Append(res);
+        }
+
+        return content.ToString();
+    }
+
+    public static string Read(FileInfo file)
+    {
+        using (var r = file.OpenText())
+        {
+            return r.ReadToEnd();
+        }
+    }
+}
+</code></pre>
+
+<p>Then in your BundleConfig.cs, you use <code>LicensedStyleBundle</code> instead of <code>StyleBundle</code>:</p>
+
+<pre><code>bundles.Add(new LicensedStyleBundle("~/Content/css").Include("~/Content/site.css"));
+</code></pre>
+
+<p>You can do similar code for the ScriptBundle. If you need pointers, all the source code is at the <a href="https://github.com/MikeSmithDev/LicensedBundler" rel="noreferrer">Github project site</a> for the NuGet package and would just need minor tweaks to ignore errors, like the above code does.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

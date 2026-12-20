@@ -1,0 +1,279 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to set a header for a HTTP GET request, and trigger file download?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to set a header for a HTTP GET request, and trigger file download?</h1>
+<p class="meta"><b>84 votes</b> · asked 2014-06-30 by bguiz · <span class="tag">javascript</span><span class="tag">ajax</span><span class="tag">http-headers</span><span class="tag">download</span> · <a href="https://stackoverflow.com/questions/24501358/how-to-set-a-header-for-a-http-get-request-and-trigger-file-download">original on Stack Overflow</a></p>
+<p><strong>Update</strong> 20140702:</p>
+<ul>
+<li><a href="https://stackoverflow.com/a/24523253/194982">The solution</a></li>
+<li><a href="https://blog.bguiz.com/post/90559955303/file-download-with-http-request-header/" rel="nofollow noreferrer">Detailed answer as a blog post</a></li>
+</ul>
+<p>(but I'm marking one of the other answers as accepted instead of my own,
+as it got me halfway there, and to reward the effort)</p>
+<hr />
+<p>It appears that setting a HTTP request header is not possible through links with <code>&lt;a href=&quot;...&quot;&gt;</code>, and can only be done using <code>XMLHttpRequest</code>.</p>
+<p>However, the URL linked to is a file that should be downloaded (browser should not navigate to its URL), and I am not sure is this can be done using AJAX.</p>
+<p>Additionally, the file being returned is a binary file, and AJAX is not intended for that.</p>
+<p>How would one go about triggering a file download with a HTTP request that has a custom header added to it?</p>
+<p>edit: fix broken link</p>
+
+<div class="ans acc"><p class="meta"><b>17 votes</b> · ✔ accepted answer · by guest271314 · 2014-07-01 · <a href="https://stackoverflow.com/a/24505101">original</a></p><p>Try</p>
+<p>html</p>
+<pre><code>&lt;!-- placeholder , 
+    `click` download , `.remove()` options ,
+     at js callback , following js 
+--&gt;
+&lt;a&gt;download&lt;/a&gt;
+</code></pre>
+<p>js</p>
+<pre><code>        $(document).ready(function () {
+            $.ajax({
+                // `url` 
+                url: '/echo/json/',
+                type: &quot;POST&quot;,
+                dataType: 'json',
+                // `file`, data-uri, base64
+                data: {
+                    json: JSON.stringify({
+                        &quot;file&quot;: &quot;data:text/plain;base64,YWJj&quot;
+                    })
+                },
+                // `custom header`
+                headers: {
+                    &quot;x-custom-header&quot;: 123
+                },
+                beforeSend: function (jqxhr) {
+                    console.log(this.headers);
+                    alert(&quot;custom headers&quot; + JSON.stringify(this.headers));
+                },
+                success: function (data) {
+                    // `file download`
+                    $(&quot;a&quot;)
+                        .attr({
+                        &quot;href&quot;: data.file,
+                        &quot;download&quot;: &quot;file.txt&quot;
+                    })
+                        .html($(&quot;a&quot;).attr(&quot;download&quot;))
+                        .get(0).click();
+                    console.log(JSON.parse(JSON.stringify(data)));
+                },
+                error: function (jqxhr, textStatus, errorThrown) {
+                  console.log(textStatus, errorThrown)
+                }
+            });
+        });
+</code></pre>
+<p>jsfiddle <a href="http://jsfiddle.net/guest271314/SJYy3/" rel="nofollow noreferrer">http://jsfiddle.net/guest271314/SJYy3/</a></p>
+</div>
+<div class="ans"><p class="meta"><b>61 votes</b> · by bguiz · 2014-07-01 · <a href="https://stackoverflow.com/a/24523253">original</a></p><p>There are <strong>two ways</strong> to <strong>download a file</strong> where the HTTP request requires that <strong>a header</strong> be set.</p>
+
+<p>The credit for the first goes to @guest271314, and credit for the second goes to @dandavis.</p>
+
+<p>The first method is to use the HTML5 File API to create a temporary local file,
+and the second is to use base64 encoding in conjunction with a data URI.</p>
+
+<p>The solution I used in my project uses the base64 encoding approach for small files, 
+or when the File API is not available,
+otherwise using the the File API approach.</p>
+
+<p>Solution:</p>
+
+<pre><code>        var id = 123;
+
+        var req = ic.ajax.raw({
+            type: 'GET',
+            url: '/api/dowloads/'+id,
+            beforeSend: function (request) {
+                request.setRequestHeader('token', 'token for '+id);
+            },
+            processData: false
+        });
+
+        var maxSizeForBase64 = 1048576; //1024 * 1024
+
+        req.then(
+            function resolve(result) {
+                var str = result.response;
+
+                var anchor = $('.vcard-hyperlink');
+                var windowUrl = window.URL || window.webkitURL;
+                if (str.length &gt; maxSizeForBase64 &amp;&amp; typeof windowUrl.createObjectURL === 'function') {
+                    var blob = new Blob([result.response], { type: 'text/bin' });
+                    var url = windowUrl.createObjectURL(blob);
+                    anchor.prop('href', url);
+                    anchor.prop('download', id+'.bin');
+                    anchor.get(0).click();
+                    windowUrl.revokeObjectURL(url);
+                }
+                else {
+                    //use base64 encoding when less than set limit or file API is not available
+                    anchor.attr({
+                        href: 'data:text/plain;base64,'+FormatUtils.utf8toBase64(result.response),
+                        download: id+'.bin',
+                    });
+                    anchor.get(0).click();
+                }
+
+            }.bind(this),
+            function reject(err) {
+                console.log(err);
+            }
+        );
+</code></pre>
+
+<p>Note that I'm not using a raw <code>XMLHttpRequest</code>,
+and instead using <a href="https://github.com/instructure/ic-ajax">ic-ajax</a>,
+and should be quite similar to a <code>jQuery.ajax</code> solution.</p>
+
+<p>Note also that you should substitute <code>text/bin</code> and <code>.bin</code> with whatever corresponds to the file type being downloaded.</p>
+
+<p>The implementation of <code>FormatUtils.utf8toBase64</code> 
+<a href="https://developer.mozilla.org/en-US/docs/Web/API/window.atob">can be found here</a></p>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by dgaviola · 2015-09-24 · <a href="https://stackoverflow.com/a/32768276">original</a></p><p>I'm adding another option. The answers above were very useful for me, but I wanted to use jQuery instead of ic-ajax (it seems to have a dependency with Ember when I tried to install through bower). Keep in mind that this solution only works on modern browsers.</p>
+
+<p>In order to implement this on jQuery I used <a href="https://github.com/henrya/js-jquery/tree/master/BinaryTransport" rel="noreferrer">jQuery BinaryTransport</a>. This is a nice plugin to read AJAX responses in binary format.</p>
+
+<p>Then you can do this to download the file and send the headers:</p>
+
+<pre><code>$.ajax({
+    url: url,
+    type: 'GET',
+    dataType: 'binary',
+    headers: headers,
+    processData: false,
+    success: function(blob) {
+        var windowUrl = window.URL || window.webkitURL;
+        var url = windowUrl.createObjectURL(blob);
+        anchor.prop('href', url);
+        anchor.prop('download', fileName);
+        anchor.get(0).click();
+        windowUrl.revokeObjectURL(url);
+    }
+});
+</code></pre>
+
+<p>The vars in the above script mean:</p>
+
+<ul>
+<li>url: the URL of the file</li>
+<li>headers: a Javascript object with the headers to send</li>
+<li>fileName: the filename the user will see when downloading the file</li>
+<li>anchor: it is a DOM element that is needed to simulate the download that must be wrapped with jQuery in this case. For example <code>$('a.download-link')</code>.</li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by Siarhei Kuchuk · 2016-10-20 · <a href="https://stackoverflow.com/a/40153598">original</a></p><p>i want to post my solution here which was done AngularJS, ASP.NET MVC. The code illustrates how to download file with authentication.</p>
+
+<p>WebApi method along with helper class:</p>
+
+<pre><code>[RoutePrefix("filess")]
+class FileController: ApiController
+{
+    [HttpGet]
+    [Route("download-file")]
+    [Authorize(Roles = "admin")]
+    public HttpResponseMessage DownloadDocument([FromUri] int fileId)
+    {
+        var file = "someFile.docx"// asking storage service to get file path with id
+        return Request.ReturnFile(file);
+    }
+}
+
+static class DownloadFIleFromServerHelper
+{
+    public static HttpResponseMessage ReturnFile(this HttpRequestMessage request, string file)
+    {
+        var result = request.CreateResponse(HttpStatusCode.OK);
+
+        result.Content = new StreamContent(new FileStream(file, FileMode.Open, FileAccess.Read));
+        result.Content.Headers.Add("x-filename", Path.GetFileName(file)); // letters of header names will be lowercased anyway in JS.
+        result.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        result.Content.Headers.ContentDisposition = new ContentDispositionHeaderValue("attachment")
+        {
+            FileName = Path.GetFileName(file)
+        };
+
+        return result;
+    }
+}
+</code></pre>
+
+<p>Web.config file changes to allow sending file name in custom header.</p>
+
+<pre><code>&lt;configuration&gt;
+    &lt;system.webServer&gt;
+        &lt;httpProtocol&gt;
+            &lt;customHeaders&gt;
+                &lt;add name="Access-Control-Allow-Methods" value="POST,GET,PUT,PATCH,DELETE,OPTIONS" /&gt;
+                &lt;add name="Access-Control-Allow-Headers" value="Authorization,Content-Type,x-filename" /&gt;
+                &lt;add name="Access-Control-Expose-Headers" value="Authorization,Content-Type,x-filename" /&gt;
+                &lt;add name="Access-Control-Allow-Origin" value="*" /&gt;
+</code></pre>
+
+<p>Angular JS Service Part:</p>
+
+<pre><code>function proposalService($http, $cookies, config, FileSaver) {
+        return {
+                downloadDocument: downloadDocument
+        };
+
+    function downloadFile(documentId, errorCallback) {
+    $http({
+        url: config.apiUrl + "files/download-file?documentId=" + documentId,
+        method: "GET",
+        headers: {
+            "Content-type": "application/json; charset=utf-8",
+            "Authorization": "Bearer " + $cookies.get("api_key")
+        },
+        responseType: "arraybuffer"  
+        })
+    .success( function(data, status, headers) {
+        var filename = headers()['x-filename'];
+
+        var blob = new Blob([data], { type: "application/octet-binary" });
+        FileSaver.saveAs(blob, filename);
+    })
+    .error(function(data, status) {
+        console.log("Request failed with status: " + status);
+        errorCallback(data, status);
+    });
+};
+};
+</code></pre>
+
+<p>Module dependency for FileUpload: angular-file-download (gulp install angular-file-download --save). Registration looks like below.</p>
+
+<pre><code>var app = angular.module('cool',
+[
+    ...
+    require('angular-file-saver'),
+])
+. // other staff.
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by Eugene Maysyuk · 2019-06-14 · <a href="https://stackoverflow.com/a/56605146">original</a></p><p>Pure jQuery.</p>
+
+<pre><code>$.ajax({
+  type: "GET",
+  url: "https://example.com/file",
+  headers: {
+    'Authorization': 'Bearer eyJraWQiFUDA.......TZxX1MGDGyg'
+  },
+  xhrFields: {
+    responseType: 'blob'
+  },
+  success: function (blob) {
+    var windowUrl = window.URL || window.webkitURL;
+    var url = windowUrl.createObjectURL(blob);
+    var anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'filename.zip';
+    anchor.click();
+    anchor.parentNode.removeChild(anchor);
+    windowUrl.revokeObjectURL(url);
+  },
+  error: function (error) {
+    console.log(error);
+  }
+});
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

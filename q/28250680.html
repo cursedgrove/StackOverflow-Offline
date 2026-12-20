@@ -1,0 +1,293 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How do I access previous promise results in a .then() chain?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How do I access previous promise results in a .then() chain?</h1>
+<p class="meta"><b>762 votes</b> · asked 2015-01-31 by Bergi · <span class="tag">javascript</span><span class="tag">scope</span><span class="tag">promise</span><span class="tag">bluebird</span><span class="tag">es6-promise</span> · <a href="https://stackoverflow.com/questions/28250680/how-do-i-access-previous-promise-results-in-a-then-chain">original on Stack Overflow</a></p>
+<p>I have restructured my code to <a href="https://en.wikipedia.org/wiki/Futures_and_promises">promises</a>, and built a wonderful long <strong>flat promise chain</strong>, consisting of multiple <code>.then()</code> callbacks. In the end I want to return some composite value, and need to access multiple <strong>intermediate promise results</strong>. However the resolution values from the middle of the sequence are not in scope in the last callback, how do I access them?</p>
+
+<pre><code>function getExample() {
+    return promiseA(…).then(function(resultA) {
+        // Some processing
+        return promiseB(…);
+    }).then(function(resultB) {
+        // More processing
+        return // How do I gain access to resultA here?
+    });
+}
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>271 votes</b> · ✔ accepted answer · by Bergi · 2015-01-31 · <a href="https://stackoverflow.com/a/28250697">original</a></p><h1>ECMAScript Harmony</h1>
+<p>Of course, this problem was recognized by the language designers as well. They did a lot of work and the <a href="http://tc39.github.io/ecmascript-asyncawait/" rel="noreferrer">async functions proposal</a> finally made it into</p>
+<h2>ECMAScript 8</h2>
+<p>You don't need a single <code>then</code> invocation or callback function anymore, as in an asynchronous function (that returns a promise when being called) you can simply wait for promises to resolve directly. It also features arbitrary control structures like conditions, loops and try-catch-clauses, but for the sake of convenience we don't need them here:</p>
+<pre><code>async function getExample() {
+    var resultA = await promiseA(…);
+    // some processing
+    var resultB = await promiseB(…);
+    // more processing
+    return // something using both resultA and resultB
+}
+</code></pre>
+<h2>ECMAScript 6</h2>
+<p>While we were waiting for ES8, we already did use a very similar kind of syntax. ES6 came with <a href="http://davidwalsh.name/es6-generators" rel="noreferrer">generator functions</a>, which allow breaking the execution apart in pieces at arbitrarily placed <code>yield</code> keywords. Those slices can be run after each other, independently, even asynchronously - and that's just what we do when we want to wait for a promise resolution before running the next step.</p>
+<p>There are dedicated libraries (like <a href="https://github.com/tj/co" rel="noreferrer">co</a> or <a href="http://taskjs.org/" rel="noreferrer">task.js</a>), but also many promise libraries have helper functions (<a href="https://github.com/kriskowal/q/wiki/API-Reference#generators" rel="noreferrer">Q</a>, <a href="http://bluebirdjs.com/docs/api/generators.html" rel="noreferrer">Bluebird</a>, <a href="https://github.com/cujojs/when/blob/master/docs/api.md#es6-generators" rel="noreferrer">when</a>, …) that do <a href="https://stackoverflow.com/a/23554399/1048572">this async step-by-step execution</a> for you when you give them a generator function that yields promises.</p>
+<pre><code>var getExample = Promise.coroutine(function* () {
+//               ^^^^^^^^^^^^^^^^^ Bluebird syntax
+    var resultA = yield promiseA(…);
+    // some processing
+    var resultB = yield promiseB(…);
+    // more processing
+    return // something using both resultA and resultB
+});
+</code></pre>
+<p>This did work in Node.js since version 4.0, also a few browsers (or their dev editions) did support generator syntax relatively early.</p>
+<h2>ECMAScript 5</h2>
+<p>However, if you want/need to be backward-compatible you cannot use those without a transpiler. Both generator functions and async functions are supported by the current tooling, see for example the documentation of Babel on <a href="http://babeljs.io/learn-es2015/#ecmascript-2015-features-generators" rel="noreferrer">generators</a> and <a href="http://babeljs.io/docs/plugins/syntax-async-functions" rel="noreferrer">async functions</a>.</p>
+<p>And then, there are also many other <a href="https://github.com/jashkenas/coffeescript/wiki/List-of-languages-that-compile-to-JS#synchronous-to-asynchronous-javascript-compilers-cps" rel="noreferrer">compile-to-JS languages</a>
+that are dedicated to easing asynchronous programming. They usually use a syntax similar to <code>await</code>, (e.g. <a href="http://maxtaco.github.io/coffee-script/" rel="noreferrer">Iced CoffeeScript</a>), but there are also others that feature a Haskell-like <code>do</code>-notation (e.g. <a href="http://lattejs.com/" rel="noreferrer">LatteJs</a>, <a href="https://www.npmjs.com/package/monadic" rel="noreferrer">monadic</a>, <a href="http://www.purescript.org/" rel="noreferrer">PureScript</a> or <a href="http://lispyscript.com/" rel="noreferrer">LispyScript</a>).</p>
+</div>
+<div class="ans"><p class="meta"><b>428 votes</b> · by Bergi · 2015-01-31 · <a href="https://stackoverflow.com/a/28250704">original</a></p><h1>Break the chain</h1>
+
+<p>When you need to access the intermediate values in your chain, you should split your chain apart in those single pieces that you need. Instead of attaching one callback and somehow trying to use its parameter multiple times, attach multiple callbacks to the same promise - wherever you need the result value. Don't forget, a <a href="https://stackoverflow.com/a/22540276/1048572">promise just represents (proxies) a future value</a>! Next to deriving one promise from the other in a linear chain, use the promise combinators that are given to you by your library to build the result value.</p>
+
+<p>This will result in a very straightforward control flow, clear composition of functionalities and therefore easy modularisation.</p>
+
+<pre><code>function getExample() {
+    var a = promiseA(…);
+    var b = a.then(function(resultA) {
+        // some processing
+        return promiseB(…);
+    });
+    return Promise.all([a, b]).then(function([resultA, resultB]) {
+        // more processing
+        return // something using both resultA and resultB
+    });
+}
+</code></pre>
+
+<p>Instead of the parameter destructuring in the callback after <code>Promise.all</code> that only became avail&shy;able with ES6, in ES5 the <code>then</code> call would be replaced by a nifty helper method that was provided by many promise libraries (<a href="https://github.com/kriskowal/q/wiki/API-Reference#promisespreadonfulfilled-onrejected" rel="noreferrer">Q</a>, <a href="http://bluebirdjs.com/docs/api/spread.html" rel="noreferrer">Bluebird</a>, <a href="https://github.com/cujojs/when/blob/master/docs/api.md#promisespread" rel="noreferrer">when</a>, …): <code>.spread(function(resultA, resultB) { …</code>.</p>
+
+<p>Bluebird also features a dedicated <a href="http://bluebirdjs.com/docs/api/promise.join.html" rel="noreferrer"><code>join</code> function</a> to replace that <code>Promise.all</code>+<code>spread</code> combination with a simpler (and more efficient) construct:</p>
+
+<pre><code>…
+return Promise.join(a, b, function(resultA, resultB) { … });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>104 votes</b> · by Esailija · 2015-01-31 · <a href="https://stackoverflow.com/a/28252015">original</a></p><h1>Synchronous inspection</h1>
+
+<p>Assigning promises-for-later-needed-values to variables and then getting their value via synchronous inspection. The example uses bluebird's <code>.value()</code> method but many libraries provide similar method.</p>
+
+<pre><code>function getExample() {
+    var a = promiseA(…);
+
+    return a.then(function() {
+        // some processing
+        return promiseB(…);
+    }).then(function(resultB) {
+        // a is guaranteed to be fulfilled here so we can just retrieve its
+        // value synchronously
+        var aValue = a.value();
+    });
+}
+</code></pre>
+
+<p>This can be used for as many values as you like:</p>
+
+<pre><code>function getExample() {
+    var a = promiseA(…);
+
+    var b = a.then(function() {
+        return promiseB(…)
+    });
+
+    var c = b.then(function() {
+        return promiseC(…);
+    });
+
+    var d = c.then(function() {
+        return promiseD(…);
+    });
+
+    return d.then(function() {
+        return a.value() + b.value() + c.value() + d.value();
+    });
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>62 votes</b> · by Bergi · 2015-01-31 · <a href="https://stackoverflow.com/a/28250687">original</a></p><h1>Nesting (and) closures</h1>
+
+<p>Using closures for maintaining the scope of variables (in our case, the success callback function parameters) is the natural JavaScript solution. With promises, we can arbitrarily <a href="https://stackoverflow.com/a/22000931/1048572">nest and flatten</a> <code>.then()</code> callbacks - they are semantically equivalent, except for the scope of the inner one.</p>
+
+<pre><code>function getExample() {
+    return promiseA(…).then(function(resultA) {
+        // some processing
+        return promiseB(…).then(function(resultB) {
+            // more processing
+            return // something using both resultA and resultB;
+        });
+    });
+}
+</code></pre>
+
+<p>Of course, this is building an indentation pyramid. If indentation is getting too large, you still can apply the old tools to counter the <a href="http://callbackhell.com/" rel="noreferrer">pyramid of doom</a>: modularize, use extra named functions, and flatten the promise chain as soon as you don't need a variable any more.<br>
+In theory, you can always avoid more than two levels of nesting (by making all closures explicit), in practise use as many as are reasonable.</p>
+
+<pre><code>function getExample() {
+    // preprocessing
+    return promiseA(…).then(makeAhandler(…));
+}
+function makeAhandler(…)
+    return function(resultA) {
+        // some processing
+        return promiseB(…).then(makeBhandler(resultA, …));
+    };
+}
+function makeBhandler(resultA, …) {
+    return function(resultB) {
+        // more processing
+        return // anything that uses the variables in scope
+    };
+}
+</code></pre>
+
+<p>You can also use helper functions for this kind of <a href="https://en.wikipedia.org/wiki/Partial_application" rel="noreferrer">partial application</a>, like <code>_.partial</code> from <a href="http://underscorejs.org/#partial" rel="noreferrer">Underscore</a>/<a href="https://lodash.com/docs#partial" rel="noreferrer">lodash</a> or the <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/bind" rel="noreferrer">native <code>.bind()</code> method</a>, to further decrease indentation:</p>
+
+<pre><code>function getExample() {
+    // preprocessing
+    return promiseA(…).then(handlerA);
+}
+function handlerA(resultA) {
+    // some processing
+    return promiseB(…).then(handlerB.bind(null, resultA));
+}
+function handlerB(resultA, resultB) {
+    // more processing
+    return // anything that uses resultA and resultB
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>58 votes</b> · by Bergi · 2015-01-31 · <a href="https://stackoverflow.com/a/28250693">original</a></p><h1>Explicit pass-through</h1>
+
+<p>Similar to nesting the callbacks, this technique relies on closures. Yet, the chain stays flat - instead of passing only the latest result, some state object is passed for every step. These state objects accumulate the results of the previous actions, handing down all values that will be needed later again plus the result of the current task.</p>
+
+<pre><code>function getExample() {
+    return promiseA(…).then(function(resultA) {
+        // some processing
+        return promiseB(…).then(b =&gt; [resultA, b]); // function(b) { return [resultA, b] }
+    }).then(function([resultA, resultB]) {
+        // more processing
+        return // something using both resultA and resultB
+    });
+}
+</code></pre>
+
+<p>Here, that little arrow <code>b =&gt; [resultA, b]</code> is the function that closes over <code>resultA</code>, and passes an array of both results to the next step. Which uses parameter destructuring syntax to break it up in single variables again.</p>
+
+<p>Before destructuring became available with ES6, a nifty helper method called <code>.spread()</code> was pro&shy;vi&shy;ded by many promise libraries (<a href="https://github.com/kriskowal/q/wiki/API-Reference#promisespreadonfulfilled-onrejected" rel="noreferrer">Q</a>, <a href="http://bluebirdjs.com/docs/api/spread.html" rel="noreferrer">Bluebird</a>, <a href="https://github.com/cujojs/when/blob/master/docs/api.md#promisespread" rel="noreferrer">when</a>, …). It takes a function with multiple parameters - one for each array element - to be used as <code>.spread(function(resultA, resultB) { …</code>.</p>
+
+<p>Of course, that closure needed here can be further simplified by some helper functions, e.g.</p>
+
+<pre><code>function addTo(x) {
+    // imagine complex `arguments` fiddling or anything that helps usability
+    // but you get the idea with this simple one:
+    return res =&gt; [x, res];
+}
+
+…
+return promiseB(…).then(addTo(resultA));
+</code></pre>
+
+<p>Alternatively, you can employ <code>Promise.all</code> to produce the promise for the array:</p>
+
+<pre><code>function getExample() {
+    return promiseA(…).then(function(resultA) {
+        // some processing
+        return Promise.all([resultA, promiseB(…)]); // resultA will implicitly be wrapped
+                                                    // as if passed to Promise.resolve()
+    }).then(function([resultA, resultB]) {
+        // more processing
+        return // something using both resultA and resultB
+    });
+}
+</code></pre>
+
+<p>And you might not only use arrays, but arbitrarily complex objects. For example, with <a href="http://underscorejs.org/#extend" rel="noreferrer"><code>_.extend</code></a> or <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/assign" rel="noreferrer"><code>Object.assign</code></a> in a different helper function:</p>
+
+<pre><code>function augment(obj, name) {
+    return function (res) { var r = Object.assign({}, obj); r[name] = res; return r; };
+}
+
+function getExample() {
+    return promiseA(…).then(function(resultA) {
+        // some processing
+        return promiseB(…).then(augment({resultA}, "resultB"));
+    }).then(function(obj) {
+        // more processing
+        return // something using both obj.resultA and obj.resultB
+    });
+}
+</code></pre>
+
+<p>While this pattern guarantees a flat chain and explicit state objects can improve clarity, it will become tedious for a long chain. Especially when you need the state only sporadically, you still have to pass it through every step. With this fixed interface, the single callbacks in the chain are rather tightly coupled and inflexible to change. It makes factoring out single steps harder, and callbacks cannot be supplied directly from other modules - they always need to be wrapped in boilerplate code that cares about the state. Abstract helper functions like the above can ease the pain a bit, but it will always be present.</p>
+</div>
+<div class="ans"><p class="meta"><b>37 votes</b> · by Bergi · 2015-01-31 · <a href="https://stackoverflow.com/a/28250700">original</a></p><h1>Mutable contextual state</h1>
+
+<p>The trivial (but inelegant and rather errorprone) solution is to just use higher-scope variables (to which all callbacks in the chain have access) and write result values to them when you get them:</p>
+
+<pre><code>function getExample() {
+    var resultA;
+    return promiseA(…).then(function(_resultA) {
+        resultA = _resultA;
+        // some processing
+        return promiseB(…);
+    }).then(function(resultB) {
+        // more processing
+        return // something using both resultA and resultB
+    });
+}
+</code></pre>
+
+<p>Instead of many variables one might also use an (initially empty) object, on which the results are stored as dynamically created properties.</p>
+
+<p>This solution has several drawbacks:</p>
+
+<ul>
+<li><a href="https://stackoverflow.com/q/844536/1048572">Mutable state is ugly</a>, and <a href="https://softwareengineering.stackexchange.com/questions/148108/why-is-global-state-so-evil">global variables are evil</a>.</li>
+<li>This pattern doesn't work across function boundaries, modularising the functions is harder as their declarations must not leave the shared scope</li>
+<li>The scope of the variables does not prevent to access them before they are initialized. This is especially likely for complex promise constructions (loops, branching, excptions) where race conditions might happen. Passing state explicitly, a <a href="http://en.wikipedia.org/wiki/Declarative_programming" rel="noreferrer">declarative design</a> that promises encourage, forces a cleaner coding style which can prevent this.</li>
+<li>One must choose the scope for those shared variables correctly. It needs to be local to the executed function to prevent race conditions between multiple parallel invocations, as would be the case if, for example, state was stored on an instance.</li>
+</ul>
+
+<p>The Bluebird library encourages the use of an object that is passed along, using <a href="http://bluebirdjs.com/docs/api/bind.html" rel="noreferrer">their <code>bind()</code> method</a> to assign a context object to a promise chain. It will be accessible from each callback function via the otherwise unusable <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/this" rel="noreferrer"><code>this</code> keyword</a>. While object properties are more prone to undetected typos than variables, the pattern is quite clever:</p>
+
+<pre><code>function getExample() {
+    return promiseA(…)
+    .bind({}) // Bluebird only!
+    .then(function(resultA) {
+        this.resultA = resultA;
+        // some processing
+        return promiseB(…);
+    }).then(function(resultB) {
+        // more processing
+        return // something using both this.resultA and resultB
+    }).bind(); // don't forget to unbind the object if you don't want the
+               // caller to access it
+}
+</code></pre>
+
+<p>This approach can be easily simulated in promise libraries that do not support .bind (although in a somewhat more verbose way and cannot be used in an expression):</p>
+
+<pre><code>function getExample() {
+    var ctx = {};
+    return promiseA(…)
+    .then(function(resultA) {
+        this.resultA = resultA;
+        // some processing
+        return promiseB(…);
+    }.bind(ctx)).then(function(resultB) {
+        // more processing
+        return // something using both this.resultA and resultB
+    }.bind(ctx));
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 18 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

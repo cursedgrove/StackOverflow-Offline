@@ -1,0 +1,144 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to test the type of a thrown exception in Jest</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to test the type of a thrown exception in Jest</h1>
+<p class="meta"><b>593 votes</b> · asked 2017-09-04 by bartsmykla · <span class="tag">javascript</span><span class="tag">unit-testing</span><span class="tag">jestjs</span> · <a href="https://stackoverflow.com/questions/46042613/how-to-test-the-type-of-a-thrown-exception-in-jest">original on Stack Overflow</a></p>
+<p>I'm working with some code where I need to test the type of an exception thrown by a function (is it TypeError, ReferenceError, etc.?).</p>
+<p>My current testing framework is AVA and I can test it as a second argument <code>t.throws</code> method, like here:</p>
+<pre class="lang-js prettyprint-override"><code>it('should throw Error with message \'UNKNOWN ERROR\' when no params were passed', (t) =&gt; {
+  const error = t.throws(() =&gt; {
+    throwError();
+  }, TypeError);
+
+  t.is(error.message, 'UNKNOWN ERROR');
+});
+</code></pre>
+<p>I started rewriting my tests in Jest and couldn't find how to easily do that. Is it even possible?</p>
+
+<div class="ans acc"><p class="meta"><b>844 votes</b> · ✔ accepted answer · by PeterDanis · 2017-09-11 · <a href="https://stackoverflow.com/a/46155381">original</a></p><p>In Jest you have to pass a function into <code>expect(function).toThrow(&lt;blank or type of error&gt;)</code>.</p>
+<p>Example:</p>
+<pre><code>test(&quot;Test description&quot;, () =&gt; {
+  const t = () =&gt; {
+    throw new TypeError();
+  };
+  expect(t).toThrow(TypeError);
+});
+</code></pre>
+<p>Or if you also want to check for error message:</p>
+<pre><code>test(&quot;Test description&quot;, () =&gt; {
+  const t = () =&gt; {
+    throw new TypeError(&quot;UNKNOWN ERROR&quot;);
+  };
+  expect(t).toThrow(TypeError);
+  expect(t).toThrow(&quot;UNKNOWN ERROR&quot;);
+});
+</code></pre>
+<p>If you need to test an existing function whether it throws with a set of arguments, you have to wrap it inside an anonymous function in <code>expect()</code>.</p>
+<p>Example:</p>
+<pre><code>test(&quot;Test description&quot;, () =&gt; {
+  expect(() =&gt; {http.get(yourUrl, yourCallbackFn)}).toThrow(TypeError);
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>222 votes</b> · by Paweł BB Drozd · 2018-03-27 · <a href="https://stackoverflow.com/a/49512933">original</a></p><p>It is a little bit weird, but it works and IMHO is good readable:</p>
+<pre><code>it('should throw Error with message \'UNKNOWN ERROR\' when no parameters were passed', () =&gt; {
+  try {
+      throwError();
+      // Fail test if above expression doesn't throw anything.
+      expect(true).toBe(false);
+  } catch (e) {
+      expect(e.message).toBe(&quot;UNKNOWN ERROR&quot;);
+  }
+});
+</code></pre>
+<p>The <code>Catch</code> block catches your exception, and then you can test on your raised <code>Error</code>. Strange <code>expect(true).toBe(false);</code> is needed to fail your test if the expected <code>Error</code> will be not thrown. Otherwise, this line is never reachable (<code>Error</code> should be raised before them).</p>
+<p>@Kenny Body suggested a better solution which improve a code quality if you use <code>expect.assertions()</code>:</p>
+<pre><code>it('should throw Error with message \'UNKNOWN ERROR\' when no parameters were passed', () =&gt; {
+  expect.assertions(1);
+  try {
+      throwError();
+  } catch (e) {
+      expect(e.message).toBe(&quot;UNKNOWN ERROR&quot;);
+  }
+});
+</code></pre>
+<p>See the original answer with more explanations: <a href="46042613.html">How to test the type of a thrown exception in Jest</a></p>
+<h2>EDIT 2022:</h2>
+<p>To use this approach and not trigger <code>no-conditional-expect</code> rule (if you're using <code>eslint-plugin-jest</code>), documentation of this rule suggest to use error wrapper:</p>
+<pre class="lang-js prettyprint-override"><code>class NoErrorThrownError extends Error {}
+
+const getError = async &lt;TError&gt;(call: () =&gt; unknown): Promise&lt;TError&gt; =&gt; {
+  try {
+    await call();
+
+    throw new NoErrorThrownError();
+  } catch (error: unknown) {
+    return error as TError;
+  }
+};
+
+describe('when the http request fails', () =&gt; {
+  it('includes the status code in the error', async () =&gt; {
+    const error = await getError(async () =&gt; makeRequest(url));
+
+    // check that the returned error wasn't that no error was thrown
+    expect(error).not.toBeInstanceOf(NoErrorThrownError);
+    expect(error).toHaveProperty('statusCode', 404);
+  });
+});
+</code></pre>
+<p>See: <a href="https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/no-conditional-expect.md#how-to-catch-a-thrown-error-for-testing-without-violating-this-rule" rel="noreferrer"><code>no-conditional-expect</code> docs</a></p>
+</div>
+<div class="ans"><p class="meta"><b>160 votes</b> · by Tal Joffe · 2019-05-23 · <a href="https://stackoverflow.com/a/56271366">original</a></p><p>I use a slightly more concise version:</p>
+<pre><code>expect(() =&gt; {
+  // Code block that should throw error
+}).toThrow(TypeError) // Or .toThrow('expectedErrorMessage')
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>104 votes</b> · by Kenny Body · 2019-09-25 · <a href="https://stackoverflow.com/a/58103698">original</a></p><p>From my (albeit limited) exposure to Jest, I have found that <code>expect().toThrow()</code> is suitable if you want to <em>only</em> test an error is thrown of a specific type:</p>
+<p><code>expect(() =&gt; functionUnderTest()).toThrow(TypeError);</code></p>
+<p><em>Or</em> an error is thrown with a specific message:</p>
+<p><code>expect(() =&gt; functionUnderTest()).toThrow('Something bad happened!');</code></p>
+<p>If you try to do both, you will get a false positive. For example, if your code throws <code>RangeError('Something bad happened!')</code>, this test will pass:</p>
+<p><code>expect(() =&gt; functionUnderTest()).toThrow(new TypeError('Something bad happened!'));</code></p>
+<p><a href="46042613.html">The answer by bodolsog</a> which suggests using a try/catch is close, but rather than expecting true to be false to ensure the expect assertions in the catch are hit, you can instead use <code>expect.assertions(2)</code> at the start of your test where <code>2</code> is the number of expected assertions. I feel this more accurately describes the intention of the test.</p>
+<p>A full example of testing the type <em>and</em> message of an error:</p>
+<pre><code>describe('functionUnderTest', () =&gt; {
+    it('should throw a specific type of error.', () =&gt; {
+        expect.assertions(2);
+
+        try {
+            functionUnderTest();
+        } catch (error) {
+            expect(error).toBeInstanceOf(TypeError);
+            expect(error).toHaveProperty('message', 'Something bad happened!');
+        }
+    });
+});
+</code></pre>
+<p>If <code>functionUnderTest()</code> does <em>not</em> throw an error, the assertions will be be hit, but the <code>expect.assertions(2)</code> will fail and the test will fail.</p>
+</div>
+<div class="ans"><p class="meta"><b>81 votes</b> · by Douglas Caina · 2021-07-28 · <a href="https://stackoverflow.com/a/68557059">original</a></p><p>I manage to combine some answers and end up with this:</p>
+<pre><code>it('should throw', async () =&gt; {
+    await expect(service.methodName('some@email.com', 'unknown')).rejects.toThrow(
+      HttpException,
+    );
+  });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>54 votes</b> · by Slava Baginov · 2019-10-10 · <a href="https://stackoverflow.com/a/58326750">original</a></p><p>Modern Jest allows you to make more checks on a rejected value. For example, you could test status code of http exception:</p>
+<pre class="lang-js prettyprint-override"><code>const request = Promise.reject({statusCode: 404})
+await expect(request).rejects.toMatchObject({ statusCode: 500 });
+</code></pre>
+<p>will fail with error</p>
+<pre><code>Error: expect(received).rejects.toMatchObject(expected)
+
+- Expected
++ Received
+
+  Object {
+-   &quot;statusCode&quot;: 500,
++   &quot;statusCode&quot;: 404,
+  }
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 23 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

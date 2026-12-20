@@ -1,0 +1,260 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Can I set state inside a useEffect hook</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Can I set state inside a useEffect hook</h1>
+<p class="meta"><b>301 votes</b> · asked 2018-12-10 by Dan Ruswick · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">react-hooks</span> · <a href="https://stackoverflow.com/questions/53715465/can-i-set-state-inside-a-useeffect-hook">original on Stack Overflow</a></p>
+<p>Lets say I have some state that is dependent on some other state (eg when A changes I want B to change). </p>
+
+<p>Is it appropriate to create a hook that observes A and sets B inside the useEffect hook? </p>
+
+<p>Will the effects cascade such that, when I click the button, the first effect will fire, causing b to change, causing the second effect to fire, before the next render? Are there any performance downsides to structuring code like this?</p>
+
+<pre><code>let MyComponent = props =&gt; {
+  let [a, setA] = useState(1)
+  let [b, setB] = useState(2)
+  useEffect(
+    () =&gt; {
+      if (/*some stuff is true*/) {
+        setB(3)
+      }
+    },
+    [a],
+  )
+  useEffect(
+    () =&gt; {
+      // do some stuff
+    },
+    [b],
+  )
+
+  return (
+    &lt;button
+      onClick={() =&gt; {
+        setA(5)
+      }}
+    &gt;
+      click me
+    &lt;/button&gt;
+  )
+}
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>46 votes</b> · ✔ accepted answer · by Shubham Khatri · 2018-12-10 · <a href="https://stackoverflow.com/a/53717795">original</a></p><p>Effects are always executed after the render phase is completed even if you setState inside the one effect, another effect will read the updated state and take action on it only after the render phase. </p>
+
+<p>Having said that its probably better to take both actions in the same effect unless there is a possibility that <code>b</code> can change due to reasons other than <code>changing a</code> in which case too you would want to execute the same logic</p>
+</div>
+<div class="ans"><p class="meta"><b>245 votes</b> · by Hossam Mourad · 2019-02-28 · <a href="https://stackoverflow.com/a/54923969">original</a></p><p>Generally speaking, using <code>setState</code> inside <code>useEffect</code> will create an infinite loop that most likely you don't want to cause. There are a couple of exceptions to that rule which I will get into later.</p>
+
+<p><code>useEffect</code> is called after each render and when <code>setState</code> is used inside of it, it will cause the component to re-render which will call <code>useEffect</code> and so on and so on.</p>
+
+<p>One of the popular cases that using <code>useState</code> inside of <code>useEffect</code> will not cause an infinite loop is when you pass an empty array as a second argument to <code>useEffect</code> like <code>useEffect(() =&gt; {....}, [])</code> which means that the effect function should be called once: after the first mount/render only. This is used widely when you're doing data fetching in a component and you want to save the request data in the component's state.</p>
+</div>
+<div class="ans"><p class="meta"><b>190 votes</b> · by Eduardo Pinheiro · 2019-12-20 · <a href="https://stackoverflow.com/a/59422750">original</a></p><p>For future purposes, this may help too:</p>
+<p>It's ok to use <code>setState</code> in <code>useEffect</code> . To do so, however, you need to ensure you don't unintentionally create an infinite loop.</p>
+<p><strong>An infinite loop is not the only problem that may occur. See below:</strong></p>
+<p>Imagine that you have a component <code>Comp</code> that receives <code>props</code> from parent and according to a <code>props</code> change, you want to set <code>Comp</code>'s state. For some reason, you need to change for each prop in a different <code>useEffect</code>:</p>
+<p><strong>DO NOT DO THIS</strong></p>
+<pre><code>useEffect(() =&gt; {
+  setState({ ...state, a: props.a });
+}, [props.a]);
+
+useEffect(() =&gt; {
+  setState({ ...state, b: props.b });
+}, [props.b]);
+</code></pre>
+<p>It may never change the state of <code>a</code> , as you can see in this example:
+<a href="https://codesandbox.io/s/confident-lederberg-dtx7w" rel="nofollow noreferrer">https://codesandbox.io/s/confident-lederberg-dtx7w</a></p>
+<p>The reason this occurs is that both <code>useEffect</code> hooks run during the same react render cycle. When <code>props.a</code> and <code>props.b</code> change at the same time, each <code>useEffect</code> captures the same stale <code>state</code> value from before the update. As a result, when the first effect runs, it calls <code>setState({ ...state, a: props.a })</code> . Then, the second effect runs immediately after and calls <code>setState({ ...state, b: props.b})</code> with the same stale <code>state</code> value, thereby overwriting the first update. The result is that <code>a</code> never appears to update. The second <code>setState</code> replaces the first one rather than merging the two updates together.</p>
+<p><strong>DO THIS INSTEAD</strong></p>
+<p>The solution to this problem is to call <code>setState</code> like this:</p>
+<pre><code>useEffect(() =&gt; {
+  setState(previousState =&gt; ({ ...previousState, a: props.a }));
+}, [props.a]);
+
+useEffect(() =&gt; {
+  setState(previousState =&gt; ({ ...previousState, b: props.b }));
+}, [props.b]);
+</code></pre>
+<p>For more information, check the solution here: <a href="https://codesandbox.io/s/mutable-surf-nynlx" rel="nofollow noreferrer">https://codesandbox.io/s/mutable-surf-nynlx</a></p>
+<p>With this approach, you will always receive the most updated and correct value of the state.</p>
+</div>
+<div class="ans"><p class="meta"><b>40 votes</b> · by Dogies007 · 2019-07-11 · <a href="https://stackoverflow.com/a/56984529">original</a></p><p><code>useEffect</code> can hook on a certain prop or state. so, the thing you need to do to avoid infinite loop hook is binding some variable or state to effect</p>
+<p>For Example:</p>
+<pre><code>useEffect(myeffectCallback, [])
+</code></pre>
+<p>above effect will fire only once the component has rendered. this is similar to <code>componentDidMount</code> lifecycle</p>
+<pre><code>const [something, setSomething] = useState(0)
+const [myState, setMyState] = useState(0)
+useEffect(() =&gt; {
+  setSomething(0)
+}, [myState])
+</code></pre>
+<p>above effect will fire only my state has changed this is similar to <code>componentDidUpdate</code> except not every changing state will fire it.</p>
+<p>You can read more detail though this <a href="https://reactjs.org/docs/hooks-reference.html#useeffect" rel="nofollow noreferrer">link</a></p>
+</div>
+<div class="ans"><p class="meta"><b>33 votes</b> · by ford04 · 2020-03-26 · <a href="https://stackoverflow.com/a/60867816">original</a></p><p>▶ 1. Can I set state inside a useEffect hook?</p>
+
+<p>In principle, you can set state freely where you need it - including inside <code>useEffect</code> and <a href="https://reactjs.org/docs/hooks-faq.html#how-do-i-implement-getderivedstatefromprops" rel="noreferrer">even during rendering</a>. Just make sure to avoid infinite loops by settting Hook <code>deps</code> properly and/or state conditionally.</p>
+
+<hr>
+
+<p>▶ 2. Lets say I have some state that is dependent on some other state. Is it appropriate to create a hook that observes A and sets B inside the useEffect hook? </p>
+
+<p>You just described <em>the</em> classic use case for <a href="https://reactjs.org/docs/hooks-reference.html#usereducer" rel="noreferrer"><code>useReducer</code></a>:</p>
+
+<blockquote>
+  <p><code>useReducer</code> is usually preferable to <code>useState</code> when you have <strong>complex state</strong> logic that involves <strong>multiple sub-values</strong> or when the next state depends on the previous one. (<a href="https://reactjs.org/docs/hooks-reference.html#usereducer" rel="noreferrer">React docs</a>)</p>
+  
+  <p>When setting a <strong>state</strong> variable <strong>depends on</strong> the current value of <strong>another state</strong> variable, you might want to try replacing them both with <code>useReducer</code>.
+  [...] When you find yourself <a href="https://reactjs.org/docs/hooks-reference.html#functional-updates" rel="noreferrer">writing</a> <code>setSomething(something =&gt; ...)</code>, it’s a good time to consider using a reducer instead. (<a href="https://overreacted.io/a-complete-guide-to-useeffect/#decoupling-updates-from-actions" rel="noreferrer">Dan Abramov, Overreacted blog</a>)</p>
+</blockquote>
+
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="true">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>let MyComponent = () =&gt; {
+  let [state, dispatch] = useReducer(reducer, { a: 1, b: 2 });
+
+  useEffect(() =&gt; {
+    console.log("Some effect with B");
+  }, [state.b]);
+
+  return (
+    &lt;div&gt;
+      &lt;p&gt;A: {state.a}, B: {state.b}&lt;/p&gt;
+      &lt;button onClick={() =&gt; dispatch({ type: "SET_A", payload: 5 })}&gt;
+        Set A to 5 and Check B
+      &lt;/button&gt;
+      &lt;button onClick={() =&gt; dispatch({ type: "INCREMENT_B" })}&gt;
+        Increment B
+      &lt;/button&gt;
+    &lt;/div&gt;
+  );
+};
+
+// B depends on A. If B &gt;= A, then reset B to 1.
+function reducer(state, { type, payload }) {
+  const someCondition = state.b &gt;= state.a;
+
+  if (type === "SET_A")
+    return someCondition ? { a: payload, b: 1 } : { ...state, a: payload };
+  else if (type === "INCREMENT_B") return { ...state, b: state.b + 1 };
+  return state;
+}
+
+ReactDOM.render(&lt;MyComponent /&gt;, document.getElementById("root"));</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/react/16.13.0/umd/react.production.min.js" integrity="sha256-32Gmw5rBDXyMjg/73FgpukoTZdMrxuYW7tj8adbN8z4=" crossorigin="anonymous"&gt;&lt;/script&gt;
+&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/16.13.0/umd/react-dom.production.min.js" integrity="sha256-bjQ42ac3EN0GqK40pC9gGi/YixvKyZ24qMP/9HiGW7w=" crossorigin="anonymous"&gt;&lt;/script&gt;
+&lt;div id="root"&gt;&lt;/div&gt;
+&lt;script&gt;var { useReducer, useEffect } = React&lt;/script&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<hr>
+
+<p>▶ 3. Will the effects cascade such that, when I click the button, the first effect will fire, causing b to change, causing the second effect to fire, before the next render?</p>
+
+<p><code>useEffect</code> always runs <em>after</em> the render is committed and DOM changes are applied. The first effect fires, changes <code>b</code> and causes a re-render. After this render has completed, second effect will run due to <code>b</code> changes.</p>
+
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="true">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>let MyComponent = props =&gt; {
+  console.log("render");
+  let [a, setA] = useState(1);
+  let [b, setB] = useState(2);
+
+  let isFirstRender = useRef(true);
+
+  useEffect(() =&gt; {
+    console.log("useEffect a, value:", a);
+    if (isFirstRender.current) isFirstRender.current = false;
+    else setB(3);
+    return () =&gt; {
+      console.log("unmount useEffect a, value:", a);
+    };
+  }, [a]);
+  useEffect(() =&gt; {
+    console.log("useEffect b, value:", b);
+    return () =&gt; {
+      console.log("unmount useEffect b, value:", b);
+    };
+  }, [b]);
+
+  return (
+    &lt;div&gt;
+      &lt;p&gt;a: {a}, b: {b}&lt;/p&gt;
+      &lt;button
+        onClick={() =&gt; {
+          console.log("Clicked!");
+          setA(5);
+        }}
+      &gt;
+        click me
+      &lt;/button&gt;
+    &lt;/div&gt;
+  );
+};
+
+ReactDOM.render(&lt;MyComponent /&gt;, document.getElementById("root"));</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/react/16.13.0/umd/react.production.min.js" integrity="sha256-32Gmw5rBDXyMjg/73FgpukoTZdMrxuYW7tj8adbN8z4=" crossorigin="anonymous"&gt;&lt;/script&gt;
+&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/16.13.0/umd/react-dom.production.min.js" integrity="sha256-bjQ42ac3EN0GqK40pC9gGi/YixvKyZ24qMP/9HiGW7w=" crossorigin="anonymous"&gt;&lt;/script&gt;
+&lt;div id="root"&gt;&lt;/div&gt;
+&lt;script&gt;var { useReducer, useEffect, useState, useRef } = React&lt;/script&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<hr>
+
+<p>▶ 4. Are there any performance downsides to structuring code like this?</p>
+
+<p>Yes. By wrapping the state change of <code>b</code> in a separate <code>useEffect</code> for <code>a</code>, the browser has an additional layout/paint phase - these effects are potentially visible for the user. If there is no way you want give <code>useReducer</code> a try, you could change <code>b</code> state together with <code>a</code> directly:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="true">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>let MyComponent = () =&gt; {
+  console.log("render");
+  let [a, setA] = useState(1);
+  let [b, setB] = useState(2);
+
+  useEffect(() =&gt; {
+    console.log("useEffect b, value:", b);
+    return () =&gt; {
+      console.log("unmount useEffect b, value:", b);
+    };
+  }, [b]);
+
+  const handleClick = () =&gt; {
+    console.log("Clicked!");
+    setA(5);
+    b &gt;= 5 ? setB(1) : setB(b + 1);
+  };
+
+  return (
+    &lt;div&gt;
+      &lt;p&gt;
+        a: {a}, b: {b}
+      &lt;/p&gt;
+      &lt;button onClick={handleClick}&gt;click me&lt;/button&gt;
+    &lt;/div&gt;
+  );
+};
+
+ReactDOM.render(&lt;MyComponent /&gt;, document.getElementById("root"));</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/react/16.13.0/umd/react.production.min.js" integrity="sha256-32Gmw5rBDXyMjg/73FgpukoTZdMrxuYW7tj8adbN8z4=" crossorigin="anonymous"&gt;&lt;/script&gt;
+&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/16.13.0/umd/react-dom.production.min.js" integrity="sha256-bjQ42ac3EN0GqK40pC9gGi/YixvKyZ24qMP/9HiGW7w=" crossorigin="anonymous"&gt;&lt;/script&gt;
+&lt;div id="root"&gt;&lt;/div&gt;
+&lt;script&gt;var { useReducer, useEffect, useState, useRef } = React&lt;/script&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by M. R. Mallick · 2021-11-05 · <a href="https://stackoverflow.com/a/69852931">original</a></p><p>Try wrapping the <strong>setState</strong> inside an if-statement that checks whether the state needs to be changed - if yes, change it, else <code>return () =&gt; {}</code></p>
+<p>e.g.,</p>
+<pre><code>useEffect(() =&gt; {
+    if(a.currentCondition !== a.desiredCondition) {
+        setA();
+    }
+    return cleanup;
+}, [b])
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

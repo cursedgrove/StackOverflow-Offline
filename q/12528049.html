@@ -1,0 +1,151 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>If a DOM Element is removed, are its listeners also removed from memory?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>If a DOM Element is removed, are its listeners also removed from memory?</h1>
+<p class="meta"><b>446 votes</b> · asked 2012-09-21 by Julian Krispel-Samsel · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">dom</span><span class="tag">memory</span><span class="tag">memory-leaks</span> · <a href="https://stackoverflow.com/questions/12528049/if-a-dom-element-is-removed-are-its-listeners-also-removed-from-memory">original on Stack Overflow</a></p>
+<p>If a DOM Element is removed, are its listeners removed from memory too?</p>
+
+<div class="ans acc"><p class="meta"><b>395 votes</b> · ✔ accepted answer · by dsgriffin · 2012-09-21 · <a href="https://stackoverflow.com/a/12528067">original</a></p><h2>Modern browsers</h2>
+
+<p><strong>Plain JavaScript</strong></p>
+
+<p>If a DOM element which is removed is reference-free (no references pointing to it) then <strong>yes</strong> - the element itself is picked up by the garbage collector as well as any event handlers/listeners associated with it.</p>
+
+<pre><code>var a = document.createElement('div');
+var b = document.createElement('p');
+// Add event listeners to b etc...
+a.appendChild(b);
+a.removeChild(b);
+b = null; 
+// A reference to 'b' no longer exists 
+// Therefore the element and any event listeners attached to it are removed.
+</code></pre>
+
+<p>However; if there are references that still point to said element, the element and its event listeners are retained in memory.</p>
+
+<pre><code>var a = document.createElement('div');
+var b = document.createElement('p'); 
+// Add event listeners to b etc...
+a.appendChild(b);
+a.removeChild(b); 
+// A reference to 'b' still exists 
+// Therefore the element and any associated event listeners are still retained.
+</code></pre>
+
+<p><strong>jQuery</strong></p>
+
+<p>It would be fair to assume that the relevant methods in jQuery (such as <code>remove()</code>) would function in the exact same way (considering <code>remove()</code> was written using <code>removeChild()</code> for example). </p>
+
+<p>However, <strong>this isn't true</strong>; the jQuery library actually has an internal method (which is undocumented and in theory could be changed at any time) called <code>cleanData()</code> <a href="http://pastebin.com/7SntG5y2">(here is what this method looks like</a>) which automatically cleans up all the data/events associated with an element upon removal from the DOM (be this via. <code>remove()</code>, <code>empty()</code>, <code>html("")</code> etc).</p>
+
+<hr>
+
+<h2>Older browsers</h2>
+
+<p>Older browsers - specifically older versions of IE - are known to have memory leak issues due to event listeners keeping hold of references to the elements they were attached to. </p>
+
+<p>If you want a more in-depth explanation of the causes, patterns and solutions used to fix legacy IE version memory leaks, I fully recommend you read <a href="http://msdn.microsoft.com/en-us/library/ie/bb250448%28v=vs.85%29.aspx"><strong>this MSDN article on Understanding and Solving Internet Explorer Leak Patterns.</strong></a></p>
+
+<p>A few more articles relevant to this:</p>
+
+<ul>
+<li><a href="http://javascript.crockford.com/memory/leak.html">JScript memory leaks</a></li>
+<li><a href="http://blog.j15r.com/blog/2009/07/12/Memory_Leaks_in_IE8">Memory leaks in IE8</a></li>
+<li><a href="http://javascript.info/tutorial/memory-leaks">JavaScript Memory Leaks</a></li>
+</ul>
+
+<p>Manually removing the listeners yourself would probably be a good habit to get into in this case (only if the memory is that vital to your application and you are actually targeting such browsers).</p>
+</div>
+<div class="ans"><p class="meta"><b>24 votes</b> · by Sreenath S · 2012-09-21 · <a href="https://stackoverflow.com/a/12528521">original</a></p><p>regarding jQuery:</p>
+
+<blockquote>
+  <p>the .remove() method takes elements out of the
+  DOM. Use .remove() when you want to remove the element itself, as well
+  as everything inside it. In addition to the elements themselves, all
+  bound events and jQuery data associated with the elements are removed.
+  To remove the elements without removing data and events, use .detach()
+  instead.</p>
+</blockquote>
+
+<p>Reference: <a href="http://api.jquery.com/remove/">http://api.jquery.com/remove/</a></p>
+
+<p>jQuery v1.8.2 <code>.remove()</code> source code:</p>
+
+<pre><code>remove: function( selector, keepData ) {
+    var elem,
+        i = 0;
+
+    for ( ; (elem = this[i]) != null; i++ ) {
+        if ( !selector || jQuery.filter( selector, [ elem ] ).length ) {
+            if ( !keepData &amp;&amp; elem.nodeType === 1 ) {
+                jQuery.cleanData( elem.getElementsByTagName("*") );
+                jQuery.cleanData( [ elem ] );
+            }
+
+            if ( elem.parentNode ) {
+                elem.parentNode.removeChild( elem );
+            }
+        }
+    }
+
+    return this;
+}
+</code></pre>
+
+<p>apparently jQuery uses <code>node.removeChild()</code></p>
+
+<p>According to this : <a href="https://developer.mozilla.org/en-US/docs/DOM/Node.removeChild">https://developer.mozilla.org/en-US/docs/DOM/Node.removeChild</a> , </p>
+
+<p><code>The removed child node still exists in memory, but is no longer part of the DOM. You may reuse the removed node later in your code, via the oldChild object reference.</code></p>
+
+<p>ie event listeners might get removed, but <code>node</code> still exists in memory.</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by atondelier · 2013-04-06 · <a href="https://stackoverflow.com/a/15857371">original</a></p><p>Don't hesitate to watch heap to see memory leaks in event handlers keeping a reference to the element with a closure and the element keeping a reference to the event handler.</p>
+
+<p>Garbage collector do not like circular references.</p>
+
+<p>Usual memory leak case:
+admit an object has a ref to an element. That element has a ref to the handler. And the handler has a ref to the object.
+The object has refs to a lot of other objects. This object was part of a collection you think you have thrown away by unreferencing it from your collection.
+=> the whole object and all it refers will remain in memory till page exit.
+=> you have to think about a complete killing method for your object class or trust a mvc framework for example.</p>
+
+<p>Moreover, don't hesitate to use the Retaining tree part of Chrome dev tools.</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Lucky Soni · 2016-06-08 · <a href="https://stackoverflow.com/a/37701865">original</a></p><p>Just extending other answers...</p>
+
+<p><strong>Delegated events handlers will not be removed upon element removal.</strong></p>
+
+<pre><code>$('body').on('click', '#someEl', function (event){
+  console.log(event);
+});
+
+$('#someEL').remove(); // removing the element from DOM
+</code></pre>
+
+<p>Now check: </p>
+
+<pre><code>$._data(document.body, 'events');
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by JaskeyLam · 2016-03-29 · <a href="https://stackoverflow.com/a/36301458">original</a></p><p>Regarding <code>jQuery</code>, the following common methods will also remove other constructs such as data and event handlers:</p>
+
+<p><a href="https://api.jquery.com/remove/" rel="noreferrer">remove()</a></p>
+
+<blockquote>
+  <p>In addition to the elements themselves, all bound events and jQuery data associated with the elements are removed. </p>
+</blockquote>
+
+<p><a href="https://api.jquery.com/empty/" rel="noreferrer">empty()</a></p>
+
+<blockquote>
+  <p>To avoid memory leaks, jQuery removes other constructs such as data and event handlers from the child elements before removing the elements themselves.</p>
+</blockquote>
+
+<p><a href="http://api.jquery.com/html/" rel="noreferrer">html()</a></p>
+
+<blockquote>
+  <p>Additionally, jQuery removes other constructs such as data and event handlers from child elements before replacing those elements with the new content.</p>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Darin Dimitrov · 2012-09-21 · <a href="https://stackoverflow.com/a/12528061">original</a></p><p>Yes, the garbage collector will remove them as well. Might not always be the case with legacy browsers though.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,71 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>&quot;A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received&quot;, What does that mean?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>&quot;A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received&quot;, What does that mean?</h1>
+<p class="meta"><b>246 votes</b> · asked 2022-06-03 by Romin Manogil · <span class="tag">javascript</span><span class="tag">google-chrome-extension</span> · <a href="https://stackoverflow.com/questions/72494154/a-listener-indicated-an-asynchronous-response-by-returning-true-but-the-messag">original on Stack Overflow</a></p>
+<p>I'm working on a React application and I use some npm modules, one of which I had to build myself. (my NPM package:
+<a href="https://www.npmjs.com/package/modale-react-rm" rel="noreferrer">https://www.npmjs.com/package/modale-react-rm</a>).</p>
+<p>It is a simple modal that opens and closes with a <code>useState()</code>.</p>
+<p>After importing my package, I have an error in my console that appears suddenly after a few seconds without performing any actions.</p>
+<pre class="lang-none prettyprint-override"><code>
+Uncaught (in promise)                                                                  localhost/:1
+
+    &gt;{message: 'A listener indicated an asynchronous response by r…age channel closed before a response was received'}
+         message: &quot;A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received&quot;
+        &gt;[[Prototype]]: Object
+             &gt;constructor: ƒ ()
+             &gt;[[Prototype]]: Object
+
+       /* sometimes there are specific elements in addition but I could not check when they appear and when not */
+
+            Promise.then (asynchrone)       
+            (anonyme)              @content_script_bundle.js:108
+            handleNewFeatures      @content_script_bundle.js:101
+            handleUpdatedNodes     @content_script_bundle.js:101
+            (anonyme)              @content_script_bundle.js:101
+            childlist(asynchrone)
+            0                      @purplebox.js:1
+            (anonyme)              @purplebox.js:1
+            v                      @purplebox.js:1
+
+</code></pre>
+<p><a href="https://i.sstatic.net/VNTXS.png" rel="noreferrer"><img src="https://i.sstatic.net/VNTXS.png" alt="Error in the console img" /></a></p>
+<p>It doesn't block my pages, nor does it prevent the proper functioning of its features, but it's an error and I think it should be fixed and maybe help other people who have the same problem.</p>
+<p><em>I specify that I do not make any async request in this project. Everything is local and the few data I use are directly imported in raw.
+I don't know where <strong>Purplebox.js</strong> comes from as well.</em></p>
+
+<div class="ans acc"><p class="meta"><b>286 votes</b> · ✔ accepted answer · by Chrostip Schaejn · 2022-06-05 · <a href="https://stackoverflow.com/a/72506927">original</a></p><p>This issue is a cross-origin request issue and it is caused by various Chrome Extensions.
+I had this too in my Angular app and after testing it in the incognito mode, the error didn't show up anymore.</p>
+<p>More info: <a href="https://support.google.com/chrome/thread/2047906/unchecked-runtime-lasterror-the-message-port-closed-before-a-response-was-received?hl=en" rel="noreferrer">Google Forum</a></p>
+<p>If you are an extension developer coming here: You need to move your cross-origin fetch request from the content script to your extensions' background page and call it from your content script. Cross-origin fetches in your content script are not allowed anymore. Don't forget the <code>return true</code> at the end of your request. More info and an example: <a href="https://www.chromium.org/Home/chromium-security/extension-content-script-fetches/" rel="noreferrer">Chromium Project</a></p>
+</div>
+<div class="ans"><p class="meta"><b>76 votes</b> · by Mina · 2022-06-28 · <a href="https://stackoverflow.com/a/72796825">original</a></p><p>In my case, it is caused by <a href="https://www.ghostery.com/" rel="noreferrer">Ghostery extension</a>, if this error appears in your local host, you need to add it to the trusted sites list of Ghostery and the error will be gone.</p>
+<p><a href="https://i.sstatic.net/uArNz.png" rel="noreferrer"><img src="https://i.sstatic.net/uArNz.png" alt="enter image description here" /></a></p>
+</div>
+<div class="ans"><p class="meta"><b>20 votes</b> · by Ananda Kumar · 2022-09-24 · <a href="https://stackoverflow.com/a/73836810">original</a></p><p>The background script (service worker in MV3) could be going to inactive state without sending a response back to a message it received from a content script.</p>
+<p>Example:</p>
+<p><strong>Background script:</strong></p>
+<pre><code>chrome.runtime.onMessage.addListener((request, sender, sendResponse) =&gt; {
+  // ... handle message
+  return true // Error message says you already return true
+})
+</code></pre>
+<p>Most MV3 APIs are asynchronous and can return promises when it makes sense to do so. (In some cases, like event listeners (e.g.: chrome.tabs.onRemoved), returning a promise wouldn't make sense).  Reading a response back however can be done using callbacks or promise-style.</p>
+<p><strong>Content script: method 1 to read response:</strong></p>
+<pre><code>chrome.runtime.sendMessage('ping', (response) =&gt; { /* read response */ })
+</code></pre>
+<p><strong>Content script: method 2 to read response:</strong></p>
+<pre><code>chrome.runtime.sendMessage('ping').then(response =&gt; { /* read response */ })
+</code></pre>
+<p>The issue you are facing is this:  background script does not invoke <code>sendResponse()</code> for one/more messages it received and went inactive (causing the message channel to close).  However, the content script that sent the message is waiting for the response.</p>
+<p>Please check your message senders &amp; handlers.</p>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by Philipp Claßen · 2022-07-26 · <a href="https://stackoverflow.com/a/73122331">original</a></p><p>It has been <a href="https://github.com/mozilla/webextension-polyfill/issues/384" rel="noreferrer">discussed in the <code>webextension-polyfill</code> library</a>, which is used by many extensions (including Ghostery). There was a <a href="https://chromium.googlesource.com/chromium/src/+/9256bc8b668f61e755ab587f623e7da94d8a6f47%5E!/#F4" rel="noreferrer">recent change in Chrome</a> that introduced to the error message.</p>
+<p>For projects that are using the polyfill, I would expect the warning to go away if a fix is merged. Note that the polyfill library is used, since only Firefox implements the new promised-based <a href="https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/onMessage" rel="noreferrer">runtime.onMessage</a>, while Chrome still enforces the <a href="https://developer.chrome.com/docs/extensions/reference/runtime/#event-onMessage" rel="noreferrer">original callback-style API</a>.</p>
+<p>Note that there is an <a href="https://github.com/mozilla/webextension-polyfill/pull/385" rel="noreferrer">open pull request</a> in the webextension-polyfill library already. It has not been merged, but according to my tests, it solves the problem. So, if you need a quick fix for a project that uses the library internally, you can manually apply the patch with <a href="https://www.npmjs.com/package/patch-package" rel="noreferrer">patch-package</a>. For instance, <a href="https://github.com/ghostery/ghostery-extension/pull/830" rel="noreferrer">this is how such a change would look like in Ghostery</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Andrii Maliarenko · 2023-02-06 · <a href="https://stackoverflow.com/a/75359265">original</a></p><p>This error is related to ad blockers or similar. Just exclude the site for this application.
+In my case it was AdBlock app. It kept showing this error in the console when working with LiveServer or FiveServer. It does not affect anything, but it is very annoying</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by Abubakr Nawaz · 2023-09-04 · <a href="https://stackoverflow.com/a/77039178">original</a></p><p>This error normally occurs due to using of different Chrome extension. It can be removed by removing the AD Blocker.</p>
+</div>
+<p class="meta">Showing 6 of 16 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,123 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Scraping html tables into R data frames using the XML package</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>Scraping html tables into R data frames using the XML package</h1>
+<p class="meta"><b>163 votes</b> · asked 2009-09-08 by Eduardo Leoni · <span class="tag">html</span><span class="tag">r</span><span class="tag">xml</span><span class="tag">parsing</span><span class="tag">web-scraping</span> · <a href="https://stackoverflow.com/questions/1395528/scraping-html-tables-into-r-data-frames-using-the-xml-package">original on Stack Overflow</a></p>
+<p>How do I scrape html tables using the XML package?</p>
+
+<p>Take, for example, this wikipedia page on the <a href="http://en.wikipedia.org/wiki/Brazil_national_football_team" rel="noreferrer">Brazilian soccer team</a>. I would like to read it in R and get the "list of all matches Brazil have played against FIFA recognised teams" table as a data.frame. How can I do this?</p>
+
+<div class="ans acc"><p class="meta"><b>152 votes</b> · ✔ accepted answer · by user225056 · 2009-12-04 · <a href="https://stackoverflow.com/a/1849388">original</a></p><p>…or a shorter try:</p>
+
+<pre><code>library(XML)
+library(RCurl)
+library(rlist)
+theurl &lt;- getURL("https://en.wikipedia.org/wiki/Brazil_national_football_team",.opts = list(ssl.verifypeer = FALSE) )
+tables &lt;- readHTMLTable(theurl)
+tables &lt;- list.clean(tables, fun = is.null, recursive = FALSE)
+n.rows &lt;- unlist(lapply(tables, function(t) dim(t)[1]))
+</code></pre>
+
+<p>the picked table is the longest one on the page</p>
+
+<pre><code>tables[[which.max(n.rows)]]
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>49 votes</b> · by Richie Cotton · 2009-09-09 · <a href="https://stackoverflow.com/a/1399467">original</a></p><pre><code>library(RCurl)
+library(XML)
+
+# Download page using RCurl
+# You may need to set proxy details, etc.,  in the call to getURL
+theurl &lt;- "http://en.wikipedia.org/wiki/Brazil_national_football_team"
+webpage &lt;- getURL(theurl)
+# Process escape characters
+webpage &lt;- readLines(tc &lt;- textConnection(webpage)); close(tc)
+
+# Parse the html tree, ignoring errors on the page
+pagetree &lt;- htmlTreeParse(webpage, error=function(...){})
+
+# Navigate your way through the tree. It may be possible to do this more efficiently using getNodeSet
+body &lt;- pagetree$children$html$children$body 
+divbodyContent &lt;- body$children$div$children[[1]]$children$div$children[[4]]
+tables &lt;- divbodyContent$children[names(divbodyContent)=="table"]
+
+#In this case, the required table is the only one with class "wikitable sortable"  
+tableclasses &lt;- sapply(tables, function(x) x$attributes["class"])
+thetable  &lt;- tables[which(tableclasses=="wikitable sortable")]$table
+
+#Get columns headers
+headers &lt;- thetable$children[[1]]$children
+columnnames &lt;- unname(sapply(headers, function(x) x$children$text$value))
+
+# Get rows from table
+content &lt;- c()
+for(i in 2:length(thetable$children))
+{
+   tablerow &lt;- thetable$children[[i]]$children
+   opponent &lt;- tablerow[[1]]$children[[2]]$children$text$value
+   others &lt;- unname(sapply(tablerow[-1], function(x) x$children$text$value)) 
+   content &lt;- rbind(content, c(opponent, others))
+}
+
+# Convert to data frame
+colnames(content) &lt;- columnnames
+as.data.frame(content)
+</code></pre>
+
+<p><strong>Edited to add:</strong></p>
+
+<p>Sample output</p>
+
+<pre><code>                     Opponent Played Won Drawn Lost Goals for Goals against  % Won
+    1               Argentina     94  36    24   34       148           150  38.3%
+    2                Paraguay     72  44    17   11       160            61  61.1%
+    3                 Uruguay     72  33    19   20       127            93  45.8%
+    ...
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>31 votes</b> · by Dave2e · 2016-05-12 · <a href="https://stackoverflow.com/a/37199673">original</a></p><p>The <code>rvest</code> along with <code>xml2</code> is another popular package for parsing html web pages.</p>
+
+<pre><code>library(rvest)
+theurl &lt;- "http://en.wikipedia.org/wiki/Brazil_national_football_team"
+file&lt;-read_html(theurl)
+tables&lt;-html_nodes(file, "table")
+table1 &lt;- html_table(tables[4], fill = TRUE)
+</code></pre>
+
+<p>The syntax is easier to use than the <code>xml</code> package and for most web pages the package provides all of the options ones needs.</p>
+</div>
+<div class="ans"><p class="meta"><b>28 votes</b> · by learnr · 2009-09-09 · <a href="https://stackoverflow.com/a/1401367">original</a></p><p>Another option using Xpath.</p>
+
+<pre><code>library(RCurl)
+library(XML)
+
+theurl &lt;- "http://en.wikipedia.org/wiki/Brazil_national_football_team"
+webpage &lt;- getURL(theurl)
+webpage &lt;- readLines(tc &lt;- textConnection(webpage)); close(tc)
+
+pagetree &lt;- htmlTreeParse(webpage, error=function(...){}, useInternalNodes = TRUE)
+
+# Extract table header and contents
+tablehead &lt;- xpathSApply(pagetree, "//*/table[@class='wikitable sortable']/tr/th", xmlValue)
+results &lt;- xpathSApply(pagetree, "//*/table[@class='wikitable sortable']/tr/td", xmlValue)
+
+# Convert character vector to dataframe
+content &lt;- as.data.frame(matrix(results, ncol = 8, byrow = TRUE))
+
+# Clean up the results
+content[,1] &lt;- gsub("Â ", "", content[,1])
+tablehead &lt;- gsub("Â ", "", tablehead)
+names(content) &lt;- tablehead
+</code></pre>
+
+<p>Produces this result</p>
+
+<pre><code>&gt; head(content)
+   Opponent Played Won Drawn Lost Goals for Goals against % Won
+1 Argentina     94  36    24   34       148           150 38.3%
+2  Paraguay     72  44    17   11       160            61 61.1%
+3   Uruguay     72  33    19   20       127            93 45.8%
+4     Chile     64  45    12    7       147            53 70.3%
+5      Peru     39  27     9    3        83            27 69.2%
+6    Mexico     36  21     6    9        69            34 58.3%
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

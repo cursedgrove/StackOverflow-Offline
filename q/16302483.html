@@ -1,0 +1,301 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Event to detect when position:sticky is triggered</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a> · <a href="../css.html">CSS</a></p>
+<h1>Event to detect when position:sticky is triggered</h1>
+<p class="meta"><b>132 votes</b> · asked 2013-04-30 by Alec Rust · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">html</span><span class="tag">css</span><span class="tag">position</span> · <a href="https://stackoverflow.com/questions/16302483/event-to-detect-when-positionsticky-is-triggered">original on Stack Overflow</a></p>
+<p>I'm using the new <code>position: sticky</code> (<a href="http://updates.html5rocks.com/2012/08/Stick-your-landings-position-sticky-lands-in-WebKit" rel="noreferrer">info</a>) to create an iOS-like list of content.</p>
+<p>It's working well and far superior than the previous JavaScript alternative (<a href="http://jsbin.com/omanut/2/edit" rel="noreferrer">example</a>) however as far as I know no event is fired when it's triggered, which means I can't do anything when the bar hits the top of the page, unlike with the previous solution.</p>
+<p><strong>I'd like to add a class (e.g. <code>stuck</code>) when an element with <code>position: sticky</code> hits the top of the page. Is there a way to listen for this with JavaScript? Usage of jQuery is fine.</strong></p>
+
+<div class="ans"><p class="meta"><b>172 votes</b> · by vsync · 2019-09-18 · <a href="https://stackoverflow.com/a/57991537">original</a></p><h1><a href="https://codepen.io/vsync/pen/bGbmqZe?editors=0110" rel="nofollow noreferrer">Demo</a> with <a href="https://developer.mozilla.org/en-US/docs/Web/API/Intersection_Observer_API" rel="nofollow noreferrer">IntersectionObserver</a> (use a trick):</h1>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// get the sticky element
+const stickyElm = document.querySelector('header')
+
+const observer = new IntersectionObserver( 
+  ([e]) =&gt; e.target.classList.toggle('isSticky', e.intersectionRatio &lt; 1),
+  {threshold: [1]}
+);
+
+observer.observe(stickyElm)</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>body{ height: 200vh; font:20px Arial; }
+
+section{
+  background: lightblue;
+  padding: 2em 1em;
+}
+
+header{
+  position: sticky;
+  top: -1px;                       /* ➜ the trick */
+
+  padding: 1em;
+  padding-top: calc(1em + 1px);    /* ➜ compensate for the trick */
+
+  background: salmon;
+  transition: .1s;
+}
+
+/* styles for when the header is in sticky mode */
+header.isSticky{
+  font-size: .8em;
+  opacity: .5;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;section&gt;Space&lt;/section&gt;
+&lt;header&gt;Sticky Header&lt;/header&gt;</code></pre>
+</div>
+</div>
+</p>
+<p>The <code>top</code> value needs to be <code>-1px</code> or the element will never intersect with the top of the browser window (thus never triggering the <em>intersection observer</em>).</p>
+<p>To counter this <code>1px</code> of hidden content, an additional <code>1px</code> of space should be added to either the border or the padding of the sticky element.</p>
+<p>💡 Alternatively, if you wish to keep the CSS as is (<code>top:0</code>), then you can apply the &quot;correction&quot; at the <em>intersection observer</em>-level by adding the setting <code>rootMargin: '-1px 0px 0px 0px'</code> (as <em>@mattrick</em> showed in his answer)</p>
+<h2>Demo with old-fashioned <code>scroll</code> event listener:</h2>
+<ol>
+<li><a href="35939886.html">auto-detecting first scrollable parent</a></li>
+<li><a href="https://stackoverflow.com/q/27078285/104380">Throttling the scroll event</a></li>
+<li>Functional composition for concerns-separation</li>
+<li>Event callback caching: <code>scrollCallback</code> (to be able to unbind if needed)</li>
+</ol>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// get the sticky element
+const stickyElm = document.querySelector('header');
+
+// get the first parent element which is scrollable
+const stickyElmScrollableParent = getScrollParent(stickyElm);
+
+// save the original offsetTop. when this changes, it means stickiness has begun.
+stickyElm._originalOffsetTop = stickyElm.offsetTop;
+
+
+// compare previous scrollTop to current one
+const detectStickiness = (elm, cb) =&gt; () =&gt; cb &amp; cb(elm.offsetTop != elm._originalOffsetTop)
+
+// Act if sticky or not
+const onSticky = isSticky =&gt; {
+   console.clear()
+   console.log(isSticky)
+   
+   stickyElm.classList.toggle('isSticky', isSticky)
+}
+
+// bind a scroll event listener on the scrollable parent (whatever it is)
+// in this exmaple I am throttling the "scroll" event for performance reasons.
+// I also use functional composition to diffrentiate between the detection function and
+// the function which acts uppon the detected information (stickiness)
+
+const scrollCallback = throttle(detectStickiness(stickyElm, onSticky), 100)
+stickyElmScrollableParent.addEventListener('scroll', scrollCallback)
+
+
+
+// OPTIONAL CODE BELOW ///////////////////
+
+// find-first-scrollable-parent
+// Credit: https://stackoverflow.com/a/42543908/104380
+function getScrollParent(element, includeHidden) {
+    var style = getComputedStyle(element),
+        excludeStaticParent = style.position === "absolute",
+        overflowRegex = includeHidden ? /(auto|scroll|hidden)/ : /(auto|scroll)/;
+
+    if (style.position !== "fixed") 
+      for (var parent = element; (parent = parent.parentElement); ){
+          style = getComputedStyle(parent);
+          if (excludeStaticParent &amp;&amp; style.position === "static") 
+              continue;
+          if (overflowRegex.test(style.overflow + style.overflowY + style.overflowX)) 
+            return parent;
+      }
+
+    return window
+}
+
+// Throttle
+// Credit: https://jsfiddle.net/jonathansampson/m7G64
+function throttle (callback, limit) {
+    var wait = false;                  // Initially, we're not waiting
+    return function () {               // We return a throttled function
+        if (!wait) {                   // If we're not waiting
+            callback.call();           // Execute users function
+            wait = true;               // Prevent future invocations
+            setTimeout(function () {   // After a period of time
+                wait = false;          // And allow future invocations
+            }, limit);
+        }
+    }
+}</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>header{
+  position: sticky;
+  top: 0;
+
+  /* not important styles */
+  background: salmon;
+  padding: 1em;
+  transition: .1s;
+}
+
+header.isSticky{
+  /* styles for when the header is in sticky mode */
+  font-size: .8em;
+  opacity: .5;
+}
+
+/* not important styles*/
+
+body{ height: 200vh; font:20px Arial; }
+
+section{
+  background: lightblue;
+  padding: 2em 1em;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;section&gt;Space&lt;/section&gt;
+&lt;header&gt;Sticky Header&lt;/header&gt;</code></pre>
+</div>
+</div>
+</p>
+<hr />
+<h2>Using <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Conditional_rules/Container_scroll-state_queries#css_3" rel="nofollow noreferrer"><code>container-queries</code></a>:</h2>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-css lang-css prettyprint-override"><code>header {
+  container-type: scroll-state;
+  position: sticky;
+  top: 0;
+
+  /* not important styles */
+  background: salmon;
+  padding: 1em;
+  transition: .1s;
+
+
+  @container scroll-state(stuck: top) {
+    &amp;::before {
+      content: "Sticky ";
+    }
+  }
+}
+
+/* unimportant styles*/
+
+body {
+  height: 200vh;
+  font: 20px Arial;
+}
+
+section {
+  background: lightblue;
+  padding: 2em 1em;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;section&gt;Space&lt;/section&gt;
+&lt;header&gt;Header&lt;/header&gt;</code></pre>
+</div>
+</div>
+</p>
+<h2>Here's a <a href="https://codepen.io/vsync/pen/bGbmqZe?editors=0110" rel="nofollow noreferrer">React component demo</a> which uses the first technique</h2>
+</div>
+<div class="ans"><p class="meta"><b>77 votes</b> · by mattrick · 2020-04-08 · <a href="https://stackoverflow.com/a/61115077">original</a></p><p>I found a solution somewhat similar to <a href="https://stackoverflow.com/a/57991537/15167500">@vsync's answer</a>, but it doesn't require the &quot;hack&quot; that you need to add to your stylesheets. You can simply change the boundaries of the <code>IntersectionObserver</code> to avoid needing to move the element itself outside of the viewport:</p>
+<pre class="lang-js prettyprint-override"><code>const observer = new IntersectionObserver(callback, {
+  root: document.documentElement,
+  rootMargin: '-1px 0px 0px 0px',
+  threshold: [1],
+});
+
+observer.observe(element);
+</code></pre>
+<p>Important - you have to specify <code>root</code> as well for this to work.</p>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by dodov · 2023-08-29 · <a href="https://stackoverflow.com/a/77004784">original</a></p><p>You can do this very simply like so:</p>
+<ol>
+<li>Attach a scroll event listener</li>
+<li>Get the desired sticky <code>top</code> position of the element via <a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/getComputedStyle" rel="noreferrer"><code>getComputedStyle()</code></a></li>
+<li>Get the current viewport offset of the element using <a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/getBoundingClientRect" rel="noreferrer"><code>getBoundingClientRect()</code></a></li>
+<li>Add the class if both values match using <a href="https://developer.mozilla.org/en-US/docs/Web/API/DOMTokenList/toggle" rel="noreferrer"><code>classList.toggle()</code></a></li>
+</ol>
+<p>Here's how it looks like in code:</p>
+<pre class="lang-js prettyprint-override"><code>const el = document.querySelector(&quot;.my-sticky-element&quot;);
+window.addEventListener(&quot;scroll&quot;, () =&gt; {
+    const stickyTop = parseInt(window.getComputedStyle(el).top);
+    const currentTop = el.getBoundingClientRect().top;
+    el.classList.toggle(&quot;is-sticky&quot;, currentTop === stickyTop);
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Daniel Tonon · 2018-10-28 · <a href="https://stackoverflow.com/a/53039617">original</a></p><p>I came up with this solution that works like a charm and is pretty small. :)</p>
+
+<p>No extra elements needed.</p>
+
+<p>It does run on the window scroll event though which is a small downside.</p>
+
+<pre class="lang-js prettyprint-override"><code>apply_stickies()
+
+window.addEventListener('scroll', function() {
+    apply_stickies()
+})
+
+function apply_stickies() {
+    var _$stickies = [].slice.call(document.querySelectorAll('.sticky'))
+    _$stickies.forEach(function(_$sticky) {
+        if (CSS.supports &amp;&amp; CSS.supports('position', 'sticky')) {
+            apply_sticky_class(_$sticky)
+        }
+    })
+}
+
+function apply_sticky_class(_$sticky) {
+    var currentOffset = _$sticky.getBoundingClientRect().top
+    var stickyOffset = parseInt(getComputedStyle(_$sticky).top.replace('px', ''))
+    var isStuck = currentOffset &lt;= stickyOffset
+
+    _$sticky.classList.toggle('js-is-sticky', isStuck)
+}
+</code></pre>
+
+<p>Note: This solution doesn't take elements that have bottom stickiness into account. This only works for things like a sticky header. It can probably be adapted to take bottom stickiness into account though.</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Will Koehler · 2014-10-03 · <a href="https://stackoverflow.com/a/26185431">original</a></p><p>There is currently no native solution. See <a href="25308823.html">Targeting position:sticky elements that are currently in a &#39;stuck&#39; state</a>. However I have a CoffeeScript solution that works with both native <code>position: sticky</code> and with polyfills that implement the sticky behavior.</p>
+
+<p>Add 'sticky' class to elements you want to be sticky:</p>
+
+<pre><code>.sticky {
+  position: -webkit-sticky;
+  position: -moz-sticky;
+  position: -ms-sticky;
+  position: -o-sticky;
+  position: sticky;
+  top: 0px;
+  z-index: 1;
+}
+</code></pre>
+
+<p>CoffeeScript to monitor 'sticky' element positions and add the 'stuck' class when they are in the 'sticky' state:</p>
+
+<pre><code>$ -&gt; new StickyMonitor
+
+class StickyMonitor
+
+  SCROLL_ACTION_DELAY: 50
+
+  constructor: -&gt;
+    $(window).scroll @scroll_handler if $('.sticky').length &gt; 0
+
+  scroll_handler: =&gt;
+    @scroll_timer ||= setTimeout(@scroll_handler_throttled, @SCROLL_ACTION_DELAY)
+
+  scroll_handler_throttled: =&gt;
+    @scroll_timer = null
+    @toggle_stuck_state_for_sticky_elements()
+
+  toggle_stuck_state_for_sticky_elements: =&gt;
+    $('.sticky').each -&gt;
+      $(this).toggleClass('stuck', this.getBoundingClientRect().top - parseInt($(this).css('top')) &lt;= 1)
+</code></pre>
+
+<p>NOTE: This code only works for vertical sticky position.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Turadg · 2013-05-01 · <a href="https://stackoverflow.com/a/16320600">original</a></p><p>After Chrome added <code>position: sticky</code>, it was found to be <a href="http://code.google.com/p/chromium/issues/detail?id=152681" rel="nofollow noreferrer">not ready enough</a> and <a href="https://stackoverflow.com/questions/15646747/css-position-sticky">relegated to to --enable-experimental-webkit-features flag</a>. Paul Irish <a href="https://twitter.com/paul_irish/status/243119987361980416" rel="nofollow noreferrer">said in February</a> "feature is in a weird limbo state atm".</p>
+
+<p>I was using <a href="https://github.com/matthewp/position--sticky-" rel="nofollow noreferrer">the polyfill</a> until it become too much of a headache. It works nicely when it does, but there are corner cases, like CORS problems, and it slows page loads by doing XHR requests for all your CSS links and reparsing them for the "position: sticky" declaration that the browser ignored.</p>
+
+<p>Now I'm using <a href="https://github.com/bigspotteddog/ScrollToFixed" rel="nofollow noreferrer">ScrollToFixed</a>, which I like better than <a href="http://stickyjs.com" rel="nofollow noreferrer">StickyJS</a> because it doesn't mess up my layout with a wrapper.</p>
+</div>
+<p class="meta">Showing 6 of 14 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,387 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Login on your own server</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="lessons" data-tree="lessons" data-path="76-rust-login"><main><h1>Login on your own server</h1>
+<p>Add accounts, safe passwords and private notes to your Rust server.</p>
+<h2 id="what_youll_build">What you'll build</h2>
+<p>Sign up, log in and a private note, saved in your own database. Do <a href="75-rust-server.html">Your own server and database in Rust</a> first.</p>
+<h2 id="whats_better_than_the_google_sheets_login">What's better than the Google Sheets login?</h2>
+<ul>
+<li><strong>Argon2</strong> scrambles passwords. It was designed for this, and it's slow on purpose, so guessing is expensive.</li>
+<li><strong>A cookie</strong> keeps people logged in. With <code>http_only</code>, JavaScript on the page can't read it, so a bad script can't steal it.</li>
+<li><strong>It's fast,</strong> and nobody else's service is involved.</li>
+</ul>
+<h2 id="step_1_add_the_libraries">Step 1: Add the libraries</h2>
+<p>In your <code>my-server</code> folder:</p>
+<pre><code class="language-sh">cargo add argon2
+cargo add rand
+cargo add axum-extra --features cookie
+</code></pre>
+<h2 id="step_2_the_server">Step 2: The server</h2>
+<p>This replaces all of <code>src/main.rs</code>. Copy your guest book into it afterwards if you want both.</p>
+<pre><code class="language-rust">use argon2::{password_hash::phc::PasswordHash, Argon2, PasswordHasher, PasswordVerifier};
+use axum::{extract::State, http::StatusCode, routing::{get, post}, Json, Router};
+use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
+use rusqlite::{Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use std::{collections::HashMap, sync::{Arc, Mutex}, time::{Duration, Instant}};
+use tower_http::services::ServeDir;
+
+struct Site {
+    db: Mutex&lt;Connection&gt;,
+    wrong_tries: Mutex&lt;HashMap&lt;String, (u32, Instant)&gt;&gt;,
+}
+type Shared = State&lt;Arc&lt;Site&gt;&gt;;
+type Problem = (StatusCode, String);
+
+#[derive(Deserialize)]
+struct Account {
+    username: String,
+    password: String,
+}
+
+#[derive(Serialize)]
+struct Me {
+    username: String,
+    note: String,
+}
+
+#[derive(Deserialize)]
+struct Note {
+    note: String,
+}
+
+#[tokio::main]
+async fn main() {
+    let db = Connection::open(&quot;accounts.db&quot;).expect(&quot;couldn't open the database&quot;);
+    db.execute_batch(
+        &quot;PRAGMA foreign_keys = ON;
+        CREATE TABLE IF NOT EXISTS users (
+            username TEXT PRIMARY KEY,
+            password TEXT NOT NULL,  -- the Argon2 hash, never the password
+            note     TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS sessions (
+            token    TEXT PRIMARY KEY,
+            username TEXT NOT NULL REFERENCES users ON DELETE CASCADE,
+            ends     INTEGER NOT NULL
+        );&quot;,
+    )
+    .expect(&quot;couldn't make the tables&quot;);
+
+    let site = Site { db: Mutex::new(db), wrong_tries: Mutex::default() };
+    let app = Router::new()
+        .route(&quot;/api/signup&quot;, post(signup))
+        .route(&quot;/api/login&quot;, post(login))
+        .route(&quot;/api/logout&quot;, post(logout))
+        .route(&quot;/api/me&quot;, get(me).put(save_note))
+        .fallback_service(ServeDir::new(&quot;static&quot;))
+        .with_state(Arc::new(site));
+
+    let listener = tokio::net::TcpListener::bind(&quot;127.0.0.1:3000&quot;)
+        .await
+        .expect(&quot;port 3000 is already in use&quot;);
+    println!(&quot;Open http://localhost:3000&quot;);
+    axum::serve(listener, app).await.unwrap();
+}
+
+async fn signup(State(site): Shared, jar: CookieJar, Json(new): Json&lt;Account&gt;) -&gt; Result&lt;CookieJar, Problem&gt; {
+    let name = check_name(&amp;new.username)?;
+    let length = new.password.chars().count();
+    if !(10..=200).contains(&amp;length) {
+        return Err(bad(&quot;Passwords need at least 10 characters.&quot;));
+    }
+    // Argon2 is slow on purpose, so don't hold up the other visitors
+    let hash = tokio::task::spawn_blocking(move || {
+        Argon2::default().hash_password(new.password.as_bytes()).map(|hash| hash.to_string())
+    })
+    .await
+    .map_err(broken)?
+    .map_err(broken)?;
+
+    let added = site
+        .db
+        .lock()
+        .unwrap()
+        .execute(&quot;INSERT OR IGNORE INTO users (username, password) VALUES (?1, ?2)&quot;, (&amp;name, &amp;hash))
+        .map_err(broken)?;
+    if added == 0 {
+        return Err(bad(&quot;That username is taken.&quot;));
+    }
+    start_session(&amp;site, jar, &amp;name)
+}
+
+async fn login(State(site): Shared, jar: CookieJar, Json(account): Json&lt;Account&gt;) -&gt; Result&lt;CookieJar, Problem&gt; {
+    let name = check_name(&amp;account.username)?;
+    count_try(&amp;site, &amp;name)?;
+
+    let saved: Option&lt;String&gt; = site
+        .db
+        .lock()
+        .unwrap()
+        .query_row(&quot;SELECT password FROM users WHERE username = ?1&quot;, [&amp;name], |row| row.get(0))
+        .optional()
+        .map_err(broken)?;
+    let correct = tokio::task::spawn_blocking(move || {
+        let Some(saved) = saved else { return false };
+        PasswordHash::new(&amp;saved)
+            .is_ok_and(|hash| Argon2::default().verify_password(account.password.as_bytes(), &amp;hash).is_ok())
+    })
+    .await
+    .map_err(broken)?;
+    if !correct {
+        return Err((StatusCode::UNAUTHORIZED, &quot;Wrong username or password.&quot;.into()));
+    }
+    site.wrong_tries.lock().unwrap().remove(&amp;name);
+    start_session(&amp;site, jar, &amp;name)
+}
+
+async fn logout(State(site): Shared, jar: CookieJar) -&gt; Result&lt;CookieJar, Problem&gt; {
+    if let Some(cookie) = jar.get(&quot;session&quot;) {
+        site.db
+            .lock()
+            .unwrap()
+            .execute(&quot;DELETE FROM sessions WHERE token = ?1&quot;, [cookie.value()])
+            .map_err(broken)?;
+    }
+    Ok(jar.remove(Cookie::build(&quot;session&quot;).path(&quot;/&quot;)))
+}
+
+async fn me(State(site): Shared, jar: CookieJar) -&gt; Result&lt;Json&lt;Me&gt;, Problem&gt; {
+    let username = who_is(&amp;site, &amp;jar)?;
+    let note = site
+        .db
+        .lock()
+        .unwrap()
+        .query_row(&quot;SELECT note FROM users WHERE username = ?1&quot;, [&amp;username], |row| row.get(0))
+        .map_err(broken)?;
+    Ok(Json(Me { username, note }))
+}
+
+async fn save_note(State(site): Shared, jar: CookieJar, Json(new): Json&lt;Note&gt;) -&gt; Result&lt;(), Problem&gt; {
+    let username = who_is(&amp;site, &amp;jar)?;
+    if new.note.chars().count() &gt; 2000 {
+        return Err(bad(&quot;Notes can have up to 2000 characters.&quot;));
+    }
+    site.db
+        .lock()
+        .unwrap()
+        .execute(&quot;UPDATE users SET note = ?1 WHERE username = ?2&quot;, (&amp;new.note, &amp;username))
+        .map_err(broken)?;
+    Ok(())
+}
+
+// ----- Helpers -----
+fn start_session(site: &amp;Site, jar: CookieJar, username: &amp;str) -&gt; Result&lt;CookieJar, Problem&gt; {
+    let token = format!(&quot;{:032x}{:032x}&quot;, rand::random::&lt;u128&gt;(), rand::random::&lt;u128&gt;());
+    let db = site.db.lock().unwrap();
+    db.execute(&quot;DELETE FROM sessions WHERE ends &lt; unixepoch()&quot;, []).map_err(broken)?;
+    db.execute(
+        &quot;INSERT INTO sessions (token, username, ends) VALUES (?1, ?2, unixepoch() + 7 * 24 * 60 * 60)&quot;,
+        (&amp;token, username),
+    )
+    .map_err(broken)?;
+
+    let cookie = Cookie::build((&quot;session&quot;, token))
+        .path(&quot;/&quot;)
+        .http_only(true) // JavaScript can't read it
+        .secure(true) // only sent over https (or on localhost)
+        .same_site(SameSite::Strict); // other websites can't use it
+    Ok(jar.add(cookie))
+}
+
+fn who_is(site: &amp;Site, jar: &amp;CookieJar) -&gt; Result&lt;String, Problem&gt; {
+    let token = jar.get(&quot;session&quot;).map_or(&quot;&quot;, |cookie| cookie.value());
+    site.db
+        .lock()
+        .unwrap()
+        .query_row(&quot;SELECT username FROM sessions WHERE token = ?1 AND ends &gt; unixepoch()&quot;, [token], |row| row.get(0))
+        .optional()
+        .map_err(broken)?
+        .ok_or((StatusCode::UNAUTHORIZED, &quot;Please log in.&quot;.into()))
+}
+
+// Five tries, then a 15 minute break
+fn count_try(site: &amp;Site, name: &amp;str) -&gt; Result&lt;(), Problem&gt; {
+    let mut tries = site.wrong_tries.lock().unwrap();
+    tries.retain(|_, (_, first)| first.elapsed() &lt; Duration::from_secs(15 * 60));
+    let (count, _) = tries.entry(name.to_string()).or_insert((0, Instant::now()));
+    *count += 1;
+    if *count &gt; 5 {
+        return Err((StatusCode::TOO_MANY_REQUESTS, &quot;Too many tries. Wait 15 minutes.&quot;.into()));
+    }
+    Ok(())
+}
+
+fn check_name(username: &amp;str) -&gt; Result&lt;String, Problem&gt; {
+    let name = username.trim().to_lowercase();
+    let good = (3..=20).contains(&amp;name.len()) &amp;&amp; name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if good { Ok(name) } else { Err(bad(&quot;Usernames need 3 to 20 letters, numbers or _.&quot;)) }
+}
+
+fn bad(message: &amp;str) -&gt; Problem {
+    (StatusCode::BAD_REQUEST, message.into())
+}
+
+fn broken(error: impl std::fmt::Display) -&gt; Problem {
+    eprintln!(&quot;Problem: {error}&quot;);
+    (StatusCode::INTERNAL_SERVER_ERROR, &quot;Something went wrong.&quot;.into())
+}
+</code></pre>
+<h2 id="step_3_understand_the_important_parts">Step 3: Understand the important parts</h2>
+<ul>
+<li><strong><code>who_is</code></strong> runs before anything private is sent. That check is the real lock on the door, not the page.</li>
+<li><strong><code>spawn_blocking</code></strong> moves slow work to the side, so one person logging in doesn't make everyone else wait.</li>
+<li><strong>&quot;Wrong username or password&quot;</strong> doesn't say which one was wrong, so it gives less away.</li>
+<li><strong><code>SameSite::Strict</code></strong> stops other websites from secretly using your visitors' logins.</li>
+<li><strong><code>ON DELETE CASCADE</code></strong> removes a person's logins when their account is deleted.</li>
+</ul>
+<h2 id="step_4_start_it">Step 4: Start it</h2>
+<p>Click <strong>Download as index.html</strong> below, and put the file in <code>static</code> in place of the old one. Run <code>cargo run</code>, then open <code>http://localhost:3000</code>.</p>
+<h2 id="try_it">Try it</h2>
+<p>In this preview, accounts are pretend and disappear when the page reloads.</p>
+<div class="play"><textarea spellcheck="false" aria-label="Code editor">
+&lt;!DOCTYPE html&gt;
+&lt;html lang=&quot;en&quot;&gt;
+&lt;head&gt;
+&lt;meta charset=&quot;utf-8&quot;&gt;
+&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1&quot;&gt;
+&lt;title&gt;My notes&lt;/title&gt;
+&lt;style&gt;
+  body { margin: auto; max-width: 420px; padding: 20px; font-family: system-ui, sans-serif; color: #222; }
+  form { display: grid; gap: 14px; }
+  label { display: grid; gap: 4px; }
+  input, textarea, button { font: inherit; padding: 9px; }
+  .buttons { display: flex; gap: 10px; }
+  .buttons button { flex: 1; }
+  #status { min-height: 1.5em; font-weight: bold; }
+  [hidden] { display: none !important; }
+&lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;form id=&quot;enter&quot;&gt;
+    &lt;h1&gt;Log in or sign up&lt;/h1&gt;
+    &lt;label&gt;Username &lt;input name=&quot;username&quot; autocomplete=&quot;username&quot; minlength=&quot;3&quot; maxlength=&quot;20&quot; required&gt;&lt;/label&gt;
+    &lt;label&gt;Password (at least 10 characters)
+      &lt;input name=&quot;password&quot; type=&quot;password&quot; autocomplete=&quot;current-password&quot; minlength=&quot;10&quot; maxlength=&quot;200&quot; required&gt;&lt;/label&gt;
+    &lt;div class=&quot;buttons&quot;&gt;
+      &lt;button value=&quot;login&quot;&gt;Log in&lt;/button&gt;
+      &lt;button value=&quot;signup&quot;&gt;Sign up&lt;/button&gt;
+    &lt;/div&gt;
+  &lt;/form&gt;
+
+  &lt;form id=&quot;private&quot; hidden&gt;
+    &lt;h1&gt;Hi, &lt;span id=&quot;who&quot;&gt;&lt;/span&gt;!&lt;/h1&gt;
+    &lt;label&gt;Your private note &lt;textarea id=&quot;note&quot; rows=&quot;6&quot; maxlength=&quot;2000&quot;&gt;&lt;/textarea&gt;&lt;/label&gt;
+    &lt;div class=&quot;buttons&quot;&gt;
+      &lt;button&gt;Save&lt;/button&gt;
+      &lt;button type=&quot;button&quot; id=&quot;logout&quot;&gt;Log out&lt;/button&gt;
+    &lt;/div&gt;
+  &lt;/form&gt;
+  &lt;p id=&quot;status&quot; role=&quot;status&quot;&gt;&lt;/p&gt;
+
+  &lt;script&gt;
+    const $ = (selector) =&gt; document.querySelector(selector);
+    const say = (text) =&gt; { $(&quot;#status&quot;).textContent = text; };
+    const hasServer = location.protocol.startsWith(&quot;http&quot;);
+
+    // Sends JSON to the server. The browser adds the login cookie by itself.
+    async function ask(method, address, data) {
+      if (!hasServer) return pretendServer(method, address, data);
+      const response = await fetch(&quot;/api/&quot; + address, {
+        method,
+        headers: data ? { &quot;Content-Type&quot;: &quot;application/json&quot; } : {},
+        body: data ? JSON.stringify(data) : undefined,
+      });
+      if (!response.ok) throw new Error(await response.text());
+      return response;
+    }
+
+    async function showMe() {
+      const me = await (await ask(&quot;GET&quot;, &quot;me&quot;)).json();
+      $(&quot;#who&quot;).textContent = me.username;
+      $(&quot;#note&quot;).value = me.note;
+      $(&quot;#enter&quot;).hidden = true;
+      $(&quot;#private&quot;).hidden = false;
+    }
+
+    async function attempt(work) {
+      say(&quot;One moment…&quot;);
+      try {
+        await work();
+      } catch (error) {
+        say(error.message);
+      }
+    }
+
+    $(&quot;#enter&quot;).addEventListener(&quot;submit&quot;, (event) =&gt; {
+      event.preventDefault();
+      const form = event.target;
+      const action = event.submitter?.value ?? &quot;login&quot;;   // which button was clicked
+      attempt(async () =&gt; {
+        await ask(&quot;POST&quot;, action, Object.fromEntries(new FormData(form)));
+        form.reset();
+        await showMe();
+        say(&quot;&quot;);
+      });
+    });
+
+    $(&quot;#private&quot;).addEventListener(&quot;submit&quot;, (event) =&gt; {
+      event.preventDefault();
+      attempt(async () =&gt; {
+        await ask(&quot;PUT&quot;, &quot;me&quot;, { note: $(&quot;#note&quot;).value });
+        say(&quot;Saved!&quot;);
+      });
+    });
+
+    $(&quot;#logout&quot;).addEventListener(&quot;click&quot;, () =&gt; attempt(async () =&gt; {
+      await ask(&quot;POST&quot;, &quot;logout&quot;);
+      $(&quot;#note&quot;).value = &quot;&quot;;
+      $(&quot;#private&quot;).hidden = true;
+      $(&quot;#enter&quot;).hidden = false;
+      say(&quot;You&#x27;re logged out.&quot;);
+    }));
+
+    // ----- Only for the preview -----
+    const people = new Map();
+    let current = null;
+    function pretendServer(method, address, data) {
+      if (address === &quot;signup&quot;) {
+        if (people.has(data.username)) throw new Error(&quot;That username is taken.&quot;);
+        people.set(data.username, { ...data, note: &quot;&quot; });
+        current = people.get(data.username);
+      } else if (address === &quot;login&quot;) {
+        if (people.get(data.username)?.password !== data.password) throw new Error(&quot;Wrong username or password.&quot;);
+        current = people.get(data.username);
+      } else if (address === &quot;logout&quot;) {
+        current = null;
+      } else if (!current) {
+        throw new Error(&quot;Please log in.&quot;);
+      } else if (method === &quot;PUT&quot;) {
+        current.note = data.note;
+      }
+      return { json: async () =&gt; ({ username: current.username, note: current.note }) };
+    }
+
+    showMe().catch(() =&gt; {});   // already logged in? Otherwise the form stays.
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;
+</textarea><iframe title="Preview"></iframe></div>
+<h2 id="make_it_your_own">Make it your own</h2>
+<ol>
+<li>Add a <strong>Delete my account</strong> button. Ask for the password again, then <code>DELETE FROM users</code>.</li>
+<li>Let people change their password. Delete their other sessions when they do.</li>
+<li>Connect it to the guest book, so every message shows who wrote it.</li>
+</ol>
+<h2 id="before_real_visitors_use_it">Before real visitors use it</h2>
+<ul>
+<li><strong>Use <code>https://</code>.</strong> Without it, passwords can be read on the way, and browsers won't send a <code>secure</code> cookie (except on <code>localhost</code>).</li>
+<li><strong>Copy your database somewhere safe</strong> every day.</li>
+<li><strong>Run <code>cargo update</code></strong> now and then to get security fixes.</li>
+<li><strong>Keep the limits.</strong> A real site should also limit how many accounts one visitor can make.</li>
+</ul>
+<h2 id="if_something_goes_wrong">If something goes wrong</h2>
+<ul>
+<li><strong>You log in, but it asks again:</strong> use <code>http://localhost:3000</code>, not an address with numbers.</li>
+<li><strong>&quot;Too many tries&quot;:</strong> wait 15 minutes, or restart the server.</li>
+<li><strong>You want to start over:</strong> stop the server and delete <code>accounts.db</code>.</li>
+</ul>
+</main><script src="../nav-lessons.js"></script><script src="../site.js"></script></body></html>

@@ -1,0 +1,104 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AudioWorkletGlobalScope: performance property</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="audioworkletglobalscope/performance"><main><h1>AudioWorkletGlobalScope: performance property</h1><p>The <strong><code>performance</code></strong> read-only property of the <a href="../index.html"><code>AudioWorkletGlobalScope</code></a> interface returns a <a href="../../workletperformance/index.html"><code>WorkletPerformance</code></a> object, which audio worklet code can use to get high resolution timestamps.</p>
+<h2 id="value">Value</h2>
+<p>A <a href="../../workletperformance/index.html"><code>WorkletPerformance</code></a> object.</p>
+<h2 id="description">Description</h2>
+<p>Code in an audio worklet runs on the audio rendering thread, separately from the window's main thread.
+The <code>performance</code> property gives this code a <a href="../../workletperformance/index.html"><code>WorkletPerformance</code></a> object, with a single method <a href="../../workletperformance/now/index.html"><code>now()</code></a> that returns a high resolution timestamp in milliseconds.</p>
+<p>The timestamps are measured from the same starting point as <a href="../../performance/now/index.html"><code>performance.now()</code></a> in the window that created the worklet.
+This means that you can compare timestamps from the worklet directly with those from the window.</p>
+<p>This property can be used to measure how long an <a href="../../audioworkletprocessor/index.html"><code>AudioWorkletProcessor</code></a> takes to process audio.
+If the listener hears clicks or gaps, you can use it to check whether processing is taking longer than expected.</p>
+<p>To protect users' privacy and security, the browser rounds the timestamps.
+In a page that isn't <a href="../../window/crossoriginisolated/index.html">cross-origin isolated</a>, they're too coarse to measure very short operations.
+For details, including how to get more precise timestamps, see the <a href="../../workletperformance/now/index.html#reduced_precision">Reduced precision</a> section of the <a href="../../workletperformance/now/index.html"><code>WorkletPerformance.now()</code></a> page.</p>
+<h2 id="examples">Examples</h2>
+<h3 id="measuring_how_long_process_takes">Measuring how long <code>process()</code> takes</h3>
+<p>This example measures how long each call to the <a href="../../audioworkletprocessor/process/index.html"><code>process()</code></a> method of an audio processor takes.
+Once per second of audio, it sends the longest time to the main thread.</p>
+<p>Each call to <code>process()</code> has to finish before the next block of audio is needed, or the listener hears clicks and gaps.
+With 128-frame blocks at a sample rate of 48000 Hz, this is about 2.7 milliseconds.</p>
+<p>To give <code>performance.now()</code> something to measure, the processor does a deliberately slow calculation for every sample.
+It sets each output sample to the average of the last <code>SAMPLES_TO_AVERAGE</code> input samples, recalculating the whole average each time (this smooths the sound, like a simple low-pass filter).
+The times that are logged depend on the device and the browser.
+If you increase <code>SAMPLES_TO_AVERAGE</code>, the times increase, and you can hear what happens when they get close to the limit.</p>
+<p>The processor uses the <a href="../currentframe/index.html"><code>currentFrame</code></a> and <a href="../samplerate/index.html"><code>sampleRate</code></a> properties of the global scope to work out when a second of audio has passed.
+It then sends the result to the main thread using its <a href="../../audioworkletprocessor/port/index.html"><code>port</code></a>.</p>
+<pre><code class="language-js">// timing-processor.js
+const SAMPLES_TO_AVERAGE = 2048;
+
+class TimingProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.history = new Float32Array(SAMPLES_TO_AVERAGE); // Recent input samples
+    this.position = 0;
+    this.longest = 0;
+    this.nextReportFrame = currentFrame + sampleRate;
+  }
+
+  process(inputs, outputs, parameters) {
+    const start = performance.now();
+
+    // Filter the first channel of the first input
+    const input = inputs[0][0];
+    const output = outputs[0][0];
+    if (input) {
+      for (let i = 0; i &lt; input.length; i++) {
+        // Replace the oldest sample in the history with the new one
+        this.history[this.position] = input[i];
+        this.position = (this.position + 1) % SAMPLES_TO_AVERAGE;
+
+        // Average the recent samples
+        let sum = 0;
+        for (let j = 0; j &lt; SAMPLES_TO_AVERAGE; j++) {
+          sum += this.history[j];
+        }
+        output[i] = sum / SAMPLES_TO_AVERAGE;
+      }
+    }
+
+    const duration = performance.now() - start;
+    this.longest = Math.max(this.longest, duration);
+
+    // Report the longest call about once per second of audio
+    if (currentFrame &gt;= this.nextReportFrame) {
+      this.port.postMessage(this.longest);
+      this.longest = 0;
+      this.nextReportFrame = currentFrame + sampleRate;
+    }
+
+    // Keep running only while the input is active
+    return false;
+  }
+}
+
+registerProcessor(&quot;timing-processor&quot;, TimingProcessor);
+</code></pre>
+<p>The main script loads the processor and creates an <a href="../../audioworkletnode/index.html"><code>AudioWorkletNode</code></a> that uses it.
+It logs each message that it receives on the node's <a href="../../audioworkletnode/port/index.html"><code>port</code></a> and then plays a tone from an <a href="../../oscillatornode/index.html"><code>OscillatorNode</code></a> through the node for five seconds.</p>
+<pre><code class="language-js">const audioContext = new AudioContext();
+await audioContext.audioWorklet.addModule(&quot;timing-processor.js&quot;);
+const timingNode = new AudioWorkletNode(audioContext, &quot;timing-processor&quot;);
+
+timingNode.port.onmessage = (event) =&gt; {
+  console.log(`Longest process() call: ${event.data.toFixed(3)} ms`);
+};
+
+const oscillator = new OscillatorNode(audioContext);
+oscillator.connect(timingNode).connect(audioContext.destination);
+oscillator.start();
+oscillator.stop(audioContext.currentTime + 5);
+</code></pre>
+<p>Browsers usually don't let an <a href="../../audiocontext/index.html"><code>AudioContext</code></a> start until the user interacts with the page (see the <a href="https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Autoplay">Autoplay guide</a>).
+So in practice, you'd run this code from an event handler, such as a handler for a button's <a href="../../element/click_event/index.html"><code>click</code></a> event.</p>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://w3c.github.io/hr-time/#the-audioworklet-performance-attribute">w3c.github.io/hr-time/#the-audioworklet-performance-attribute</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>performance</code></th><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 163</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ No</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../../workletperformance/index.html"><code>WorkletPerformance</code></a></li>
+<li><a href="../../window/performance/index.html"><code>Window.performance</code></a></li>
+<li><a href="../../workerglobalscope/performance/index.html"><code>WorkerGlobalScope.performance</code></a></li>
+<li><a href="../../web_audio_api/using_audioworklet/index.html">Background audio processing using AudioWorklet</a></li>
+</ul>
+<hr><p class="meta">“AudioWorkletGlobalScope: performance property” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/AudioWorkletGlobalScope/performance/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/AudioWorkletGlobalScope/performance">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

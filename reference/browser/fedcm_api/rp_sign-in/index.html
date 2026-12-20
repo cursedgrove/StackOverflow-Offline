@@ -1,0 +1,171 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relying party federated sign-in</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="fedcm_api/rp_sign-in"><main><h1>Relying party federated sign-in</h1><p>This article describes the process by which a <a href="https://developer.mozilla.org/en-US/docs/Glossary/Relying_party">relying party</a> (RP) can use the <a href="../index.html">Federated Credential Management (FedCM) API</a> to perform a federated sign-in via an <a href="https://developer.mozilla.org/en-US/docs/Glossary/Identity_provider">identity provider</a> (IdP).</p>
+<h2 id="calling_the_get_method">Calling the <code>get()</code> method</h2>
+<p>RPs can call <a href="../../credentialscontainer/get/index.html"><code>navigator.credentials.get()</code></a> with an <code>identity</code> option to request that a user be given the option to sign in to the RP with a choice of existing IdP accounts. The IdPs identify the RP by its <code>clientId</code>, which was issued by each IdP to the RP in a separate IdP-specific process. The chosen IdP identifies the specific user who is attempting to sign-in with the credentials (cookies) provided to the browser during the <a href="#fedcm_sign-in_flow">sign-in flow</a>.</p>
+<p>If the user has never signed into an IdP or is logged out, <code>CredentialsContainer.get()</code> rejects with an error and the RP can direct the user to an IdP page to sign in or create an account.</p>
+<p>Otherwise, if the user identity is successfully validated by the chosen IdP, <code>CredentialsContainer.get()</code> returns a promise that fulfills with an <a href="../../identitycredential/index.html"><code>IdentityCredential</code></a> object.</p>
+<h3 id="the_identitycredential.token_object">The <code>IdentityCredential.token</code> object</h3>
+<p>The <code>IdentityCredential</code> includes a <code>token</code> property which the RP can use to sign the user in.</p>
+<p>The FedCM API does not define the structure of the <code>token</code> object or what the RP should do with it: this depends entirely on the federated identity protocol that the IdP implements.</p>
+<p>For example, in the <a href="https://github.com/aaronpk/oauth-fedcm-profile">FedCM for OAuth</a> profile, which describes how the <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Authentication/Federated_identity#openid_connect">OpenID Connect (OIDC)</a> protocol could be implemented using FedCM, the token returned by <code>CredentialsContainer.get()</code> is an OAuth authorization code. The RP uses this code to retrieve the identity token from the IdP's token endpoint.</p>
+<p>When an RP chooses to work with a particular IdP, the IdP will provide instructions for how to use the returned <code>token</code> value.</p>
+<h3 id="example_request">Example request</h3>
+<p>A typical request might look like this:</p>
+<pre><code class="language-js">async function signIn() {
+  const identityCredential = await navigator.credentials.get({
+    identity: {
+      context: &quot;signup&quot;,
+      providers: [
+        {
+          configURL: &quot;https://accounts.idp.example/config.json&quot;,
+          clientId: &quot;********&quot;,
+          params: {/* IdP-specific parameters */},
+          loginHint: &quot;user1@example.com&quot;,
+        },
+        {
+          // ...
+        },
+      ],
+    },
+  });
+}
+</code></pre>
+<p>The <code>identity.providers</code> property takes an array containing one or more objects specifying the path to each IdP's config file (<code>configURL</code>) and the RP's client identifier (<code>clientId</code>) issued by the IdP.</p>
+<p>The previous example also includes some optional features:</p>
+<ul>
+<li><code>identity.context</code> specifies the context in which the user is authenticating with FedCM. For example, is it a first-time signup for this account, or a sign-in with an existing account? The browser uses this information to vary the text in its FedCM UI to better suit the context.</li>
+<li>The <code>params</code> property contains any parameters that this IdP needs. Its structure and content is determined by the specific IdP.</li>
+<li>The <code>loginHint</code> property provides a hint about the account option(s) the browser should present for user sign-in. This hint is matched against the <code>login_hints</code> values that the IdP provides at the <a href="../idp_integration/index.html#the_accounts_list_endpoint">accounts list endpoint</a>.</li>
+</ul>
+<p>The browser requests the IdP config files and carries out the sign-in flow detailed below. For more information on the kind of interaction a user might expect from the browser-supplied UI, see <a href="https://developer.chrome.com/docs/identity/fedcm/implement/relying-party">Implement an identity solution with FedCM on the Relying Party side</a>.</p>
+<h2 id="fedcm_sign-in_flow">FedCM sign-in flow</h2>
+<p>There are three parties involved in the sign-in flow — the RP app, the browser itself, and the IdP. The following diagram summarizes what is happening visually.</p>
+<p><img src="fedcm-flow.png" alt="a visual representation of the flow described in detail below" /></p>
+<p>The flow is as follows:</p>
+<ol>
+<li>
+<p>The RP invokes <a href="../../credentialscontainer/get/index.html"><code>navigator.credentials.get()</code></a> to start off the sign-in flow.</p>
+</li>
+<li>
+<p>From the <code>configURL</code> provided for each IdP, the browser requests two files:</p>
+<ol>
+<li>The well-known file (<code>/.well-known/web-identity</code>), available from <code>/.well-known/web-identity</code> at the <a href="https://developer.mozilla.org/en-US/docs/Glossary/registrable_domain">registrable domain</a> of the <code>configURL</code>.</li>
+<li>The <a href="../idp_integration/index.html#provide_a_config_file_and_endpoints">IdP config file</a> (<code>/config.json</code>), available at the <code>configURL</code>.</li>
+</ol>
+<p>These are both <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods/GET"><code>GET</code></a> requests, which don't have cookies and don't follow redirects. This effectively prevents IdPs from learning who made the request and which RP is attempting to connect.</p>
+<p>All requests sent from the browser via FedCM include a <code>&lt;a href=&quot;https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Dest&quot;&gt;&lt;code&gt;Sec-Fetch-Dest&lt;/code&gt;&lt;/a&gt;: webidentity</code> header to prevent <a href="https://developer.mozilla.org/en-US/docs/Glossary/CSRF">CSRF</a> attacks. All IdP endpoints must confirm this header is included.</p>
+</li>
+<li>
+<p>The IdPs respond with the requested well-known file and <code>config.json</code> files. The browser validates the config file URL in the <code>get()</code> request against the list of valid config URLs inside the well-known file.</p>
+</li>
+<li>
+<p>If the browser has an <a href="../idp_integration/index.html#update_login_status_using_the_login_status_api">IdP's login status</a> set to <code>&quot;logged-in&quot;</code>, it makes a credentialed request (i.e., with a cookie that identifies the user that is signed in) to the <a href="../idp_integration/index.html#the_accounts_list_endpoint"><code>accounts_endpoint</code></a> inside the IdP config file for the user's account details. This is a <code>GET</code> request with cookies, but without a <code>client_id</code> parameter or the <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Origin"><code>Origin</code></a> header. This effectively prevents IdPs from learning which RP the user is trying to sign in to. As a result, the list of accounts returned is RP-agnostic.</p>
+<blockquote>
+<p><strong>Note:</strong>
+If the IdPs' login statuses are all <code>&quot;logged-out&quot;</code>, the <code>get()</code> call rejects with a <code>NetworkError</code> <a href="../../domexception/index.html"><code>DOMException</code></a> and does not make a request to any IdP's <code>accounts_endpoint</code>. In this case it is up to the developer to handle the flow, for example by prompting the user to go and sign in to a suitable IdP. Note that there may be some delay in the rejection to avoid leaking IdP login status to the RP.</p>
+</blockquote>
+</li>
+<li>
+<p>The IdPs respond with the account information requested from their <code>accounts_endpoint</code>s. These are arrays of all accounts associated with the user's IdP cookies for any RPs associated with an IdP.</p>
+</li>
+<li>
+<p><em>(optional)</em> If included in an IdP config file, the browser makes an uncredentialed request to the <a href="../idp_integration/index.html#the_client_metadata_endpoint"><code>client_metadata_endpoint</code></a> for the location of the RP terms of service and privacy policy pages. This is a <code>GET</code> request sent with the <code>clientId</code> passed into the <code>get()</code> call as a parameter, without cookies.</p>
+</li>
+<li>
+<p><em>(optional)</em> The IdPs respond with the URLs requested from the <code>client_metadata_endpoint</code>.</p>
+</li>
+<li>
+<p>The browser uses the information obtained by the previous two sets of requests to create the UI asking the user to choose an IdP (if more than one is signed-in) and an account to sign in to the RP with. The UI also asks the user for permission to sign in to the RP using their chosen federated IdP account.</p>
+<p>If the user is signed into the IdP but <em>does not</em> have an account with the current RP, the UI presented to them will include <strong>disclosure text</strong>. This is additional information provided by the browser to explain to the user that they will be asked to create a new account on the RP, using the identity they have registered with the IdP. The disclosure text typically takes the form of a dialog including an option labeled &quot;Continue as... &quot; followed by the name under which the user is registered with the IdP. The disclosure text may also include links to the RP's terms of service and privacy policy, if these were given in the <a href="../idp_integration/index.html#the_client_metadata_endpoint">client metadata endpoint</a> for this RP. If the user agrees to continue, they will then be asked to create an account on the RP using their IdP identity.</p>
+<p>If the user is signed into the IdP, <em>does</em> have an account with the current RP, and has logged in with it in the current browser instance, they may be able to <a href="#auto-reauthentication">auto-reauthenticate</a>. If so, the user will be signed in automatically without entering their credentials.</p>
+</li>
+<li>
+<p>If the user grants permission to do so, the browser makes a credentialed request to the <a href="../idp_integration/index.html#the_id_assertion_endpoint"><code>id_assertion_endpoint</code></a> to request a validation token from the chosen IdP for the selected account.</p>
+<p>The credentials are sent in an HTTP <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods/POST"><code>POST</code></a> request with cookies and a content type of <code>application/x-www-form-urlencoded</code>.</p>
+<p>If the call fails, an error payload is returned as explained in <a href="../idp_integration/index.html#id_assertion_error_responses">ID assertion error responses</a> and the promise returned by <code>get()</code> will reject with the error.</p>
+</li>
+<li>
+<p>The chosen IdP checks that the account ID sent by the RP matches the ID for the account that is already signed in, and that the <code>Origin</code> matches the origin of the RP, which will have been registered in advance with the IdP. If everything looks good, it responds with the requested validation token.</p>
+<blockquote>
+<p><strong>Note:</strong>
+The origin of the RP will be registered with the IdP in a completely separate process when the RP first integrates with the IdP. This process will be specific to each IdP.</p>
+</blockquote>
+</li>
+<li>
+<p>When the flow is complete, the <code>get()</code> promise resolves with an <a href="../../identitycredential/index.html"><code>IdentityCredential</code></a> object, which provides further RP functionality. Most notably, this object contains a token that the RP can verify comes from the IdP (using a certificate) and that contains trusted information about the signed in user. Once the RP validates the token, they can use the contained information to sign the user in and start a new session, sign them up to their service, etc. The format and structure of the token depends on the IdP and has nothing to do with the FedCM API (the RP needs to follow the IdP's instructions).</p>
+</li>
+</ol>
+<h2 id="active_versus_passive_mode">Active versus passive mode</h2>
+<p>There are two different UI modes the browser can provide to an RP user when they sign-in via the FedCM API, <strong><code>active</code></strong> and <strong><code>passive</code></strong> mode. Which mode is used for sign-in is controlled by the <a href="../../identitycredentialrequestoptions/index.html#mode"><code>mode</code></a> option of the <code>identity</code> object:</p>
+<pre><code class="language-js">async function signIn() {
+  const identityCredential = await navigator.credentials.get({
+    identity: {
+      mode: active,
+      providers: [
+        {
+          configURL: &quot;https://accounts.idp.example/config.json&quot;,
+          clientId: &quot;********&quot;,
+        },
+      ],
+    },
+  });
+}
+</code></pre>
+<p>The default value for <code>mode</code> is <code>passive</code>. If <code>mode</code> is not set, or is set explicitly to <code>passive</code>, the browser can initiate the sign-in flow via a <code>get()</code> call without direct user interaction. For example, you might want to initiate the sign-in flow as soon as the user navigates to the sign-in page, provided they have IdP accounts to sign in with. In this mode, browsers typically present the user with a sign-in dialog window containing all the different sign-in options specified in the <code>providers</code> object, and they can choose whichever one suits them best and then enter the appropriate credentials.</p>
+<p>If <code>mode</code> is set to <code>active</code>, the browser requires the sign-in flow to be initiated via a user action such as clicking a button (<a href="https://developer.mozilla.org/en-US/docs/Glossary/transient_activation">transient activation</a> is required), and the <code>providers</code> object can only have a length of <code>1</code>, otherwise the <code>get()</code> promise will reject. This mode is typically used when the RP wishes to provide a separate button for each IdP choice. When the user clicks one of those buttons, a simplified dialog window appears that just requires them to enter the credentials for that account.</p>
+<p>See <a href="https://developer.chrome.com/docs/identity/fedcm/overview#fedcm_ui_modes">FedCM UI modes</a> on developer.chrome.com for an example of how the different UI modes are presented in Google Chrome.</p>
+<h2 id="auto-reauthentication">Auto-reauthentication</h2>
+<p>FedCM auto-reauthentication lets users reauthenticate automatically when they try to sign in to an RP again after their initial authentication using FedCM. &quot;Initial authentication&quot; refers to when the user creates an account or signs into the RP's website via the FedCM sign-in dialog for the first time on the RP site, on the same browser instance.</p>
+<p>After the initial authentication, auto-reauthentication can be used to sign into the RP website again automatically, without needing to show the user a &quot;Continue as...&quot; confirmation prompt. If the user has recently granted permission to allow federated sign-in to occur with a particular account, there's no privacy or security benefit to immediately enforcing another explicit user confirmation.</p>
+<p>Auto-reauthentication behavior is controlled by the <a href="../../credentialscontainer/get/index.html#mediation"><code>mediation</code></a> option in the <code>get()</code> call:</p>
+<pre><code class="language-js">async function signIn() {
+  const identityCredential = await navigator.credentials.get({
+    identity: {
+      providers: [
+        {
+          configURL: &quot;https://accounts.idp.example/config.json&quot;,
+          clientId: &quot;********&quot;,
+        },
+      ],
+    },
+    mediation: &quot;optional&quot;, // this is the default
+  });
+
+  // isAutoSelected is true if auto-reauthentication occurred.
+  const isAutoSelected = identityCredential.isAutoSelected;
+}
+</code></pre>
+<p>Auto-reauthentication can occur if <code>mediation</code> is set to <code>optional</code> or <code>silent</code>.</p>
+<p>With these <code>mediation</code> options, auto-reauthentication will occur under the following conditions:</p>
+<ul>
+<li>FedCM is available to use. For example, the user has not disabled FedCM either globally or in the RP's settings.</li>
+<li>The user has only used one account to sign into the RP website on this browser via FedCM. If accounts exist for multiple IdPs, the user won't be automatically re-authenticated.</li>
+<li>The user is signed into the IdP with that account.</li>
+<li>The user already has an account with the RP, which uses their IdP-managed identity. This condition is indicated using the <a href="../idp_integration/index.html#approved_clients"><code>approved_clients</code></a> array contained in the JSON returned from the <a href="../idp_integration/index.html#the_accounts_list_endpoint">accounts list endpoint</a>.</li>
+<li>Auto-reauthentication didn't happen within the last 10 minutes. This restriction is put into place to stop users being auto-reauthenticated immediately after they sign out — which would make for a pretty confusing user experience.</li>
+<li>The RP hasn't called <a href="../../credentialscontainer/preventsilentaccess/index.html"><code>preventSilentAccess()</code></a> after the previous sign in. This can be used by an RP to explicitly disable auto-reauthentication if desired.</li>
+<li>The UI mode is <a href="#active_versus_passive_mode">passive</a>.</li>
+</ul>
+<p>When these conditions are met, an attempt to automatically reauthenticate the user starts as soon as the <code>get()</code> is invoked. If auto-reauthentication is successful, the user will log into the RP site again, without being shown a confirmation prompt, using the same IdP account and validated token as they did before.</p>
+<p>If auto-reauthentication fails, the behavior depends on the <code>mediation</code> value that was chosen:</p>
+<ul>
+<li><code>optional</code>: the user <em>will</em> be shown the dialog box and asked for confirmation again. As a result, this option tends to make sense to use on a page where a user journey is not in mid-flow, such an RP sign-in page.</li>
+<li><code>silent</code>: The <code>get()</code> promise will reject and the developer will need to handle guiding the user back to the sign-in page to start the process again. This option makes sense on pages where a user journey is in flow and you need to keep them signed in until completion, for example the pages of a checkout flow on an e-commerce website.</li>
+</ul>
+<blockquote>
+<p><strong>Note:</strong>
+The <a href="../../identitycredential/isautoselected/index.html"><code>IdentityCredential.isAutoSelected</code></a> property provides an indication of whether the federated sign-in was carried out using auto-reauthentication. This is helpful to evaluate the API performance and improve UX accordingly. Also, when it's unavailable, the user may be prompted to sign in with explicit user mediation, which is a <code>get()</code> call with <code>mediation: required</code>.</p>
+</blockquote>
+<h2 id="disconnecting_a_federated_sign-in">Disconnecting a federated sign-in</h2>
+<p>The RP may disconnect a specified federated sign-in account from the associated IdP by invoking <a href="../../identitycredential/disconnect_static/index.html"><code>IdentityCredential.disconnect()</code></a>. This function can be called from a top-level RP frame.</p>
+<pre><code class="language-js">IdentityCredential.disconnect({
+  configURL: &quot;https://idp.example.com/config.json&quot;,
+  clientId: &quot;rp123&quot;,
+  accountHint: &quot;account456&quot;,
+});
+</code></pre>
+<p>For a <code>disconnect()</code> call to work, the IdP must include a <a href="../idp_integration/index.html#disconnect_endpoint"><code>disconnect_endpoint</code></a> in its config file. See <a href="../idp_integration/index.html#the_disconnect_endpoint">The disconnect endpoint</a> for more details of the underlying HTTP communication.</p>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="https://developer.chrome.com/docs/identity/fedcm/overview">Federated Credential Management API</a> on developer.chrome.com (2023)</li>
+</ul>
+<hr><p class="meta">“Relying party federated sign-in” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/FedCM_API/RP_sign-in/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/FedCM_API/RP_sign-in">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

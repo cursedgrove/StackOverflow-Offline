@@ -1,0 +1,259 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Seeding the random number generator in JavaScript</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Seeding the random number generator in JavaScript</h1>
+<p class="meta"><b>662 votes</b> · asked 2009-02-06 by weepy · <span class="tag">javascript</span><span class="tag">random</span><span class="tag">random-seed</span><span class="tag">seeding</span> · <a href="https://stackoverflow.com/questions/521295/seeding-the-random-number-generator-in-javascript">original on Stack Overflow</a></p>
+<p>Is it possible to seed the random number generator (<a href="https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Math/random" rel="noreferrer"><code>Math.random</code></a>) in JavaScript?</p>
+
+<div class="ans acc"><p class="meta"><b>248 votes</b> · ✔ accepted answer · by PeterAllenWebb · 2009-02-06 · <a href="https://stackoverflow.com/a/521323">original</a></p><p>No, it is not possible to seed <code>Math.random()</code>, but it's fairly easy to write your own generator, or better yet, use an existing one.</p>
+<p>Check out: <a href="https://stackoverflow.com/questions/424292/how-to-create-my-own-javascript-random-number-generator-that-i-can-also-set-the-s">this related question</a>.</p>
+<p>Also, see David Bau's blog for <a href="http://davidbau.com/archives/2010/01/30/random_seeds_coded_hints_and_quintillions.html#more" rel="noreferrer">more information on seeding</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>569 votes</b> · by bryc · 2017-12-01 · <a href="https://stackoverflow.com/a/47593316">original</a></p><p>No, it is not possible to seed <code>Math.random()</code>. The <a href="https://tc39.es/ecma262/#sec-math.random" rel="noreferrer">ECMAScript specification</a> is intentionally vague on the subject, providing no means for seeding nor require that browsers even use the same algorithm. So such a function must be externally provided, which thankfully isn't too difficult.</p>
+<p>I've implemented a number of good, short and fast <strong>Pseudorandom number generator</strong> (PRNG) functions in plain JavaScript. All of them can be seeded and provide high quality numbers. These are not intended for security purposes--if you need a seedable CSPRNG, look into <a href="https://github.com/macmcmeans/isaacCSPRNG" rel="noreferrer">ISAAC</a>.</p>
+<p><strong>First of all, take care to initialize your PRNGs properly.</strong> Improper use of seeds in a bare PRNG can lead to poor randomness in the first few numbers. To keep things simple, the generators below have no built-in seed generating procedure, but simply accept one or more 32-bit numbers as the initial <em>seed state</em> of the PRNG. Similar or sparse seeds (e.g. a simple seed of 1 and 2) have low entropy, and can cause correlations or other randomness quality issues, sometimes resulting in the output having similar properties (such as randomly generated levels being similar). To avoid this, it is best practice to initialize PRNGs with a well-distributed, high entropy seed and/or advancing past the first 15 or so numbers.</p>
+<p>There are many ways to do this, but here are two methods. Firstly, <a href="https://en.wikipedia.org/wiki/Hash_function" rel="noreferrer">hash functions</a> are very good at generating seeds from short strings. A good hash function will generate very different results even when two input strings are similar, so you don't have to put much thought into the string. Here's an example hash function:</p>
+<pre><code>function cyrb128(str) {
+    let h1 = 1779033703, h2 = 3144134277,
+        h3 = 1013904242, h4 = 2773480762;
+    for (let i = 0, k; i &lt; str.length; i++) {
+        k = str.charCodeAt(i);
+        h1 = h2 ^ Math.imul(h1 ^ k, 597399067);
+        h2 = h3 ^ Math.imul(h2 ^ k, 2869860233);
+        h3 = h4 ^ Math.imul(h3 ^ k, 951274213);
+        h4 = h1 ^ Math.imul(h4 ^ k, 2716044179);
+    }
+    h1 = Math.imul(h3 ^ (h1 &gt;&gt;&gt; 18), 597399067);
+    h2 = Math.imul(h4 ^ (h2 &gt;&gt;&gt; 22), 2869860233);
+    h3 = Math.imul(h1 ^ (h3 &gt;&gt;&gt; 17), 951274213);
+    h4 = Math.imul(h2 ^ (h4 &gt;&gt;&gt; 19), 2716044179);
+    h1 ^= (h2 ^ h3 ^ h4), h2 ^= h1, h3 ^= h1, h4 ^= h1;
+    return [h1&gt;&gt;&gt;0, h2&gt;&gt;&gt;0, h3&gt;&gt;&gt;0, h4&gt;&gt;&gt;0];
+}
+// Side note: Only designed &amp; tested for seed generation,
+// may be suboptimal as a general 128-bit hash.
+</code></pre>
+<p>Calling <code>cyrb128</code> will produce a 128-bit hash value from a string which can be used to seed a PRNG. Here's how you might use it:</p>
+<pre><code>// Create cyrb128 state:
+var seed = cyrb128(&quot;apples&quot;);
+// Four 32-bit component hashes provide the seed for sfc32.
+var rand = sfc32(seed[0], seed[1], seed[2], seed[3]);
+
+// Or... only one 32-bit component hash is needed for splitmix32.
+var rand = splitmix32(seed[0]);
+
+// You can now generate repeatable sequences of random numbers:
+rand(); // 0.8865117691457272
+rand(); // 0.24518639338202775
+</code></pre>
+<p><em>Note: If you want a slightly more robust 128-bit hash, consider <a href="https://github.com/bryc/code/blob/master/jshash/hashes/murmurhash3_128.js" rel="noreferrer">MurmurHash3_x86_128</a>, it's more thorough, but intended for use with large arrays. Since this operates on byte arrays, strings require conversion using something like <code>Array.from(&quot;hello&quot;, c=&gt;c.charCodeAt())</code>.</em></p>
+<p>Alternatively, simply choose some dummy data to pad the seed with, and advance the generator beforehand a few times (12-20 iterations) to mix the initial state thoroughly. This has the benefit of being simpler, and is often used in reference implementations of PRNGs, but it does limit the number of initial states:</p>
+<pre><code>var seed = 1337 ^ 0xDEADBEEF; // 32-bit seed with optional XOR value
+// Pad seed with Phi, Pi and E.
+// https://en.wikipedia.org/wiki/Nothing-up-my-sleeve_number
+var rand = sfc32(0x9E3779B9, 0x243F6A88, 0xB7E15162, seed);
+for (var i = 0; i &lt; 15; i++) rand();
+</code></pre>
+<p>Note: the output of these PRNG functions produce a positive 32-bit number (0 to 2<sup>32</sup>-1) which is then converted to a floating-point number between 0-1 (0 inclusive, 1 exclusive) equivalent to <code>Math.random()</code>, if you want random numbers of a specific range, read <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Math/random" rel="noreferrer">this article on MDN</a>. If you only want the raw bits, simply remove the final division operation.</p>
+<p>JavaScript numbers can only represent whole integers up to 53-bit resolution. And when using bitwise operations, this is reduced to 32. Modern PRNGs in other languages often use 64-bit operations, which require shims when porting to JS that can <em>drastically</em> reduce performance. The algorithms here only use 32-bit operations, as it is directly compatible with JS (and thus performant). Now, onward to the the generators.</p>
+<blockquote>
+<p><em>(I maintain the full list with references and license info <a href="https://github.com/bryc/code/blob/master/jshash/PRNGs.md" rel="noreferrer">here</a>)</em></p>
+</blockquote>
+<hr />
+<h3>sfc32 (Simple Fast Counter)</h3>
+<p><strong>sfc32</strong> is part of the <a href="http://pracrand.sourceforge.net/" rel="noreferrer">PractRand</a> random number testing suite (which it passes of course). sfc32 has a 128-bit state and is very fast in JS.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function sfc32(a, b, c, d) {
+  return function() {
+    a |= 0; b |= 0; c |= 0; d |= 0;
+    let t = (a + b | 0) + d | 0;
+    d = d + 1 | 0;
+    a = b ^ b &gt;&gt;&gt; 9;
+    b = c + (c &lt;&lt; 3) | 0;
+    c = (c &lt;&lt; 21 | c &gt;&gt;&gt; 11);
+    c = c + t | 0;
+    return (t &gt;&gt;&gt; 0) / 4294967296;
+  }
+}
+
+const seedgen = () =&gt; (Math.random()*2**32)&gt;&gt;&gt;0;
+const getRand = sfc32(seedgen(), seedgen(), seedgen(), seedgen());
+for(let i=0; i&lt;10; i++) console.log(getRand());</code></pre>
+</div>
+</div>
+</p>
+<blockquote>
+<p>Side note: You may wonder what the <code>| 0</code> and <code>|= 0</code> are for. These are essentially 32-bit integer casts, used for performance optimizations. <code>Number</code> in JS are basically floats, but during bitwise operations, they switch into a 32-bit integer mode. This mode is processed faster by JS engines, but any multiplication or addition will cause it to switch back to a float, resulting in a performance hit.</p>
+</blockquote>
+<h3>SplitMix32</h3>
+<p>A 32-bit state PRNG that was made by taking MurmurHash3's mixing function, adding a incrementor and tweaking the constants. It's potentially one of the better 32-bit PRNGs so far; even the author of Mulberry32 <a href="https://gist.github.com/tommyettinger/46a874533244883189143505d203312c?permalink_comment_id=4365431#gistcomment-4365431" rel="noreferrer">considers it to be the better choice</a>. It's also just as fast.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function splitmix32(a) {
+ return function() {
+   a |= 0;
+   a = a + 0x9e3779b9 | 0;
+   let t = a ^ a &gt;&gt;&gt; 16;
+   t = Math.imul(t, 0x21f0aaad);
+   t = t ^ t &gt;&gt;&gt; 15;
+   t = Math.imul(t, 0x735a2d97);
+   return ((t = t ^ t &gt;&gt;&gt; 15) &gt;&gt;&gt; 0) / 4294967296;
+  }
+}
+
+const prng = splitmix32((Math.random()*2**32)&gt;&gt;&gt;0)
+for(let i=0; i&lt;10; i++) console.log(prng());</code></pre>
+</div>
+</div>
+</p>
+<p>I would recommend this if you just need a simple but <em>good</em> PRNG and don't need billions of random numbers (see <a href="https://en.wikipedia.org/wiki/Birthday_problem" rel="noreferrer">Birthday problem</a>).</p>
+<p>Note: It does have one potential concern: <em>it does not repeat previous numbers</em> until you exhaust 4.3 billion numbers and it repeats again. Which may or may not be a statistical concern for your use case. It's like a list of random numbers with the duplicates removed, but without any extra work involved to remove them. All other generators in this list <em>do not</em> exhibit this behavior.</p>
+<h3>Mulberry32</h3>
+<p>Mulberry32 is a simple generator with a 32-bit state, but is extremely fast and has acceptable quality randomness (author states it passes all tests of <a href="http://gjrand.sourceforge.net/" rel="noreferrer">gjrand</a> testing suite).</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function mulberry32(a) {
+  return function() {
+    let t = a += 0x6D2B79F5;
+    t = Math.imul(t ^ t &gt;&gt;&gt; 15, t | 1);
+    t ^= t + Math.imul(t ^ t &gt;&gt;&gt; 7, t | 61);
+    return ((t ^ t &gt;&gt;&gt; 14) &gt;&gt;&gt; 0) / 4294967296;
+  }
+}
+
+const getRand = mulberry32((Math.random()*2**32)&gt;&gt;&gt;0)
+for(let i=0; i&lt;10; i++) console.log(getRand());</code></pre>
+</div>
+</div>
+</p>
+<h3>xoshiro128**</h3>
+<p><strong>xoshiro128**</strong> (Vigna &amp; Blackman, 2018) is part of the <a href="https://en.wikipedia.org/wiki/Xorshift" rel="noreferrer">Xorshift</a> lineage (Vigna was also responsible for the Xorshift128+ algorithm powering most <code>Math.random</code> implementations under the hood). It is the fastest generator that offers a 128-bit state.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function xoshiro128ss(a, b, c, d) {
+  return function() {
+    let t = b &lt;&lt; 9, r = b * 5;
+    r = (r &lt;&lt; 7 | r &gt;&gt;&gt; 25) * 9;
+    c ^= a;
+    d ^= b;
+    b ^= c;
+    a ^= d;
+    c ^= t;
+    d = d &lt;&lt; 11 | d &gt;&gt;&gt; 21;
+    return (r &gt;&gt;&gt; 0) / 4294967296;
+  }
+}
+
+const seedgen = () =&gt; (Math.random()*2**32)&gt;&gt;&gt;0;
+const getRand = xoshiro128ss(seedgen(), seedgen(), seedgen(), seedgen());
+for (let i = 0; i &lt; 10; i++) console.log(getRand());</code></pre>
+</div>
+</div>
+</p>
+<p>The authors claim it passes randomness tests well (<a href="http://prng.di.unimi.it/" rel="noreferrer">albeit with caveats</a>). Other researchers have pointed out that it fails some tests in TestU01 (particularly LinearComp and BinaryRank). In practice, it should not cause issues when floats are used (such as in these implementations), but may cause issues if relying on the raw lowest order bit.</p>
+<h3>JSF (Jenkins' Small Fast)</h3>
+<p>This is JSF or 'smallprng' by Bob Jenkins (2007), who also made <a href="https://en.wikipedia.org/wiki/ISAAC_(cipher)" rel="noreferrer">ISAAC</a> and <a href="https://en.wikipedia.org/wiki/Jenkins_hash_function#SpookyHash" rel="noreferrer">SpookyHash</a>. It <a href="http://www.pcg-random.org/posts/bob-jenkins-small-prng-passes-practrand.html" rel="noreferrer">passes</a> PractRand tests and should be quite fast, although not as fast as sfc32.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function jsf32(a, b, c, d) {
+  return function() {
+    a |= 0; b |= 0; c |= 0; d |= 0;
+    let t = a - (b &lt;&lt; 27 | b &gt;&gt;&gt; 5) | 0;
+    a = b ^ (c &lt;&lt; 17 | c &gt;&gt;&gt; 15);
+    b = c + d | 0;
+    c = d + t | 0;
+    d = a + t | 0;
+    return (d &gt;&gt;&gt; 0) / 4294967296;
+  }
+}
+
+const seedgen = () =&gt; (Math.random()*2**32)&gt;&gt;&gt;0;
+const getRand = jsf32(seedgen(), seedgen(), seedgen(), seedgen());
+for (let i = 0; i &lt; 10; i++) console.log(getRand());</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>225 votes</b> · by Antti Kissaniemi · 2013-10-10 · <a href="https://stackoverflow.com/a/19303725">original</a></p><p>NOTE: Despite (or rather, because of) succinctness and apparent elegance, this algorithm is by no means a high-quality one in terms of randomness. Look for e.g. those listed in <a href="521295.html">this answer</a> for better results.</p>
+
+<p>(Originally adapted from a clever idea presented in a comment to another answer.)</p>
+
+<pre><code>var seed = 1;
+function random() {
+    var x = Math.sin(seed++) * 10000;
+    return x - Math.floor(x);
+}
+</code></pre>
+
+<p>You can set <code>seed</code> to be any number, just avoid zero (or any multiple of Math.PI).</p>
+
+<p>The elegance of this solution, in my opinion, comes from the lack of any "magic" numbers (besides 10000, which represents about the minimum amount of digits you must throw away to avoid odd patterns - see results with values <a href="https://i.sstatic.net/nIHGJ.png" rel="noreferrer">10</a>, <a href="https://i.sstatic.net/lkqhu.png" rel="noreferrer">100</a>, <a href="https://i.sstatic.net/KV3K5.png" rel="noreferrer">1000</a>).  Brevity is also nice.</p>
+
+<p>It's a bit slower than Math.random() (by a factor of 2 or 3), but I believe it's about as fast as any other solution written in JavaScript.</p>
+</div>
+<div class="ans"><p class="meta"><b>57 votes</b> · by Antti Kissaniemi · 2013-10-10 · <a href="https://stackoverflow.com/a/19301306">original</a></p><p>No, but here's a simple pseudorandom generator, an implementation of <a href="https://en.wikipedia.org/wiki/Multiply-with-carry_pseudorandom_number_generator" rel="noreferrer">Multiply-with-carry</a> I adapted from <a href="http://en.wikipedia.org/wiki/Random_number_generation" rel="noreferrer">Wikipedia</a> (has been removed since):</p>
+<pre><code>var m_w = 123456789;
+var m_z = 987654321;
+var mask = 0xffffffff;
+
+// Takes any integer
+function seed(i) {
+    m_w = (123456789 + i) &amp; mask;
+    m_z = (987654321 - i) &amp; mask;
+}
+
+// Returns number between 0 (inclusive) and 1.0 (exclusive),
+// just like Math.random().
+function random()
+{
+    m_z = (36969 * (m_z &amp; 65535) + (m_z &gt;&gt; 16)) &amp; mask;
+    m_w = (18000 * (m_w &amp; 65535) + (m_w &gt;&gt; 16)) &amp; mask;
+    var result = ((m_z &lt;&lt; 16) + (m_w &amp; 65535)) &gt;&gt;&gt; 0;
+    result /= 4294967296;
+    return result;
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>34 votes</b> · by user3581239 · 2014-04-25 · <a href="https://stackoverflow.com/a/23304189">original</a></p><p>Antti Sykäri's algorithm is nice and short. I initially made a variation that replaced JavaScript's <code>Math.random</code> when you call <code>Math.seed(s)</code>, but then Jason commented that returning the function would be better:</p>
+<pre><code>Math.seed = function(s) {
+    return function() {
+        s = Math.sin(s) * 10000; return s - Math.floor(s);
+    };
+};
+
+// usage:
+var random1 = Math.seed(42);
+var random2 = Math.seed(random1());
+Math.random = Math.seed(random2());
+</code></pre>
+<p>This gives you another functionality that JavaScript doesn't have: multiple independent random generators. That is especially important if you want to have multiple repeatable simulations running at the same time.</p>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by ccxvii · 2022-06-23 · <a href="https://stackoverflow.com/a/72732727">original</a></p><p>It's not possible to seed the builtin Math.random function, but it is possible to implement a high quality RNG in Javascript with very little code.</p>
+<p>Javascript numbers are 64-bit floating point precision, which can represent all positive integers less than 2^53. This puts a hard limit to our arithmetic, but within these limits you can still pick parameters for a high quality Lehmer / LCG random number generator.</p>
+<pre><code>function RNG(seed) {
+    var m = 2**35 - 31
+    var a = 185852
+    var s = seed % m
+    return function () {
+        return (s = s * a % m) / m
+    }
+}
+
+Math.random = RNG(Date.now())
+</code></pre>
+<p>If you want even higher quality random numbers, at the cost of being ~10 times slower, you can use BigInt for the arithmetic and pick parameters where m is just able to fit in a double.</p>
+<pre><code>function RNG(seed) {
+    var m_as_number = 2**53 - 111
+    var m = 2n**53n - 111n
+    var a = 5667072534355537n
+    var s = BigInt(seed) % m
+    return function () {
+        return Number(s = s * a % m) / m_as_number
+    }
+}
+</code></pre>
+<p>See this paper by Pierre l'Ecuyer for the parameters used in the above implementations:
+<a href="https://www.ams.org/journals/mcom/1999-68-225/S0025-5718-99-00996-5/S0025-5718-99-00996-5.pdf" rel="noreferrer">https://www.ams.org/journals/mcom/1999-68-225/S0025-5718-99-00996-5/S0025-5718-99-00996-5.pdf</a></p>
+<p>And whatever you do, avoid all the other answers here that use Math.sin!</p>
+</div>
+<p class="meta">Showing 6 of 24 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

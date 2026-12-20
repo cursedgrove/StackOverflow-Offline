@@ -1,0 +1,194 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Warn user before leaving web page with unsaved changes</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Warn user before leaving web page with unsaved changes</h1>
+<p class="meta"><b>489 votes</b> · asked 2011-09-06 by Khan · <span class="tag">javascript</span><span class="tag">forms</span> · <a href="https://stackoverflow.com/questions/7317273/warn-user-before-leaving-web-page-with-unsaved-changes">original on Stack Overflow</a></p>
+<p>I have some pages with forms in my application. </p>
+
+<p>How can I secure the form in such a way that if someone navigates away or closes the browser tab, they should be prompted to to confirm they really want to leave the form with unsaved data?</p>
+
+<div class="ans acc"><p class="meta"><b>722 votes</b> · ✔ accepted answer · by CodeCaster · 2011-09-06 · <a href="https://stackoverflow.com/a/7317311">original</a></p><h3>Short, wrong answer:</h3>
+<p>You can do this by <a href="https://developer.mozilla.org/en-US/docs/Web/Events/beforeunload" rel="noreferrer">handling the <code>beforeunload</code> event and returning a non-null string</a>:</p>
+<pre><code>window.addEventListener(&quot;beforeunload&quot;, function (e) {
+    var confirmationMessage = 'It looks like you have been editing something. '
+                            + 'If you leave before saving, your changes will be lost.';
+
+    (e || window.event).returnValue = confirmationMessage; //Gecko + IE
+    return confirmationMessage; //Gecko + Webkit, Safari, Chrome etc.
+});
+</code></pre>
+<p>The problem with this approach is that <strong>submitting a form is also firing the unload event</strong>. This is fixed easily by adding the a flag that you're submitting a form:</p>
+<pre><code>var formSubmitting = false;
+var setFormSubmitting = function() { formSubmitting = true; };
+
+window.onload = function() {
+    window.addEventListener(&quot;beforeunload&quot;, function (e) {
+        if (formSubmitting) {
+            return undefined;
+        }
+
+        var confirmationMessage = 'It looks like you have been editing something. '
+                                + 'If you leave before saving, your changes will be lost.';
+        
+        (e || window.event).returnValue = confirmationMessage; //Gecko + IE
+        return confirmationMessage; //Gecko + Webkit, Safari, Chrome etc.
+    });
+};
+</code></pre>
+<p>Then calling the setter when submitting:</p>
+<pre><code>&lt;form method=&quot;post&quot; onsubmit=&quot;setFormSubmitting()&quot;&gt;     
+    &lt;input type=&quot;submit&quot; /&gt;
+&lt;/form&gt;
+</code></pre>
+<p>But read on...</p>
+<h3>Long, correct answer:</h3>
+<p>You also don't want to show this message <strong>when the user hasn't changed anything on your forms</strong>. One solution is to use the <code>beforeunload</code> event in combination with a &quot;dirty&quot; flag, which only triggers the prompt if it's really relevant.</p>
+<pre><code>var isDirty = function() { return false; }
+
+window.onload = function() {
+    window.addEventListener(&quot;beforeunload&quot;, function (e) {
+        if (formSubmitting || !isDirty()) {
+            return undefined;
+        }
+        
+        var confirmationMessage = 'It looks like you have been editing something. '
+                                + 'If you leave before saving, your changes will be lost.';
+
+        (e || window.event).returnValue = confirmationMessage; //Gecko + IE
+        return confirmationMessage; //Gecko + Webkit, Safari, Chrome etc.
+    });
+};
+    
+</code></pre>
+<p>Now to implement the <code>isDirty</code> method, there are various approaches.</p>
+<p>You can use <a href="https://stackoverflow.com/a/21061193/266143">jQuery and form serialization</a>, but this approach has some flaws. First you have to alter the code to work on any form (<code>$(&quot;form&quot;).each()</code> will do), but the greatest problem is that jQuery's <code>serialize()</code> will only work on named, non-disabled elements, so changing any disabled or unnamed element will not trigger the dirty flag. <a href="https://stackoverflow.com/questions/4748655/how-to-make-serialize-take-into-account-those-disabled-input-elements/4748748#4748748">There are workarounds for that</a>, like making controls readonly instead of enabling, serializing and then disabling the controls again.</p>
+<p>So events seem the way to go. You can try <a href="https://stackoverflow.com/a/20351967/266143">listening for keypresses</a>. This event has a few issues:</p>
+<ul>
+<li>Won't trigger on checkboxes, radio buttons, or other elements that are being altered through mouse input.</li>
+<li>Will trigger for irrelevant keypresses like the <kbd>Ctrl</kbd> key.</li>
+<li>Won't trigger on values set through JavaScript code.</li>
+<li>Won't trigger on cutting or pasting text through context menus.</li>
+<li>Won't work for virtual inputs like datepickers or checkbox/radiobutton beautifiers which save their value in a hidden input through JavaScript.</li>
+</ul>
+<p>The <a href="https://stackoverflow.com/a/24624820/266143"><code>change</code> event</a> also <a href="https://stackoverflow.com/questions/12580761/hidden-input-change-event">doesn't trigger on values set from JavaScript code</a>, so also won't work for virtual inputs.</p>
+<p><a href="1481152.html">Binding the <code>input</code> event to all <code>input</code>s (and <code>textarea</code>s and <code>select</code>s)</a> on your page <a href="https://stackoverflow.com/questions/17384218/jquery-input-event">won't work on older browsers</a> and, like all event handling solutions mentioned above, doesn't support undo. When a user changes a textbox and then undoes that, or checks and unchecks a checkbox, the form is still considered dirty.</p>
+<p>And when you want to implement more behavior, like ignoring certain elements, you'll have even more work to do.</p>
+<h3>Don't reinvent the wheel:</h3>
+<p>So before you think about implementing those solutions and all required  workarounds, realize you're reinventing the wheel and you're prone to running into problems others have already solved for you.</p>
+<p>If your application already uses jQuery, you may as well use tested, maintained code instead of rolling your own, and use a third-party library for all of this.</p>
+<p><a href="https://github.com/simon-reynolds/jquery.dirty" rel="noreferrer">jquery.dirty</a> (suggested by @troseman in the comments) provides functions for properly detecting whether a form has been changed or not, and preventing the user from leaving the page while displaying a prompt. It also has other useful functions like resetting the form, and setting the current state of the form as the &quot;clean&quot; state. Example usage:</p>
+<pre><code>$(&quot;#myForm&quot;).dirty({preventLeaving: true});
+</code></pre>
+<p>An older, currently abandoned project, is <a href="http://plugins.jquery.com/are-you-sure/" rel="noreferrer">jQuery's Are You Sure? plugin</a>, which also works great; see their <a href="https://web.archive.org/web/20150511230426/http://www.papercut.com/products/free_software/are-you-sure/demo/are-you-sure-demo.html" rel="noreferrer">demo page</a>. Example usage:</p>
+<pre><code>&lt;script src=&quot;jquery.are-you-sure.js&quot;&gt;&lt;/script&gt;
+
+&lt;script&gt;
+  $(function() {
+    $('#myForm').areYouSure(
+      {
+        message: 'It looks like you have been editing something. '
+               + 'If you leave before saving, your changes will be lost.'
+      }
+    );
+  });
+  
+&lt;/script&gt;
+</code></pre>
+<h3>Custom messages not supported everywhere</h3>
+<p>Do note that <a href="https://stackoverflow.com/questions/5398772/firefox-4-onbeforeunload-custom-message">since 2011 already, Firefox 4</a> didn't support custom messages in this dialog. As of april 2016, Chrome 51 is being rolled out <a href="https://developers.google.com/web/updates/2016/04/chrome-51-deprecations?hl=en" rel="noreferrer">in which custom messages are also being removed</a>.</p>
+<p>Some alternatives exist elsewhere on this site, but I think a dialog like this is clear enough:</p>
+<blockquote>
+<p><strong>Do you want to leave this site?</strong></p>
+<p>Changes you made may not be saved.</p>
+<p><kbd>Leave</kbd> <kbd>Stay</kbd></p>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>82 votes</b> · by Paul Annesley · 2011-09-06 · <a href="https://stackoverflow.com/a/7317300">original</a></p><p>Check out the JavaScript <a href="https://developer.mozilla.org/en/DOM/window.onbeforeunload" rel="noreferrer">onbeforeunload event</a>.  It's non-standard JavaScript introduced by Microsoft, however it works in most browsers and <a href="http://msdn.microsoft.com/en-us/library/ms536907(VS.85).aspx" rel="noreferrer">their onbeforeunload documentation</a> has more information and examples.</p>
+</div>
+<div class="ans"><p class="meta"><b>46 votes</b> · by Eli Grey · 2018-01-13 · <a href="https://stackoverflow.com/a/48238659">original</a></p><p>Universal solution requiring no configuration that automatically detects all input modification, including contenteditable elements:</p>
+<pre><code>&quot;use strict&quot;;
+(() =&gt; {
+const modified_inputs = new Set;
+const defaultValue = &quot;defaultValue&quot;;
+// store default values
+addEventListener(&quot;beforeinput&quot;, (evt) =&gt; {
+    const target = evt.target;
+    if (!(defaultValue in target || defaultValue in target.dataset)) {
+        target.dataset[defaultValue] = (&quot;&quot; + (target.value || target.textContent)).trim();
+    }
+});
+// detect input modifications
+addEventListener(&quot;input&quot;, (evt) =&gt; {
+    const target = evt.target;
+    let original;
+    if (defaultValue in target) {
+        original = target[defaultValue];
+    } else {
+        original = target.dataset[defaultValue];
+    }
+    if (original !== (&quot;&quot; + (target.value || target.textContent)).trim()) {
+        if (!modified_inputs.has(target)) {
+            modified_inputs.add(target);
+        }
+    } else if (modified_inputs.has(target)) {
+        modified_inputs.delete(target);
+    }
+});
+// clear modified inputs upon form submission
+addEventListener(&quot;submit&quot;, (evt) =&gt; {
+    modified_inputs.clear();
+    // to prevent the warning from happening, it is advisable
+    // that you clear your form controls back to their default
+    // state with evt.target.reset() or form.reset() after submission
+});
+// warn before closing if any inputs are modified
+addEventListener(&quot;beforeunload&quot;, (evt) =&gt; {
+    if (modified_inputs.size) {
+        const unsaved_changes_warning = &quot;Changes you made may not be saved.&quot;;
+        evt.returnValue = unsaved_changes_warning;
+        return unsaved_changes_warning;
+    }
+});
+})();
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>40 votes</b> · by Wasim A. · 2014-01-11 · <a href="https://stackoverflow.com/a/21061193">original</a></p><p>via jquery</p>
+
+<pre><code>$('#form').data('serialize',$('#form').serialize()); // On load save form current state
+
+$(window).bind('beforeunload', function(e){
+    if($('#form').serialize()!=$('#form').data('serialize'))return true;
+    else e=null; // i.e; if form state change show warning box, else don't show it.
+});
+</code></pre>
+
+<p>You can Google JQuery Form Serialize function, this will collect all form inputs and save it in array.  I guess this explain is enough :)</p>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by Eerik Sven Puudist · 2018-09-27 · <a href="https://stackoverflow.com/a/52542866">original</a></p><p>Built on top of <a href="https://stackoverflow.com/a/21061193/9035706">Wasim A.'s</a> excellent idea to use serialization. The problem there was that the warning was also shown when the form was being submitted. This has been fixed here.</p>
+
+<pre><code>var isSubmitting = false
+
+$(document).ready(function () {
+    $('form').submit(function(){
+        isSubmitting = true
+    })
+
+    $('form').data('initial-state', $('form').serialize());
+
+    $(window).on('beforeunload', function() {
+        if (!isSubmitting &amp;&amp; $('form').serialize() != $('form').data('initial-state')){
+            return 'You have unsaved changes which will not be saved.'
+        }
+    });
+})
+</code></pre>
+
+<p>It has been tested in Chrome and IE 11.</p>
+</div>
+<div class="ans"><p class="meta"><b>17 votes</b> · by spencer.sm · 2016-11-07 · <a href="https://stackoverflow.com/a/40476717">original</a></p><p>The following one-liner has worked for me.</p>
+
+<pre><code>window.onbeforeunload = s =&gt; modified ? "" : null;
+</code></pre>
+
+<p>Just set <code>modified</code> to <strong>true</strong> or <strong>false</strong> depending on the state of your application.</p>
+</div>
+<p class="meta">Showing 6 of 20 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

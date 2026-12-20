@@ -1,0 +1,150 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Service worker is caching files but fetch event is never fired</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Service worker is caching files but fetch event is never fired</h1>
+<p class="meta"><b>60 votes</b> · asked 2015-12-07 by srhise · <span class="tag">javascript</span><span class="tag">google-chrome</span><span class="tag">service-worker</span><span class="tag">progressive-web-apps</span> · <a href="https://stackoverflow.com/questions/34147562/service-worker-is-caching-files-but-fetch-event-is-never-fired">original on Stack Overflow</a></p>
+<p>I have just attempted to implement service workers to cache some JSON files and other assets on a static site (running on localhost chrome Version 47.0.2526.73 (64-bit)). Using cache.addAll() I have added my files to the cache, and when I open the resources tab in chrome, and click on cache storage, all the files are listed. </p>
+
+<p><a href="https://i.sstatic.net/SBp4R.png" rel="noreferrer"><img src="https://i.sstatic.net/SBp4R.png" alt="screenshot json files shown in cache"></a></p>
+
+<p>The issue I am having is that my service worker is listed as "activated" and "running" in chrome://service-worker-internals however, I cannot determine if the worker is actually intercepting the requests and serving up the cached files. I have added the event listener and even when I console log the event in the service workers dev tools instance, it never hits the break point: </p>
+
+<pre><code>this.addEventListener('install', function(event) {
+  event.waitUntil(
+    caches.open('v1').then(function(cache) {
+      console.log(cache);
+      return cache.addAll([
+        '/json/0.json',
+        '/json/1.json',
+        '/json/3.json',
+        '/json/4.json',
+        '/json/5.json',
+      ]);
+    })
+  );
+});
+
+this.addEventListener('fetch', function(event) {
+  console.log(event);
+  var response;
+  event.respondWith(caches.match(event.request).catch(function() {
+    return fetch(event.request);
+  }).then(function(r) {
+    response = r;
+    caches.open('v1').then(function(cache) {
+      cache.put(event.request, response);
+    });
+    return response.clone();
+  }).catch(function() {
+  }));
+});
+</code></pre>
+
+<p>Basically I am running through things exactly as described in HTML5 rocks service workers intro, but I am pretty sure that my assets aren't being served from the cache. I've noted that assets served up from a service worker are noted as such in the network tab of devtools in the size column by indicating 'from service workers'.</p>
+
+<p>It just seems as if my code is no different than the examples but it's not ever hitting the fetch event for some reason. Gist of my code: <a href="https://gist.github.com/srhise/c2099b347f68b958884d" rel="noreferrer">https://gist.github.com/srhise/c2099b347f68b958884d</a></p>
+
+<div class="ans acc"><p class="meta"><b>95 votes</b> · ✔ accepted answer · by Stephen Archer · 2016-09-20 · <a href="https://stackoverflow.com/a/39606127">original</a></p><p>After looking at your gist and your question, I think your issue is with scoping.</p>
+
+<p>From what I've determined with service workers(at least with static files), the service worker only has a maximum scope of the directory it is in. That is to say, it can't load files/requests/responses that are pulled from a location at or above its structure, only below.</p>
+
+<p>For example, /js/service-worker.js will only be able to load files in /js/{dirName}/.</p>
+
+<p>Therefore, if you change the location of your service worker to the root of your web project, the fetch event should fire and your assets should load from cache.</p>
+
+<p>So something like /service-worker.js, which should be able to access the /json directory, since it is deeper than the service-worker.js file.</p>
+
+<p>This is further explained here, in the "Register A service worker" section. <a href="https://developers.google.com/web/fundamentals/getting-started/primers/service-workers" rel="noreferrer">https://developers.google.com/web/fundamentals/getting-started/primers/service-workers</a></p>
+</div>
+<div class="ans"><p class="meta"><b>37 votes</b> · by garviand · 2018-02-14 · <a href="https://stackoverflow.com/a/48792264">original</a></p><p>I struggled with this for a long time, and I think the documentation related to the matter is seriously lacking. In my experience, there is a very important distinction:</p>
+
+<p>The service worker can only intercept fetch events if it is in or above the scope of the <em>URL it is accessed from</em>.</p>
+
+<p>For example, my sw.js file was located at <code>/static/sw.js</code>. When accessing my site's root at <code>/</code> and attempting to intercept fetch events to js files in <code>/static/js/common.js</code>, the fetch events were not intercepted, even though the scope of my service worker was <code>/static/</code> and the js file was in <code>/static/js/</code>.</p>
+
+<p>Once I moved my sw.js file to the top-level scope <code>/sw.js</code>, the fetch events were all intercepted. This is because the scope of the page I was accessing with my browser <code>/</code> was the same as the scope of my sw.js file <code>/</code>.</p>
+
+<p>Please let me know if this clears things up for people, or if I am incorrect!</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Kinlan · 2015-12-08 · <a href="https://stackoverflow.com/a/34155302">original</a></p><p>The exact code in the HTML5Rocks article is</p>
+
+<pre><code>self.addEventListener('fetch', function(event) {
+  event.respondWith(
+    caches.match(event.request)
+      .then(function(response) {
+        // Cache hit - return response
+        if (response) {
+          return response;
+        }
+
+        // IMPORTANT: Clone the request. A request is a stream and
+        // can only be consumed once. Since we are consuming this
+        // once by cache and once by the browser for fetch, we need
+        // to clone the response
+        var fetchRequest = event.request.clone();
+
+        return fetch(fetchRequest).then(
+          function(response) {
+            // Check if we received a valid response
+            if(!response || response.status !== 200 || response.type !== 'basic') {
+              return response;
+            }
+
+            // IMPORTANT: Clone the response. A response is a stream
+            // and because we want the browser to consume the response
+            // as well as the cache consuming the response, we need
+            // to clone it so we have 2 stream.
+            var responseToCache = response.clone();
+
+            caches.open(CACHE_NAME)
+              .then(function(cache) {
+                cache.put(event.request, responseToCache);
+              });
+
+            return response;
+          }
+        );
+      })
+    );
+});
+</code></pre>
+
+<p>The biggest thing that I can see is that you are not cloning the <code>request</code> from the fetch, you need to clone it because it is read twice, once when being used to access the network (in the <code>fetch</code>) and once when being used as the key to the cache.</p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Salva · 2016-01-05 · <a href="https://stackoverflow.com/a/34608364">original</a></p><p>If you don't see the mark <code>from service worker</code> then your page is not <strong>controlled</strong> by the service worker yet (you can check by inspecting <code>navigator.serviceWorker.controller</code> in the client page). The default behaviour for a page is to become controlled the next time you visit it after SW activation so you have two options:</p>
+
+<ul>
+<li>Refresh the page after registration.</li>
+<li>Use <code>self.skipWaiting()</code> and <code>self.clients.claim()</code> methods during installation and activation respectively to force the service worker to take control of the clients ASAP.</li>
+</ul>
+
+<p>Look at the <a href="https://serviceworke.rs" rel="nofollow">Service Worker Cookbook</a>, it includes an <a href="https://serviceworke.rs/json-cache_service-worker_doc.html" rel="nofollow">JSON cache recipe</a>.</p>
+
+<p>Once you fix the problem with control, you need to fix your handler. I think you want to apply a policy of <em>cache-first</em>. If not in cache, then go to network and fill the cache. To do that:</p>
+
+<pre><code>self.onfetch = function (event) {
+  var req = event.request;
+  return event.respondWith(function cacheFirst() {
+    // Open your cache.
+    return self.caches.open('v1').then(function (cache) {
+      // Check if the request is in there.
+      return cache.match(req).then(function (res) {
+        // If not match, there is no rejection but an undefined response.
+        if (!res) {
+          // Go to network.
+          return fetch(req.clone()).then(function (res) {
+            // Put in cache and return the network response.
+            return cache.put(req, res.clone()).then(function () {
+              return res;
+            });
+          });
+        }
+        return res;
+      });
+    });
+  });
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>-2 votes</b> · by Taras · 2019-07-23 · <a href="https://stackoverflow.com/a/57169676">original</a></p><p>I had same problem when I used sw.js with Django Framework. 
+<a href="https://stackoverflow.com/questions/38696595/django-and-service-workers-serve-sw-js-at-applications-root-url">Here</a> I've found solution.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

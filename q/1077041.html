@@ -1,0 +1,345 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Refresh image with a new one at the same url</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/images-and-galleries.html">Images and galleries</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Refresh image with a new one at the same url</h1>
+<p class="meta"><b>476 votes</b> · asked 2009-07-02 by QueueHammer · <span class="tag">javascript</span><span class="tag">image</span><span class="tag">url</span><span class="tag">refresh</span> · <a href="https://stackoverflow.com/questions/1077041/refresh-image-with-a-new-one-at-the-same-url">original on Stack Overflow</a></p>
+<p>I am accessing a link on my site that will provide a new image each time it is accessed.</p>
+
+<p>The issue I am running into is that if I try to load the image in the background and then update the one on the page, the image doesn't change--though it is updated when I reload the page.</p>
+
+<pre><code>var newImage = new Image();
+newImage.src = "http://localhost/image.jpg";
+
+function updateImage()
+{
+if(newImage.complete) {
+    document.getElementById("theText").src = newImage.src;
+    newImage = new Image();
+    number++;
+    newImage.src = "http://localhost/image/id/image.jpg?time=" + new Date();
+}
+
+    setTimeout(updateImage, 1000);
+}
+</code></pre>
+
+<p>Headers as FireFox sees them:</p>
+
+<pre><code>HTTP/1.x 200 OK
+Cache-Control: no-cache, must-revalidate
+Pragma: no-cache
+Transfer-Encoding: chunked
+Content-Type: image/jpeg
+Expires: Fri, 30 Oct 1998 14:19:41 GMT
+Server: Microsoft-HTTPAPI/1.0
+Date: Thu, 02 Jul 2009 23:06:04 GMT
+</code></pre>
+
+<p>I need to force a refresh of just that image on the page. Any ideas?</p>
+
+<div class="ans acc"><p class="meta"><b>4 votes</b> · ✔ accepted answer · by QueueHammer · 2009-08-17 · <a href="https://stackoverflow.com/a/1288555">original</a></p><p>What I ended up doing was having the server map any request for an image at that directory to the source that I was trying to update. I then had my timer append a number onto the end of the name so the DOM would see it as a new image and load it.</p>
+
+<p>E.g.</p>
+
+<pre><code>http://localhost/image.jpg
+//and
+http://localhost/image01.jpg
+</code></pre>
+
+<p>will request the same image generation code but it will look like different images to the browser.</p>
+
+<pre><code>var newImage = new Image();
+newImage.src = "http://localhost/image.jpg";
+var count = 0;
+function updateImage()
+{
+    if(newImage.complete) {
+        document.getElementById("theText").src = newImage.src;
+        newImage = new Image();
+        newImage.src = "http://localhost/image/id/image" + count++ + ".jpg";
+    }
+    setTimeout(updateImage, 1000);
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>443 votes</b> · by Paolo Bergantino · 2009-07-02 · <a href="https://stackoverflow.com/a/1077051">original</a></p><p>Try adding a cachebreaker at the end of the url:</p>
+
+<pre><code>newImage.src = "http://localhost/image.jpg?" + new Date().getTime();
+</code></pre>
+
+<p>This will append the current timestamp automatically when you are creating the image, and it will make the browser look again for the image instead of retrieving the one in the cache.</p>
+</div>
+<div class="ans"><p class="meta"><b>298 votes</b> · by Doin · 2014-03-15 · <a href="https://stackoverflow.com/a/22429796">original</a></p><p>I've seen a lot of variation in answers for how to do this, so I thought I'd summarize them here (plus add a 4th method of my own invention):</p>
+<hr />
+<h2>(1)  Add a unique cache-busting query parameter to the URL, such as:</h2>
+<pre><code>newImage.src = &quot;image.jpg?t=&quot; + new Date().getTime();
+</code></pre>
+<p><strong>Pros:</strong> 100% reliable, quick &amp; easy to understand and implement.</p>
+<p><strong>Cons:</strong> Bypasses caching altogether, meaning unnecessary delays and bandwidth use whenever the image <em>doesn't</em> change between views. Will potentially fill browser cache (and any intermediate caches) with many, many copies of exactly the same image! Also, requires modifying image URL.</p>
+<p><strong>When to use:</strong> Use when image is constantly changing, such as for a live webcam feed.  If you use this method, <em>make sure to serve the images themselves with <code>Cache-control: no-cache</code> HTTP headers!!!</em>  (Often this can be set up using a .htaccess file).  Otherwise you'll be progressively filling caches up with old versions of the image!</p>
+<hr />
+<h2>(2) Add query parameter to the URL that changes only when the file does, e.g.:</h2>
+<pre><code>echo '&lt;img src=&quot;image.jpg?m=' . filemtime('image.jpg') . '&quot;&gt;';
+</code></pre>
+<p>(That's PHP server-side code, but the important point here is just that a ?m=<em>[file last-modified time]</em> querystring is appended to the filename).</p>
+<p><strong>Pros:</strong> 100% reliable, quick &amp; easy to understand and implement, <em>and</em> preserves caching advantages perfectly.</p>
+<p><strong>Cons:</strong> Requires modifying the image URL.  Also, a little more work for the server - it has to get access to the file-last-modified time.  Also, requires server-side information, so not suitable for a purely client-side-only solution to check for a refreshed image.</p>
+<p><strong>When to use:</strong> When you want to cache images, but may need to update them at the server end from time to time without changing the filename itself. AND when you can easily ensure that the correct querystring is added to every image instance in your HTML.</p>
+<hr />
+<h2>(3) Serve your images with the header <code>Cache-control: max-age=0, must-revalidate</code>, and add a unique <em>memcache</em>-busting fragment identifier to the URL, such as:</h2>
+<pre><code>newImage.src = &quot;image.jpg#&quot; + new Date().getTime();
+</code></pre>
+<p>The idea here is that the cache-control header puts images in the browser cache, but immediately markes them stale, so that and every time they are re-displayed the browser must check with the server to see if they've changed.  This ensures that the browser's <em>HTTP cache</em> always returns the latest copy of the image.  However, browsers will often re-use an in-memory copy of an image if they have one, and not even check their HTTP cache in that case.  To prevent this, a fragment identifier is used:  Comparison of in-memory image <code>src</code>'s includes the fragment identifier, but it gets stripped of before querying the HTTP cache. (So, e.g., <code>image.jpg#A</code> and <code>image.jpg#B</code> might both be displayed from the <code>image.jpg</code> entry in the browser's HTTP cache, but <code>image.jpg#B</code> would never be displayed using in-memory retained image data from when <code>image.jpg#A</code> was last displayed).</p>
+<p><strong>Pros:</strong> Makes proper use of HTTP caching mechanisms, and uses cached images if they haven't changed.  Works for servers that choke on a querystring added to a static image URL (since servers never see fragment identifiers - they're for the browsers' own use only).</p>
+<p><strong>Cons:</strong> Relies on somewhat dubious (or at least poorly documented) behaviour of browsers, in regard to images with fragment identifiers in their URLs (However, I've tested this successfully in FF27, Chrome33, and IE11).  Does still send a revalidation request to the server for every image view, which may be overkill if images only change rarely and/or latency is a big issue (since you need to wait for the revalidation response even when the cached image is still good).  Requires modifying image URLs.</p>
+<p><strong>When to use:</strong> Use when images may change frequently, or need to be refreshed intermittently by the client without server-side script involvement, but where you still want the advantage of caching.  For example, polling a live webcam that updates an image irregularly every few minutes.  Alternatively, use instead of (1) or (2) if your server doesn't allow querystrings on static image URLs.</p>
+<p><em><strong>[EDIT 2021: No longer works on recent Chrome &amp; Edge: The internal memcache in those browsers now ignores fragment identifiers (maybe since the switch to the Blink engine?).  But see method (4) below, it's now MUCH easier on those two browsers specifically, so consider combining this method with a simplified version of (4) to cover those two browsers].</strong></em></p>
+<hr />
+<h2>(4) Forcibly refresh a particular image using Javascript, by first loading it into a hidden <code>&lt;iframe&gt;</code> and then calling <code>location.reload(true)</code> on the iframe's <code>contentWindow</code>.</h2>
+<p>The steps are:</p>
+<ul>
+<li><p>Load the image to be refreshed into a hidden iframe.  <em><strong>[EDIT 2021: For Chrome and Edge, load a HTML page with an <code>&lt;img&gt;</code> tag, not the raw image file].</strong></em> This is just a setup step - it can be done long in advance the actual refresh, if desired.  It doesn't even matter if the image fails to load at this stage!</p>
+</li>
+<li><p><em><strong>[EDIT 2021: This step is now unnecessary in recent Chrome and Edge].</strong></em> Once that's done, blank out all copies of that image on your page(s) or anywhere in any DOM nodes (even off-page ones stored in javascript variables).  This is necessary because the browser may otherwise display the image from a stale in-memory copy (IE11 especially does this):  You need to ensure all <em>in-memory</em> copies are cleared, before refreshing the HTTP cache.  If other javascript code is running asynchronously, you may also need to prevent that code from creating new copies of the to-be-refreshed image in the meantime.</p>
+</li>
+<li><p>Call <code>iframe.contentWindow.location.reload(true)</code>.  The <code>true</code> forces a cache bypass, reloading directly from the server and overwriting the existing cached copy.</p>
+</li>
+<li><p><em><strong>[EDIT 2021: This step is now unnecessary in recent Chrome and Edge - on those browsers, existing images will just automatically update themselves after the previous step!]</strong></em> Once it's finished <em>re</em>-loading, restore the blanked images.  They should now display the fresh version from the server!</p>
+</li>
+</ul>
+<p>For same-domain images, you can load the image into the iframe directly.  <em><strong>[EDIT 2021: Not on Chrome, Edge].</strong></em> For cross-domain images, you have to instead load a HTML page <em>from your domain</em> that contains the image in an <code>&lt;img&gt;</code> tag, otherwise you'll get an &quot;Access Denied&quot; error when trying to call <code>iframe.contentWindow.reload(...)</code>. <em><strong>[Do this for Chrome &amp; Edge also].</strong></em></p>
+<p><strong>Pros:</strong> Works just like the image.reload() function you <em>wish</em> the DOM had! Allows images to by cached normally (even with in-the-future expiry dates if you want them, thus avoiding frequent revalidation).  Allows you to refresh a particular image without altering the URLs for that image on the current page, or on any other pages, using only client-side code.</p>
+<p><strong>Cons:</strong> Relies on Javascript.  Not 100% guaranteed to work properly in every browser (I've tested this successfully in FF27, Chrome33, and IE11 though).  Very complicated relative to the other methods. <em><strong>[EDIT 2021: Unless you only need recent Chrome &amp; Edge support, in which case it's very much simpler].</strong></em></p>
+<p><strong>When to use:</strong> When you have a collection of basically static images that you'd like cached, but you still need to be able to update them occasionally and get immediate visual feedback that the update took place.  (Especially when just refreshing the whole browser page wouldn't work, as in some web apps built on AJAX for example).  And when methods (1)-(3) aren't feasible because (for whatever reason) you can't change all the URLs that might potentially display the image you need to have updated.  (Note that using those 3 methods the image will be refreshed, but if <em>another</em> page then tries to displays that image <em>without</em> the appropriate querystring or fragment identifier, it may show an older version instead).</p>
+<p>The details of implementing this in a fairy robust and flexible manner are given below:</p>
+<p>Let's assume your website contains a blank 1x1 pixel .gif at the URL path <code>/img/1x1blank.gif</code>, and also has the following one-line PHP script (only required for applying forced refresh to <em>cross-domain</em> images, and can be rewritten in any server-side scripting language, of course) at the URL path <code>/echoimg.php</code>:</p>
+<pre><code>&lt;img src=&quot;&lt;?=htmlspecialchars(@$_GET['src'],ENT_COMPAT|ENT_HTML5,'UTF-8')?&gt;&quot;&gt;
+</code></pre>
+<p>Then, here's a realistic implementation of how you might do all this in Javascript.  It looks a bit complicated, but there's a lot of comments, and the important function is just forceImgReload() - the first two just blank and un-blank images, and should be designed to work efficiently with your own HTML, so code them as works best for you; much of the complications in them may be unnecessary for your website:</p>
+<pre><code>// This function should blank all images that have a matching src, by changing their src property to /img/1x1blank.gif.
+// ##### You should code the actual contents of this function according to your page design, and what images there are on them!!! #####
+// Optionally it may return an array (or other collection or data structure) of those images affected.
+// This can be used by imgReloadRestore() to restore them later, if that's an efficient way of doing it (otherwise, you don't need to return anything).
+// NOTE that the src argument here is just passed on from forceImgReload(), and MAY be a relative URI;
+// However, be aware that if you're reading the src property of an &lt;img&gt; DOM object, you'll always get back a fully-qualified URI,
+// even if the src attribute was a relative one in the original HTML.  So watch out if trying to compare the two!
+// NOTE that if your page design makes it more efficient to obtain (say) an image id or list of ids (of identical images) *first*, and only then get the image src,
+// you can pass this id or list data to forceImgReload() along with (or instead of) a src argument: just add an extra or replacement parameter for this information to
+// this function, to imgReloadRestore(), to forceImgReload(), and to the anonymous function returned by forceImgReload() (and make it overwrite the earlier parameter variable from forceImgReload() if truthy), as appropriate.
+function imgReloadBlank(src)
+{
+  // ##### Everything here is provisional on the way the pages are designed, and what images they contain; what follows is for example purposes only!
+  // ##### For really simple pages containing just a single image that's always the one being refreshed, this function could be as simple as just the one line:
+  // ##### document.getElementById(&quot;myImage&quot;).src = &quot;/img/1x1blank.gif&quot;;
+
+  var blankList = [],
+      fullSrc = /* Fully qualified (absolute) src - i.e. prepend protocol, server/domain, and path if not present in src */,
+      imgs, img, i;
+
+  for each (/* window accessible from this one, i.e. this window, and child frames/iframes, the parent window, anything opened via window.open(), and anything recursively reachable from there */)
+  {
+    // get list of matching images:
+    imgs = theWindow.document.body.getElementsByTagName(&quot;img&quot;);
+    for (i = imgs.length; i--;) if ((img = imgs[i]).src===fullSrc)  // could instead use body.querySelectorAll(), to check both tag name and src attribute, which would probably be more efficient, where supported
+    {
+      img.src = &quot;/img/1x1blank.gif&quot;;  // blank them
+      blankList.push(img);            // optionally, save list of blanked images to make restoring easy later on
+    }
+  }
+
+  for each (/* img DOM node held only by javascript, for example in any image-caching script */) if (img.src===fullSrc)
+  {
+    img.src = &quot;/img/1x1blank.gif&quot;;   // do the same as for on-page images!
+    blankList.push(img);
+  }
+
+  // ##### If necessary, do something here that tells all accessible windows not to create any *new* images with src===fullSrc, until further notice,
+  // ##### (or perhaps to create them initially blank instead and add them to blankList).
+  // ##### For example, you might have (say) a global object window.top.blankedSrces as a propery of your topmost window, initially set = {}.  Then you could do:
+  // #####
+  // #####     var bs = window.top.blankedSrces;
+  // #####     if (bs.hasOwnProperty(src)) bs[src]++; else bs[src] = 1;
+  // #####
+  // ##### And before creating a new image using javascript, you'd first ensure that (blankedSrces.hasOwnProperty(src)) was false...
+  // ##### Note that incrementing a counter here rather than just setting a flag allows for the possibility that multiple forced-reloads of the same image are underway at once, or are overlapping.
+
+  return blankList;   // optional - only if using blankList for restoring back the blanked images!  This just gets passed in to imgReloadRestore(), it isn't used otherwise.
+}
+
+
+
+
+// This function restores all blanked images, that were blanked out by imgReloadBlank(src) for the matching src argument.
+// ##### You should code the actual contents of this function according to your page design, and what images there are on them, as well as how/if images are dimensioned, etc!!! #####
+function imgReloadRestore(src,blankList,imgDim,loadError);
+{
+  // ##### Everything here is provisional on the way the pages are designed, and what images they contain; what follows is for example purposes only!
+  // ##### For really simple pages containing just a single image that's always the one being refreshed, this function could be as simple as just the one line:
+  // ##### document.getElementById(&quot;myImage&quot;).src = src;
+
+  // ##### if in imgReloadBlank() you did something to tell all accessible windows not to create any *new* images with src===fullSrc until further notice, retract that setting now!
+  // ##### For example, if you used the global object window.top.blankedSrces as described there, then you could do:
+  // #####
+  // #####     var bs = window.top.blankedSrces;
+  // #####     if (bs.hasOwnProperty(src)&amp;&amp;--bs[src]) return; else delete bs[src];  // return here means don't restore until ALL forced reloads complete.
+
+  var i, img, width = imgDim&amp;&amp;imgDim[0], height = imgDim&amp;&amp;imgDim[1];
+  if (width) width += &quot;px&quot;;
+  if (height) height += &quot;px&quot;;
+
+  if (loadError) {/* If you want, do something about an image that couldn't load, e.g: src = &quot;/img/brokenImg.jpg&quot;; or alert(&quot;Couldn't refresh image from server!&quot;); */}
+
+  // If you saved &amp; returned blankList in imgReloadBlank(), you can just use this to restore:
+
+  for (i = blankList.length; i--;)
+  {
+    (img = blankList[i]).src = src;
+    if (width) img.style.width = width;
+    if (height) img.style.height = height;
+  }
+}
+
+
+
+
+// Force an image to be reloaded from the server, bypassing/refreshing the cache.
+// due to limitations of the browser API, this actually requires TWO load attempts - an initial load into a hidden iframe, and then a call to iframe.contentWindow.location.reload(true);
+// If image is from a different domain (i.e. cross-domain restrictions are in effect, you must set isCrossDomain = true, or the script will crash!
+// imgDim is a 2-element array containing the image x and y dimensions, or it may be omitted or null; it can be used to set a new image size at the same time the image is updated, if applicable.
+// if &quot;twostage&quot; is true, the first load will occur immediately, and the return value will be a function
+// that takes a boolean parameter (true to proceed with the 2nd load (including the blank-and-reload procedure), false to cancel) and an optional updated imgDim.
+// This allows you to do the first load early... for example during an upload (to the server) of the image you want to (then) refresh.
+function forceImgReload(src, isCrossDomain, imgDim, twostage)
+{
+  var blankList, step = 0,                                // step: 0 - started initial load, 1 - wait before proceeding (twostage mode only), 2 - started forced reload, 3 - cancelled
+      iframe = window.document.createElement(&quot;iframe&quot;),   // Hidden iframe, in which to perform the load+reload.
+      loadCallback = function(e)                          // Callback function, called after iframe load+reload completes (or fails).
+      {                                                   // Will be called TWICE unless twostage-mode process is cancelled. (Once after load, once after reload).
+        if (!step)  // initial load just completed.  Note that it doesn't actually matter if this load succeeded or not!
+        {
+          if (twostage) step = 1;  // wait for twostage-mode proceed or cancel; don't do anything else just yet
+          else { step = 2; blankList = imgReloadBlank(src); iframe.contentWindow.location.reload(true); }  // initiate forced-reload
+        }
+        else if (step===2)   // forced re-load is done
+        {
+          imgReloadRestore(src,blankList,imgDim,(e||window.event).type===&quot;error&quot;);    // last parameter checks whether loadCallback was called from the &quot;load&quot; or the &quot;error&quot; event.
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        }
+      }
+  iframe.style.display = &quot;none&quot;;
+  window.parent.document.body.appendChild(iframe);    // NOTE: if this is done AFTER setting src, Firefox MAY fail to fire the load event!
+  iframe.addEventListener(&quot;load&quot;,loadCallback,false);
+  iframe.addEventListener(&quot;error&quot;,loadCallback,false);
+  iframe.src = (isCrossDomain ? &quot;/echoimg.php?src=&quot;+encodeURIComponent(src) : src);  // If src is cross-domain, script will crash unless we embed the image in a same-domain html page (using server-side script)!!!
+  return (twostage
+    ? function(proceed,dim)
+      {
+        if (!twostage) return;
+        twostage = false;
+        if (proceed)
+        {
+          imgDim = (dim||imgDim);  // overwrite imgDim passed in to forceImgReload() - just in case you know the correct img dimensions now, but didn't when forceImgReload() was called.
+          if (step===1) { step = 2; blankList = imgReloadBlank(src); iframe.contentWindow.location.reload(true); }
+        }
+        else
+        {
+          step = 3;
+          if (iframe.contentWindow.stop) iframe.contentWindow.stop();
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        }
+      }
+    : null);
+}
+</code></pre>
+<p>Then, to force a refresh of an image located on the same domain as your page, you can just do:</p>
+<pre><code>forceImgReload(&quot;myimage.jpg&quot;);
+</code></pre>
+<p>To refresh an image from somewhere else (cross-domain):</p>
+<pre><code>forceImgReload(&quot;http://someother.server.com/someimage.jpg&quot;, true);
+</code></pre>
+<p>A more advanced application might be to reload an image after uploading a new version to your server, preparing the initial stage of the reload process simultaneous with the upload, to minimize the visible reload delay to the user.  If you're doing the upload via AJAX, and the server is returning a very simple JSON array [success, width, height] then your code might look something like this:</p>
+<pre><code>// fileForm is a reference to the form that has a the &lt;input typ=&quot;file&quot;&gt; on it, for uploading.
+// serverURL is the url at which the uploaded image will be accessible from, once uploaded.
+// The response from uploadImageToServer.php is a JSON array [success, width, height]. (A boolean and two ints).
+function uploadAndRefreshCache(fileForm, serverURL)
+{
+  var xhr = new XMLHttpRequest(),
+      proceedWithImageRefresh = forceImgReload(serverURL, false, null, true);
+  xhr.addEventListener(&quot;load&quot;, function(){ var arr = JSON.parse(xhr.responseText); if (!(arr&amp;&amp;arr[0])) { proceedWithImageRefresh(false); doSomethingOnUploadFailure(...); } else { proceedWithImageRefresh(true,[arr[1],ar[2]]); doSomethingOnUploadSuccess(...); }});
+  xhr.addEventListener(&quot;error&quot;, function(){ proceedWithImageRefresh(false); doSomethingOnUploadError(...); });
+  xhr.addEventListener(&quot;abort&quot;, function(){ proceedWithImageRefresh(false); doSomethingOnUploadAborted(...); });
+  // add additional event listener(s) to track upload progress for graphical progress bar, etc...
+  xhr.open(&quot;post&quot;,&quot;uploadImageToServer.php&quot;);
+  xhr.send(new FormData(fileForm));
+}
+</code></pre>
+<hr />
+<p>A final note:  Although this topic is about images, it potentially applies to other kinds of files or resources also.  For example, preventing the use of stale script or css files, or perhaps even refreshing updated PDF documents (using (4) only if set up to open in-browser).  Method (4) might require some changes to the above javascript, in these cases.</p>
+</div>
+<div class="ans"><p class="meta"><b>224 votes</b> · by Aya · 2012-03-30 · <a href="https://stackoverflow.com/a/9943419">original</a></p><p>As an alternative to...</p>
+
+<pre><code>newImage.src = "http://localhost/image.jpg?" + new Date().getTime();
+</code></pre>
+
+<p>...it seems that...</p>
+
+<pre><code>newImage.src = "http://localhost/image.jpg#" + new Date().getTime();
+</code></pre>
+
+<p>...is sufficient to fool the browser cache without bypassing any upstream caches, assuming you returned the correct <code>Cache-Control</code> headers. Although you can use...</p>
+
+<pre><code>Cache-Control: no-cache, must-revalidate
+</code></pre>
+
+<p>...you lose the benefits of the <code>If-Modified-Since</code> or <code>If-None-Match</code> headers, so something like...</p>
+
+<pre><code>Cache-Control: max-age=0, must-revalidate
+</code></pre>
+
+<p>...should prevent the browser from re-downloading the entire image if it hasn't actually changed. Tested and working on IE, Firefox, and Chrome. Annoyingly it fails on Safari unless you use...</p>
+
+<pre><code>Cache-Control: no-store
+</code></pre>
+
+<p>...although this still may be preferable to filling upstream caches with hundreds of identical images, particularly when they're running on your own server. ;-)</p>
+
+<p><strong>Update</strong> (2014-09-28): Nowadays it looks like <code>Cache-Control: no-store</code> is needed for Chrome as well.</p>
+</div>
+<div class="ans"><p class="meta"><b>48 votes</b> · by Laurent Payot · 2021-02-22 · <a href="https://stackoverflow.com/a/66312176">original</a></p><p><strong>2021 ANSWER</strong>: You can simply use <a href="https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API" rel="noreferrer">fetch</a> with the <a href="https://developer.mozilla.org/en-US/docs/Web/API/Request/cache" rel="noreferrer">cache option</a> set to <code>'reload'</code> to update the cache:</p>
+<pre class="lang-js prettyprint-override"><code>fetch(&quot;my-image-url.jpg&quot;, {cache: 'reload', mode: 'no-cors'})
+</code></pre>
+<p>The following function will update the cache <strong>and</strong> reload your image <em>everywhere</em> in your page:</p>
+<pre class="lang-js prettyprint-override"><code>async function reloadImg(url) {
+  await fetch(url, { cache: 'reload', mode: 'no-cors' })
+  document.body.querySelectorAll(`img[src='${url}']`)
+    .forEach(img =&gt; img.src = url)
+}
+</code></pre>
+<p>It returns a promise so you can use it like <code>await reloadImg(&quot;my-image-url.jpg&quot;)</code> if you wish.</p>
+<p>Nowadays the fetch API is <a href="https://caniuse.com/fetch" rel="noreferrer">available almost everywhere</a> (except on IE, of course).</p>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by BaroqueBobcat · 2009-07-02 · <a href="https://stackoverflow.com/a/1077240">original</a></p><p>After creating the new image, are you removing the old image from the DOM and replacing it with the new one?</p>
+
+<p>You could be grabbing new images every updateImage call, but not adding them to the page.</p>
+
+<p>There are a number of ways to do it. Something like this would work.</p>
+
+<pre><code>function updateImage()
+{
+    var image = document.getElementById("theText");
+    if(image.complete) {
+        var new_image = new Image();
+        //set up the new image
+        new_image.id = "theText";
+        new_image.src = image.src;           
+        // insert new image and remove old
+        image.parentNode.insertBefore(new_image,image);
+        image.parentNode.removeChild(image);
+    }
+
+    setTimeout(updateImage, 1000);
+}
+</code></pre>
+
+<p>After getting that working, if there are still problems it is probably a caching issue like the other answers talk about.</p>
+</div>
+<p class="meta">Showing 6 of 24 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

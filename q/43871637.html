@@ -1,0 +1,249 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>No &#x27;Access-Control-Allow-Origin&#x27; header is present on the requested resource—when trying to get data from a REST API</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>No &#x27;Access-Control-Allow-Origin&#x27; header is present on the requested resource—when trying to get data from a REST API</h1>
+<p class="meta"><b>1378 votes</b> · asked 2017-05-09 by daniel.lozynski · <span class="tag">javascript</span><span class="tag">cors</span><span class="tag">fetch-api</span> · <a href="https://stackoverflow.com/questions/43871637/no-access-control-allow-origin-header-is-present-on-the-requested-resource-whe">original on Stack Overflow</a></p>
+<p>I'm trying to fetch some data from the REST API of HP Alm. It works pretty well with a small curl script—I get my data.</p>
+<p>Now doing that with JavaScript, fetch and ES6 (more or less) seems to be a bigger issue. I keep getting this error message:</p>
+<blockquote>
+<p>Fetch API cannot load . Response to preflight request doesn't
+pass access control check: No 'Access-Control-Allow-Origin' header is
+present on the requested resource. Origin 'http://127.0.0.1:3000' is
+therefore not allowed access. The response had HTTP status code 501.
+If an opaque response serves your needs, set the request's mode to
+'no-cors' to fetch the resource with CORS disabled.</p>
+</blockquote>
+<p>I understand that this is because I am trying to fetch that data from within my localhost and the solution should be using <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS" rel="noreferrer">Cross-Origin Resource Sharing (CORS)</a>. I thought I actually did that, but somehow it either ignores what I write in the header or the problem is something else.</p>
+<p>So, is there an implementation issue? Am I doing it wrong? I can't check the server logs unfortunately. I'm really a bit stuck here.</p>
+<pre><code>function performSignIn() {
+
+  let headers = new Headers();
+
+  headers.append('Content-Type', 'application/json');
+  headers.append('Accept', 'application/json');
+
+  headers.append('Access-Control-Allow-Origin', 'http://localhost:3000');
+  headers.append('Access-Control-Allow-Credentials', 'true');
+
+  headers.append('GET', 'POST', 'OPTIONS');
+
+  headers.append('Authorization', 'Basic ' + base64.encode(username + &quot;:&quot; + password));
+
+  fetch(sign_in, {
+      //mode: 'no-cors',
+      credentials: 'include',
+      method: 'POST',
+      headers: headers
+    })
+    .then(response =&gt; response.json())
+    .then(json =&gt; console.log(json))
+    .catch(error =&gt; console.log('Authorization failed : ' + error.message));
+}
+</code></pre>
+<p>I am using Chrome. I also tried using that Chrome CORS Plugin, but then I am getting another error message:</p>
+<blockquote>
+<p>The value of the 'Access-Control-Allow-Origin' header in the response
+must not be the wildcard '*' when the request's credentials mode is
+'include'. Origin 'http://127.0.0.1:3000' is therefore not allowed
+access. The credentials mode of requests initiated by the
+XMLHttpRequest is controlled by the withCredentials attribute.</p>
+</blockquote>
+
+<div class="ans acc"><p class="meta"><b>1832 votes</b> · ✔ accepted answer · by sideshowbarker · 2017-05-09 · <a href="https://stackoverflow.com/a/43881141">original</a></p><p>This answer covers a lot of ground, so it’s divided into three parts:</p>
+<ul>
+<li>How to use a CORS proxy to avoid <em>“No Access-Control-Allow-Origin header”</em> problems</li>
+<li>How to avoid the CORS preflight</li>
+<li>How to fix <em>“Access-Control-Allow-Origin header must not be the wildcard”</em> problems</li>
+</ul>
+<hr />
+<p><strong>How to use a CORS proxy to avoid <em>“No Access-Control-Allow-Origin header”</em> problems</strong></p>
+<p>If you don’t control the server your frontend code is sending a request to, and the problem with the response from that server is just the lack of the necessary <code>Access-Control-Allow-Origin</code> header, you can still get things to work—by making the request through a CORS proxy.</p>
+<p>You can easily run your own proxy with code from <a href="https://github.com/Rob--W/cors-anywhere/" rel="noreferrer">https://github.com/Rob--W/cors-anywhere/</a>.<br>
+You can also easily deploy your own proxy to Heroku in just 2-3 minutes, with 5 commands:</p>
+<pre><code>git clone https://github.com/Rob--W/cors-anywhere.git
+cd cors-anywhere/
+npm install
+heroku create
+git push heroku master
+</code></pre>
+<p>After running those commands, you’ll end up with your own CORS Anywhere server running at, e.g., <code>https://cryptic-headland-94862.herokuapp.com/</code>.</p>
+<p>Now, prefix your request URL with the URL for your proxy:</p>
+<pre><code>https://cryptic-headland-94862.herokuapp.com/https://example.com
+</code></pre>
+<p>Adding the proxy URL as a prefix causes the request to get made through your proxy, which:</p>
+<ol>
+<li>Forwards the request to <code>https://example.com</code>.</li>
+<li>Receives the response from <code>https://example.com</code>.</li>
+<li>Adds the <code>Access-Control-Allow-Origin</code> header to the response.</li>
+<li>Passes that response, with that added header, back to the requesting frontend code.</li>
+</ol>
+<p>The browser then allows the frontend code to access the response, because that response with the <code>Access-Control-Allow-Origin</code> response header is what the browser sees.</p>
+<p>This works even if the request is one that triggers browsers to do a CORS preflight <code>OPTIONS</code> request, because in that case, the proxy also sends the <code>Access-Control-Allow-Headers</code> and <code>Access-Control-Allow-Methods</code> headers needed to make the preflight succeed.</p>
+<hr />
+<p><strong>How to avoid the CORS preflight</strong></p>
+<p>The code in the question triggers a CORS preflight—since it sends an <code>Authorization</code> header.</p>
+<p><a href="https://developer.mozilla.org/docs/Web/HTTP/Access_control_CORS#Preflighted_requests" rel="noreferrer">https://developer.mozilla.org/docs/Web/HTTP/Access_control_CORS#Preflighted_requests</a></p>
+<p>Even without that, the <code>Content-Type: application/json</code> header will also trigger a preflight.</p>
+<p>What “preflight” means: before the browser tries the <code>POST</code> in the code in the question, it first sends an <code>OPTIONS</code> request to the server, to determine if the server is opting-in to receiving a cross-origin <code>POST</code> that has <code>Authorization</code> and <code>Content-Type: application/json</code> headers.</p>
+<blockquote>
+<p>It works pretty well with a small curl script - I get my data.</p>
+</blockquote>
+<p>To properly test with <code>curl</code>, you must emulate the preflight <code>OPTIONS</code> the browser sends:</p>
+<pre><code>curl -i -X OPTIONS -H &quot;Origin: http://127.0.0.1:3000&quot; \
+    -H 'Access-Control-Request-Method: POST' \
+    -H 'Access-Control-Request-Headers: Content-Type, Authorization' \
+    &quot;https://the.sign_in.url&quot;
+</code></pre>
+<p>…with <code>https://the.sign_in.url</code> replaced by whatever your actual <code>sign_in</code> URL is.</p>
+<p>The response the browser needs from that <code>OPTIONS</code> request must have headers like this:</p>
+<pre class="lang-none prettyprint-override"><code>Access-Control-Allow-Origin:  http://127.0.0.1:3000
+Access-Control-Allow-Methods: POST
+Access-Control-Allow-Headers: Content-Type, Authorization
+</code></pre>
+<p>If the <code>OPTIONS</code> response doesn’t include those headers, the browser will stop right there and never attempt to send the <code>POST</code> request. Also, the HTTP status code for the response must be a 2xx—typically 200 or 204. If it’s any other status code, the browser will stop right there.</p>
+<p>The server in the question responds to the <code>OPTIONS</code> request with a 501 status code, which apparently means it’s trying to indicate it doesn’t implement support for <code>OPTIONS</code> requests. Other servers typically respond with a 405 “Method not allowed” status code in this case.</p>
+<p>So you’ll never be able to make <code>POST</code> requests directly to that server from your frontend JavaScript code if the server responds to that <code>OPTIONS</code> request with a 405 or 501 or anything other than a 200 or 204 or if doesn’t respond with those necessary response headers.</p>
+<p>The way to avoid triggering a preflight for the case in the question would be:</p>
+<ul>
+<li>if the server didn’t require an <code>Authorization</code> request header but instead, e.g., relied on authentication data embedded in the body of the <code>POST</code> request or as a query param</li>
+<li>if the server didn’t require the <code>POST</code> body to have a <code>Content-Type: application/json</code> media type but instead accepted the <code>POST</code> body as <code>application/x-www-form-urlencoded</code> with a parameter named <code>json</code> (or whatever) whose value is the JSON data</li>
+</ul>
+<hr />
+<p><strong>How to fix <em>“Access-Control-Allow-Origin header must not be the wildcard”</em> problems</strong></p>
+<blockquote>
+<p><sub>I am getting another error message:</sub></p>
+<p><sub>The value of the 'Access-Control-Allow-Origin' header in the response</sub>
+<sub>must not be the wildcard '*' when the request's credentials mode is</sub>
+<sub>'include'. Origin '<code>http://127.0.0.1:3000</code>' is therefore not allowed</sub>
+<sub>access. The credentials mode of requests initiated by the</sub>
+<sub>XMLHttpRequest is controlled by the withCredentials attribute.</sub></p>
+</blockquote>
+<p>For requests that have credentials, browsers won’t let your frontend JavaScript code access the response if the value of the <code>Access-Control-Allow-Origin</code> header is <code>*</code>. Instead the value in that case must exactly match your frontend code’s origin, <code>http://127.0.0.1:3000</code>.</p>
+<p>See <em><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Access_control_CORS#Credentialed_requests_and_wildcards" rel="noreferrer">Credentialed requests and wildcards</a></em> in the MDN HTTP access control (CORS) article.</p>
+<p>If you control the server you’re sending the request to, a common way to deal with this case is to configure the server to take the value of the <code>Origin</code> request header, and echo/reflect that back into the value of the <code>Access-Control-Allow-Origin</code> response header; e.g., with nginx:</p>
+<pre class="lang-none prettyprint-override"><code>add_header Access-Control-Allow-Origin $http_origin
+</code></pre>
+<p>But that’s just an example; other (web) server systems have similar ways to echo origin values.</p>
+<hr />
+<blockquote>
+<p>I am using Chrome. I also tried using that Chrome CORS Plugin</p>
+</blockquote>
+<p>That Chrome CORS plugin apparently just simplemindedly injects an <code>Access-Control-Allow-Origin: *</code> header into the response the browser sees. If the plugin were smarter, what it would be doing is setting the value of that fake <code>Access-Control-Allow-Origin</code> response header to the actual origin of your frontend JavaScript code, <code>http://127.0.0.1:3000</code>.</p>
+<p>So avoid using that plugin, even for testing. It’s just a distraction. To test what responses you get from the server with no browser filtering them, you’re better off using <code>curl -H</code> as above.</p>
+<hr />
+<p>As far as the frontend JavaScript code for the <code>fetch(…)</code> request in the question:</p>
+<pre><code>headers.append('Access-Control-Allow-Origin', 'http://localhost:3000');
+headers.append('Access-Control-Allow-Credentials', 'true');
+</code></pre>
+<p>Remove the lines above. The <code>Access-Control-Allow-*</code> headers are <em>response</em> headers. You never want to send them in requests. The only effect of that is to trigger a browser to execute a preflight.</p>
+</div>
+<div class="ans"><p class="meta"><b>245 votes</b> · by Rakesh · 2017-10-28 · <a href="https://stackoverflow.com/a/46988108">original</a></p><p>This error occurs when the client URL and server URL don't match, including the port number. In this case you need to enable your service for CORS which is cross origin resource sharing.</p>
+<p>If you are hosting a Spring REST service then you can find it in the blog post <em><a href="https://spring.io/blog/2015/06/08/cors-support-in-spring-framework" rel="noreferrer">CORS support in Spring Framework</a></em>.</p>
+<p>If you are hosting service using a Node.js server then</p>
+<ol>
+<li>Stop the Node.js server.</li>
+<li><code>npm install cors --save</code></li>
+<li>Add following lines to your server.js</li>
+</ol>
+<pre><code>const cors=require(&quot;cors&quot;);
+const corsOptions ={
+   origin:'*', 
+   credentials:true,            //access-control-allow-credentials:true
+   optionSuccessStatus:200,
+}
+
+app.use(cors(corsOptions)) // Use this after the variable declaration
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>177 votes</b> · by Lex Soft · 2019-01-24 · <a href="https://stackoverflow.com/a/54342285">original</a></p><p>The problem arose because you added the following code as the <em><strong>request</strong></em> header in your front-end:</p>
+<pre><code>headers.append('Access-Control-Allow-Origin', 'http://localhost:3000');
+headers.append('Access-Control-Allow-Credentials', 'true');
+</code></pre>
+<p>Those headers belong to the <em><strong>response</strong></em>, not request. So <strong>remove</strong> them, including the line: <br/></p>
+<pre><code>headers.append('GET', 'POST', 'OPTIONS');
+</code></pre>
+<p>Your request had <code>'Content-Type: application/json'</code>, hence triggered what is called CORS preflight. This caused the browser sent the request with the OPTIONS method. See <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS#Preflighted_requests" rel="noreferrer">CORS preflight</a> for detailed information.</p>
+<p>Therefore in your <strong>back-end</strong>, you have to handle this preflighted request by returning the response headers which include:</p>
+<pre><code>Access-Control-Allow-Origin : http://localhost:3000
+Access-Control-Allow-Credentials : true
+Access-Control-Allow-Methods : GET, POST, OPTIONS
+Access-Control-Allow-Headers : Origin, Content-Type, Accept
+</code></pre>
+<p>Of course, the actual syntax depends on the programming language you use for your back-end.</p>
+<p>In your front-end, it should be like so:</p>
+<pre><code>function performSignIn() {
+    let headers = new Headers();
+
+    headers.append('Content-Type', 'application/json');
+    headers.append('Accept', 'application/json');
+    headers.append('Authorization', 'Basic ' + base64.encode(username + &quot;:&quot; +  password));
+    headers.append('Origin','http://localhost:3000');
+
+    fetch(sign_in, {
+        mode: 'cors',
+        credentials: 'include',
+        method: 'POST',
+        headers: headers
+    })
+    .then(response =&gt; response.json())
+    .then(json =&gt; console.log(json))
+    .catch(error =&gt; console.log('Authorization failed: ' + error.message));
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>29 votes</b> · by Harrison O · 2019-09-25 · <a href="https://stackoverflow.com/a/58106956">original</a></p><p>In my case, I use the below solution.</p>
+<p>Front-end or Angular:</p>
+<pre><code>post(
+    this.serverUrl, dataObjToPost,
+    {
+      headers: new HttpHeaders({
+           'Content-Type':  'application/json',
+         })
+    }
+)
+</code></pre>
+<p>Back-end (I use PHP):</p>
+<pre><code>header(&quot;Access-Control-Allow-Origin: http://localhost:4200&quot;);
+header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+header(&quot;Access-Control-Allow-Headers: Content-Type, Authorization&quot;);
+
+$postdata = file_get_contents(&quot;php://input&quot;);
+$request = json_decode($postdata);
+print_r($request);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by Akhil S · 2020-11-27 · <a href="https://stackoverflow.com/a/65035967">original</a></p><p>Adding <a href="https://developer.mozilla.org/en-US/docs/Web/API/Request/mode#no-cors" rel="nofollow noreferrer"><code>mode:no-cors</code></a> can avoid CORS issues in the API.</p>
+<p>Though, it may be <strong>insecure in production</strong>, since it basically disables cross-domain protection <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS" rel="nofollow noreferrer">features</a> on clients.</p>
+<hr />
+<pre class="lang-js prettyprint-override"><code>fetch(sign_in, {
+  mode: 'no-cors',
+  credentials: 'include',
+  method: 'POST',
+  headers: headers
+})
+  .then(response =&gt; response.json())
+  .then(json =&gt; console.log(json))
+  .catch(error =&gt; console.log('Failed: ' + error.message));
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by Rishu Ranjan · 2021-03-13 · <a href="https://stackoverflow.com/a/66620352">original</a></p><p>If your API is written in <code>ASP.NET Core</code>, then please follow the below steps:</p>
+<ul>
+<li><p>Install the <em>Microsoft.AspNetCore.Cors</em> package.</p>
+</li>
+<li><p>Add the below line in the ConfigureServices method in file <em>Startup.cs</em>:</p>
+<pre><code>services.AddCors();
+</code></pre>
+</li>
+<li><p>Add the below line in the <em>Configure</em> method in file <em>startup.cs</em>:</p>
+<pre><code>app.UseCors(options =&gt;
+     options.WithOrigins(&quot;http://localhost:8080&quot;)
+            .AllowAnyHeader()
+            .AllowAnyMethod());
+</code></pre>
+</li>
+<li><p>Make sure you add this after - <code>app.UseRouting();</code></p>
+<p>Refer to the below image(from MSDN) to see the middleware order:</p>
+<p><a href="https://i.sstatic.net/vQ4yT.png" rel="noreferrer">https://i.sstatic.net/vQ4yT.png</a></p>
+</li>
+</ul>
+</div>
+<p class="meta">Showing 6 of 34 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,91 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Emscripten canvas + jQuery - toggle focus</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/side-panels.html">Side panels</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Emscripten canvas + jQuery - toggle focus</h1>
+<p class="meta"><b>12 votes</b> · asked 2017-08-29 by MassivePenguin · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">canvas</span><span class="tag">emscripten</span> · <a href="https://stackoverflow.com/questions/45936800/emscripten-canvas-jquery-toggle-focus">original on Stack Overflow</a></p>
+<p>I have an HTML page roughly divided 30% - 70% into two vertical columns. The left column contains a chat feed (handled via Node and Socket.io), and the right column contains an emscripten-generated <code>canvas</code> (with the ID of <code>canvas</code>). The canvas contains a basic 3D world that the user can navigate using standard first-person controls (WASD for movement, mouse to 'look').</p>
+
+<p>By default, the canvas swallows all keyboard events. I've fixed this with the following code in the canvas initialisation procedure:</p>
+
+<pre><code>Module.preRun.push(function () {
+    ENV.SDL_EMSCRIPTEN_KEYBOARD_ELEMENT = "#canvas";
+});
+</code></pre>
+
+<p>This allow me to manually focus on the chat box, type a message, and submit it.</p>
+
+<p>The issue I'm running into is that once the chat message has been submitted, I try and return focus to the canvas with the following code (to allow the players to navigate the 3d world with WASD):</p>
+
+<pre><code> $('#canvas').focus();
+</code></pre>
+
+<p>This nominally returns focus to the canvas, but mouse and keyboard movement does not work. Oddly, clicking off the tab/browser window and then into the canvas seems to work - focus is returned to the canvas, and I can navigate once more. Manually calling <code>$(window).blur().focus()</code> doesn't do the trick.</p>
+
+<p>Does anyone know how to force focus back to the canvas once a chat message has been sent?</p>
+
+<p><strong>-- UPDATE --</strong></p>
+
+<p>I've added a text input field (with the ID of <code>hiddenField</code>) behind the canvas and I'm using the preRun function to assign key events for the canvas to that field (canvas wasn't working consistently for some reason). </p>
+
+<p>This works fine <em>until</em> the user clicks off the canvas - for example, into the chat field - whereupon the canvas stops responding to any keyboard or mouse input, even though I'm triggering focus back onto the <code>hiddenField</code> (and can see that it's getting it).</p>
+
+<p>It seems that doing <em>anything</em> on the page conflicts with emscripten's focussing behaviour (tied to the window object, I believe) and prevents the canvas from regaining focus.</p>
+
+<p>Surely there's some way of aloowing the emscripten canvas to live alongside other HTML elements?</p>
+
+<div class="ans acc"><p class="meta"><b>5 votes</b> · ✔ accepted answer · by MassivePenguin · 2017-09-04 · <a href="https://stackoverflow.com/a/46033030">original</a></p><p>The best approach I've been able to find to this - indeed, the only way to get the separate aspects of the application (chat &amp; 3D world) working correctly - has been to embed the emscripten canvas in an <code>iframe</code> and use cross-frame function calls when necessary to trigger actions.</p>
+
+<pre><code>Page
+    - chat
+    - iframe
+        -- emscripten-generated page
+</code></pre>
+
+<p>It's not my first choice of solution, but it's the only one I've managed to get working.</p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by luke · 2017-09-06 · <a href="https://stackoverflow.com/a/46083467">original</a></p><p>You need to make <code>canvas</code> object focusable by adding <code>tabindex="0"</code> attribute.</p>
+
+<p>Then it should be possible to trigger the focus event properly:</p>
+
+<pre><code>document.querySelector("#canvas").focus()
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by shagamemnon · 2017-09-06 · <a href="https://stackoverflow.com/a/46086615">original</a></p><p><strong>EDIT:</strong></p>
+
+<p>View full demo via <a href="https://codepen.io/shagamemnon0/pres/wqLdqm?editors=0011" rel="nofollow noreferrer">CodePen</a> (includes links to <code>.js</code> resources)</p>
+
+<p><strong>Structure:</strong></p>
+
+<pre><code>Page
+    - emscripten-generated-page
+       - loop
+    - chat
+    - script to handle global key input handlers
+</code></pre>
+
+<p>You <strong>must</strong> set <code>tabindex</code> on the canvas element (as noted by <a href="https://stackoverflow.com/users/1905073/luke">luke</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/API/GlobalEventHandlers/onfocus" rel="nofollow noreferrer">described on MDN</a>), attach global event listeners via JavaScript’s built-in <code>Document</code> interface and then call <code>.triggerHandler()</code> to ensure that canvas returns to it's default state, governed by <code>click</code>:</p>
+
+<pre><code>var chatInputField = $("#message-input");
+var canvas = $("#canvas");
+
+
+canvas.on("click", function(e){
+  return document.addEventListener("keyup", game.toggleKeys);
+});
+
+chatInputField.on("focusin", function(e) {
+    $('#canvas').attr('tabindex', 0);
+    return document.removeEventListener("keyup", game.toggleKeys, false);
+});
+
+chatInputField.on("focusout", function(e) {
+    $("#canvas").triggerHandler('click');
+    chatInputField.attr('tabindex', 0);
+});
+</code></pre>
+
+<p>I’ve tested this, it works. Here’s my app.js file for managing key input (see line 297).</p>
+
+<p><a href="https://gist.github.com/shagamemnon/585df8dd215a949b839f8b02199af31b" rel="nofollow noreferrer">https://gist.github.com/shagamemnon/585df8dd215a949b839f8b02199af31b</a></p>
+
+<p>A caveat: you <em>must</em> explicitly define the behavior of the the <code>tab</code> key inside the game canvas.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,254 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to check if DST (Daylight Saving Time) is in effect, and if so, the offset?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to check if DST (Daylight Saving Time) is in effect, and if so, the offset?</h1>
+<p class="meta"><b>231 votes</b> · asked 2012-08-09 by Jo Smo · <span class="tag">javascript</span><span class="tag">datetime</span><span class="tag">dst</span><span class="tag">timezone-offset</span><span class="tag">datetime-conversion</span> · <a href="https://stackoverflow.com/questions/11887934/how-to-check-if-dst-daylight-saving-time-is-in-effect-and-if-so-the-offset">original on Stack Overflow</a></p>
+<p>This is a bit of my JS code for which this is needed:</p>
+
+<pre><code>var secDiff = Math.abs(Math.round((utc_date-this.premiere_date)/1000));
+this.years = this.calculateUnit(secDiff,(86400*365));
+this.days = this.calculateUnit(secDiff-(this.years*(86400*365)),86400);
+this.hours = this.calculateUnit((secDiff-(this.years*(86400*365))-(this.days*86400)),3600);
+this.minutes = this.calculateUnit((secDiff-(this.years*(86400*365))-(this.days*86400)-(this.hours*3600)),60);
+this.seconds = this.calculateUnit((secDiff-(this.years*(86400*365))-(this.days*86400)-(this.hours*3600)-(this.minutes*60)),1);
+</code></pre>
+
+<p>I want to get the datetime in "ago", but if the DST is in use then the dates are off by 1 hour. I don't know how to check if the DST is in effect or not.</p>
+
+<p>How can I know when the daylight saving starts and ends?</p>
+
+<div class="ans acc"><p class="meta"><b>413 votes</b> · ✔ accepted answer · by Sheldon Griffin · 2012-08-09 · <a href="https://stackoverflow.com/a/11888430">original</a></p><p>This code uses the fact that <code>getTimezoneOffset</code> returns a <em>greater</em> value during Standard Time versus Daylight Saving Time (DST). Thus it determines the expected output during Standard Time, and it compares whether the output of the given date the same (Standard) or less (DST). </p>
+
+<p>Note that <code>getTimezoneOffset</code> returns <em>positive</em> numbers of minutes for zones <em>west</em> of UTC, which are usually stated as <em>negative</em> hours (since they're "behind" UTC). For example, Los Angeles is <strong>UTC–8h</strong> Standard, <strong>UTC-7h</strong> DST. <code>getTimezoneOffset</code> returns <code>480</code> (positive 480 minutes) in December (winter, Standard Time), rather than <code>-480</code>. It returns <em>negative</em> numbers for the Eastern Hemisphere (such <code>-600</code> for Sydney in winter, despite this being "ahead" (<strong>UTC+10h</strong>). </p>
+
+<pre><code>Date.prototype.stdTimezoneOffset = function () {
+    var jan = new Date(this.getFullYear(), 0, 1);
+    var jul = new Date(this.getFullYear(), 6, 1);
+    return Math.max(jan.getTimezoneOffset(), jul.getTimezoneOffset());
+}
+
+Date.prototype.isDstObserved = function () {
+    return this.getTimezoneOffset() &lt; this.stdTimezoneOffset();
+}
+
+var today = new Date();
+if (today.isDstObserved()) { 
+    alert ("Daylight saving time!");
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>70 votes</b> · by toastrackengima · 2015-05-16 · <a href="https://stackoverflow.com/a/30280636">original</a></p><p>This answer is quite similar to the accepted answer, but doesn't override the <code>Date</code> prototype, and only uses one function call to check if Daylight Savings Time is in effect, rather than two.</p>
+<hr />
+<p>The idea is that, since no country observes DST that lasts for seven months<sup><a href="https://www.timeanddate.com/time/dst/2018.html" rel="noreferrer">[1]</a></sup>, in an area that observes DST the offset from UTC time in January will be different to the one in July.</p>
+<p>While Daylight Savings Time moves clocks <em>forwards</em>, JavaScript always returns a <em>greater</em> value during Standard Time. Therefore, getting the minimum offset between January and July will get the timezone offset during DST.</p>
+<p>We then check if the dates timezone is equal to that minimum value. If it is, then we are in DST; otherwise we are not.</p>
+<p>The following function uses this algorithm. It takes a date object, <code>d</code>, and returns <code>true</code> if daylight savings time is in effect for that date, and <code>false</code> if it is not:</p>
+<pre><code>function isDST(d) {
+    let jan = new Date(d.getFullYear(), 0, 1).getTimezoneOffset();
+    let jul = new Date(d.getFullYear(), 6, 1).getTimezoneOffset();
+    return Math.max(jan, jul) !== d.getTimezoneOffset();    
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>29 votes</b> · by Jon Nylander · 2012-08-09 · <a href="https://stackoverflow.com/a/11889120">original</a></p><p>Create two dates: one in June, one in January. Compare their <code>getTimezoneOffset()</code> values.</p>
+<ul>
+<li>if January offset &gt; June offset, client is in northern hemisphere</li>
+<li>if January offset &lt; June offset, client is in southern hemisphere</li>
+<li>if no difference, client timezone does not observe DST</li>
+</ul>
+<p>Now check <code>getTimezoneOffset()</code> of the current date.</p>
+<ul>
+<li>if equal to June, northern hemisphere, then current time zone is DST (+1 hour)</li>
+<li>if equal to January, southern hemisphere, then current time zone is DST (+1 hour)</li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Jack G · 2019-06-03 · <a href="https://stackoverflow.com/a/56429156">original</a></p><h1>Future-Proof Solution That Works In All Time Zones</h1>
+<ol>
+<li>Let <code>x</code> be the expected number of milliseconds into the year of interest without factoring in daylight savings.</li>
+<li>Let <code>y</code> be the number of milliseconds since the <a href="https://en.wikipedia.org/wiki/Epoch_(computing)" rel="noreferrer">Epoch</a> from the start of the year of the date of interest.</li>
+<li>Let <code>z</code> be the number of milliseconds since the <a href="https://en.wikipedia.org/wiki/Epoch_(computing)" rel="noreferrer">Epoch</a> of the full date and time of interest</li>
+<li>Let <code>t</code> be the subtraction of both <code>x</code> and <code>y</code> from <code>z</code>: <code>z - y - x</code>. This yields the offset due to DST.</li>
+<li>If <code>t</code> is zero, then DST is not in effect. If <code>t</code> is not zero, then DST is in effect.</li>
+</ol>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>"use strict";
+function dstOffsetAtDate(dateInput) {
+    var fullYear = dateInput.getFullYear()|0;
+    // "Leap Years are any year that can be exactly divided by 4 (2012, 2016, etc)
+    //   except if it can be exactly divided by 100, then it isn't (2100,2200,etc)
+    //    except if it can be exactly divided by 400, then it is (2000, 2400)"
+    // (https://www.mathsisfun.com/leap-years.html).
+    var isLeapYear = ((fullYear &amp; 3) | (fullYear/100 &amp; 3)) === 0 ? 1 : 0;
+    // (fullYear &amp; 3) = (fullYear % 4), but faster
+    //Alternative:var isLeapYear=(new Date(currentYear,1,29,12)).getDate()===29?1:0
+    var fullMonth = dateInput.getMonth()|0;
+    return (
+        // 1. We know what the time since the Epoch really is
+        (+dateInput) // same as the dateInput.getTime() method
+        // 2. We know what the time since the Epoch at the start of the year is
+        - (+new Date(fullYear, 0)) // day defaults to 1 if not explicitly zeroed
+        // 3. Now, subtract what we would expect the time to be if daylight savings
+        //      did not exist. This yields the time-offset due to daylight savings.
+        - ((
+            ((
+                // Calculate the day of the year in the Gregorian calendar
+                // The code below works based upon the facts of signed right shifts
+                //    • (x) &gt;&gt; n: shifts n and fills in the n highest bits with 0s 
+                //    • (-x) &gt;&gt; n: shifts n and fills in the n highest bits with 1s
+                // (This assumes that x is a positive integer)
+                -1 + // first day in the year is day 1
+                (31 &amp; ((-fullMonth) &gt;&gt; 4)) + // January // (-11)&gt;&gt;4 = -1
+                ((28 + isLeapYear) &amp; ((1-fullMonth) &gt;&gt; 4)) + // February
+                (31 &amp; ((2-fullMonth) &gt;&gt; 4)) + // March
+                (30 &amp; ((3-fullMonth) &gt;&gt; 4)) + // April
+                (31 &amp; ((4-fullMonth) &gt;&gt; 4)) + // May
+                (30 &amp; ((5-fullMonth) &gt;&gt; 4)) + // June
+                (31 &amp; ((6-fullMonth) &gt;&gt; 4)) + // July
+                (31 &amp; ((7-fullMonth) &gt;&gt; 4)) + // August
+                (30 &amp; ((8-fullMonth) &gt;&gt; 4)) + // September
+                (31 &amp; ((9-fullMonth) &gt;&gt; 4)) + // October
+                (30 &amp; ((10-fullMonth) &gt;&gt; 4)) + // November
+                // There are no months past December: the year rolls into the next.
+                // Thus, fullMonth is 0-based, so it will never be 12 in Javascript
+                
+                (dateInput.getDate()|0) // get day of the month
+                
+            )&amp;0xffff) * 24 * 60 // 24 hours in a day, 60 minutes in an hour
+            + (dateInput.getHours()&amp;0xff) * 60 // 60 minutes in an hour
+            + (dateInput.getMinutes()&amp;0xff)
+        )|0) * 60 * 1000 // 60 seconds in a minute * 1000 milliseconds in a second
+        - (dateInput.getSeconds()&amp;0xff) * 1000 // 1000 milliseconds in a second
+        - dateInput.getMilliseconds()
+    );
+}
+
+// Demonstration:
+var date = new Date(2100, 0, 1)
+for (var i=0; i&lt;12; i=i+1|0, date.setMonth(date.getMonth()+1|0))
+    console.log(date.getMonth()+":\t"+dstOffsetAtDate(date)/60/60/1000+"h\t"+date);
+date = new Date(1900, 0, 1);
+for (var i=0; i&lt;12; i=i+1|0, date.setMonth(date.getMonth()+1|0))
+    console.log(date.getMonth()+":\t"+dstOffsetAtDate(date)/60/60/1000+"h\t"+date);
+
+// Performance Benchmark:
+console.time("Speed of processing 16384 dates");
+for (var i=0,month=date.getMonth()|0; i&lt;16384; i=i+1|0)
+    date.setMonth(month=month+1+(dstOffsetAtDate(date)|0)|0);
+console.timeEnd("Speed of processing 16384 dates");</code></pre>
+</div>
+</div>
+</p>
+<p>I believe that the above code snippet is superior to all other answers posted here for many reasons.</p>
+<ul>
+<li>This answer works in all time zones, even <a href="https://en.wikipedia.org/wiki/Antarctica/Casey" rel="noreferrer">Antarctica/Casey</a>.</li>
+<li>Daylight savings is very much subject to change. It might be that 20 years from now, some country might have 3 DST periods instead of the normal 2. This code handles that case by returning the DST offset in milliseconds, not just whether DST is in effect or not in effect.</li>
+<li>The size of the months of the year and the way that Leap Years work fits perfectly into keeping our time on track with the sun. Heck, it works so perfectly that all we ever do is just <a href="https://en.wikipedia.org/wiki/Leap_second" rel="noreferrer">adjust mere seconds here and there</a>. Our current system of leap years has been in effect since <a href="https://en.wikipedia.org/wiki/Gregorian_calendar#Gregorian_reform" rel="noreferrer">February 24th, 1582</a>, and will likely stay in effect for the foreseeable future.</li>
+<li>This code works in timezones that do not use DST.</li>
+<li>This code works in historic times before when DST was implemented (such as the 1900s).</li>
+<li>This code is maximally integer-optimized and should give you no problem if called in a tight loop. After running the code snippet above, scroll down to the bottom of the output to see the performance benchmark. My computer is able to process 16384 dates in 29ms on FireFox.</li>
+</ul>
+<p>However, if you are not preparing for over 2 DST periods, then the below code can be used to determine whether DST is in effect as a boolean.</p>
+<pre><code>function isDaylightSavingsInEffect(dateInput) {
+    // To satisfy the original question
+    return dstOffsetAtDate(dateInput) !== 0;
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by Aaron Cole · 2012-11-13 · <a href="https://stackoverflow.com/a/13365722">original</a></p><p>I was faced with this same problem today but since our daylight saving starts and stops at differing times from the USA (at least from my understanding), I used a slightly different route..</p>
+
+<pre><code>var arr = [];
+for (var i = 0; i &lt; 365; i++) {
+ var d = new Date();
+ d.setDate(i);
+ newoffset = d.getTimezoneOffset();
+ arr.push(newoffset);
+}
+DST = Math.min.apply(null, arr);
+nonDST = Math.max.apply(null, arr);
+</code></pre>
+
+<p>Then you simply compare the current timezone offset with DST and nonDST to see which one matches.</p>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by Alan Wells · 2017-11-07 · <a href="https://stackoverflow.com/a/47169107">original</a></p><p>The <code>getTimezoneOffset()</code> method in JavaScript, in a browser, returns the number of minutes offset from the 00:00 time zone.  For example, America/New_York time zone in Daylight Savings (DST) returns the number 300.  300 minutes is 5 hours difference from zero.  300 minutes divided by 60 minutes is 5 hours.  Every time zone is compared to the zero time zone, +00:00 / Etc/GMT / Greenwich time.</p>
+<p><a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/getTimezoneOffset" rel="nofollow noreferrer">MDN Web Docs</a></p>
+<p>The next thing that you must know, is that the offset has the opposite sign of the actual time zone.</p>
+<p>Information about time zones is maintained by the Internet Assigned Numbers Authority (iana)</p>
+<p><a href="https://www.iana.org/time-zones" rel="nofollow noreferrer">iana time zones</a></p>
+<p>A nicely formatted table of Time Zones is supplied by joda.org</p>
+<p><a href="http://www.joda.org/joda-time/timezones.html" rel="nofollow noreferrer">joda-time Time Zones</a></p>
+<p>+00:00 or Etc/GMT is Greenwich time</p>
+<p>All time zones are offset from +00:00 / &quot;Etc/GMT&quot; / Greenwich time</p>
+<p>Daylight Savings Time is always an earlier time than the &quot;regular&quot; time in the summer.  You set your clocks back in the fall season.  (&quot;Fall Back&quot; slogan to remember what to do)</p>
+<p>So, America/New_York time in Daylight Savings (winter) is one hour before the regular time.  So, for example, what was normally 5 p.m. in the afternoon in New York city in the summer, is now 4 p.m. America/New_York time in Daylight Savings.  The name &quot;America/New_York&quot; time is a &quot;Long Format&quot; time zone name.  The east coast of the U.S typically calls their time zone Eastern Standard Time (EST)</p>
+<p>If you want to compare today's time zone offset to the time zone offset of some other date, you need to know that mathematical sign (+/- &quot;Positive / Negative&quot;) of the time zone offset is the opposite of the time zone.</p>
+<p>Look at the time zone table at joda.org and find the time zone for &quot;America/New_York&quot;  It will have a negative sign in front of the Standard Offset.</p>
+<p>The earth rotates counter-clockwise on its axis.  A person watch the sunrise in Greenwich sees the sunrise 5 hours before someone in New York City will see the sunrise.  And someone on the West Coast of the U.S. will see the sunrise after someone on the East Coast of the U.S. sees the sunrise.</p>
+<p>There's a reason why you need to know all of this.  So that you'll be able to logically determine whether some JavaScript code is getting the DST status correctly or not, without needing to test every time zone at different times of the year.</p>
+<p>Imagine that it's November in New York City, and the clocks have been set back an hour.  In the summer in New York City, the offset is 240 minutes or 4 hours.</p>
+<p>You can test this by creating a date that is in July and then getting the offset.</p>
+<pre><code>var July_Date = new Date(2017, 6, 1);
+var july_Timezone_OffSet = July_Date.getTimezoneOffset();
+
+console.log('july_Timezone_OffSet: ' + july_Timezone_OffSet)
+</code></pre>
+<p>What will print to the browser's developer tools console log?</p>
+<p>Answer is: 240</p>
+<p>So, now you can create a date in January and see what your browser returns for a time zone offset for the winter season.</p>
+<pre><code>var Jan_Date = new Date(2017, 0, 1);//Month is zero indexed - Jan is zero
+var jan_Timezone_OffSet = Jan_Date.getTimezoneOffset();
+
+console.log('jan_Timezone_OffSet: ' + jan_Timezone_OffSet)
+</code></pre>
+<p>Answer is: 300</p>
+<p>Obviously 300 is bigger than 240.  So, what does this mean?  Should you write code that tests for the winter offset being bigger than the summer offset?  Or the summer offset less than the winter offset?  If there is a difference between the summer and winter time zone offsets, then you can assume that DST is being used for this time zone.  But that doesn't tell you if <em><strong>today</strong></em> is using DST for the browsers time zone.  So, you'll need to get the time zone offset for today.</p>
+<pre><code>var today = new Date();
+var todaysTimeZone = today.getTimezoneOffset();
+
+console.log('todaysTimeZone : ' + todaysTimeZone)
+</code></pre>
+<p>Answer is: ? - Depends on the time of year</p>
+<p>If today's time zone offset and the summer time zone offset is the same, <em>AND</em> the summer and winter time zone offsets are different, then by logical deduction, today must be NOT be in DST.</p>
+<p>Can you omit comparing the summer and winter time zone offsets, (To know if DST is used for this time zone) and just compare today's time zone offset to the summer TZ offset, and always get the correct answer?</p>
+<pre><code>today's TZ Offset !== Summer TZ Offset
+</code></pre>
+<p>Well, is today in the winter or summer?  If you knew that then you could apply the following logic:</p>
+<pre><code>if ( it_is_winter &amp;&amp; ( todays_TZ_Offset !== summer_TZ_Offset) {
+  var are_We_In_DST = true;
+}
+</code></pre>
+<p>But the problem is, that you don't know if today's date is in winter or summer.  Every time zone can have its own rules for when DST starts and stops.  You'd need to keep track of every time zone's rules for every time zone in the world.  So, if there is a better and easier way then you might as well do it the better and easier way.</p>
+<p>What we are left with, is that you need to know if this time zone uses DST, and then compare today's time zone offset with the summer time zone offset.  That will always give you a reliable answer.</p>
+<p>The final logic is:</p>
+<pre><code>if ( DST_Is_Used_In_This_Time_Zone &amp;&amp; ( todays_TZ_Offset !== summer_TZ_Offset) {
+  var are_We_In_DST = true;
+}
+</code></pre>
+<p>Function to determine if the time zone in the browser uses DST:</p>
+<pre><code>function is_DST_Used_In_This_TimeZone() {
+  var Jan_Date, jan_Timezone_OffSet, July_Date, july_Timezone_OffSet 
+      offsetsNotEqual, thisYear, today;
+
+  today = new Date();//Create a date object that is now
+  thisYear = today.getFullYear();//Get the year as a number
+
+  Jan_Date = new Date(thisYear, 0, 1);//Month is zero indexed - Jan is zero
+  jan_Timezone_OffSet = Jan_Date.getTimezoneOffset();
+
+  console.log('jan_Timezone_OffSet: ' + jan_Timezone_OffSet)
+
+  July_Date = new Date(thisYear, 6, 1);
+  july_Timezone_OffSet = July_Date.getTimezoneOffset();
+
+  console.log('july_Timezone_OffSet: ' + july_Timezone_OffSet)
+
+  offsetsNotEqual = july_Timezone_OffSet !== jan_Timezone_OffSet;//True if not equal
+
+  console.log('offsetsNotEqual: ' + offsetsNotEqual);
+
+  return offsetsNotEqual;//If the offsets are not equal for summer and
+       //winter then the only possible reason is that DST is used for
+       //this time zone
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 17 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

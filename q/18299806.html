@@ -1,0 +1,515 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to check file MIME type with JavaScript before upload?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to check file MIME type with JavaScript before upload?</h1>
+<p class="meta"><b>303 votes</b> · asked 2013-08-18 by Question Overflow · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">file-upload</span><span class="tag">mime-types</span> · <a href="https://stackoverflow.com/questions/18299806/how-to-check-file-mime-type-with-javascript-before-upload">original on Stack Overflow</a></p>
+<p>I have read <a href="https://stackoverflow.com/q/7395548">this</a> and <a href="https://stackoverflow.com/q/10329133">this</a> questions which seems to suggest that the file MIME type could be checked using JavaScript on client side. Now, I understand that the real validation still has to be done on server side. I want to perform a client side checking to avoid unnecessary wastage of server resource.</p>
+<p>To test whether this can be done on client side, I changed the extension of a <code>JPEG</code> test file to <code>.png</code> and choose the file for upload. Before sending the file, I query the file object using a JavaScript console:</p>
+<pre><code>document.getElementsByTagName('input')[0].files[0];
+</code></pre>
+<p>This is what I get on Chrome 28.0:</p>
+<blockquote>
+<p>File {webkitRelativePath: &quot;&quot;, lastModifiedDate: Tue Oct 16 2012
+10:00:00 GMT+0000 (UTC), name: &quot;test.png&quot;, type: &quot;image/png&quot;, size:
+500055…}</p>
+</blockquote>
+<p>It shows type to be <code>image/png</code> which seems to indicate that the checking is done based on file extension instead of MIME type. I tried Firefox 22.0 and it gives me the same result. But according to <a href="http://www.w3.org/TR/FileAPI/#processing-media-types" rel="noreferrer">the W3C spec</a>, <a href="http://mimesniff.spec.whatwg.org/" rel="noreferrer">MIME Sniffing</a> should be implemented.</p>
+<p>Am I right to say that there is no way to check the MIME type with JavaScript at the moment? Or am I missing something?</p>
+
+<div class="ans acc"><p class="meta"><b>561 votes</b> · ✔ accepted answer · by Drakes · 2015-04-16 · <a href="https://stackoverflow.com/a/29672957">original</a></p><p>You can easily determine the file MIME type with JavaScript's <code>FileReader</code> before uploading it to a server. I agree that we should prefer server-side checking over client-side, but client-side checking is still possible. I'll show you how and provide a working demo at the bottom.</p>
+
+<hr>
+
+<p>Check that your browser supports both <code>File</code> and <code>Blob</code>. All major ones should.</p>
+
+<pre><code>if (window.FileReader &amp;&amp; window.Blob) {
+    // All the File APIs are supported.
+} else {
+    // File and Blob are not supported
+}
+</code></pre>
+
+<h1>Step 1:</h1>
+
+<p>You can retrieve the <code>File</code> information from an <code>&lt;input&gt;</code> element like this (<a href="http://www.nczonline.net/blog/2012/05/08/working-with-files-in-javascript-part-1/" rel="noreferrer">ref</a>):</p>
+
+<pre><code>&lt;input type="file" id="your-files" multiple&gt;
+&lt;script&gt;
+var control = document.getElementById("your-files");
+control.addEventListener("change", function(event) {
+    // When the control has changed, there are new files
+    var files = control.files,
+    for (var i = 0; i &lt; files.length; i++) {
+        console.log("Filename: " + files[i].name);
+        console.log("Type: " + files[i].type);
+        console.log("Size: " + files[i].size + " bytes");
+    }
+}, false);
+&lt;/script&gt;
+</code></pre>
+
+<p>Here is a drag-and-drop version of the above (<a href="http://www.nczonline.net/blog/2012/05/08/working-with-files-in-javascript-part-1/" rel="noreferrer">ref</a>):</p>
+
+<pre><code>&lt;div id="your-files"&gt;&lt;/div&gt;
+&lt;script&gt;
+var target = document.getElementById("your-files");
+target.addEventListener("dragover", function(event) {
+    event.preventDefault();
+}, false);
+
+target.addEventListener("drop", function(event) {
+    // Cancel default actions
+    event.preventDefault();
+    var files = event.dataTransfer.files,
+    for (var i = 0; i &lt; files.length; i++) {
+        console.log("Filename: " + files[i].name);
+        console.log("Type: " + files[i].type);
+        console.log("Size: " + files[i].size + " bytes");
+    }
+}, false);
+&lt;/script&gt;
+</code></pre>
+
+<hr>
+
+<h1>Step 2:</h1>
+
+<p>We can now inspect the files and tease out headers and MIME types.</p>
+
+<p><strong>&#x2718; Quick method</strong></p>
+
+<p>You can naïvely ask <a href="https://developer.mozilla.org/en/docs/Web/API/Blob" rel="noreferrer">Blob</a> for the MIME type of whatever file it represents using this pattern:</p>
+
+<pre><code>var blob = files[i]; // See step 1 above
+console.log(blob.type);
+</code></pre>
+
+<p>For images, MIME types come back like the following:</p>
+
+<blockquote>
+  <p>image/jpeg<br>
+  image/png<br>
+  ...</p>
+</blockquote>
+
+<p><strong>Caveat:</strong> The MIME type is detected from the file extension and can be fooled or spoofed. One can rename a <code>.jpg</code> to a <code>.png</code> and the MIME type will be be reported as <code>image/png</code>.</p>
+
+<hr>
+
+<p><strong>&#x2713; Proper header-inspecting method</strong></p>
+
+<p>To get the bonafide MIME type of a client-side file we can go a step further and inspect the first few bytes of the given file to compare against so-called <a href="http://en.wikipedia.org/wiki/Magic_number_%28programming%29" rel="noreferrer">magic numbers</a>. Be warned that it's not entirely straightforward because, for instance, <a href="http://en.wikipedia.org/wiki/JPEG_File_Interchange_Format" rel="noreferrer">JPEG</a> has a few "magic numbers". This is because the format has evolved since 1991. You might get away with checking only the first two bytes, but I prefer checking at least 4 bytes to reduce false positives.</p>
+
+<p>Example file signatures of JPEG (first 4 bytes):</p>
+
+<blockquote>
+  <p>FF D8 FF E0 (SOI + ADD0)<br>
+  FF D8 FF E1 (SOI + ADD1)<br>
+  FF D8 FF E2 (SOI + ADD2)</p>
+</blockquote>
+
+<p>Here is the essential code to retrieve the file header:</p>
+
+<pre><code>var blob = files[i]; // See step 1 above
+var fileReader = new FileReader();
+fileReader.onloadend = function(e) {
+  var arr = (new Uint8Array(e.target.result)).subarray(0, 4);
+  var header = "";
+  for(var i = 0; i &lt; arr.length; i++) {
+     header += arr[i].toString(16);
+  }
+  console.log(header);
+
+  // Check the file signature against known types
+
+};
+fileReader.readAsArrayBuffer(blob);
+</code></pre>
+
+<p>You can then determine the real MIME type like so (more file signatures <a href="http://en.wikipedia.org/wiki/List_of_file_signatures" rel="noreferrer">here</a> and <a href="https://mimesniff.spec.whatwg.org/#matching-an-image-type-pattern" rel="noreferrer">here</a>):</p>
+
+<pre><code>switch (header) {
+    case "89504e47":
+        type = "image/png";
+        break;
+    case "47494638":
+        type = "image/gif";
+        break;
+    case "ffd8ffe0":
+    case "ffd8ffe1":
+    case "ffd8ffe2":
+    case "ffd8ffe3":
+    case "ffd8ffe8":
+        type = "image/jpeg";
+        break;
+    default:
+        type = "unknown"; // Or you can use the blob.type as fallback
+        break;
+}
+</code></pre>
+
+<p>Accept or reject file uploads as you like based on the MIME types expected.</p>
+
+<hr>
+
+<h1>Demo</h1>
+
+<p>Here is a working demo for local files <em>and</em> remote files (I had to bypass CORS just for this demo). Open the snippet, run it, and you should see three remote images of different types displayed. At the top you can select a local image <em>or</em> data file, and the file signature and/or MIME type will be displayed.</p>
+
+<p>Notice that even if an image is renamed, its true MIME type can be determined. See below.</p>
+
+<p><strong>Screenshot</strong></p>
+
+<p><img src="https://i.sstatic.net/uwGCV.png" alt="Expected output of demo"></p>
+
+<hr>
+
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="false" data-babel="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// Return the first few bytes of the file as a hex string
+function getBLOBFileHeader(url, blob, callback) {
+  var fileReader = new FileReader();
+  fileReader.onloadend = function(e) {
+    var arr = (new Uint8Array(e.target.result)).subarray(0, 4);
+    var header = "";
+    for (var i = 0; i &lt; arr.length; i++) {
+      header += arr[i].toString(16);
+    }
+    callback(url, header);
+  };
+  fileReader.readAsArrayBuffer(blob);
+}
+
+function getRemoteFileHeader(url, callback) {
+  var xhr = new XMLHttpRequest();
+  // Bypass CORS for this demo - naughty, Drakes
+  xhr.open('GET', '//cors-anywhere.herokuapp.com/' + url);
+  xhr.responseType = "blob";
+  xhr.onload = function() {
+    callback(url, xhr.response);
+  };
+  xhr.onerror = function() {
+    alert('A network error occurred!');
+  };
+  xhr.send();
+}
+
+function headerCallback(url, headerString) {
+  printHeaderInfo(url, headerString);
+}
+
+function remoteCallback(url, blob) {
+  printImage(blob);
+  getBLOBFileHeader(url, blob, headerCallback);
+}
+
+function printImage(blob) {
+  // Add this image to the document body for proof of GET success
+  var fr = new FileReader();
+  fr.onloadend = function() {
+    $("hr").after($("&lt;img&gt;").attr("src", fr.result))
+      .after($("&lt;div&gt;").text("Blob MIME type: " + blob.type));
+  };
+  fr.readAsDataURL(blob);
+}
+
+// Add more from http://en.wikipedia.org/wiki/List_of_file_signatures
+function mimeType(headerString) {
+  switch (headerString) {
+    case "89504e47":
+      type = "image/png";
+      break;
+    case "47494638":
+      type = "image/gif";
+      break;
+    case "ffd8ffe0":
+    case "ffd8ffe1":
+    case "ffd8ffe2":
+      type = "image/jpeg";
+      break;
+    default:
+      type = "unknown";
+      break;
+  }
+  return type;
+}
+
+function printHeaderInfo(url, headerString) {
+  $("hr").after($("&lt;div&gt;").text("Real MIME type: " + mimeType(headerString)))
+    .after($("&lt;div&gt;").text("File header: 0x" + headerString))
+    .after($("&lt;div&gt;").text(url));
+}
+
+/* Demo driver code */
+
+var imageURLsArray = ["http://media2.giphy.com/media/8KrhxtEsrdhD2/giphy.gif", "http://upload.wikimedia.org/wikipedia/commons/e/e9/Felis_silvestris_silvestris_small_gradual_decrease_of_quality.png", "http://static.giantbomb.com/uploads/scale_small/0/316/520157-apple_logo_dec07.jpg"];
+
+// Check for FileReader support
+if (window.FileReader &amp;&amp; window.Blob) {
+  // Load all the remote images from the urls array
+  for (var i = 0; i &lt; imageURLsArray.length; i++) {
+    getRemoteFileHeader(imageURLsArray[i], remoteCallback);
+  }
+
+  /* Handle local files */
+  $("input").on('change', function(event) {
+    var file = event.target.files[0];
+    if (file.size &gt;= 2 * 1024 * 1024) {
+      alert("File size must be at most 2MB");
+      return;
+    }
+    remoteCallback(escape(file.name), file);
+  });
+
+} else {
+  // File and Blob are not supported
+  $("hr").after( $("&lt;div&gt;").text("It seems your browser doesn't support FileReader") );
+} /* Drakes, 2015 */</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>img {
+  max-height: 200px
+}
+div {
+  height: 26px;
+  font: Arial;
+  font-size: 12pt
+}
+form {
+  height: 40px;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://ajax.googleapis.com/ajax/libs/jquery/1.9.1/jquery.min.js"&gt;&lt;/script&gt;
+&lt;form&gt;
+  &lt;input type="file" /&gt;
+  &lt;div&gt;Choose an image to see its file signature.&lt;/div&gt;
+&lt;/form&gt;
+&lt;hr/&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>37 votes</b> · by Victor · 2017-03-23 · <a href="https://stackoverflow.com/a/42983450">original</a></p><p>As stated in other answers, you can check the mime type by checking the <a href="https://mimesniff.spec.whatwg.org/#matching-an-image-type-pattern" rel="noreferrer">signature</a> of the file in the first bytes of the file.</p>
+
+<p>But what other answers are doing is <strong>loading the entire file in memory</strong> in order to check the signature, which is very wasteful and could easily freeze your browser if you select a big file by accident or not.</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>/**
+ * Load the mime type based on the signature of the first bytes of the file
+ * @param  {File}   file        A instance of File
+ * @param  {Function} callback  Callback with the result
+ * @author Victor www.vitim.us
+ * @date   2017-03-23
+ */
+function loadMime(file, callback) {
+    
+    //List of known mimes
+    var mimes = [
+        {
+            mime: 'image/jpeg',
+            pattern: [0xFF, 0xD8, 0xFF],
+            mask: [0xFF, 0xFF, 0xFF],
+        },
+        {
+            mime: 'image/png',
+            pattern: [0x89, 0x50, 0x4E, 0x47],
+            mask: [0xFF, 0xFF, 0xFF, 0xFF],
+        }
+        // you can expand this list @see https://mimesniff.spec.whatwg.org/#matching-an-image-type-pattern
+    ];
+
+    function check(bytes, mime) {
+        for (var i = 0, l = mime.mask.length; i &lt; l; ++i) {
+            if ((bytes[i] &amp; mime.mask[i]) - mime.pattern[i] !== 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    var blob = file.slice(0, 4); //read the first 4 bytes of the file
+
+    var reader = new FileReader();
+    reader.onloadend = function(e) {
+        if (e.target.readyState === FileReader.DONE) {
+            var bytes = new Uint8Array(e.target.result);
+
+            for (var i=0, l = mimes.length; i&lt;l; ++i) {
+                if (check(bytes, mimes[i])) return callback("Mime: " + mimes[i].mime + " &lt;br&gt; Browser:" + file.type);
+            }
+
+            return callback("Mime: unknown &lt;br&gt; Browser:" + file.type);
+        }
+    };
+    reader.readAsArrayBuffer(blob);
+}
+
+
+//when selecting a file on the input
+fileInput.onchange = function() {
+    loadMime(fileInput.files[0], function(mime) {
+
+        //print the output to the screen
+        output.innerHTML = mime;
+    });
+};</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;input type="file" id="fileInput"&gt;
+&lt;div id="output"&gt;&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by Vinay · 2019-03-13 · <a href="https://stackoverflow.com/a/55136384">original</a></p><p>For anyone who's looking to not implement this themselves, Sindresorhus has created a utility that works in the browser and has the header-to-mime mappings for most documents you could want.</p>
+<p><a href="https://github.com/sindresorhus/file-type" rel="noreferrer">https://github.com/sindresorhus/file-type</a></p>
+<p>You could combine Vitim.us's suggestion of only reading in the first X bytes to avoid loading everything into memory with using this utility (example in es6):</p>
+<pre><code>import fileType from 'file-type'; // or wherever you load the dependency
+
+const blob = file.slice(0, fileType.minimumBytes);
+
+const reader = new FileReader();
+reader.onloadend = function(e) {
+  if (e.target.readyState !== FileReader.DONE) {
+    return;
+  }
+
+  const bytes = new Uint8Array(e.target.result);
+  const { ext, mime } = fileType.fromBuffer(bytes);
+
+  // ext is the desired extension and mime is the mimetype
+};
+reader.readAsArrayBuffer(blob);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by Eric Coulthard · 2019-10-29 · <a href="https://stackoverflow.com/a/58613321">original</a></p><p>Here is a Typescript implementation that supports webp.
+This is based on the JavaScript answer by Vitim.us.</p>
+
+<pre class="lang-ts prettyprint-override"><code>interface Mime {
+  mime: string;
+  pattern: (number | undefined)[];
+}
+
+// tslint:disable number-literal-format
+// tslint:disable no-magic-numbers
+const imageMimes: Mime[] = [
+  {
+    mime: 'image/png',
+    pattern: [0x89, 0x50, 0x4e, 0x47]
+  },
+  {
+    mime: 'image/jpeg',
+    pattern: [0xff, 0xd8, 0xff]
+  },
+  {
+    mime: 'image/gif',
+    pattern: [0x47, 0x49, 0x46, 0x38]
+  },
+  {
+    mime: 'image/webp',
+    pattern: [0x52, 0x49, 0x46, 0x46, undefined, undefined, undefined, undefined, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50],
+  }
+  // You can expand this list @see https://mimesniff.spec.whatwg.org/#matching-an-image-type-pattern
+];
+// tslint:enable no-magic-numbers
+// tslint:enable number-literal-format
+
+function isMime(bytes: Uint8Array, mime: Mime): boolean {
+  return mime.pattern.every((p, i) =&gt; !p || bytes[i] === p);
+}
+
+function validateImageMimeType(file: File, callback: (b: boolean) =&gt; void) {
+  const numBytesNeeded = Math.max(...imageMimes.map(m =&gt; m.pattern.length));
+  const blob = file.slice(0, numBytesNeeded); // Read the needed bytes of the file
+
+  const fileReader = new FileReader();
+
+  fileReader.onloadend = e =&gt; {
+    if (!e || !fileReader.result) return;
+
+    const bytes = new Uint8Array(fileReader.result as ArrayBuffer);
+
+    const valid = imageMimes.some(mime =&gt; isMime(bytes, mime));
+
+    callback(valid);
+  };
+
+  fileReader.readAsArrayBuffer(blob);
+}
+
+// When selecting a file on the input
+fileInput.onchange = () =&gt; {
+  const file = fileInput.files &amp;&amp; fileInput.files[0];
+  if (!file) return;
+
+  validateImageMimeType(file, valid =&gt; {
+    if (!valid) {
+      alert('Not a valid image file.');
+    }
+  });
+};
+</code></pre>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;input type="file" id="fileInput"&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Kailas · 2017-03-14 · <a href="https://stackoverflow.com/a/42779839">original</a></p><p>This is what you have to do</p>
+
+<pre><code>var fileVariable =document.getElementsById('fileId').files[0];
+</code></pre>
+
+<p>If you want to check for image file types then</p>
+
+<pre><code>if(fileVariable.type.match('image.*'))
+{
+ alert('its an image');
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by lmiguelmh · 2015-05-07 · <a href="https://stackoverflow.com/a/30112846">original</a></p><p>As Drake states this could be done with FileReader. However, what I present here is a functional version. Take in consideration that the big problem with doing this with JavaScript is to reset the input file. Well, this restricts to only JPG (for other formats you will have to change the <a href="https://en.wikipedia.org/wiki/Internet_media_type" rel="nofollow noreferrer">mime type</a> and the <a href="https://en.wikipedia.org/wiki/List_of_file_signatures" rel="nofollow noreferrer">magic number</a>):</p>
+
+<pre><code>&lt;form id="form-id"&gt;
+  &lt;input type="file" id="input-id" accept="image/jpeg"/&gt;
+&lt;/form&gt;
+
+&lt;script type="text/javascript"&gt;
+    $(function(){
+        $("#input-id").on('change', function(event) {
+            var file = event.target.files[0];
+            if(file.size&gt;=2*1024*1024) {
+                alert("JPG images of maximum 2MB");
+                $("#form-id").get(0).reset(); //the tricky part is to "empty" the input file here I reset the form.
+                return;
+            }
+
+            if(!file.type.match('image/jp.*')) {
+                alert("only JPG images");
+                $("#form-id").get(0).reset(); //the tricky part is to "empty" the input file here I reset the form.
+                return;
+            }
+
+            var fileReader = new FileReader();
+            fileReader.onload = function(e) {
+                var int32View = new Uint8Array(e.target.result);
+                //verify the magic number
+                // for JPG is 0xFF 0xD8 0xFF 0xE0 (see https://en.wikipedia.org/wiki/List_of_file_signatures)
+                if(int32View.length&gt;4 &amp;&amp; int32View[0]==0xFF &amp;&amp; int32View[1]==0xD8 &amp;&amp; int32View[2]==0xFF &amp;&amp; int32View[3]==0xE0) {
+                    alert("ok!");
+                } else {
+                    alert("only valid JPG images");
+                    $("#form-id").get(0).reset(); //the tricky part is to "empty" the input file here I reset the form.
+                    return;
+                }
+            };
+            fileReader.readAsArrayBuffer(file);
+        });
+    });
+&lt;/script&gt;
+</code></pre>
+
+<p>Take in consideration that this was tested on latest versions of Firefox and Chrome, and on IExplore 10.</p>
+
+<p><a href="https://en.wikipedia.org/wiki/Internet_media_type" rel="nofollow noreferrer">For a complete list of mime types see Wikipedia</a>.</p>
+
+<p><a href="https://en.wikipedia.org/wiki/List_of_file_signatures" rel="nofollow noreferrer">For a complete list of magic number see Wikipedia</a>.</p>
+</div>
+<p class="meta">Showing 6 of 13 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

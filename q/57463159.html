@@ -1,0 +1,153 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sticky sidebar with fixed header in Vue.js without jQuery</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../topics/side-panels.html">Side panels</a> · <a href="../html.html">HTML</a> · <a href="../css.html">CSS</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Sticky sidebar with fixed header in Vue.js without jQuery</h1>
+<p class="meta"><b>4 votes</b> · asked 2019-08-12 by Giorgio Tempesta · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">html</span><span class="tag">css</span><span class="tag">vuejs2</span> · <a href="https://stackoverflow.com/questions/57463159/sticky-sidebar-with-fixed-header-in-vue-js-without-jquery">original on Stack Overflow</a></p>
+<p>Following <a href="https://stackoverflow.com/a/48897476/2342537">this</a> answer to a similar question <a href="https://stackoverflow.com/questions/48884257/make-position-fixed-behavior-like-sticky-for-vue2">Make position: fixed behavior like sticky (for Vue2)</a>, I have tried to implement it in my application.</p>
+
+<p>The solution was a little bit buggy (in some cases it behaved oddly, especially when opening other tabs and coming back), so I decided to implement it using jQuery and it's working as expected. </p>
+
+<p>Here is the working example: </p>
+
+<pre><code>&lt;template&gt;
+    &lt;div&gt;
+        &lt;div class="recap"&gt;
+            &lt;div class="inner" :style="recapStyle"&gt;
+            &lt;/div&gt;
+        &lt;/div&gt;
+    &lt;/div&gt;
+&lt;/template&gt;
+&lt;script&gt;
+export default {
+    name: 'ProductRecap',
+    data() {
+        return {
+            scrollY: null,
+            top: null,
+            bottom: null,
+            marginTop: 40,
+            recapStyle: {},
+        };
+    },
+    methods: {
+        updatePosition(scroll) {
+            // using jQuery to calculate amount
+            const offset = $(this.$el).offset().top;
+            const scrollAmount = offset - scroll;
+            const rectHeight = $(this.$el).find('.inner').outerHeight();
+            if (scrollAmount &lt; this.top) {
+                let updatedTop = scroll - offset + this.top;
+                if ((scroll + rectHeight) &lt; this.bottom) {
+                    this.prevScroll = updatedTop;
+                } else {
+                    updatedTop = this.prevScroll;
+                }
+                this.$set(this.recapStyle, 'top', `${updatedTop}px`);
+            } else {
+                this.$delete(this.recapStyle, 'top');
+            }
+        },
+    },
+    watch: {
+        scrollY(scrollUpdate) {
+            // call `updatePosition` on scroll
+            this.updatePosition(scrollUpdate);
+        },
+    },
+    mounted() {
+        // calculate header size (position: fixed) and add a fixed offset
+        this.top = $('#main-header').outerHeight() + this.marginTop;
+        // calculate height of the document (without the footer)
+        this.bottom = document.querySelector('.global-container').offsetHeight;
+        // update scrollY position
+        window.addEventListener('scroll', _.throttle(() =&gt; {
+            this.scrollY = Math.round(window.scrollY);
+        }, 20, { leading: true }));
+    },
+};
+&lt;/script&gt;
+</code></pre>
+
+<p>However I'd like to find a solution that doesn't use jQuery to calculate the offset, so I headed to <a href="http://youmightnotneedjquery.com/" rel="nofollow noreferrer">You Might Not Need jQuery</a>, but if I just replace the <code>offset</code> part with the one that's suggested it's still a bit buggy.</p>
+
+<pre><code>$(el).offset();
+</code></pre>
+
+<p>Should become:</p>
+
+<pre><code>var rect = el.getBoundingClientRect();
+
+{
+  top: rect.top + document.body.scrollTop,
+  left: rect.left + document.body.scrollLeft
+}
+</code></pre>
+
+<p>So I replaced the line:</p>
+
+<pre><code>const offset = $(this.$el).offset().top;
+</code></pre>
+
+<p>with:</p>
+
+<pre><code>const rect = this.$el.getBoundingClientRect();
+const offset = rect.top + document.body.scrollTop;
+</code></pre>
+
+<p>But the distance of the sidebar from the fixed header increases with the scroll: can anyone explain how to fix it?</p>
+
+<p>Here is a working fiddle (slightly simplified): <a href="https://jsfiddle.net/gtempesta/3sfjrm8g/15/" rel="nofollow noreferrer">Fiddle</a></p>
+
+<div class="ans acc"><p class="meta"><b>2 votes</b> · ✔ accepted answer · by Lajos Arpad · 2019-08-12 · <a href="https://stackoverflow.com/a/57464909">original</a></p><p>The short answer is to use these two lines (the first one is yours):</p>
+
+<pre><code>  const rect = this.$el.getBoundingClientRect();
+  const offset = rect.top + window.pageYOffset;
+</code></pre>
+
+<p>The longer answer of course includes the thought process to achieve this result. I ran </p>
+
+<pre><code>  console.log($(this.$el).offset + "");
+</code></pre>
+
+<p>On your fiddle at the relevant place to see how the offset function is implemented and got this:</p>
+
+<pre><code>function( options ) {
+
+        // Preserve chaining for setter
+        if ( arguments.length ) {
+            return options === undefined ?
+                this :
+                this.each( function( i ) {
+                    jQuery.offset.setOffset( this, options, i );
+                } );
+        }
+
+        var rect, win,
+            elem = this[ 0 ];
+
+        if ( !elem ) {
+            return;
+        }
+
+        // Return zeros for disconnected and hidden (display: none) elements (gh-2310)
+        // Support: IE &lt;=11+
+        // Running getBoundingClientRect on a
+        // disconnected node in IE throws an error
+        if ( !elem.getClientRects().length ) {
+            return { top: 0, left: 0 };
+        }
+
+        // Get document-relative position by adding viewport scroll to viewport-relative gBCR
+        rect = elem.getBoundingClientRect();
+        win = elem.ownerDocument.defaultView;
+        return {
+            top: rect.top + win.pageYOffset,
+            left: rect.left + win.pageXOffset
+        };
+    }
+</code></pre>
+
+<p>The solution is inspired from this line:</p>
+
+<pre><code>            top: rect.top + win.pageYOffset,
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

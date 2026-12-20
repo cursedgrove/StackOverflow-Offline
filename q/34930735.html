@@ -1,0 +1,312 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pros/cons of using redux-saga with ES6 generators vs redux-thunk with ES2017 async/await</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Pros/cons of using redux-saga with ES6 generators vs redux-thunk with ES2017 async/await</h1>
+<p class="meta"><b>581 votes</b> · asked 2016-01-21 by hampusohlsson · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">redux</span><span class="tag">redux-thunk</span><span class="tag">redux-saga</span> · <a href="https://stackoverflow.com/questions/34930735/pros-cons-of-using-redux-saga-with-es6-generators-vs-redux-thunk-with-es2017-asy">original on Stack Overflow</a></p>
+<p>There is a lot of talk about the latest kid in redux town right now, <a href="https://github.com/redux-saga/redux-saga" rel="noreferrer">redux-saga/redux-saga</a>. It uses generator functions for listening to/dispatching actions.</p>
+
+<p>Before I wrap my head around it, I would like to know the pros/cons of using <code>redux-saga</code> instead of the approach below where I'm using <code>redux-thunk</code> with async/await.</p>
+
+<p>A component might look like this, dispatch actions like usual.</p>
+
+<pre><code>import { login } from 'redux/auth';
+
+class LoginForm extends Component {
+
+  onClick(e) {
+    e.preventDefault();
+    const { user, pass } = this.refs;
+    this.props.dispatch(login(user.value, pass.value));
+  }
+
+  render() {
+    return (&lt;div&gt;
+        &lt;input type="text" ref="user" /&gt;
+        &lt;input type="password" ref="pass" /&gt;
+        &lt;button onClick={::this.onClick}&gt;Sign In&lt;/button&gt;
+    &lt;/div&gt;);
+  } 
+}
+
+export default connect((state) =&gt; ({}))(LoginForm);
+</code></pre>
+
+<p>Then my actions look something like this:</p>
+
+<pre><code>// auth.js
+
+import request from 'axios';
+import { loadUserData } from './user';
+
+// define constants
+// define initial state
+// export default reducer
+
+export const login = (user, pass) =&gt; async (dispatch) =&gt; {
+    try {
+        dispatch({ type: LOGIN_REQUEST });
+        let { data } = await request.post('/login', { user, pass });
+        await dispatch(loadUserData(data.uid));
+        dispatch({ type: LOGIN_SUCCESS, data });
+    } catch(error) {
+        dispatch({ type: LOGIN_ERROR, error });
+    }
+}
+
+// more actions...
+</code></pre>
+
+<hr>
+
+<pre><code>// user.js
+
+import request from 'axios';
+
+// define constants
+// define initial state
+// export default reducer
+
+export const loadUserData = (uid) =&gt; async (dispatch) =&gt; {
+    try {
+        dispatch({ type: USERDATA_REQUEST });
+        let { data } = await request.get(`/users/${uid}`);
+        dispatch({ type: USERDATA_SUCCESS, data });
+    } catch(error) {
+        dispatch({ type: USERDATA_ERROR, error });
+    }
+}
+
+// more actions...
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>506 votes</b> · ✔ accepted answer · by Yassine Elouafi · 2016-01-21 · <a href="https://stackoverflow.com/a/34933395">original</a></p><p>In redux-saga, the equivalent of the above example would be</p>
+
+<pre class="lang-js prettyprint-override"><code>export function* loginSaga() {
+  while(true) {
+    const { user, pass } = yield take(LOGIN_REQUEST)
+    try {
+      let { data } = yield call(request.post, '/login', { user, pass });
+      yield fork(loadUserData, data.uid);
+      yield put({ type: LOGIN_SUCCESS, data });
+    } catch(error) {
+      yield put({ type: LOGIN_ERROR, error });
+    }  
+  }
+}
+
+export function* loadUserData(uid) {
+  try {
+    yield put({ type: USERDATA_REQUEST });
+    let { data } = yield call(request.get, `/users/${uid}`);
+    yield put({ type: USERDATA_SUCCESS, data });
+  } catch(error) {
+    yield put({ type: USERDATA_ERROR, error });
+  }
+}
+</code></pre>
+
+<p>The first thing to notice is that we're calling the api functions using the form <code>yield call(func, ...args)</code>. <code>call</code> doesn't execute the effect, it just creates a plain object like <code>{type: 'CALL', func, args}</code>. The execution is delegated to the redux-saga middleware which takes care of executing the function and resuming the generator with its result.</p>
+
+<p>The main advantage is that you can test the generator outside of Redux using simple equality checks</p>
+
+<pre class="lang-js prettyprint-override"><code>const iterator = loginSaga()
+
+assert.deepEqual(iterator.next().value, take(LOGIN_REQUEST))
+
+// resume the generator with some dummy action
+const mockAction = {user: '...', pass: '...'}
+assert.deepEqual(
+  iterator.next(mockAction).value, 
+  call(request.post, '/login', mockAction)
+)
+
+// simulate an error result
+const mockError = 'invalid user/password'
+assert.deepEqual(
+  iterator.throw(mockError).value, 
+  put({ type: LOGIN_ERROR, error: mockError })
+)
+</code></pre>
+
+<p>Note we're mocking the api call result by simply injecting the mocked data into the <code>next</code> method of the iterator. Mocking data is way simpler than mocking functions.</p>
+
+<p>The second thing to notice is the call to <code>yield take(ACTION)</code>. Thunks are called by the action creator on each new action (e.g. <code>LOGIN_REQUEST</code>). i.e. actions are continually <em>pushed</em> to thunks, and thunks have no control on when to stop handling those actions. </p>
+
+<p>In redux-saga, generators <em>pull</em> the next action. i.e. they have control when to listen for some action, and when to not. In the above example the flow instructions are placed inside a <code>while(true)</code> loop, so it'll listen for each incoming action, which somewhat mimics the thunk pushing behavior.</p>
+
+<p>The pull approach allows implementing complex control flows. Suppose for example we want to add the following requirements </p>
+
+<ul>
+<li><p>Handle LOGOUT user action</p></li>
+<li><p>upon the first successful login, the server returns a token which expires in some delay stored in a <code>expires_in</code> field. We'll have to refresh the authorization in the background on each <code>expires_in</code> milliseconds</p></li>
+<li><p>Take into account that when waiting for the result of api calls (either initial login or refresh) the user may logout in-between.</p></li>
+</ul>
+
+<p>How would you implement that with thunks; while also providing full test coverage for the entire flow? Here is how it may look with Sagas:</p>
+
+<pre class="lang-js prettyprint-override"><code>function* authorize(credentials) {
+  const token = yield call(api.authorize, credentials)
+  yield put( login.success(token) )
+  return token
+}
+
+function* authAndRefreshTokenOnExpiry(name, password) {
+  let token = yield call(authorize, {name, password})
+  while(true) {
+    yield call(delay, token.expires_in)
+    token = yield call(authorize, {token})
+  }
+}
+
+function* watchAuth() {
+  while(true) {
+    try {
+      const {name, password} = yield take(LOGIN_REQUEST)
+
+      yield race([
+        take(LOGOUT),
+        call(authAndRefreshTokenOnExpiry, name, password)
+      ])
+
+      // user logged out, next while iteration will wait for the
+      // next LOGIN_REQUEST action
+
+    } catch(error) {
+      yield put( login.error(error) )
+    }
+  }
+}
+</code></pre>
+
+<p>In the above example, we're expressing our concurrency requirement using <code>race</code>. If <code>take(LOGOUT)</code> wins the race (i.e. user clicked on a Logout Button). The race will automatically cancel the <code>authAndRefreshTokenOnExpiry</code> background task. And if the <code>authAndRefreshTokenOnExpiry</code> was blocked in middle of a <code>call(authorize, {token})</code> call it'll also be cancelled. Cancellation propagates downward automatically.</p>
+
+<p>You can find a <a href="http://jsbin.com/sodowa/9/edit?js,console" rel="noreferrer">runnable demo of the above flow</a></p>
+</div>
+<div class="ans"><p class="meta"><b>116 votes</b> · by yjcxy12 · 2016-06-10 · <a href="https://stackoverflow.com/a/37742622">original</a></p><p>I will add my experience using saga in production system in addition to the library author's rather thorough answer.</p>
+
+<p>Pro (using saga):</p>
+
+<ul>
+<li><p>Testability. It's very easy to test sagas as call() returns a pure object. Testing thunks normally requires you to include a mockStore inside your test.</p></li>
+<li><p>redux-saga comes with lots of useful helper functions about tasks. It seems to me that the concept of saga is to create some kind of background worker/thread for your app, which act as a missing piece in react redux architecture(actionCreators and reducers must be pure functions.) Which leads to next point.</p></li>
+<li><p>Sagas offer independent place to handle all side effects. It is usually easier to modify and manage than thunk actions in my experience.</p></li>
+</ul>
+
+<p>Con:</p>
+
+<ul>
+<li><p>Generator syntax.</p></li>
+<li><p>Lots of concepts to learn.</p></li>
+<li><p>API stability. It seems redux-saga is still adding features (eg Channels?) and the community is not as big. There is a concern if the library makes a non backward compatible update some day.</p></li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>38 votes</b> · by madox2 · 2017-10-12 · <a href="https://stackoverflow.com/a/46719621">original</a></p><p>I'd just like to add some comments from my personal experience (using both sagas and thunk):</p>
+
+<p>Sagas are great to test:</p>
+
+<ul>
+<li>You don't need to mock functions wrapped with effects</li>
+<li>Therefore tests are clean, readable and easy to write</li>
+<li>When using sagas, action creators mostly return plain object literals. It is also easier to test and assert unlike thunk's promises.</li>
+</ul>
+
+<p>Sagas are more powerful. All what you can do in one thunk's action creator you can also do in one saga, but not vice versa (or at least not easily). For example:</p>
+
+<ul>
+<li>wait for an action/actions to be dispatched (<code>take</code>)</li>
+<li>cancel existing routine (<code>cancel</code>, <code>takeLatest</code>, <code>race</code>)</li>
+<li>multiple routines can listen to the same action (<code>take</code>, <code>takeEvery</code>, ...)</li>
+</ul>
+
+<p>Sagas also offers other useful functionality, which generalize some common application patterns:</p>
+
+<ul>
+<li><code>channels</code> to listen on external event sources (e.g. websockets)</li>
+<li>fork model (<code>fork</code>, <code>spawn</code>)</li>
+<li>throttle</li>
+<li>...</li>
+</ul>
+
+<p>Sagas are great and powerful tool. However with the power comes responsibility. When your application grows you can get easily lost by figuring out who is waiting for the action to be dispatched, or what everything happens when some action is being dispatched. On the other hand thunk is simpler and easier to reason about. Choosing one or another depends on many aspects like type and size of the project, what types of side effect your project must handle or dev team preference. In any case just keep your application simple and predictable.</p>
+</div>
+<div class="ans"><p class="meta"><b>32 votes</b> · by Jonathan · 2019-03-27 · <a href="https://stackoverflow.com/a/55378343">original</a></p><p>Update in July 2020:</p>
+<p>During the last 16 months, maybe the most notable change in the React community is <strong>React hooks</strong>.</p>
+<p>According to what I observe, in order to gain better compatibility with functional components and hooks, projects (even those large ones) would tend to use:</p>
+<ol>
+<li><a href="https://www.robinwieruch.de/react-hooks-fetch-data" rel="noreferrer">hook + async thunk</a> (hook makes everything very flexible so you could actually place async thunk in where you want and use it as normal functions, for example, still write thunk in action.ts and then useDispatch() to trigger the thunk: <a href="https://stackoverflow.com/a/59991104/5256695">https://stackoverflow.com/a/59991104/5256695</a>),</li>
+<li><a href="https://hooks.umijs.org/hooks/async" rel="noreferrer">useRequest</a>,</li>
+<li><a href="https://www.apollographql.com/docs/react/" rel="noreferrer">GraphQL/Apollo <code>useQuery</code> <code>useMutation</code></a></li>
+<li><a href="https://github.com/marcin-piela/react-fetching-library" rel="noreferrer">react-fetching-library</a></li>
+<li>other popular choices of data fetching/API call libraries, tools, design patterns, etc</li>
+</ol>
+<p>In comparison, <code>redux-saga</code> doesn't really provide significant benefit in most normal cases of API calls comparing to the above approaches for now, while increasing project complexity by introducing many saga files/generators (also because the last release v1.1.1 of <code>redux-saga</code> was on 18 Sep 2019, which was a long time ago).</p>
+<p>But still, <code>redux-saga</code> provides some unique features such as racing effect and parallel requests. Therefore, if you need these special functionalities, <code>redux-saga</code> is still a good choice.</p>
+<hr />
+<p>Original post in March 2019:</p>
+<p>Just some personal experience:</p>
+<ol>
+<li><p>For coding style and readability, one of the most significant advantages of using redux-saga in the past is to avoid callback hell in redux-thunk — one does not need to use many nesting then/catch anymore. But now with the popularity of async/await thunk, one could also write async code in sync style when using redux-thunk, which may be regarded as an improvement in redux-thunk.</p>
+</li>
+<li><p>One may need to write much more boilerplate codes when using redux-saga, especially in Typescript. For example, if one wants to implement a fetch async function, the data and error handling could be directly performed in one thunk unit in action.js with one single FETCH action. But in redux-saga, one may need to define FETCH_START, FETCH_SUCCESS and FETCH_FAILURE actions and all their related type-checks, because one of the features in redux-saga is to use this kind of rich “token” mechanism to create effects and instruct redux store for easy testing. Of course one could write a saga without using these actions, but that would make it similar to a thunk.</p>
+</li>
+<li><p>In terms of the file structure, redux-saga seems to be more explicit in many cases. One could easily find an async related code in every sagas.ts, but in redux-thunk, one would need to see it in actions.</p>
+</li>
+<li><p>Easy testing may be another weighted feature in redux-saga. This is truly convenient. But one thing that needs to be clarified is that redux-saga “call” test would not perform actual API call in testing, thus one would need to specify the sample result for the steps which may be used after the API call. Therefore before writing in redux-saga, it would be better to plan a saga and its corresponding sagas.spec.ts in detail.</p>
+</li>
+<li><p>Redux-saga also provides many advanced features such as running tasks in parallel, concurrency helpers like takeLatest/takeEvery, fork/spawn, which are far more powerful than thunks.</p>
+</li>
+</ol>
+<p>In conclusion, personally, I would like to say: in many normal cases and small to medium size apps, go with async/await style redux-thunk. It would save you many boilerplate codes/actions/typedefs, and you would not need to switch around many different sagas.ts and maintain a specific sagas tree. But if you are developing a large app with much complex async logic and the need for features like concurrency/parallel pattern, or have a high demand for testing and maintenance (especially in test-driven development), redux-sagas would possibly save your life.</p>
+<p>Anyway, redux-saga is not more difficult and complex than redux itself, and it does not have a so-called steep learning curve because it has well-limited core concepts and APIs. Spending a small amount of time learning redux-saga may benefit yourself one day in the future.</p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by David Bradshaw · 2018-06-14 · <a href="https://stackoverflow.com/a/50865904">original</a></p><p>Having reviewed a few different large scale React/Redux projects in my experience Sagas provide developers a more structured way of writing code that is much easier to test and harder to get wrong.</p>
+<p>Yes it is a little wierd to start with, but most devs get enough of an understanding of it in a day. I always tell people to not worry about what <code>yield</code> does to start with and that once you write a couple of test it will come to you.</p>
+<p>I have seen a couple of projects where thunks have been treated as if they are controllers from the MVC patten and this quickly becomes an unmaintable mess.</p>
+<p>My advice is to use Sagas where you need A triggers B type stuff relating to a single event. For anything that could cut across a number of actions, I find it is simpler to write custom middleware and use the meta property of an FSA action to trigger it.</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Mselmi Ali · 2019-07-31 · <a href="https://stackoverflow.com/a/57293959">original</a></p><p><strong>Thunks versus Sagas</strong></p>
+
+<p><code>Redux-Thunk</code> and <code>Redux-Saga</code> differ in a few important ways, both are middleware libraries for Redux (Redux middleware is code that intercepts actions coming into the store via the dispatch() method).</p>
+
+<p>An action can be literally anything, but if you're following best practices, an action is a plain javascript object with a type field, and optional payload, meta, and error fields. e.g.</p>
+
+<pre><code>const loginRequest = {
+    type: 'LOGIN_REQUEST',
+    payload: {
+        name: 'admin',
+        password: '123',
+    }, };
+</code></pre>
+
+<p><strong>Redux-Thunk</strong></p>
+
+<p>In addition to dispatching standard actions, <code>Redux-Thunk</code> middleware allows you to dispatch special functions, called <code>thunks</code>.</p>
+
+<p>Thunks (in Redux) generally have the following structure:</p>
+
+<pre><code>export const thunkName =
+   parameters =&gt;
+        (dispatch, getState) =&gt; {
+            // Your application logic goes here
+        };
+</code></pre>
+
+<p>That is, a <code>thunk</code> is a function that (optionally) takes some parameters and returns another function. The inner function takes a <code>dispatch function</code> and a <code>getState</code> function -- both of which will be supplied by the <code>Redux-Thunk</code> middleware.</p>
+
+<p><strong>Redux-Saga</strong></p>
+
+<p><code>Redux-Saga</code> middleware allows you to express complex application logic as pure functions called sagas. Pure functions are desirable from a testing standpoint because they are predictable and repeatable, which makes them relatively easy to test.</p>
+
+<p>Sagas are implemented through special functions called generator functions. These are a new feature of <code>ES6 JavaScript</code>. Basically, execution jumps in and out of a generator everywhere you see a yield statement. Think of a <code>yield</code> statement as causing the generator to pause and return the yielded value. Later on, the caller can resume the generator at the statement following the <code>yield</code>.</p>
+
+<p>A generator function is one defined like this. Notice the asterisk after the function keyword.</p>
+
+<pre><code>function* mySaga() {
+    // ...
+}
+</code></pre>
+
+<p>Once the login saga is registered with <code>Redux-Saga</code>. But then the <code>yield</code> take on the the first line will pause the saga until an action with type <code>'LOGIN_REQUEST'</code> is dispatched to the store. Once that happens, execution will continue.</p>
+
+<p><a href="https://decembersoft.com/posts/redux-thunk-vs-redux-saga/" rel="noreferrer">For more details see this article</a>.</p>
+</div>
+<p class="meta">Showing 6 of 11 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

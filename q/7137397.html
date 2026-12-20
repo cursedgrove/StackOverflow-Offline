@@ -1,0 +1,174 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>module.exports vs exports in Node.js</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>module.exports vs exports in Node.js</h1>
+<p class="meta"><b>869 votes</b> · asked 2011-08-21 by Andreas Köberle · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">commonjs</span> · <a href="https://stackoverflow.com/questions/7137397/module-exports-vs-exports-in-node-js">original on Stack Overflow</a></p>
+<p>I've found the following contract in a Node.js module:</p>
+<pre><code>module.exports = exports = nano = function database_module(cfg) {...}
+</code></pre>
+<p>I wonder what's the difference between <code>module.exports</code> and <code>exports</code> and why both are used here.</p>
+
+<div class="ans acc"><p class="meta"><b>461 votes</b> · ✔ accepted answer · by Lime · 2011-08-21 · <a href="https://stackoverflow.com/a/7142924">original</a></p><p>Setting <code>module.exports</code> allows the <code>database_module</code> function to be called like a function when <code>required</code>.  Simply setting <code>exports</code> wouldn't allow the function to be
+exported because node exports the object <code>module.exports</code> references.  The following code wouldn't allow the user to call the function.</p>
+<h3>module.js</h3>
+<p><strong>The following won't work.</strong></p>
+<pre><code>exports = nano = function database_module(cfg) {return;}
+</code></pre>
+<p><strong>The following will work if <code>module.exports</code> is set.</strong></p>
+<pre><code>module.exports = exports = nano = function database_module(cfg) {return;}
+</code></pre>
+<p><strong>console</strong></p>
+<pre><code>var func = require('./module.js');
+// the following line will **work** with module.exports
+func();
+</code></pre>
+<p>Basically <strong>node.js</strong> doesn't export the object that <code>exports</code> currently references, but exports the properties of what <code>exports</code> originally references.  Although <strong>Node.js</strong> does export the object <code>module.exports</code> references, allowing you to call it like a function.</p>
+<hr />
+<h3>2nd least important reason</h3>
+<p>They set both <code>module.exports</code> and <code>exports</code> to ensure <code>exports</code> isn't referencing the prior exported object.  By setting both you use <code>exports</code> as a shorthand and avoid potential bugs later on down the road.</p>
+<p>Using <code>exports.prop = true</code>  instead of <code>module.exports.prop = true</code> saves characters and avoids confusion.</p>
+</div>
+<div class="ans"><p class="meta"><b>661 votes</b> · by Srle · 2014-10-19 · <a href="https://stackoverflow.com/a/26451885">original</a></p><p>Even though the question has been answered and accepted long ago, I just want to share my 2 cents.</p>
+<p>You can imagine that at the very beginning of your file there is something like (just for explanation):</p>
+<pre><code>var module = new Module(...);
+var exports = module.exports;
+</code></pre>
+<p><img src="https://i.sstatic.net/5Abh7.png" alt="enter image description here" /></p>
+<p>So whatever you do just keep in mind that <code>module.exports</code> and NOT <code>exports</code> will be returned from your module when you're requiring that module from somewhere else.</p>
+<p>So when you do something like:</p>
+<pre><code>exports.a = function() {
+    console.log(&quot;a&quot;);
+}
+exports.b = function() {
+    console.log(&quot;b&quot;);
+}
+</code></pre>
+<p>You are adding 2 functions <code>a</code> and <code>b</code> to the object to which <code>module.exports</code> points, so the <code>typeof</code> the returning result will be an <code>object</code> : <code>{ a: [Function], b: [Function] }</code></p>
+<p>Of course, this is the same result you will get if you are using <code>module.exports</code> in this example instead of <code>exports</code>.</p>
+<p>This is the case where you want your <code>module.exports</code> to behave like a container of exported values. Whereas, if you only want to export a constructor function then there is something you should know about using <code>module.exports</code> or <code>exports</code>. Recall that <code>module.exports</code> will be returned when you require something, not <code>exports</code>.</p>
+<pre><code>module.exports = function Something() {
+    console.log('bla bla');
+}
+</code></pre>
+<p>Now <code>typeof</code> returning result is <code>'function'</code> and you can require it and immediately invoke it like:
+<br> <code>var x = require('./file1.js')();</code> because you overwrite the returning result to be a function.</p>
+<p>However, using <code>exports</code> you can't use something like:</p>
+<pre><code>exports = function Something() {
+    console.log('bla bla');
+}
+var x = require('./file1.js')(); //Error: require is not a function
+</code></pre>
+<p>Because with <code>exports</code>, the reference <strong>no longer points</strong> to the object where <code>module.exports</code> points, so there is not a relationship between <code>exports</code> and <code>module.exports</code> anymore. In this case <code>module.exports</code> still points to the empty object <code>{}</code> which will be returned.</p>
+<p>The accepted answer from another topic should also help:
+<a href="13104494.html">Does JavaScript pass by reference?</a></p>
+</div>
+<div class="ans"><p class="meta"><b>215 votes</b> · by Chandu · 2013-07-30 · <a href="https://stackoverflow.com/a/17944431">original</a></p><p>Basically the answer lies in what really happens when a module is required via <code>require</code> statement. Assuming this is the first time the module is being required.</p>
+
+<p>For example:</p>
+
+<pre><code>var x = require('file1.js');
+</code></pre>
+
+<p>contents of file1.js:</p>
+
+<pre><code>module.exports = '123';
+</code></pre>
+
+<p>When the above statement is executed, a <code>Module</code> object is created. Its constructor function is:</p>
+
+<pre><code>function Module(id, parent) {
+    this.id = id;
+    this.exports = {};
+    this.parent = parent;
+    if (parent &amp;&amp; parent.children) {
+        parent.children.push(this);
+    }
+
+    this.filename = null;
+    this.loaded = false;
+    this.children = [];
+}
+</code></pre>
+
+<p>As you see each module object has a property with name <code>exports</code>. This is what is eventually returned as part of <code>require</code>.</p>
+
+<p>Next step of require is to wrap the contents of file1.js into an anonymous function like below: </p>
+
+<pre><code>(function (exports, require, module, __filename, __dirname) { 
+    //contents from file1.js
+    module.exports = '123;
+});
+</code></pre>
+
+<p>And this anonymous function is invoked the following way, <code>module</code> here refers to the <code>Module</code> Object created earlier.</p>
+
+<pre><code>(function (exports, require, module, __filename, __dirname) { 
+    //contents from file1.js
+    module.exports = '123;
+}) (module.exports,require, module, "path_to_file1.js","directory of the file1.js");
+</code></pre>
+
+<p>As we can see inside the function, <code>exports</code> formal argument refers to <code>module.exports</code>. In essence it's a convenience provided to the module programmer.</p>
+
+<p>However this convenience need to be exercised with care. In any case if trying to assign a new object to exports ensure we do it this way.</p>
+
+<pre><code>exports = module.exports = {};
+</code></pre>
+
+<p>If we do it following way <em>wrong way</em>, <code>module.exports</code> will still be pointing to the object created as part of module instance.</p>
+
+<pre><code>exports = {};
+</code></pre>
+
+<p>As as result adding anything to the above exports object will have no effect to module.exports object and nothing will be exported or returned as part of require.</p>
+</div>
+<div class="ans"><p class="meta"><b>108 votes</b> · by cameron · 2013-08-11 · <a href="https://stackoverflow.com/a/18178696">original</a></p><p>Initially,<code>module.exports=exports</code> , and the <code>require</code> function returns the object <code>module.exports</code> refers to.</p>
+
+<p>if we <strong>add property</strong> to the object, say <code>exports.a=1</code>, then module.exports and exports <strong>still</strong> refer to the same object. So if we call require and assign the module to a variable, then the variable has a property a and its value is 1;</p>
+
+<p>But if we <strong>override</strong> one of them, for example, <code>exports=function(){}</code>, then they are <strong>different</strong> now: exports refers to a new object and module.exports refer to the original object. And if we require the file, it will not return the new object, since module.exports is not refer to the new object.</p>
+
+<p>For me, i will keep adding new property, or override both of them to a new object. Just override one is not right. And keep in mind that <code>module.exports</code> is the real boss.</p>
+</div>
+<div class="ans"><p class="meta"><b>71 votes</b> · by dustin.schultz · 2015-09-25 · <a href="https://stackoverflow.com/a/32785298">original</a></p><p><code>exports</code> and <code>module.exports</code> are the same unless you reassign <code>exports</code> within your module.</p>
+
+<p>The easiest way to think about it, is to think that this line is implicitly at the top of every module.</p>
+
+<pre><code>var exports = module.exports = {};
+</code></pre>
+
+<p>If, within your module, you reassign <code>exports</code>, then you reassign it within your module and it no longer equals <code>module.exports</code>. This is why, if you want to export a function, you must do: </p>
+
+<pre><code>module.exports = function() { ... }
+</code></pre>
+
+<p>If you simply assigned your <code>function() { ... }</code> to <code>exports</code>, you would be reassigning <code>exports</code> to no longer point to <code>module.exports</code>.</p>
+
+<p>If you don't want to refer to your function by <code>module.exports</code> every time, you can do:</p>
+
+<pre><code>module.exports = exports = function() { ... }
+</code></pre>
+
+<p>Notice that <code>module.exports</code> is the left most argument.</p>
+
+<p>Attaching properties to <code>exports</code> is not the same since you are not reassigning it. That is why this works</p>
+
+<pre><code>exports.foo = function() { ... }
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>37 votes</b> · by superluminary · 2015-02-18 · <a href="https://stackoverflow.com/a/28589666">original</a></p><h2>JavaScript passes objects by copy of a reference</h2>
+
+<p>It's a subtle difference to do with the way objects are passed by reference in JavaScript.</p>
+
+<p><code>exports</code> and <code>module.exports</code> both point to the same object. <code>exports</code> is a variable and <code>module.exports</code> is an attribute of the module object.</p>
+
+<p>Say I write something like this:</p>
+
+<pre><code>exports = {a:1};
+module.exports = {b:12};
+</code></pre>
+
+<p><code>exports</code> and <code>module.exports</code> now point to different objects. Modifying exports no longer modifies module.exports.</p>
+
+<p>When the import function inspects <code>module.exports</code> it gets <code>{b:12}</code></p>
+</div>
+<p class="meta">Showing 6 of 24 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

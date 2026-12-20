@@ -1,0 +1,195 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sensor APIs</title><link rel="stylesheet" href="../../../style.css"></head><body data-root="../../../" data-section="reference" data-tree="browser" data-path="sensor_apis"><main><h1>Sensor APIs</h1><p class="meta"><b>Needs a secure page:</b> works on <code>https://</code> sites and on <code>localhost</code>.</p>
+<p>The <strong>Sensor APIs</strong> are a set of interfaces built to a common design that expose device sensors in a consistent way to the web platform.</p>
+<h2 id="concepts_and_usage">Concepts and usage</h2>
+<p>Although the Generic Sensor API specification defines a <a href="../sensor/index.html"><code>Sensor</code></a> interface, as a web developer you will never use it. Instead you'll use one of its subclasses to retrieve specific kinds of sensor data. For example, the <a href="../accelerometer/index.html"><code>Accelerometer</code></a> interface returns the acceleration of the device along all three axes at the time it is read.</p>
+<p>Sensors may or may not correspond exactly to a physical device sensor. For example, the <a href="../gyroscope/index.html"><code>Gyroscope</code></a> interface corresponds exactly to a physical device interface. Alternatively, the <a href="../absoluteorientationsensor/index.html"><code>AbsoluteOrientationSensor</code></a> interface provides information that is algorithmically aggregated from two or more device sensors. These sensor types are referred to as <em>low-level</em> and <em>high-level</em> respectively. The latter type of sensor is also called a fusion sensor (alternatively, virtual or synthetic sensors).</p>
+<h3 id="feature_detection">Feature detection</h3>
+<p>Sensor interfaces are only proxies for the underlying device sensors. Consequently, feature detection is more complicated for sensors than it is for other APIs. The presence of a sensor API does not tell you whether that API is connected to a real hardware sensor, whether that sensor works, if it's still connected, or even whether the user has granted access to it. Making all this information consistently available is costly to performance and battery life.</p>
+<p>Therefore, feature detection for sensor APIs must include both detection of the APIs themselves and <a href="#defensive_programming">defensive programming strategies (see below)</a>.</p>
+<p>The examples below show three methods for detecting sensor APIs. Additionally you can put object instantiation inside a <a href="../../javascript/reference/statements/try...catch/index.html"><code>try...catch</code></a> block. Notice that detection through the <a href="../navigator/index.html"><code>Navigator</code></a> interface is not one of the available options.</p>
+<pre><code class="language-js">if (typeof Gyroscope === &quot;function&quot;) {
+  // run in circles…
+}
+
+if (&quot;ProximitySensor&quot; in window) {
+  // watch out!
+}
+
+if (window.AmbientLightSensor) {
+  // go dark…
+}
+</code></pre>
+<h3 id="defensive_programming">Defensive programming</h3>
+<p>As stated in Feature Detection, checking for a particular sensor API is insufficient for feature detection. The existence of an actual sensor must be confirmed as well. This is where defensive programming is needed. Defensive programming requires three strategies.</p>
+<ul>
+<li>Checking for thrown errors when instantiating a sensor object.</li>
+<li>Listening for errors thrown during its use.</li>
+<li>Handling the errors gracefully so that the user experience is enhanced rather than degraded.</li>
+</ul>
+<p>The code example below illustrates these principles. The <a href="../../javascript/reference/statements/try...catch/index.html"><code>try...catch</code></a> block catches errors thrown during sensor instantiation. It listens for <a href="../sensor/error_event/index.html"><code>error</code></a> events to catch errors thrown during use. The only time anything is shown to the user is when <a href="../permissions_api/index.html">permissions</a> need to be requested and when the sensor type isn't supported by the device.</p>
+<p>In addition, this feature may be blocked by a <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy">Permissions Policy</a> set on your server.</p>
+<pre><code class="language-js">let accelerometer = null;
+try {
+  accelerometer = new Accelerometer({ referenceFrame: &quot;device&quot; });
+  accelerometer.addEventListener(&quot;error&quot;, (event) =&gt; {
+    // Handle runtime errors.
+    if (event.error.name === &quot;NotAllowedError&quot;) {
+      // Branch to code for requesting permission.
+    } else if (event.error.name === &quot;NotReadableError&quot;) {
+      console.log(&quot;Cannot connect to the sensor.&quot;);
+    }
+  });
+  accelerometer.addEventListener(&quot;reading&quot;, () =&gt; reloadOnShake(accelerometer));
+  accelerometer.start();
+} catch (error) {
+  // Handle construction errors.
+  if (error.name === &quot;SecurityError&quot;) {
+    // See the note above about permissions policy.
+    console.log(&quot;Sensor construction was blocked by a permissions policy.&quot;);
+  } else if (error.name === &quot;ReferenceError&quot;) {
+    console.log(&quot;Sensor is not supported by the User Agent.&quot;);
+  } else {
+    throw error;
+  }
+}
+</code></pre>
+<h3 id="permissions_and_permissions_policy">Permissions and Permissions Policy</h3>
+<p>Sensor readings may not be taken unless the user grants permission to a specific sensor type using the <a href="../permissions_api/index.html">Permissions API</a> and/or if access is not blocked by the server <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy"><code>Permissions-Policy</code></a>.</p>
+<p>The example below shows how to request user-permission before attempting to use the sensor.</p>
+<pre><code class="language-js">navigator.permissions.query({ name: &quot;accelerometer&quot; }).then((result) =&gt; {
+  if (result.state === &quot;denied&quot;) {
+    console.log(&quot;Permission to use accelerometer sensor is denied.&quot;);
+    return;
+  }
+  // Use the sensor.
+});
+</code></pre>
+<p>An alternative approach is to attempt to use the sensor and listen for the <code>SecurityError</code>.</p>
+<pre><code class="language-js">const sensor = new AbsoluteOrientationSensor();
+sensor.start();
+sensor.addEventListener(&quot;error&quot;, (error) =&gt; {
+  if (event.error.name === &quot;SecurityError&quot;)
+    console.log(&quot;No permissions to use AbsoluteOrientationSensor.&quot;);
+});
+</code></pre>
+<p>The following table describes for each sensor type, the name required for the Permissions API, the <a href="../../html/reference/elements/iframe/index.html"><code>&lt;iframe&gt;</code></a> element's <code>allow</code> attribute and the <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy"><code>Permissions-Policy</code></a> directive.</p>
+<table>
+<thead>
+<tr>
+<th>Sensor</th>
+<th>Permission Policy Name</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>AbsoluteOrientationSensor</code></td>
+<td><code>'accelerometer'</code>, <code>'gyroscope'</code>, and <code>'magnetometer'</code></td>
+</tr>
+<tr>
+<td><code>Accelerometer</code></td>
+<td><code>'accelerometer'</code></td>
+</tr>
+<tr>
+<td><code>AmbientLightSensor</code></td>
+<td><code>'ambient-light-sensor'</code></td>
+</tr>
+<tr>
+<td><code>GravitySensor</code></td>
+<td><code>'accelerometer'</code></td>
+</tr>
+<tr>
+<td><code>Gyroscope</code></td>
+<td><code>'gyroscope'</code></td>
+</tr>
+<tr>
+<td><code>LinearAccelerationSensor</code></td>
+<td><code>'accelerometer'</code></td>
+</tr>
+<tr>
+<td><code>Magnetometer</code></td>
+<td><code>'magnetometer'</code></td>
+</tr>
+<tr>
+<td><code>RelativeOrientationSensor</code></td>
+<td><code>'accelerometer'</code>, and <code>'gyroscope'</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="readings">Readings</h3>
+<p>Sensor readings are received through the <a href="../sensor/reading_event/index.html"><code>reading</code></a> event callback which is inherited by all sensor types. Reading frequency is decided by you, accomplished with an option passed to a sensor's constructor. The option is a number that specifies the number of readings per second. A whole number or decimal may be used, the latter for frequencies less than a second. The actual reading frequency depends on device hardware and consequently may be less than requested.</p>
+<p>The following example illustrates this using the <a href="../magnetometer/index.html"><code>Magnetometer</code></a> sensor.</p>
+<pre><code class="language-js">let magSensor = new Magnetometer({ frequency: 60 });
+
+magSensor.addEventListener(&quot;reading&quot;, (e) =&gt; {
+  console.log(`Magnetic field along the X-axis ${magSensor.x}`);
+  console.log(`Magnetic field along the Y-axis ${magSensor.y}`);
+  console.log(`Magnetic field along the Z-axis ${magSensor.z}`);
+});
+magSensor.addEventListener(&quot;error&quot;, (event) =&gt; {
+  console.log(event.error.name, event.error.message);
+});
+magSensor.start();
+</code></pre>
+<h2 id="interfaces">Interfaces</h2>
+<ul>
+<li><a href="../absoluteorientationsensor/index.html"><code>AbsoluteOrientationSensor</code></a>
+<ul>
+<li class="def">Describes the device's physical orientation in relation to the Earth's reference coordinate system.</li>
+</ul>
+</li>
+<li><a href="../accelerometer/index.html"><code>Accelerometer</code></a>
+<ul>
+<li class="def">Provides the acceleration applied to the device along all three axes.</li>
+</ul>
+</li>
+<li><a href="../ambientlightsensor/index.html"><code>AmbientLightSensor</code></a>
+<ul>
+<li class="def">Returns the current light level or illuminance of the ambient light around the hosting device.</li>
+</ul>
+</li>
+<li><a href="../gravitysensor/index.html"><code>GravitySensor</code></a>
+<ul>
+<li class="def">Provides the gravity applied to the device along all three axes.</li>
+</ul>
+</li>
+<li><a href="../gyroscope/index.html"><code>Gyroscope</code></a>
+<ul>
+<li class="def">Provides the angular velocity of the device along all three axes.</li>
+</ul>
+</li>
+<li><a href="../linearaccelerationsensor/index.html"><code>LinearAccelerationSensor</code></a>
+<ul>
+<li class="def">Provides the acceleration applied to the device along all three axes, but without the contribution of gravity.</li>
+</ul>
+</li>
+<li><a href="../magnetometer/index.html"><code>Magnetometer</code></a>
+<ul>
+<li class="def">Provides information about the magnetic field as detected by the device's primary magnetometer sensor.</li>
+</ul>
+</li>
+<li><a href="../orientationsensor/index.html"><code>OrientationSensor</code></a>
+<ul>
+<li class="def">The base class for the <a href="../absoluteorientationsensor/index.html"><code>AbsoluteOrientationSensor</code></a>. This interface cannot be used directly, instead it provides properties and methods accessed by interfaces that inherit from it.</li>
+</ul>
+</li>
+<li><a href="../relativeorientationsensor/index.html"><code>RelativeOrientationSensor</code></a>
+<ul>
+<li class="def">Describes the device's physical orientation without regard to the Earth's reference coordinate system.</li>
+</ul>
+</li>
+<li><a href="../sensor/index.html"><code>Sensor</code></a>
+<ul>
+<li class="def">The base class for all the other sensor interfaces. This interface cannot be used directly. Instead, it provides properties, event handlers, and methods accessed by interfaces that inherit from it.</li>
+</ul>
+</li>
+<li><a href="../sensorerrorevent/index.html"><code>SensorErrorEvent</code></a>
+<ul>
+<li class="def">Provides information about errors thrown by a <a href="../sensor/index.html"><code>Sensor</code></a> or related interface.</li>
+</ul>
+</li>
+</ul>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://w3c.github.io/sensors/#the-sensor-interface">w3c.github.io/sensors/#the-sensor-interface</a></li><li><a href="https://w3c.github.io/accelerometer/#accelerometer-interface">w3c.github.io/accelerometer/#accelerometer-interface</a></li><li><a href="https://w3c.github.io/orientation-sensor/#orientationsensor-interface">w3c.github.io/orientation-sensor/#orientationsensor-interface</a></li><li><a href="https://w3c.github.io/gyroscope/#gyroscope-interface">w3c.github.io/gyroscope/#gyroscope-interface</a></li><li><a href="https://w3c.github.io/magnetometer/#magnetometer-interface">w3c.github.io/magnetometer/#magnetometer-interface</a></li><li><a href="https://w3c.github.io/ambient-light/#ambient-light-sensor-interface">w3c.github.io/ambient-light/#ambient-light-sensor-interface</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>Sensor</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>activate</code> event</th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>activated</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>error</code> event</th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>hasReading</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>reading</code> event</th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>start</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>stop</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>timestamp</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>Accelerometer</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>Accelerometer()</code> constructor</th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>x</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>y</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>z</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>OrientationSensor</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>populateMatrix</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>quaternion</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>Gyroscope</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>Gyroscope()</code> constructor</th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>x</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>y</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>z</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 79</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 67</td><td class="no">✘ No</td></tr><tr><th><code>Magnetometer</code></th><td class="no">✘ Off by default</td><td class="no">✘ Off by default</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ Off by default</td><td class="no">✘ No</td></tr><tr><th><code>Magnetometer()</code> constructor</th><td class="no">✘ Off by default</td><td class="no">✘ Off by default</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ Off by default</td><td class="no">✘ No</td></tr><tr><th><code>x</code></th><td class="no">✘ Off by default</td><td class="no">✘ Off by default</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ Off by default</td><td class="no">✘ No</td></tr><tr><th><code>y</code></th><td class="no">✘ Off by default</td><td class="no">✘ Off by default</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ Off by default</td><td class="no">✘ No</td></tr><tr><th><code>z</code></th><td class="no">✘ Off by default</td><td class="no">✘ Off by default</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ Off by default</td><td class="no">✘ No</td></tr><tr><th><code>AmbientLightSensor</code></th><td class="no">✘ Off by default</td><td class="no">✘ Off by default</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ Off by default</td><td class="no">✘ No</td></tr><tr><th><code>AmbientLightSensor()</code> constructor</th><td class="no">✘ Off by default</td><td class="no">✘ Off by default</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ Off by default</td><td class="no">✘ No</td></tr><tr><th><code>illuminance</code></th><td class="no">✘ Off by default</td><td class="no">✘ Off by default</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ Off by default</td><td class="no">✘ No</td></tr></table>
+<hr><p class="meta">“Sensor APIs” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Sensor_APIs/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Sensor_APIs">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../nav-browser.js"></script><script src="../../../site.js"></script></body></html>

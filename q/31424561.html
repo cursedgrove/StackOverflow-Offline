@@ -1,0 +1,263 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wait until all promises complete even if some rejected</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Wait until all promises complete even if some rejected</h1>
+<p class="meta"><b>595 votes</b> · asked 2015-07-15 by Nathan Hagen · <span class="tag">javascript</span><span class="tag">promise</span><span class="tag">es6-promise</span> · <a href="https://stackoverflow.com/questions/31424561/wait-until-all-promises-complete-even-if-some-rejected">original on Stack Overflow</a></p>
+<p>Let's say I have a set of <code>Promise</code>s that are making network requests, of which one will fail:</p>
+<pre><code>const arr = [ fetch('index.html'), fetch('http://does-not-exist') ]
+
+Promise.all(arr)
+  .then(res =&gt; console.log('success', res))
+  .catch(err =&gt; console.log('error', err)) // This is executed   
+</code></pre>
+<p>Let's say I want to wait until all of these have finished, regardless of if one has failed. There might be a network error for a resource that I can live without, but which if I can get, I want before I proceed. I want to handle network failures gracefully.</p>
+<p>Since <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all" rel="noreferrer"><code>Promise.all</code></a> doesn't leave any room for this, what is the recommended pattern for handling this, without using a promises library?</p>
+
+<div class="ans acc"><p class="meta"><b>88 votes</b> · ✔ accepted answer · by Nathan Hagen · 2015-07-20 · <a href="https://stackoverflow.com/a/31524969">original</a></p><p>Benjamin's answer offers a great abstraction for solving this issue, but I was hoping for a less abstracted solution. The explicit way to to resolve this issue is to simply call <code>.catch</code> on the internal promises, and return the error from their callback.</p>
+
+<pre><code>let a = new Promise((res, rej) =&gt; res('Resolved!')),
+    b = new Promise((res, rej) =&gt; rej('Rejected!')),
+    c = a.catch(e =&gt; { console.log('"a" failed.'); return e; }),
+    d = b.catch(e =&gt; { console.log('"b" failed.'); return e; });
+
+Promise.all([c, d])
+  .then(result =&gt; console.log('Then', result)) // Then ["Resolved!", "Rejected!"]
+  .catch(err =&gt; console.log('Catch', err));
+
+Promise.all([a.catch(e =&gt; e), b.catch(e =&gt; e)])
+  .then(result =&gt; console.log('Then', result)) // Then ["Resolved!", "Rejected!"]
+  .catch(err =&gt; console.log('Catch', err));
+</code></pre>
+
+<hr>
+
+<p>Taking this one step further, you could write a generic catch handler that looks like this:</p>
+
+<pre><code>const catchHandler = error =&gt; ({ payload: error, resolved: false });
+</code></pre>
+
+<p>then you can do</p>
+
+<pre><code>&gt; Promise.all([a, b].map(promise =&gt; promise.catch(catchHandler))
+    .then(results =&gt; console.log(results))
+    .catch(() =&gt; console.log('Promise.all failed'))
+&lt; [ 'Resolved!',  { payload: Promise, resolved: false } ]
+</code></pre>
+
+<p>The problem with this is that the caught values will have a different interface than the non-caught values, so to clean this up you might do something like:</p>
+
+<pre><code>const successHandler = result =&gt; ({ payload: result, resolved: true });
+</code></pre>
+
+<p>So now you can do this:</p>
+
+<pre><code>&gt; Promise.all([a, b].map(result =&gt; result.then(successHandler).catch(catchHandler))
+    .then(results =&gt; console.log(results.filter(result =&gt; result.resolved))
+    .catch(() =&gt; console.log('Promise.all failed'))
+&lt; [ 'Resolved!' ]
+</code></pre>
+
+<p>Then to keep it DRY, you get to Benjamin's answer:</p>
+
+<pre><code>const reflect = promise =&gt; promise
+  .then(successHandler)
+  .catch(catchHander)
+</code></pre>
+
+<p>where it now looks like</p>
+
+<pre><code>&gt; Promise.all([a, b].map(result =&gt; result.then(successHandler).catch(catchHandler))
+    .then(results =&gt; console.log(results.filter(result =&gt; result.resolved))
+    .catch(() =&gt; console.log('Promise.all failed'))
+&lt; [ 'Resolved!' ]
+</code></pre>
+
+<hr>
+
+<p>The benefits of the second solution are that its abstracted and DRY. The downside is you have more code, and you have to remember to reflect all your promises to make things consistent.</p>
+
+<p>I would characterize my solution as explicit and KISS, but indeed less robust. The interface doesn't guarantee that you know exactly whether the promise succeeded or failed.</p>
+
+<p>For example you might have this:</p>
+
+<pre><code>const a = Promise.resolve(new Error('Not beaking, just bad'));
+const b = Promise.reject(new Error('This actually didnt work'));
+</code></pre>
+
+<p>This won't get caught by <code>a.catch</code>, so</p>
+
+<pre><code>&gt; Promise.all([a, b].map(promise =&gt; promise.catch(e =&gt; e))
+    .then(results =&gt; console.log(results))
+&lt; [ Error, Error ]
+</code></pre>
+
+<p>There's no way to tell which one was fatal and which was wasn't. If that's important then you're going to want to enforce and interface that tracks whether it was successful or not (which <code>reflect</code> does).</p>
+
+<p>If you just want to handle errors gracefully, then you can just treat errors as undefined values:</p>
+
+<pre><code>&gt; Promise.all([a.catch(() =&gt; undefined), b.catch(() =&gt; undefined)])
+    .then((results) =&gt; console.log('Known values: ', results.filter(x =&gt; typeof x !== 'undefined')))
+&lt; [ 'Resolved!' ]
+</code></pre>
+
+<p>In my case, I don't need to know the error or how it failed--I just care whether I have the value or not. I'll let the function that generates the promise worry about logging the specific error.</p>
+
+<pre><code>const apiMethod = () =&gt; fetch()
+  .catch(error =&gt; {
+    console.log(error.message);
+    throw error;
+  });
+</code></pre>
+
+<p>That way, the rest of the application can ignore its error if it wants, and treat it as an undefined value if it wants.</p>
+
+<p>I want my high level functions to fail safely and not worry about the details on why its dependencies failed, and I also prefer KISS to DRY when I have to make that tradeoff--which is ultimately why I opted to not use <code>reflect</code>.</p>
+</div>
+<div class="ans"><p class="meta"><b>487 votes</b> · by Benjamin Gruenbaum · 2015-07-15 · <a href="https://stackoverflow.com/a/31424853">original</a></p><p>Update, you probably want to use the built-in native <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/allSettled" rel="noreferrer"><code>Promise.allSettled</code></a>:</p>
+<pre><code>Promise.allSettled([promise]).then(([result]) =&gt; {
+   //reach here regardless
+   // {status: &quot;fulfilled&quot;, value: 33}
+});
+</code></pre>
+<p>As a fun fact, this answer below was prior art in adding that method to the language :]</p>
+<hr />
+<p>Sure, you just need a <code>reflect</code>:</p>
+<pre><code>const reflect = p =&gt; p.then(v =&gt; ({v, status: &quot;fulfilled&quot; }),
+                            e =&gt; ({e, status: &quot;rejected&quot; }));
+
+reflect(promise).then((v) =&gt; {
+    console.log(v.status);
+});
+</code></pre>
+<p>Or with ES5:</p>
+<pre><code>function reflect(promise){
+    return promise.then(function(v){ return {v:v, status: &quot;fulfilled&quot; }},
+                        function(e){ return {e:e, status: &quot;rejected&quot; }});
+}
+
+
+reflect(promise).then(function(v){
+    console.log(v.status);
+});
+</code></pre>
+<p>Or in your example:</p>
+<pre><code>var arr = [ fetch('index.html'), fetch('http://does-not-exist') ]
+
+Promise.all(arr.map(reflect)).then(function(results){
+    var success = results.filter(x =&gt; x.status === &quot;fulfilled&quot;);
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>284 votes</b> · by jib · 2016-03-20 · <a href="https://stackoverflow.com/a/36115549">original</a></p><p>Similar answer, but more idiomatic for ES6 perhaps:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const a = Promise.resolve(1);
+const b = Promise.reject(new Error(2));
+const c = Promise.resolve(3);
+
+Promise.all([a, b, c].map(p =&gt; p.catch(e =&gt; e)))
+  .then(results =&gt; console.log(results)) // 1,Error: 2,3
+  .catch(e =&gt; console.log(e));
+
+
+const console = { log: msg =&gt; div.innerHTML += msg + "&lt;br&gt;"};</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div id="div"&gt;&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<p>Depending on the type(s) of values returned, errors can often be distinguished easily enough (e.g. use <code>undefined</code> for "don't care", <code>typeof</code> for plain non-object values, <code>result.message</code>, <code>result.toString().startsWith("Error:")</code> etc.)</p>
+</div>
+<div class="ans"><p class="meta"><b>46 votes</b> · by CertainPerformance · 2019-05-22 · <a href="https://stackoverflow.com/a/56255129">original</a></p><p>There is a <a href="https://github.com/tc39/proposal-promise-allSettled" rel="noreferrer">finished proposal</a> for a function which can accomplish this natively, in vanilla Javascript: <code>Promise.allSettled</code>, which has made it to stage 4, is officialized in ES2020, and is implemented in <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/allSettled#Browser_compatibility" rel="noreferrer">all modern environments</a>. It is very similar to the <code>reflect</code> function in <a href="31424561.html">this other answer</a>. Here's an example, from the proposal page. Before, you would have had to do:</p>
+
+<pre><code>function reflect(promise) {
+  return promise.then(
+    (v) =&gt; {
+      return { status: 'fulfilled', value: v };
+    },
+    (error) =&gt; {
+      return { status: 'rejected', reason: error };
+    }
+  );
+}
+
+const promises = [ fetch('index.html'), fetch('https://does-not-exist/') ];
+const results = await Promise.all(promises.map(reflect));
+const successfulPromises = results.filter(p =&gt; p.status === 'fulfilled');
+</code></pre>
+
+<p>Using <code>Promise.allSettled</code> instead, the above will be equivalent to:</p>
+
+<pre><code>const promises = [ fetch('index.html'), fetch('https://does-not-exist/') ];
+const results = await Promise.allSettled(promises);
+const successfulPromises = results.filter(p =&gt; p.status === 'fulfilled');
+</code></pre>
+
+<p>Those using modern environments will be able to use this method <strong>without any libraries</strong>. In those, the following snippet should run without problems:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>Promise.allSettled([
+  Promise.resolve('a'),
+  Promise.reject('b')
+])
+  .then(console.log);</code></pre>
+</div>
+</div>
+</p>
+
+<p>Output:</p>
+
+<pre class="lang-none prettyprint-override"><code>[
+  {
+    "status": "fulfilled",
+    "value": "a"
+  },
+  {
+    "status": "rejected",
+    "reason": "b"
+  }
+]
+</code></pre>
+
+<hr>
+
+<p>For older browsers, there is a spec-compliant polyfill <a href="https://www.npmjs.com/package/promise.allsettled" rel="noreferrer">here</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Kuba Wyrostek · 2015-07-15 · <a href="https://stackoverflow.com/a/31425139">original</a></p><p>I really like Benjamin's answer, and how he basically turns all promises into always-resolving-but-sometimes-with-error-as-a-result ones. :)<br>
+Here's my attempt at your request just in case you were looking for alternatives. This method simply treats errors as valid results, and is coded similar to <code>Promise.all</code> otherwise:</p>
+
+<pre><code>Promise.settle = function(promises) {
+  var results = [];
+  var done = promises.length;
+
+  return new Promise(function(resolve) {
+    function tryResolve(i, v) {
+      results[i] = v;
+      done = done - 1;
+      if (done == 0)
+        resolve(results);
+    }
+
+    for (var i=0; i&lt;promises.length; i++)
+      promises[i].then(tryResolve.bind(null, i), tryResolve.bind(null, i));
+    if (done == 0)
+      resolve(results);
+  });
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by martin770 · 2016-01-26 · <a href="https://stackoverflow.com/a/35023649">original</a></p><pre><code>var err;
+Promise.all([
+    promiseOne().catch(function(error) { err = error;}),
+    promiseTwo().catch(function(error) { err = error;})
+]).then(function() {
+    if (err) {
+        throw err;
+    }
+});
+</code></pre>
+
+<p>The <code>Promise.all</code> will swallow any rejected promise and store the error in a variable, so it will return when all of the promises have resolved. Then you can re-throw the error out, or do whatever. In this way, I guess you would get out the last rejection instead of the first one.</p>
+</div>
+<p class="meta">Showing 6 of 20 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

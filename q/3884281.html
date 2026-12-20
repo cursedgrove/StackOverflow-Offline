@@ -1,0 +1,266 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>What does the function then() mean in JavaScript?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>What does the function then() mean in JavaScript?</h1>
+<p class="meta"><b>355 votes</b> · asked 2010-10-07 by Kay Pale · <span class="tag">javascript</span> · <a href="https://stackoverflow.com/questions/3884281/what-does-the-function-then-mean-in-javascript">original on Stack Overflow</a></p>
+<p>I’ve been seeing code that looks like:</p>
+
+<pre><code>myObj.doSome("task").then(function(env) {
+    // logic
+});
+</code></pre>
+
+<p>Where does <code>then()</code> come from?</p>
+
+<div class="ans"><p class="meta"><b>468 votes</b> · by Siddharth · 2015-07-16 · <a href="https://stackoverflow.com/a/31453579">original</a></p><p>The traditional way to deal with asynchronous calls in JavaScript has been with callbacks.
+Say we had to make three calls to the server, one after the other, to set up our
+application. With callbacks, the code might look something like the following (assuming
+a xhrGET function to make the server call):</p>
+
+<pre><code>// Fetch some server configuration
+    xhrGET('/api/server-config', function(config) {
+        // Fetch the user information, if he's logged in
+        xhrGET('/api/' + config.USER_END_POINT, function(user) {
+            // Fetch the items for the user
+            xhrGET('/api/' + user.id + '/items', function(items) {
+                // Actually display the items here
+            });
+        });
+    });
+</code></pre>
+
+<p>In this example, we first fetch the server configuration. Then based on that, we fetch
+information about the current user, and then finally get the list of items for the current
+user. Each xhrGET call takes a callback function that is executed when the server
+responds.</p>
+
+<p>Now of course the more levels of nesting we have, the harder the code is to read, debug,
+maintain, upgrade, and basically work with. This is generally known as callback hell.
+Also, if we needed to handle errors, we need to possibly pass in another function to each
+xhrGET call to tell it what it needs to do in case of an error. If we wanted to have just one
+common error handler, that is not possible.</p>
+
+<blockquote>
+  <p>The Promise API was designed to solve this nesting problem and the
+  problem of error handling.</p>
+</blockquote>
+
+<p>The Promise API proposes the following:</p>
+
+<ol>
+<li>Each asynchronous task will return a <code>promise</code> object.</li>
+<li>Each <code>promise</code> object will have a <code>then</code> function that can take two arguments, a <code>success</code>
+handler and an <code>error</code> handler.</li>
+<li>The success <em>or</em> the error handler in the <code>then</code> function will be called only <em>once</em>, after
+the asynchronous task finishes.</li>
+<li>The <code>then</code> function will also return a <code>promise</code>, to allow chaining multiple calls.</li>
+<li>Each handler (success or error) can return a <code>value</code>, which will be passed to the next 
+function as an <code>argument</code>, in the chain of <code>promise</code>s.</li>
+<li>If a handler returns a <code>promise</code> (makes another asynchronous request), then the next
+handler (success or error) will be called only after that request is finished.</li>
+</ol>
+
+<p>So the previous example code might translate to something like the following, using
+promises and the <code>$http</code> service(in AngularJs):</p>
+
+<pre><code>$http.get('/api/server-config').then(
+    function(configResponse) {
+        return $http.get('/api/' + configResponse.data.USER_END_POINT);
+    }
+).then(
+    function(userResponse) {
+        return $http.get('/api/' + userResponse.data.id + '/items');
+    }
+).then(
+    function(itemResponse) {
+        // Display items here
+    }, 
+    function(error) {
+        // Common error handling
+    }
+);
+</code></pre>
+
+<p><strong>Propagating Success and Error</strong></p>
+
+<p>Chaining promises is a very powerful technique that allows us to accomplish a lot of
+functionality, like having a service make a server call, do some postprocessing of the
+data, and then return the processed data to the controller. But when we work with
+<code>promise</code> chains, there are a few things we need to keep in mind.</p>
+
+<p>Consider the following hypothetical <code>promise</code> chain with three promises, P1, P2, and P3.
+Each <code>promise</code> has a success handler and an error handler, so S1 and E1 for P1, S2 and
+E2 for P2, and S3 and E3 for P3:</p>
+
+<pre><code>xhrCall()
+  .then(S1, E1) //P1
+  .then(S2, E2) //P2
+  .then(S3, E3) //P3
+</code></pre>
+
+<p>In the normal flow of things, where there are no errors, the application would flow
+through S1, S2, and finally, S3. But in real life, things are never that smooth. P1 might
+encounter an error, or P2 might encounter an error, triggering E1 or E2.</p>
+
+<p>Consider the following cases:</p>
+
+<p>• We receive a successful response from the server in P1, but the data returned is not
+correct, or there is no data available on the server (think empty array). In such a
+case, for the next promise P2, it should trigger the error handler E2.</p>
+
+<p>• We receive an error for promise P2, triggering E2. But inside the handler, we have
+data from the cache, ensuring that the application can load as normal. In that case,
+we might want to ensure that after E2, S3 is called.</p>
+
+<p><em>So each time we write a success or an error handler, we need to make a call—given our
+current function, is this promise a success or a failure for the next handler in the promise
+chain?</em></p>
+
+<p><strong>If we want to trigger the success handler for the next promise in the chain, we can just
+return a value from the success or the error handler</strong></p>
+
+<p><strong>If, on the other hand, we want to trigger the error handler for the next promise in the
+chain, we can do that using a <code>deferred</code> object and calling its <code>reject()</code> method</strong></p>
+
+<blockquote>
+  <p>Now What is deferred object?</p>
+  
+  <p>Deferred objects in jQuery represents a unit of work that will be
+  completed later, typically asynchronously. Once the unit of work
+  completes, the <code>deferred</code> object can be set to resolved or failed.</p>
+  
+  <p>A <code>deferred</code> object contains a <code>promise</code> object. Via the <code>promise</code> object
+  you can specify what is to happen when the unit of work completes. You
+  do so by setting callback functions on the <code>promise</code> object.</p>
+</blockquote>
+
+<p>Deferred objects in Jquery : <a href="https://api.jquery.com/jquery.deferred/" rel="noreferrer">https://api.jquery.com/jquery.deferred/</a></p>
+
+<p>Deferred objects in AngularJs : <a href="https://docs.angularjs.org/api/ng/service/" rel="noreferrer">https://docs.angularjs.org/api/ng/service/</a>$q</p>
+</div>
+<div class="ans"><p class="meta"><b>86 votes</b> · by almoraleslopez · 2013-12-17 · <a href="https://stackoverflow.com/a/20631379">original</a></p><p>then() function is related to "Javascript promises" that are used in some libraries or frameworks like jQuery or AngularJS.</p>
+
+<p>A promise is a pattern for handling asynchronous operations. The promise allows you to call a method called "then" that lets you specify the function(s) to use as the callbacks.</p>
+
+<p>For more information see: <a href="http://wildermuth.com/2013/8/3/JavaScript_Promises">http://wildermuth.com/2013/8/3/JavaScript_Promises</a></p>
+
+<p>And for Angular promises: <a href="http://liamkaufman.com/blog/2013/09/09/using-angularjs-promises/">http://liamkaufman.com/blog/2013/09/09/using-angularjs-promises/</a></p>
+</div>
+<div class="ans"><p class="meta"><b>43 votes</b> · by user113716 · 2010-10-07 · <a href="https://stackoverflow.com/a/3884293">original</a></p><p><strong>As of ECMAScript6</strong></p>
+<p>The <code>.then()</code> method has been included with pure JavaScript with <a href="https://developer.mozilla.org/en-US/docs/Learn/JavaScript/Asynchronous/Promises" rel="noreferrer">Promises</a>.</p>
+<p>From the <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/then" rel="noreferrer">Mozilla documentation</a>:</p>
+<blockquote>
+<p>The then() method returns a Promise. It takes two arguments: callback
+functions for the success and failure cases of the Promise.</p>
+</blockquote>
+<p>The Promise object, in turn, is defined as</p>
+<blockquote>
+<p>The Promise object is used for deferred and asynchronous
+computations. A Promise represents an operation that hasn't completed
+yet, but is expected in the future.</p>
+</blockquote>
+<p>That is, the <code>Promise</code> acts as a placeholder for a value that is not yet computed, but shall be resolved in the future. And the <code>.then()</code> function is used to associate the functions to be invoked on the Promise when it is resolved - either as a success or a failure.</p>
+<p><strong>Before ECMAScript6</strong></p>
+<p>To my knowledge, there isn't a built-in <code>then()</code> method in <code>javascript</code> (at the time of this writing).</p>
+<p>It appears that whatever it is that <code>doSome(&quot;task&quot;)</code> is returning has a method called <code>then</code>.</p>
+<p>If you log the return result of <code>doSome()</code> to the console, you should be able to see the properties of what was returned.</p>
+<pre><code>console.log( myObj.doSome(&quot;task&quot;) ); // Expand the returned object in the
+                                     //   console to see its properties.
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>30 votes</b> · by Magnus · 2018-01-09 · <a href="https://stackoverflow.com/a/48173064">original</a></p><p>Here is a thing I made for myself to clear out how things work. I guess others too can find this concrete example useful:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>doit().then(function() { log('Now finally done!') });
+log('---- But notice where this ends up!');
+
+// For pedagogical reasons I originally wrote the following doit()-function so that 
+// it was clear that it is a promise. That way wasn't really a normal way to do 
+// it though, and therefore Slikts edited my answer. I therefore now want to remind 
+// you here that the return value of the following function is a promise, because 
+// it is an async function (every async function returns a promise). 
+async function doit() {
+  log('Calling someTimeConsumingThing');
+  await someTimeConsumingThing();
+  log('Ready with someTimeConsumingThing');
+}
+
+function someTimeConsumingThing() {
+  return new Promise(function(resolve,reject) {
+    setTimeout(resolve, 2000);
+  })
+}
+
+function log(txt) {
+  document.getElementById('msg').innerHTML += txt + '&lt;br&gt;'
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div id='msg'&gt;&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Tarandeep Singh · 2016-10-08 · <a href="https://stackoverflow.com/a/39933623">original</a></p><h2>Here is a small <a href="https://jsfiddle.net/SPiara/ub74vu91/" rel="noreferrer">JS_Fiddle.</a></h2>
+
+<p><strong>then</strong> is a method callback stack which is available after a promise is resolved it is part of library like jQuery but now it is available in native JavaScript and below is the detail explanation how it works</p>
+
+<p><strong>You can do a Promise in native JavaScript : just like there are promises in jQuery, Every promise can be stacked and then can be called with Resolve and Reject callbacks, This is how you can chain asynchronous calls.</strong></p>
+
+<p>I forked and Edited from MSDN Docs on Battery charging status.. </p>
+
+<p>What this does is try to find out if user laptop or device is charging battery. then is called and you can do your work post success. </p>
+
+<pre><code>navigator
+    .getBattery()
+    .then(function(battery) {
+       var charging = battery.charging;
+       alert(charging);
+    })
+    .then(function(){alert("YeoMan : SINGH is King !!");});
+</code></pre>
+
+<h3>Another es6 Example</h3>
+
+<pre><code>function fetchAsync (url, timeout, onData, onError) {
+    …
+}
+let fetchPromised = (url, timeout) =&gt; {
+    return new Promise((resolve, reject) =&gt; {
+        fetchAsync(url, timeout, resolve, reject)
+    })
+}
+Promise.all([
+    fetchPromised("http://backend/foo.txt", 500),
+    fetchPromised("http://backend/bar.txt", 500),
+    fetchPromised("http://backend/baz.txt", 500)
+]).then((data) =&gt; {
+    let [ foo, bar, baz ] = data
+    console.log(`success: foo=${foo} bar=${bar} baz=${baz}`)
+}, (err) =&gt; {
+    console.log(`error: ${err}`)
+})
+</code></pre>
+
+<blockquote>
+  <p>Definition :: <strong>then is a method used to solve Asynchronous callbacks</strong> </p>
+  
+  <p>this is introduced in <strong>ES6</strong> </p>
+  
+  <p>Please find the proper documentation here <a href="http://es6-features.org/#PromiseUsage" rel="noreferrer">Es6 Promises</a></p>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by appdesigns · 2019-11-17 · <a href="https://stackoverflow.com/a/58900197">original</a></p><p><code>.then</code> returns a promise in async function.</p>
+
+<p>Good Example would be:</p>
+
+<pre class="lang-js prettyprint-override"><code>var doSome = new Promise(function(resolve, reject){
+    resolve('I am doing something');
+});
+
+doSome.then(function(value){
+    console.log(value);
+});
+</code></pre>
+
+<p>To add another logic to it, you can also add the <code>reject('I am the rejected param')</code> call the function and console.log it.</p>
+</div>
+<p class="meta">Showing 6 of 12 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

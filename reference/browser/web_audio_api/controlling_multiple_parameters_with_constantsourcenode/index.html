@@ -1,0 +1,333 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Controlling multiple parameters with ConstantSourceNode</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="web_audio_api/controlling_multiple_parameters_with_constantsourcenode"><main><h1>Controlling multiple parameters with ConstantSourceNode</h1><p>This article demonstrates how to use a <a href="../../constantsourcenode/index.html"><code>ConstantSourceNode</code></a> to link multiple parameters together so they share the same value, which can be changed by setting the value of the <a href="../../constantsourcenode/offset/index.html"><code>ConstantSourceNode.offset</code></a> parameter.</p>
+<p>You may sometimes want multiple audio parameters to be linked so they share the same value while being changed somehow. For example, perhaps you have a set of oscillators, two of which need to share the same configurable volume, or you have a filter applied to specific inputs but not all of them. You could use a loop and change the value of each affected <a href="../../audioparam/index.html"><code>AudioParam</code></a> one at a time. Still, there are two drawbacks to doing it that way: first, that's extra code that, as you're about to see, you don't have to write; and second, that loop uses valuable CPU time on your thread (likely the main thread), and there's a way to offload all that work to the audio rendering thread, which is optimized for this kind of work and may run at a more appropriate priority level than your code.</p>
+<p>The solution is simple, and it involves using an audio node type that, at first glance, doesn't look all that useful: <a href="../../constantsourcenode/index.html"><code>ConstantSourceNode</code></a>.</p>
+<h2 id="the_technique">The technique</h2>
+<p>Using a <code>ConstantSourceNode</code> is an effortless way to do something that sounds like it might be hard. You need to create a <a href="../../constantsourcenode/index.html"><code>ConstantSourceNode</code></a> and connect it to all of the <a href="../../audioparam/index.html"><code>AudioParam</code></a>s whose values should be linked to always match each other. Since <code>ConstantSourceNode</code>'s <a href="../../constantsourcenode/offset/index.html"><code>offset</code></a> value is sent straight through to all of its outputs, it acts as a splitter for that value, sending it to each connected parameter.</p>
+<p>The diagram below shows how this works; an input value, <code>N</code>, is set as the value of the <a href="../../constantsourcenode/offset/index.html"><code>ConstantSourceNode.offset</code></a> property. The <code>ConstantSourceNode</code> can have as many outputs as necessary; in this case, we've connected it to three nodes: two <a href="../../gainnode/index.html"><code>GainNode</code></a>s and a <a href="../../stereopannernode/index.html"><code>StereoPannerNode</code></a>. So <code>N</code> becomes the value of the specified parameter (<a href="../../gainnode/gain/index.html"><code>gain</code></a> for the <a href="../../gainnode/index.html"><code>GainNode</code></a>s and pan for the <a href="../../stereopannernode/index.html"><code>StereoPannerNode</code></a>).</p>
+<p><img src="customsourcenode-as-splitter.svg" alt="Diagram in SVG showing how ConstantSourceNode can be used to split an input parameter to share it with multiple nodes." /></p>
+<p>As a result, every time you change <code>N</code> (the value of the input <a href="../../audioparam/index.html"><code>AudioParam</code></a>), the values of the two <code>GainNode.gain</code> properties and the value of the <code>StereoPannerNode</code> 's <code>pan</code> properties are all set to <code>N</code> as well.</p>
+<h2 id="example">Example</h2>
+<p>Let's take a look at this technique in action. In this simple example, we create three <a href="../../oscillatornode/index.html"><code>OscillatorNode</code></a> objects. Two of them have adjustable gain, controlled using a shared input control. The other oscillator has a fixed volume.</p>
+<h3 id="html">HTML</h3>
+<p>The HTML content for this example is primarily a checkbox, shaped as an actual button, to toggle the oscillator tones on and off and an <a href="../../../html/reference/elements/input/index.html"><code>&lt;input&gt;</code></a> element of type <code>range</code> to control the volume of two of the three oscillators.</p>
+<pre><code class="language-html">&lt;div class=&quot;controls&quot;&gt;
+  &lt;input type=&quot;checkbox&quot; id=&quot;playButton&quot; /&gt;
+  &lt;label for=&quot;playButton&quot;&gt;Activate: &lt;/label&gt;
+  &lt;label for=&quot;volumeControl&quot;&gt;Volume: &lt;/label&gt;
+  &lt;input
+    type=&quot;range&quot;
+    min=&quot;0.0&quot;
+    max=&quot;1.0&quot;
+    step=&quot;0.01&quot;
+    value=&quot;0.8&quot;
+    name=&quot;volume&quot;
+    id=&quot;volumeControl&quot; /&gt;
+&lt;/div&gt;
+
+&lt;p&gt;
+  Toggle the checkbox above to start and stop the tones, and use the volume
+  control to change the volume of the notes E and G in the chord.
+&lt;/p&gt;
+</code></pre>
+<h3 id="javascript">JavaScript</h3>
+<p>Now let's look at the JavaScript code, a piece at a time.</p>
+<h4 id="setting_up">Setting up</h4>
+<p>Let's start by looking at the global variable initialization.</p>
+<pre><code class="language-js">// Useful UI elements
+const playButton = document.querySelector(&quot;#playButton&quot;);
+const volumeControl = document.querySelector(&quot;#volumeControl&quot;);
+
+// The audio context and the node will be initialized after the first request
+let context = null;
+let oscNode1 = null;
+let oscNode2 = null;
+let oscNode3 = null;
+let constantNode = null;
+let gainNode1 = null;
+let gainNode2 = null;
+let gainNode3 = null;
+</code></pre>
+<p>These variables are:</p>
+<ul>
+<li><code>context</code>
+<ul>
+<li class="def">The <a href="../../audiocontext/index.html"><code>AudioContext</code></a> in which all the audio nodes live; it will be initialized during after a user-action.</li>
+</ul>
+</li>
+<li><code>playButton</code> and <code>volumeControl</code>
+<ul>
+<li class="def">References to the play button and volume control elements.</li>
+</ul>
+</li>
+<li><code>oscNode1</code>, <code>oscNode2</code>, and <code>oscNode3</code>
+<ul>
+<li class="def">The three <a href="../../oscillatornode/index.html"><code>OscillatorNode</code></a>s used to generate the chord.</li>
+</ul>
+</li>
+<li><code>gainNode1</code>, <code>gainNode2</code>, and <code>gainNode3</code>
+<ul>
+<li class="def">The three <a href="../../gainnode/index.html"><code>GainNode</code></a> instances which provide the volume levels for each of the three oscillators. <code>gainNode2</code> and <code>gainNode3</code> will be linked together to have the same, adjustable, value using the <a href="../../constantsourcenode/index.html"><code>ConstantSourceNode</code></a>.</li>
+</ul>
+</li>
+<li><code>constantNode</code>
+<ul>
+<li class="def">The <a href="../../constantsourcenode/index.html"><code>ConstantSourceNode</code></a> used to control the values of <code>gainNode2</code> and <code>gainNode3</code> together.</li>
+</ul>
+</li>
+</ul>
+<p>Now let's look at the <code>setup()</code> function, called when the user toggles the play button for the first time; it handles all the initialization tasks to set up the audio graph.</p>
+<pre><code class="language-js">function setup() {
+  context = new AudioContext();
+
+  gainNode1 = new GainNode(context, {
+    gain: 0.5,
+  });
+  gainNode2 = new GainNode(context, {
+    gain: gainNode1.gain.value,
+  });
+  gainNode3 = new GainNode(context, {
+    gain: gainNode1.gain.value,
+  });
+
+  volumeControl.value = gainNode1.gain.value;
+
+  constantNode = new ConstantSourceNode(context, {
+    offset: volumeControl.value,
+  });
+  constantNode.connect(gainNode2.gain);
+  constantNode.connect(gainNode3.gain);
+  constantNode.start();
+
+  gainNode1.connect(context.destination);
+  gainNode2.connect(context.destination);
+  gainNode3.connect(context.destination);
+
+  // All is set up. We can hook the volume control.
+  volumeControl.addEventListener(&quot;input&quot;, changeVolume);
+}
+</code></pre>
+<p>First, we get access to the window's <a href="../../audiocontext/index.html"><code>AudioContext</code></a>, stashing the reference in <code>context</code>. Then we get references to the control widgets, setting <code>playButton</code> to reference the play button and <code>volumeControl</code> to reference the slider control that the user will use to adjust the gain on the linked pair of oscillators.</p>
+<p>Next, the <a href="../../gainnode/index.html"><code>GainNode</code></a> <code>gainNode1</code> is created to handle the volume for the non-linked oscillator (<code>oscNode1</code>). We set that gain to 0.5. We also create <code>gainNode2</code> and <code>gainNode3</code>, set their values to match <code>gainNode1</code>, then set the value of the volume slider to the same value, so it stays synchronized with the gain level it controls.</p>
+<p>Once all the gain nodes are created, we create the <a href="../../constantsourcenode/index.html"><code>ConstantSourceNode</code></a>, <code>constantNode</code>. We connect its output to the <code>gain</code> <a href="../../audioparam/index.html"><code>AudioParam</code></a> on both <code>gainNode2</code> and <code>gainNode3</code>, and we start the constant node running by calling its <a href="../../audioscheduledsourcenode/start/index.html"><code>start()</code></a> method; now it's sending the value 0.5 to the two gain nodes' values, and any change to <a href="../../constantsourcenode/offset/index.html"><code>constantNode.offset</code></a> will automatically set the gain of both <code>gainNode2</code> and <code>gainNode3</code> (affecting their audio inputs as expected).</p>
+<p>Finally, we connect all the gain nodes to the <a href="../../audiocontext/index.html"><code>AudioContext</code></a>'s <a href="../../baseaudiocontext/destination/index.html"><code>destination</code></a>, so that any sound delivered to the gain nodes will reach the output, whether that output be speakers, headphones, a recording stream, or any other destination type.</p>
+<p>Then we assign a handler for the volume slider's <a href="../../element/input_event/index.html"><code>input</code></a> event (see <a href="#controlling_the_linked_oscillators">Controlling the linked oscillators</a> to see the very short <code>changeVolume()</code> method).</p>
+<p>Right after declaring the <code>setup()</code> function, we add a handler to the play checkbox's <a href="../../htmlelement/change_event/index.html"><code>change</code></a> event (see <a href="#toggling_the_oscillators_on_and_off">Toggling the oscillators on and off</a> for more on the <code>togglePlay()</code> method), and the stage is set. Let's see how the action plays out.</p>
+<pre><code class="language-js">playButton.addEventListener(&quot;change&quot;, togglePlay);
+</code></pre>
+<h4 id="toggling_the_oscillators_on_and_off">Toggling the oscillators on and off</h4>
+<p>Because <a href="../../oscillatornode/index.html"><code>OscillatorNode</code></a> doesn't support the notion of being in a paused state, we have to simulate it by terminating the oscillators and starting them again when the user clicks on the play checkbox again to toggle them back on. Let's look at the code.</p>
+<pre><code class="language-js">function togglePlay(event) {
+  if (!playButton.checked) {
+    stopOscillators();
+  } else {
+    // If it is the first start, initialize the audio graph
+    if (!context) {
+      setup();
+    }
+    startOscillators();
+  }
+}
+</code></pre>
+<p>If the <code>playButton</code> widget is unchecked, we're already playing the oscillators, and we call <code>stopOscillators()</code> to shut down the oscillators. See <a href="#stopping_the_oscillators">Stopping the oscillators</a> below for that code.</p>
+<p>If the <code>playButton</code> widget is checked, indicating that we're currently paused, we call <code>startOscillators()</code> to start the oscillators playing their tones. Below, we describe that code under <a href="#starting_the_oscillators">Starting the oscillators</a>.</p>
+<h4 id="controlling_the_linked_oscillators">Controlling the linked oscillators</h4>
+<p>The <code>changeVolume()</code> function, the event handler for the slider control for the gain on the linked oscillator pair, looks like this:</p>
+<pre><code class="language-js">function changeVolume(event) {
+  constantNode.offset.value = volumeControl.value;
+}
+</code></pre>
+<p>That simple function controls the gain on both nodes. All we have to do is set the value of the <a href="../../constantsourcenode/index.html"><code>ConstantSourceNode</code></a>'s <a href="../../constantsourcenode/offset/index.html"><code>offset</code></a> parameter. That value becomes the node's constant output value, fed to all its outputs, <code>gainNode2</code> and <code>gainNode3</code>.</p>
+<p>While this is an elementary example, imagine having a 32 oscillator synthesizer with multiple linked parameters in play across many patched nodes. Shortening the number of operations to adjust them all will prove invaluable for both code size and performance.</p>
+<h4 id="starting_the_oscillators">Starting the oscillators</h4>
+<p>When the user clicks the play/pause toggle button while the oscillators aren't playing, the <code>startOscillators()</code> function gets called.</p>
+<pre><code class="language-js">function startOscillators() {
+  oscNode1 = new OscillatorNode(context, {
+    type: &quot;sine&quot;,
+    frequency: 261.6255653005986, // middle C
+  });
+  oscNode1.connect(gainNode1);
+
+  oscNode2 = new OscillatorNode(context, {
+    type: &quot;sine&quot;,
+    frequency: 329.6275569128699, // E
+  });
+  oscNode2.connect(gainNode2);
+
+  oscNode3 = new OscillatorNode(context, {
+    type: &quot;sine&quot;,
+    frequency: 391.99543598174927, // G
+  });
+  oscNode3.connect(gainNode3);
+
+  oscNode1.start();
+  oscNode2.start();
+  oscNode3.start();
+}
+</code></pre>
+<p>Each of the three oscillators is set up the same way, creating the <a href="../../oscillatornode/index.html"><code>OscillatorNode</code></a> by calling the <a href="../../oscillatornode/oscillatornode/index.html"><code>OscillatorNode()</code></a> constructor with two options:</p>
+<ol>
+<li>Set the oscillator's <code>type</code> to <code>&quot;sine&quot;</code> to use a sine wave as the audio waveform.</li>
+<li>Set the oscillator's <code>frequency</code> to the desired value; in this case, <code>oscNode1</code> is set to a middle C, while <code>oscNode2</code> and <code>oscNode3</code> round out the chord by playing the E and G notes.</li>
+</ol>
+<p>Then, we connect the new oscillator to the corresponding gain node.</p>
+<p>Once all three oscillators have been created, they're started by calling each one's <a href="../../audioscheduledsourcenode/start/index.html"><code>ConstantSourceNode.start()</code></a> method in turn.</p>
+<h4 id="stopping_the_oscillators">Stopping the oscillators</h4>
+<p>Stopping the oscillators when the user toggles the play state to pause the tones is as simple as stopping each node.</p>
+<pre><code class="language-js">function stopOscillators() {
+  oscNode1.stop();
+  oscNode2.stop();
+  oscNode3.stop();
+}
+</code></pre>
+<p>Each node is stopped by calling its <a href="../../audioscheduledsourcenode/stop/index.html"><code>ConstantSourceNode.stop()</code></a> method.</p>
+<h3 id="result">Result</h3>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:150px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}.controls {
+  width: 400px;
+  position: relative;
+  vertical-align: middle;
+  height: 44px;
+}
+
+#playButton:checked + label::after {
+  content: &quot;⏸&quot;;
+}
+
+#playButton:not(:checked) + label::after {
+  content: &quot;▶️&quot;;
+}
+
+#playButton + label::after {
+  cursor: pointer;
+}
+
+#playButton {
+  vertical-align: middle;
+  display: none;
+}
+
+#volumeControl {
+  vertical-align: bottom;
+}
+
+label {
+  vertical-align: middle;
+}
+&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;div class=&quot;controls&quot;&gt;
+  &lt;input type=&quot;checkbox&quot; id=&quot;playButton&quot; /&gt;
+  &lt;label for=&quot;playButton&quot;&gt;Activate: &lt;/label&gt;
+  &lt;label for=&quot;volumeControl&quot;&gt;Volume: &lt;/label&gt;
+  &lt;input
+    type=&quot;range&quot;
+    min=&quot;0.0&quot;
+    max=&quot;1.0&quot;
+    step=&quot;0.01&quot;
+    value=&quot;0.8&quot;
+    name=&quot;volume&quot;
+    id=&quot;volumeControl&quot; /&gt;
+&lt;/div&gt;
+
+&lt;p&gt;
+  Toggle the checkbox above to start and stop the tones, and use the volume
+  control to change the volume of the notes E and G in the chord.
+&lt;/p&gt;
+&lt;script&gt;// Useful UI elements
+const playButton = document.querySelector(&quot;#playButton&quot;);
+const volumeControl = document.querySelector(&quot;#volumeControl&quot;);
+
+// The audio context and the node will be initialized after the first request
+let context = null;
+let oscNode1 = null;
+let oscNode2 = null;
+let oscNode3 = null;
+let constantNode = null;
+let gainNode1 = null;
+let gainNode2 = null;
+let gainNode3 = null;
+
+function setup() {
+  context = new AudioContext();
+
+  gainNode1 = new GainNode(context, {
+    gain: 0.5,
+  });
+  gainNode2 = new GainNode(context, {
+    gain: gainNode1.gain.value,
+  });
+  gainNode3 = new GainNode(context, {
+    gain: gainNode1.gain.value,
+  });
+
+  volumeControl.value = gainNode1.gain.value;
+
+  constantNode = new ConstantSourceNode(context, {
+    offset: volumeControl.value,
+  });
+  constantNode.connect(gainNode2.gain);
+  constantNode.connect(gainNode3.gain);
+  constantNode.start();
+
+  gainNode1.connect(context.destination);
+  gainNode2.connect(context.destination);
+  gainNode3.connect(context.destination);
+
+  // All is set up. We can hook the volume control.
+  volumeControl.addEventListener(&quot;input&quot;, changeVolume);
+}
+
+playButton.addEventListener(&quot;change&quot;, togglePlay);
+
+function togglePlay(event) {
+  if (!playButton.checked) {
+    stopOscillators();
+  } else {
+    // If it is the first start, initialize the audio graph
+    if (!context) {
+      setup();
+    }
+    startOscillators();
+  }
+}
+
+function changeVolume(event) {
+  constantNode.offset.value = volumeControl.value;
+}
+
+function startOscillators() {
+  oscNode1 = new OscillatorNode(context, {
+    type: &quot;sine&quot;,
+    frequency: 261.6255653005986, // middle C
+  });
+  oscNode1.connect(gainNode1);
+
+  oscNode2 = new OscillatorNode(context, {
+    type: &quot;sine&quot;,
+    frequency: 329.6275569128699, // E
+  });
+  oscNode2.connect(gainNode2);
+
+  oscNode3 = new OscillatorNode(context, {
+    type: &quot;sine&quot;,
+    frequency: 391.99543598174927, // G
+  });
+  oscNode3.connect(gainNode3);
+
+  oscNode1.start();
+  oscNode2.start();
+  oscNode3.start();
+}
+
+function stopOscillators() {
+  oscNode1.stop();
+  oscNode2.stop();
+  oscNode3.stop();
+}
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../index.html">Web Audio API</a></li>
+<li><a href="../using_web_audio_api/index.html">Using the Web Audio API</a></li>
+<li><a href="../simple_synth/index.html">Simple synth keyboard</a> (example)</li>
+<li><a href="../../oscillatornode/index.html"><code>OscillatorNode</code></a></li>
+<li><a href="../../constantsourcenode/index.html"><code>ConstantSourceNode</code></a></li>
+</ul>
+<hr><p class="meta">“Controlling multiple parameters with ConstantSourceNode” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API/Controlling_multiple_parameters_with_ConstantSourceNode/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API/Controlling_multiple_parameters_with_ConstantSourceNode">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

@@ -1,0 +1,224 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How does Trello access the user&#x27;s clipboard?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How does Trello access the user&#x27;s clipboard?</h1>
+<p class="meta"><b>958 votes</b> · asked 2013-07-08 by Boldewyn · <span class="tag">javascript</span><span class="tag">coffeescript</span><span class="tag">clipboard</span><span class="tag">trello</span> · <a href="https://stackoverflow.com/questions/17527870/how-does-trello-access-the-users-clipboard">original on Stack Overflow</a></p>
+<p>When you hover over a card in <a href="http://en.wikipedia.org/wiki/Trello">Trello</a> and press <kbd>Ctrl</kbd>+<kbd>C</kbd>, the URL of this card is copied to the clipboard. How do they do this?</p>
+
+<p>As far as I can tell, there is no Flash movie involved. I've got <a href="http://en.wikipedia.org/wiki/Flashblock">Flashblock</a> installed, and the Firefox network tab shows no Flash movie loaded. (That's the usual method, for example, by ZeroClipboard.)</p>
+
+<p>How do they achieve this magic?</p>
+
+<p>(Right at this moment I think I had an epiphany: You cannot select text on the page, so I assume they have an invisible element, where they create a text selection via JavaScript code, and <kbd>Ctrl</kbd>+<kbd>C</kbd> triggers the browser's default behaviour, copying that invisible node's text value.)</p>
+
+<div class="ans acc"><p class="meta"><b>1560 votes</b> · ✔ accepted answer · by Daniel LeCheminant · 2013-07-08 · <a href="https://stackoverflow.com/a/17528590">original</a></p><p><strong>Update:</strong> Nowadays there is the <a href="https://developer.mozilla.org/en-US/docs/Web/API/Clipboard" rel="nofollow noreferrer">standard Clipboard API</a>, e.g.:</p>
+<pre class="lang-js prettyprint-override"><code>await navigator.clipboard.readText()
+</code></pre>
+<hr />
+<p><strong>Disclosure:</strong> <a href="https://trello.com/daniel" rel="nofollow noreferrer">I wrote the code that Trello uses</a>; the code below is the actual source code Trello uses to accomplish the clipboard trick.</p>
+<hr />
+<p>We don't actually &quot;access the user's clipboard&quot;, instead we help the user out a bit by selecting something useful when they press <kbd>Ctrl</kbd>+<kbd>C</kbd>.</p>
+<p>Sounds like you've figured it out; we take advantage of the fact that when you want to hit <kbd>Ctrl</kbd>+<kbd>C</kbd>, you have to hit the <kbd>Ctrl</kbd> key first.  When the <kbd>Ctrl</kbd> key is pressed, we pop in a textarea that contains the text we want to end up on the clipboard, and select all the text in it, so the selection is all set when the <kbd>C</kbd> key is hit.  (Then we hide the textarea when the <kbd>Ctrl</kbd> key comes up.)</p>
+<p>Specifically, Trello does this:</p>
+<pre><code>TrelloClipboard = new class
+  constructor: -&gt;
+    @value = &quot;&quot;
+
+    $(document).keydown (e) =&gt;
+      # Only do this if there's something to be put on the clipboard, and it
+      # looks like they're starting a copy shortcut
+      if !@value || !(e.ctrlKey || e.metaKey)
+        return
+
+      if $(e.target).is(&quot;input:visible,textarea:visible&quot;)
+        return
+
+      # Abort if it looks like they've selected some text (maybe they're trying
+      # to copy out a bit of the description or something)
+      if window.getSelection?()?.toString()
+        return
+
+      if document.selection?.createRange().text
+        return
+
+      _.defer =&gt;
+        $clipboardContainer = $(&quot;#clipboard-container&quot;)
+        $clipboardContainer.empty().show()
+        $(&quot;&lt;textarea id='clipboard'&gt;&lt;/textarea&gt;&quot;)
+        .val(@value)
+        .appendTo($clipboardContainer)
+        .focus()
+        .select()
+
+    $(document).keyup (e) -&gt;
+      if $(e.target).is(&quot;#clipboard&quot;)
+        $(&quot;#clipboard-container&quot;).empty().hide()
+
+  set: (@value) -&gt;
+</code></pre>
+<p>In the DOM we've got:</p>
+<pre><code>&lt;div id=&quot;clipboard-container&quot;&gt;&lt;textarea id=&quot;clipboard&quot;&gt;&lt;/textarea&gt;&lt;/div&gt;
+</code></pre>
+<p>CSS for the clipboard stuff:</p>
+<pre><code>#clipboard-container {
+  position: fixed;
+  left: 0px;
+  top: 0px;
+  width: 0px;
+  height: 0px;
+  z-index: 100;
+  display: none;
+  opacity: 0;
+}
+#clipboard {
+  width: 1px;
+  height: 1px;
+  padding: 0px;
+}
+</code></pre>
+<p>... and the CSS makes it so you can't actually see the textarea when it pops in ... but it's &quot;visible&quot; enough to copy from.</p>
+<p>When you hover over a card, it calls</p>
+<pre><code>TrelloClipboard.set(cardUrl)
+</code></pre>
+<p>... so then the clipboard helper knows what to select when the <kbd>Ctrl</kbd> key is pressed.</p>
+</div>
+<div class="ans"><p class="meta"><b>83 votes</b> · by Dhruv Vemula · 2013-08-03 · <a href="https://stackoverflow.com/a/18038132">original</a></p><p>I actually built <a href="https://chrome.google.com/webstore/detail/copy-link-address/kdejdkdjdoabfihpcjmgjebcpfbhepmh" rel="noreferrer">a Chrome extension</a> that does exactly this, and for all web pages. The source code is <a href="https://github.com/dhruvvemula/copylinkaddress/blob/master/copylinkaddress.js" rel="noreferrer">on GitHub</a>.</p>
+
+<p>I find three bugs with Trello's approach, which I know because I've faced them myself :)</p>
+
+<p>The copy doesn't work in these scenarios:</p>
+
+<ol>
+<li>If you already have <kbd>Ctrl</kbd> pressed and then hover a link and hit <kbd>C</kbd>, the copy doesn't work.</li>
+<li>If your cursor is in some other text field in the page, the copy doesn't work. </li>
+<li>If your cursor is in the address bar, the copy doesn't work.</li>
+</ol>
+
+<p>I solved #1 by always having a hidden span, rather than creating one when user hits <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>.</p>
+
+<p>I solved #2 by temporarily clearing the zero-length selection, saving the caret position, doing the copy and restoring the caret position.</p>
+
+<p>I haven't found a fix for #3 yet :) (For information, check the open issue in my GitHub project).</p>
+</div>
+<div class="ans"><p class="meta"><b>23 votes</b> · by Felix · 2014-01-16 · <a href="https://stackoverflow.com/a/21159946">original</a></p><p>With the help of <a href="https://gist.github.com/raincoat/6062760" rel="nofollow noreferrer">raincoat's code on GitHub</a>, I managed to get a running version accessing the clipboard with plain JavaScript.</p>
+<pre><code>function TrelloClipboard() {
+    var me = this;
+
+    var utils = {
+        nodeName: function (node, name) {
+            return !!(node.nodeName.toLowerCase() === name)
+        }
+    }
+    var textareaId = 'simulate-trello-clipboard',
+        containerId = textareaId + '-container',
+        container, textarea
+
+    var createTextarea = function () {
+        container = document.querySelector('#' + containerId)
+        if (!container) {
+            container = document.createElement('div')
+            container.id = containerId
+            container.setAttribute('style', [, 'position: fixed;', 'left: 0px;', 'top: 0px;', 'width: 0px;', 'height: 0px;', 'z-index: 100;', 'opacity: 0;'].join(''))
+            document.body.appendChild(container)
+        }
+        container.style.display = 'block'
+        textarea = document.createElement('textarea')
+        textarea.setAttribute('style', [, 'width: 1px;', 'height: 1px;', 'padding: 0px;'].join(''))
+        textarea.id = textareaId
+        container.innerHTML = ''
+        container.appendChild(textarea)
+
+        textarea.appendChild(document.createTextNode(me.value))
+        textarea.focus()
+        textarea.select()
+    }
+
+    var keyDownMonitor = function (e) {
+        var code = e.keyCode || e.which;
+        if (!(e.ctrlKey || e.metaKey)) {
+            return
+        }
+        var target = e.target
+        if (utils.nodeName(target, 'textarea') || utils.nodeName(target, 'input')) {
+            return
+        }
+        if (window.getSelection &amp;&amp; window.getSelection() &amp;&amp; window.getSelection().toString()) {
+            return
+        }
+        if (document.selection &amp;&amp; document.selection.createRange().text) {
+            return
+        }
+        setTimeout(createTextarea, 0)
+    }
+
+    var keyUpMonitor = function (e) {
+        var code = e.keyCode || e.which;
+        if (e.target.id !== textareaId || code !== 67) {
+            return
+        }
+        container.style.display = 'none'
+    }
+
+    document.addEventListener('keydown', keyDownMonitor)
+    document.addEventListener('keyup', keyUpMonitor)
+}
+
+TrelloClipboard.prototype.setValue = function (value) {
+    this.value = value;
+}
+
+var clip = new TrelloClipboard();
+clip.setValue(&quot;test&quot;);
+</code></pre>
+<p>See a working example:
+<a href="http://jsfiddle.net/AGEf7/" rel="nofollow noreferrer">http://jsfiddle.net/AGEf7/</a></p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by TugboatCaptain · 2015-01-17 · <a href="https://stackoverflow.com/a/28005851">original</a></p><p><a href="17527870.html">Daniel LeCheminant's code</a> didn't work for me after converting it from CoffeeScript to JavaScript (<a href="http://js2coffee.org" rel="nofollow noreferrer">js2coffee</a>). It kept bombing out on the <code>_.defer()</code> line.</p>
+<p>I assumed this was something to do with jQuery deferreds, so I changed it to <code>$.Deferred()</code> and it's working now. I tested it in Internet Explorer 11, Firefox 35, and Chrome 39 with jQuery 2.1.1. The usage is the same as described in Daniel's post.</p>
+<pre><code>var TrelloClipboard;
+
+TrelloClipboard = new ((function () {
+    function _Class() {
+        this.value = &quot;&quot;;
+        $(document).keydown((function (_this) {
+            return function (e) {
+                var _ref, _ref1;
+                if (!_this.value || !(e.ctrlKey || e.metaKey)) {
+                    return;
+                }
+                if ($(e.target).is(&quot;input:visible,textarea:visible&quot;)) {
+                    return;
+                }
+                if (typeof window.getSelection === &quot;function&quot; ? (_ref = window.getSelection()) != null ? _ref.toString() : void 0 : void 0) {
+                    return;
+                }
+                if ((_ref1 = document.selection) != null ? _ref1.createRange().text : void 0) {
+                    return;
+                }
+                return $.Deferred(function () {
+                    var $clipboardContainer;
+                    $clipboardContainer = $(&quot;#clipboard-container&quot;);
+                    $clipboardContainer.empty().show();
+                    return $(&quot;&lt;textarea id='clipboard'&gt;&lt;/textarea&gt;&quot;).val(_this.value).appendTo($clipboardContainer).focus().select();
+                });
+            };
+        })(this));
+
+        $(document).keyup(function (e) {
+            if ($(e.target).is(&quot;#clipboard&quot;)) {
+                return $(&quot;#clipboard-container&quot;).empty().hide();
+            }
+        });
+    }
+
+    _Class.prototype.set = function (value) {
+        this.value = value;
+    };
+
+    return _Class;
+
+})());
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Boris Brdarić · 2013-08-05 · <a href="https://stackoverflow.com/a/18067187">original</a></p><p>There is a read-only input element that gets programmatically focused, with tooltip press <kbd>Ctrl</kbd>+<kbd>C</kbd> to copy.</p>
+<p>When you hit that shortcut, the input content effectively gets into the clipboard.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

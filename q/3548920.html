@@ -1,0 +1,234 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Google maps API V3 - multiple markers on exact same spot</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Google maps API V3 - multiple markers on exact same spot</h1>
+<p class="meta"><b>141 votes</b> · asked 2010-08-23 by Louzoid · <span class="tag">javascript</span><span class="tag">google-maps</span><span class="tag">google-maps-api-3</span> · <a href="https://stackoverflow.com/questions/3548920/google-maps-api-v3-multiple-markers-on-exact-same-spot">original on Stack Overflow</a></p>
+<p>Bit stuck on this one.  I am retrieving a list of geo coords via JSON and popping them onto a google map.  All is working well except in the instance when I have two or more markers on the exact same spot.  The API only displays 1 marker - the top one.  This is fair enough I suppose but would like to find a way to display them all somehow.</p>
+
+<p>I've searched google and found a few solutions but they mostly seem to be for V2 of the API or just not that great.  Ideally I'd like a solution where you click some sort of group marker and that then shows the markers clustered around the spot they are all in.</p>
+
+<p>Anybody had this problem or similar and would care to share a solution?</p>
+
+<div class="ans acc"><p class="meta"><b>124 votes</b> · ✔ accepted answer · by Tad Wohlrapp · 2012-04-12 · <a href="https://stackoverflow.com/a/10119281">original</a></p><p>Take a look at <a href="https://github.com/jawj/OverlappingMarkerSpiderfier" rel="noreferrer">OverlappingMarkerSpiderfier</a>.<br>
+There's a demo page, but they don't show markers which are exactly on the same spot, only some which are very close together.  </p>
+
+<p><s>But a real life example with markers on the exact same spot can be seen on <a href="http://www.ejw.de/ejw-vor-ort/" rel="noreferrer">http://www.ejw.de/ejw-vor-ort/</a> (scroll down for the map and click on a few markers to see the spider-effect).</s></p>
+
+<p>That seems to be the perfect solution for your problem.</p>
+</div>
+<div class="ans"><p class="meta"><b>40 votes</b> · by Ignatius · 2011-05-26 · <a href="https://stackoverflow.com/a/6147790">original</a></p><p>Offsetting the markers isn't a real solution if they're located in the same building. What you might want to do is modify the markerclusterer.js like so:</p>
+
+<ol>
+<li><p>Add a prototype click method in the MarkerClusterer class, like so - we will override this later in the map initialize() function:</p>
+
+<pre><code>MarkerClusterer.prototype.onClick = function() { 
+    return true; 
+};
+</code></pre></li>
+<li><p>In the ClusterIcon class, add the following code AFTER the clusterclick trigger:</p>
+
+<pre><code>// Trigger the clusterclick event.
+google.maps.event.trigger(markerClusterer, 'clusterclick', this.cluster_);
+
+var zoom = this.map_.getZoom();
+var maxZoom = markerClusterer.getMaxZoom();
+// if we have reached the maxZoom and there is more than 1 marker in this cluster
+// use our onClick method to popup a list of options
+if (zoom &gt;= maxZoom &amp;&amp; this.cluster_.markers_.length &gt; 1) {
+   return markerClusterer.onClickZoom(this);
+}
+</code></pre></li>
+<li><p>Then, in your initialize() function where you initialize the map and declare your MarkerClusterer object:</p>
+
+<pre><code>markerCluster = new MarkerClusterer(map, markers);
+// onClickZoom OVERRIDE
+markerCluster.onClickZoom = function() { return multiChoice(markerCluster); }
+</code></pre>
+
+<p>Where multiChoice() is YOUR (yet to be written) function to popup an InfoWindow with a list of options to select from. Note that the markerClusterer object is passed to your function, because you will need this to determine how many markers there are in that cluster. For example:</p>
+
+<pre><code>function multiChoice(mc) {
+     var cluster = mc.clusters_;
+     // if more than 1 point shares the same lat/long
+     // the size of the cluster array will be 1 AND
+     // the number of markers in the cluster will be &gt; 1
+     // REMEMBER: maxZoom was already reached and we can't zoom in anymore
+     if (cluster.length == 1 &amp;&amp; cluster[0].markers_.length &gt; 1)
+     {
+          var markers = cluster[0].markers_;
+          for (var i=0; i &lt; markers.length; i++)
+          {
+              // you'll probably want to generate your list of options here...
+          }
+
+          return false;
+     }
+
+     return true;
+}
+</code></pre></li>
+</ol>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by Steve Graham · 2014-09-01 · <a href="https://stackoverflow.com/a/25615622">original</a></p><p>I used this alongside jQuery and it does the job:</p>
+
+<pre><code>var map;
+var markers = [];
+var infoWindow;
+
+function initialize() {
+    var center = new google.maps.LatLng(-29.6833300, 152.9333300);
+
+    var mapOptions = {
+        zoom: 5,
+        center: center,
+        panControl: false,
+        zoomControl: false,
+        mapTypeControl: false,
+        scaleControl: false,
+        streetViewControl: false,
+        overviewMapControl: false,
+        mapTypeId: google.maps.MapTypeId.ROADMAP
+      }
+
+
+    map = new google.maps.Map(document.getElementById('map-canvas'), mapOptions);
+
+    $.getJSON('jsonbackend.php', function(data) {
+        infoWindow = new google.maps.InfoWindow();
+
+        $.each(data, function(key, val) {
+            if(val['LATITUDE']!='' &amp;&amp; val['LONGITUDE']!='')
+            {                
+                // Set the coordonates of the new point
+                var latLng = new google.maps.LatLng(val['LATITUDE'],val['LONGITUDE']);
+
+                //Check Markers array for duplicate position and offset a little
+                if(markers.length != 0) {
+                    for (i=0; i &lt; markers.length; i++) {
+                        var existingMarker = markers[i];
+                        var pos = existingMarker.getPosition();
+                        if (latLng.equals(pos)) {
+                            var a = 360.0 / markers.length;
+                            var newLat = pos.lat() + -.00004 * Math.cos((+a*i) / 180 * Math.PI);  //x
+                            var newLng = pos.lng() + -.00004 * Math.sin((+a*i) / 180 * Math.PI);  //Y
+                            var latLng = new google.maps.LatLng(newLat,newLng);
+                        }
+                    }
+                }
+
+                // Initialize the new marker
+                var marker = new google.maps.Marker({map: map, position: latLng, title: val['TITLE']});
+
+                // The HTML that is shown in the window of each item (when the icon it's clicked)
+                var html = "&lt;div id='iwcontent'&gt;&lt;h3&gt;"+val['TITLE']+"&lt;/h3&gt;"+
+                "&lt;strong&gt;Address: &lt;/strong&gt;"+val['ADDRESS']+", "+val['SUBURB']+", "+val['STATE']+", "+val['POSTCODE']+"&lt;br&gt;"+
+                "&lt;/div&gt;";
+
+                // Binds the infoWindow to the point
+                bindInfoWindow(marker, map, infoWindow, html);
+
+                // Add the marker to the array
+                markers.push(marker);
+            }
+        });
+
+        // Make a cluster with the markers from the array
+        var markerCluster = new MarkerClusterer(map, markers, { zoomOnClick: true, maxZoom: 15, gridSize: 20 });
+    });
+}
+
+function markerOpen(markerid) {
+    map.setZoom(22);
+    map.panTo(markers[markerid].getPosition());
+    google.maps.event.trigger(markers[markerid],'click');
+    switchView('map');
+}
+
+google.maps.event.addDomListener(window, 'load', initialize);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by Dzinx · 2012-02-04 · <a href="https://stackoverflow.com/a/9143850">original</a></p><p>Expanding on <a href="https://stackoverflow.com/a/3562707/18745">Chaoley's answer</a>, I implemented a function that, given a list of locations (objects with <code>lng</code> and <code>lat</code> properties) whose coordinates are exactly the same, moves them away from their original location a little bit (modifying objects in place). They then form a nice circle around the center point.</p>
+
+<p>I found that, for my latitude (52deg North), 0.0003 degrees of circle radius work best, and that you have to make up for the difference between latitude and longitude degrees when converted to kilometres. You can find approximate conversions for your latitude <a href="http://www.zodiacal.com/tools/lat_table.php" rel="noreferrer">here</a>.</p>
+
+<pre><code>var correctLocList = function (loclist) {
+    var lng_radius = 0.0003,         // degrees of longitude separation
+        lat_to_lng = 111.23 / 71.7,  // lat to long proportion in Warsaw
+        angle = 0.5,                 // starting angle, in radians
+        loclen = loclist.length,
+        step = 2 * Math.PI / loclen,
+        i,
+        loc,
+        lat_radius = lng_radius / lat_to_lng;
+    for (i = 0; i &lt; loclen; ++i) {
+        loc = loclist[i];
+        loc.lng = loc.lng + (Math.cos(angle) * lng_radius);
+        loc.lat = loc.lat + (Math.sin(angle) * lat_radius);
+        angle += step;
+    }
+};
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by Nathan Colgate · 2012-01-19 · <a href="https://stackoverflow.com/a/8934350">original</a></p><p>@Ignatius most excellent answer, updated to work with v2.0.7 of MarkerClustererPlus.</p>
+
+<ol>
+<li><p>Add a prototype click method in the MarkerClusterer class, like so - we will override this later in the map initialize() function:</p>
+
+<pre><code>// BEGIN MODIFICATION (around line 715)
+MarkerClusterer.prototype.onClick = function() { 
+    return true; 
+};
+// END MODIFICATION
+</code></pre></li>
+<li><p>In the ClusterIcon class, add the following code AFTER the click/clusterclick trigger:</p>
+
+<pre><code>// EXISTING CODE (around line 143)
+google.maps.event.trigger(mc, "click", cClusterIcon.cluster_);
+google.maps.event.trigger(mc, "clusterclick", cClusterIcon.cluster_); // deprecated name
+
+// BEGIN MODIFICATION
+var zoom = mc.getMap().getZoom();
+// Trying to pull this dynamically made the more zoomed in clusters not render
+// when then kind of made this useless. -NNC @ BNB
+// var maxZoom = mc.getMaxZoom();
+var maxZoom = 15;
+// if we have reached the maxZoom and there is more than 1 marker in this cluster
+// use our onClick method to popup a list of options
+if (zoom &gt;= maxZoom &amp;&amp; cClusterIcon.cluster_.markers_.length &gt; 1) {
+    return mc.onClick(cClusterIcon);
+}
+// END MODIFICATION
+</code></pre></li>
+<li><p>Then, in your initialize() function where you initialize the map and declare your MarkerClusterer object:</p>
+
+<pre><code>markerCluster = new MarkerClusterer(map, markers);
+// onClick OVERRIDE
+markerCluster.onClick = function(clickedClusterIcon) { 
+  return multiChoice(clickedClusterIcon.cluster_); 
+}
+</code></pre>
+
+<p>Where multiChoice() is YOUR (yet to be written) function to popup an InfoWindow with a list of options to select from. Note that the markerClusterer object is passed to your function, because you will need this to determine how many markers there are in that cluster. For example:</p>
+
+<pre><code>function multiChoice(clickedCluster) {
+  if (clickedCluster.getMarkers().length &gt; 1)
+  {
+    // var markers = clickedCluster.getMarkers();
+    // do something creative!
+    return false;
+  }
+  return true;
+};
+</code></pre></li>
+</ol>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Chris Halcrow · 2017-09-19 · <a href="https://stackoverflow.com/a/46310942">original</a></p><p>This is more of a stopgap 'quick and dirty' solution similar to the one Matthew Fox suggests, this time using JavaScript.</p>
+
+<p>In JavaScript you can just offset the lat and long of all of your locations by adding a small random offset to both <em>e.g.</em></p>
+
+<p><code>myLocation[i].Latitude+ = (Math.random() / 25000)</code></p>
+
+<p>(I found that dividing by <em>25000</em> gives enough separation but doesn't move the marker significantly from the exact location e.g. a specific address)</p>
+
+<p>This makes a reasonably good job of offsetting them from one another, but only after you've zoomed in closely. When zoomed out, it still won't be clear that there are multiple options for the location.</p>
+</div>
+<p class="meta">Showing 6 of 23 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,343 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How can I invoke asynchronous code within a constructor?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How can I invoke asynchronous code within a constructor?</h1>
+<p class="meta"><b>456 votes</b> · asked 2017-04-15 by Alexander Craggs · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">async-await</span> · <a href="https://stackoverflow.com/questions/43431550/how-can-i-invoke-asynchronous-code-within-a-constructor">original on Stack Overflow</a></p>
+<p>At the moment, I'm attempting to use <code>async/await</code> within a class constructor function.  This is so that I can get a custom <code>e-mail</code> tag for an Electron project I'm working on.</p>
+<pre><code>customElements.define('e-mail', class extends HTMLElement {
+  async constructor() {
+    super()
+
+    let uid = this.getAttribute('data-uid')
+    let message = await grabUID(uid)
+
+    const shadowRoot = this.attachShadow({mode: 'open'})
+    shadowRoot.innerHTML = `
+      &lt;div id=&quot;email&quot;&gt;A random email message has appeared. ${message}&lt;/div&gt;
+    `
+  }
+})
+</code></pre>
+<p>At the moment however, the project does not work, with the following error:</p>
+<blockquote>
+<p>Class constructor may not be an async method</p>
+</blockquote>
+<p>Is there a way to circumvent this so that I can use <code>async</code>/<code>await</code> within this?  Instead of requiring callbacks or <code>.then()</code>?</p>
+
+<div class="ans acc"><p class="meta"><b>583 votes</b> · ✔ accepted answer · by slebetman · 2017-04-15 · <a href="https://stackoverflow.com/a/43433773">original</a></p><p>This can <strong>never</strong> work.</p>
+<p>The <code>async</code> keyword allows <code>await</code> to be used in a function marked as <code>async</code> but it also converts that function into a promise generator. So a function marked with <code>async</code> will return a promise. A constructor on the other hand returns the object it is constructing. Thus we have a situation where you want to both return an object and a promise: an impossible situation.</p>
+<p>You can only use async/await where you can use promises because they are essentially syntax sugar for promises. You can't use promises in a constructor because a constructor must return the object to be constructed, not a promise.</p>
+<p>There are two design patterns to overcome this, both invented before promises were around.</p>
+<ol>
+<li>Use of an <code>init()</code> function. This works a bit like jQuery's <code>.ready()</code>. The object you create can only be used inside its own <code>init</code> or <code>ready</code> function:</li>
+</ol>
+<p>Usage:</p>
+<pre><code>    var myObj = new myClass();
+    myObj.init(function() {
+        // inside here you can use myObj
+    });
+</code></pre>
+<p>Implementation:</p>
+<pre><code>    class myClass {
+        constructor () {
+
+        }
+
+        init (callback) {
+            // do something async and call the callback:
+            callback.bind(this)();
+        }
+    }
+</code></pre>
+<ol start="2">
+<li>Use a builder. I've not seen this used much in javascript but this is one of the more common work-arounds in Java when an object needs to be constructed asynchronously. Of course, the builder pattern is used when constructing an object that requires a lot of complicated parameters. Which is exactly the use-case for asynchronous builders. The difference is that an async builder does not return an object but a promise of that object:</li>
+</ol>
+<p>Usage:</p>
+<pre><code>    myClass.build().then(function(myObj) {
+        // myObj is returned by the promise, 
+        // not by the constructor
+        // or builder
+    });
+
+    // with async/await:
+
+    async function foo () {
+        var myObj = await myClass.build();
+    }
+</code></pre>
+<p>Implementation:</p>
+<pre><code>    class myClass {
+        constructor (async_param) {
+            if (typeof async_param === 'undefined') {
+                throw new Error('Cannot be called directly');
+            }
+        }
+
+        static build () {
+            return doSomeAsyncStuff()
+               .then(function(async_result){
+                   return new myClass(async_result);
+               });
+        }
+    }
+</code></pre>
+<p>Implementation with async/await:</p>
+<pre><code>    class myClass {
+        constructor (async_param) {
+            if (typeof async_param === 'undefined') {
+                throw new Error('Cannot be called directly');
+            }
+        }
+
+        static async build () {
+            var async_result = await doSomeAsyncStuff();
+            return new myClass(async_result);
+        }
+    }
+</code></pre>
+<blockquote>
+<p>Note: although in the examples above we use promises for the async builder they are not strictly speaking necessary. You can just as easily write a builder that accept a callback.</p>
+</blockquote>
+<hr />
+<h3>Note on calling functions inside static functions.</h3>
+<p>This has nothing whatsoever to do with async constructors but with what the keyword <code>this</code> actually mean (which may be a bit surprising to people coming from languages that do auto-resolution of method names, that is, languages that don't need the <code>this</code> keyword).</p>
+<p>The <code>this</code> keyword refers to the instantiated object. Not the class. Therefore you cannot normally use <code>this</code> inside static functions since the static function is not bound to any object but is bound directly to the class.</p>
+<p>That is to say, in the following code:</p>
+<pre><code>class A {
+    static foo () {}
+}
+</code></pre>
+<p>You cannot do:</p>
+<pre><code>var a = new A();
+a.foo() // NOPE!!
+</code></pre>
+<p>instead you need to call it as:</p>
+<pre><code>A.foo();
+</code></pre>
+<p>Therefore, the following code would result in an error:</p>
+<pre><code>class A {
+    static foo () {
+        this.bar(); // you are calling this as static
+                    // so bar is undefinned
+    }
+    bar () {}
+}
+</code></pre>
+<p>To fix it you can make <code>bar</code> either a regular function or a static method:</p>
+<pre><code>function bar1 () {}
+
+class A {
+    static foo () {
+        bar1();   // this is OK
+        A.bar2(); // this is OK
+    }
+
+    static bar2 () {}
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>348 votes</b> · by Downgoat · 2018-06-15 · <a href="https://stackoverflow.com/a/50885340">original</a></p><p>You <strong>can</strong> definitely do this, by returning an <a href="https://stackoverflow.com/questions/40745153/es8-immediately-invoked-async-function-expression">Immediately Invoked Async Function Expression</a> from the constructor. <code>IIAFE</code> is the fancy name for a very common pattern that was required in order to use <code>await</code> outside of an async function, before <a href="https://v8.dev/features/top-level-await" rel="noreferrer">top-level await</a> became available:</p>
+<pre class="lang-js prettyprint-override"><code>(async () =&gt; {
+  await someFunction();
+})();
+</code></pre>
+<p>We'll be using this pattern to immediately execute the async function in the constructor, and return its result as <code>this</code>:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// Sample async function to be used in the async constructor
+async function sleep(ms) {
+  return new Promise(resolve =&gt; setTimeout(resolve, ms));
+}
+
+
+class AsyncConstructor {
+  constructor(value) {
+    return (async () =&gt; {
+
+      // Call async functions here
+      await sleep(500);
+      
+      this.value = value;
+
+      // Constructors return `this` implicitly, but this is an IIFE, so
+      // return `this` explicitly (else we'd return an empty object).
+      return this;
+    })();
+  }
+}
+
+(async () =&gt; {
+  console.log('Constructing...');
+  const obj = await new AsyncConstructor(123);
+  console.log('Done:', obj);
+})();</code></pre>
+</div>
+</div>
+</p>
+<p>To instantiate the class, use:</p>
+<pre class="lang-js prettyprint-override"><code>const instance = await new AsyncConstructor(...);
+</code></pre>
+<p>For TypeScript, you need to <a href="https://www.typescriptlang.org/docs/handbook/2/everyday-types.html#type-assertions" rel="noreferrer">assert</a> that the type of the constructor is the class type, rather than a promise returning the class type:</p>
+<pre class="lang-typescript prettyprint-override"><code>class AsyncConstructor {
+  constructor(value) {
+    return (async (): Promise&lt;AsyncConstructor&gt; =&gt; {
+      // ...
+      return this;
+    })() as unknown as AsyncConstructor;  // &lt;-- type assertion
+  }
+}
+</code></pre>
+<h1>Downsides</h1>
+<ol>
+<li>Extending a class with an async constructor will have a limitation. If you need to call <code>super</code> in the constructor of the derived class, you'll have to call it without <code>await</code>. If you need to call the super constructor with <code>await</code>, you'll run into TypeScript error 2337: <code>Super calls are not permitted outside constructors or in nested functions inside constructors.</code></li>
+<li>It's been argued that it's a &quot;bad practice&quot; to <a href="https://stackoverflow.com/questions/24398699/is-it-bad-practice-to-have-a-constructor-function-return-a-promise">have a constructor function return a Promise</a>.</li>
+</ol>
+<p>Before using this solution, determine whether you'll need to extend the class, and document that the constructor must be called with <code>await</code>.</p>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by Davide Cannizzo · 2020-02-13 · <a href="https://stackoverflow.com/a/60209774">original</a></p><p>Unlike others have said, you can get it to work.</p>
+<p>JavaScript <code>class</code>es can return literally anything from their <code>constructor</code>, even an instance of another class. So, you might return a <code>Promise</code> from the constructor of your class that resolves to its actual instance.</p>
+<p>Below is an example:</p>
+<pre><code>export class Foo {
+
+    constructor() {
+
+        return (async () =&gt; {
+
+            // await anything you want
+
+            return this; // Return the newly-created instance
+        })();
+    }
+}
+</code></pre>
+<p>Then, you'll create instances of <code>Foo</code> this way:</p>
+<pre><code>const foo = await new Foo();
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Vidar · 2018-05-22 · <a href="https://stackoverflow.com/a/50477084">original</a></p><p>Because async functions are promises, you can create a static function on your class which executes an async function which returns the instance of the class:</p>
+<pre><code>class Yql {
+  constructor() {
+    // Set up your class
+  }
+  
+  static async init() {
+    let yql = new Yql()
+    // Do async stuff
+    await yql.build()
+    // Return instance
+    return yql;
+  }  
+
+  async build() {
+    // Do stuff with await if needed
+  }
+}
+
+async function yql() {
+  // Do this instead of &quot;new Yql()&quot;
+  let yql = await Yql.init()
+  // Do stuff with yql instance
+}
+
+yql()
+</code></pre>
+<p>Call with <code>let yql = await Yql.init()</code> from an async function.</p>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by ninjagecko · 2019-09-08 · <a href="https://stackoverflow.com/a/57842306">original</a></p><h3>The stopgap solution</h3>
+
+<p>You can create an <code>async init() {... return this;}</code> method, then instead do <code>new MyClass().init()</code> whenever you'd normally just say <code>new MyClass()</code>.</p>
+
+<p>This is not clean because it relies on everyone who uses your code, and yourself, to always instantiate the object like so. However if you're only using this object in a particular place or two in your code, it could maybe be fine.</p>
+
+<p>A significant problem though occurs because ES has no type system, so if you forget to call it, you've just returned <code>undefined</code> because the constructor returns nothing. Oops. Much better would be to do something like:</p>
+
+<p>The best thing to do would be:</p>
+
+<pre><code>class AsyncOnlyObject {
+    constructor() {
+    }
+    async init() {
+        this.someField = await this.calculateStuff();
+    }
+
+    async calculateStuff() {
+        return 5;
+    }
+}
+
+async function newAsync_AsyncOnlyObject() {
+    return await new AsyncOnlyObject().init();
+}
+
+newAsync_AsyncOnlyObject().then(console.log);
+// output: AsyncOnlyObject {someField: 5}
+</code></pre>
+
+<hr>
+
+<h3>The factory method solution (slightly better)</h3>
+
+<p>However then you might accidentally do new AsyncOnlyObject, you should probably just create factory function that uses <a href="https://stackoverflow.com/a/17952160"><code>Object.create(AsyncOnlyObject.prototype)</code></a> directly:</p>
+
+<pre><code>async function newAsync_AsyncOnlyObject() {
+    return await Object.create(AsyncOnlyObject.prototype).init();
+}
+
+newAsync_AsyncOnlyObject().then(console.log);
+// output: AsyncOnlyObject {someField: 5}
+</code></pre>
+
+<p>However say you want to use this pattern on many objects... you could abstract this as a decorator or something you (verbosely, ugh) call after defining like <code>postProcess_makeAsyncInit(AsyncOnlyObject)</code>, but here I'm going to use <code>extends</code> because it sort of fits into subclass semantics (subclasses are parent class + extra, in that they should obey the design contract of the parent class, and may do additional things; an async subclass would be strange if the parent wasn't also async, because it could not be initialized the same way):</p>
+
+<hr>
+
+<h3>Abstracted solution (extends/subclass version)</h3>
+
+<pre><code>class AsyncObject {
+    constructor() {
+        throw new Error('classes descended from AsyncObject must be initialized as (await) TheClassName.anew(), rather than new TheClassName()');
+    }
+
+    static async anew(...args) {
+        var R = Object.create(this.prototype);
+        R.init(...args);
+        return R;
+    }
+}
+
+class MyObject extends AsyncObject {
+    async init(x, y=5) {
+        this.x = x;
+        this.y = y;
+        // bonus: we need not return 'this'
+    }
+}
+
+MyObject.anew('x').then(console.log);
+// output: MyObject {x: "x", y: 5}
+</code></pre>
+
+<p>(do not use in production: I have not thought through complicated scenarios such as whether this is the proper way to write a wrapper for keyword arguments.)</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by Maciej Kravchyk · 2021-06-21 · <a href="https://stackoverflow.com/a/68071370">original</a></p><p>I usually prefer a static async method that returns a new instance, but here's another way to do it. It's closer to literally awaiting a constructor. It works with TypeScript.</p>
+<pre><code>class Foo {
+  #promiseReady;
+
+  constructor() {
+    this.#promiseReady = this.#init();
+  }
+
+  async #init() {
+    await someAsyncStuff();
+    return this;
+
+  }
+
+  ready() {
+    return this.#promiseReady;
+  }
+}
+</code></pre>
+<pre><code>let foo = await new Foo().ready();
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 22 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,148 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Client-side image resolution/size validation</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/forms-and-buttons.html">Forms and buttons</a> · <a href="../topics/images-and-galleries.html">Images and galleries</a> · <a href="../html.html">HTML</a> · <a href="../css.html">CSS</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Client-side image resolution/size validation</h1>
+<p class="meta"><b>5 votes</b> · asked 2015-10-02 by George Gibson · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">css</span><span class="tag">image</span><span class="tag">muse</span> · <a href="https://stackoverflow.com/questions/32912803/client-side-image-resolution-size-validation">original on Stack Overflow</a></p>
+<p>I'm designing a website for a printing company. They want an image size/resolution checker that will let their customers upload an image they want to print, and tell them if the image resolution is good enough for printing.</p>
+
+<p>I'm using Adobe Muse, so I need a simple HTML and CSS solution to this without any server-side requirements.</p>
+
+<p>This is what I have so far, based on <a href="https://stackoverflow.com/questions/13572129/is-it-possible-to-check-dimensions-of-image-before-uploading">this question</a>:</p>
+
+<pre><code>window.URL = window.URL || window.webkitURL;
+$("form").submit(function(e) {
+    var form = this;
+    e.preventDefault(); //Stop the submit for now
+
+   //Replace with your selector to find the file input in your form var
+   fileInput = $(this).find("input[type=file]")[0];
+   file = fileInput.files &amp;&amp; fileInput.files[0];
+   if (file) {
+       var img = new Image();
+       img.src = window.URL.createObjectURL(file);
+
+        img.onload = function() {
+            var width = img.naturalWidth, height = img.naturalHeight;
+            window.URL.revokeObjectURL( img.src );
+            if( width == 400 &amp;&amp; height == 300 ) {
+                form.submit();
+            } else { 
+                //stop
+            } 
+        }; 
+    } else {
+        //No file was input or browser doesn't support client side reading
+        form.submit();
+    }
+});
+</code></pre>
+
+<p>However, I don't get any popup message. What am I doing wrong?</p>
+
+<div class="ans acc"><p class="meta"><b>7 votes</b> · ✔ accepted answer · by Nate Barbettini · 2015-10-03 · <a href="https://stackoverflow.com/a/32925847">original</a></p><p>Your code contains a number of errors, which is why it isn't working. (I don't think the <code>submit</code> event is even being bound to the form, because your jQuery selector doesn't look right: it should be <code>#form</code> or <code>.form</code>)</p>
+
+<p>Here's a working solution:</p>
+
+<p>HTML</p>
+
+<pre><code>&lt;form id="form" action="destination.html"&gt;
+    &lt;input type="file" id="filePicker" /&gt;
+    &lt;br/&gt;
+    &lt;input type="submit" value="Submit" /&gt;
+&lt;/form&gt;
+</code></pre>
+
+<p>JS</p>
+
+<pre><code>var _URL = window.URL || window.webkitURL;
+
+function isSupportedBrowser() {
+    return window.File &amp;&amp; window.FileReader &amp;&amp; window.FileList &amp;&amp; window.Image;
+}
+
+function getSelectedFile() {
+    var fileInput = document.getElementById("filePicker");
+    var fileIsSelected = fileInput &amp;&amp; fileInput.files &amp;&amp; fileInput.files[0];
+    if (fileIsSelected)
+        return fileInput.files[0];
+    else
+        return false;
+}
+
+function isGoodImage(file) {
+    var deferred = jQuery.Deferred();
+    var image = new Image();
+
+    image.onload = function() {
+        // Check if image is bad/invalid
+        if (this.width + this.height === 0) {
+            this.onerror();
+            return;
+        }
+
+        // Check the image resolution
+        if (this.width &gt;= 400 &amp;&amp; this.height &gt;= 400) {
+            deferred.resolve(true);
+        } else {
+            alert("The image resolution is too low.");
+            deferred.resolve(false);
+        }
+    };
+
+    image.onerror = function() {
+        alert("Invalid image. Please select an image file.");
+        deferred.resolve(false);
+    }
+
+    image.src = _URL.createObjectURL(file);
+
+    return deferred.promise();
+}
+
+
+$("#form").submit(function(event) {
+    var form = this;
+
+    if (isSupportedBrowser()) {
+        event.preventDefault(); //Stop the submit for now
+
+        var file = getSelectedFile();
+        if (!file) {
+            alert("Please select an image file.");
+            return;
+        }
+
+        isGoodImage(file).then(function(isGood) {
+            if (isGood)
+                form.submit();
+        });
+    }
+});
+</code></pre>
+
+<hr>
+
+<p><code>isSupportedBrowser()</code> makes sure that the user's browser supports the required functions before attempting to check the image.</p>
+
+<p><code>getSelectedFile()</code> makes sure the user has picked a file, and then passes the file data back.</p>
+
+<p><code>isGoodImage()</code> takes the file data and attempts to construct an image element from it. If <code>onerror</code> is fired, it's not an image or is a corrupted file. If <code>onload</code> is fired, it does a sanity check to make sure the image has valid dimensions, and then validates that the resolution is above 400x400.</p>
+
+<p>Since <code>onerror</code> and <code>onload</code> events are fired asynchronously, the function needs to pass back a promise indicating the result of the validation.</p>
+
+<p>Finally, the <code>submit</code> handler on the form ties all these method calls together and only allows the form to submit if the resolution check comes back good.</p>
+
+<p>Link to fiddle: <a href="http://jsfiddle.net/uwj85m7d/7/" rel="noreferrer">http://jsfiddle.net/uwj85m7d/7/</a></p>
+
+<p><em>Edit</em> As requested, a variant that shows <code>div</code>s containing error messages instead of alert popups: <a href="http://jsfiddle.net/uwj85m7d/8/" rel="noreferrer">http://jsfiddle.net/uwj85m7d/8/</a></p>
+
+<hr>
+
+<p>Further reading:</p>
+
+<ul>
+<li><a href="https://stackoverflow.com/questions/13572129/is-it-possible-to-check-dimensions-of-image-before-uploading">Is it possible to check dimensions of image before uploading?</a> (good find!)</li>
+<li><a href="https://stackoverflow.com/questions/12281775/get-data-from-file-input-in-jquery">Get data from file input in JQuery</a></li>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/API/HTMLImageElement" rel="noreferrer">HTMLImageElement</a></li>
+<li><a href="https://stackoverflow.com/questions/9809015/image-onerror-event-never-fires-but-image-isnt-valid-data-need-a-work-around">image.onError event never fires, but image isn&#39;t valid data - need a work around</a></li>
+</ul>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

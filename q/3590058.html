@@ -1,0 +1,240 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Does HTML5 allow drag-drop upload of folders or a folder tree?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>Does HTML5 allow drag-drop upload of folders or a folder tree?</h1>
+<p class="meta"><b>111 votes</b> · asked 2010-08-28 by michael · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">file-upload</span><span class="tag">drag-and-drop</span> · <a href="https://stackoverflow.com/questions/3590058/does-html5-allow-drag-drop-upload-of-folders-or-a-folder-tree">original on Stack Overflow</a></p>
+<p>I haven't seen any examples that do this. Is this not allowed in the API spec?</p>
+
+<p>I am searching for an easy drag-drop solution for uploading an entire folder tree of photos.</p>
+
+<div class="ans acc"><p class="meta"><b>102 votes</b> · ✔ accepted answer · by Christopher Blum · 2012-07-10 · <a href="https://stackoverflow.com/a/11410455">original</a></p><p>It's now possible, thanks to Chrome &gt;= 21.</p>
+<pre><code>function traverseFileTree(item, path) {
+  path = path || &quot;&quot;;
+  if (item.isFile) {
+    // Get file
+    item.file(function(file) {
+      console.log(&quot;File:&quot;, path + file.name);
+    });
+  } else if (item.isDirectory) {
+    // Get folder contents
+    var dirReader = item.createReader();
+    dirReader.readEntries(function(entries) {
+      for (var i=0; i&lt;entries.length; i++) {
+        traverseFileTree(entries[i], path + item.name + &quot;/&quot;);
+      }
+    });
+  }
+}
+
+dropArea.addEventListener(&quot;drop&quot;, function(event) {
+  event.preventDefault();
+
+  var items = event.dataTransfer.items;
+  for (var i=0; i&lt;items.length; i++) {
+    // webkitGetAsEntry is where the magic happens
+    var item = items[i].webkitGetAsEntry();
+    if (item) {
+      traverseFileTree(item);
+    }
+  }
+}, false);
+</code></pre>
+<p>More info: <a href="https://protonet.info/blog/html5-experiment-drag-drop-of-folders/" rel="noreferrer">https://protonet.info/blog/html5-experiment-drag-drop-of-folders/</a></p>
+<p>As a note (from the comments) this code is not complete if more than 100 entries are returned, some iteration is required, see <a href="https://stackoverflow.com/a/53058574/885922">https://stackoverflow.com/a/53058574/885922</a></p>
+</div>
+<div class="ans"><p class="meta"><b>99 votes</b> · by xlm · 2018-10-29 · <a href="https://stackoverflow.com/a/53058574">original</a></p><p>Unfortunately none of the existing answers are completely correct because <code>readEntries</code> will not necessarily return <strong>ALL</strong> the (file or directory) entries for a given directory. This is part of the API specification (see Documentation section below).</p>
+<p>To actually get <strong>all</strong> the files, we'll need to call <code>readEntries</code> repeatedly (for each directory we encounter) until it returns an empty array. If we don't, we will miss some files/sub-directories in a directory e.g. in Chrome, <code>readEntries</code> will only return at most 100 entries at a time.</p>
+<p>Using Promises (<code>await</code>/ <code>async</code>) to more clearly demonstrate the correct usage of <code>readEntries</code> (since it's asynchronous), and breadth-first search (BFS) to traverse the directory structure:</p>
+<pre class="lang-js prettyprint-override"><code>// Drop handler function to get all files
+async function getAllFileEntries(dataTransferItemList) {
+  let fileEntries = [];
+  // Use BFS to traverse entire directory/file structure
+  let queue = [];
+  // Unfortunately dataTransferItemList is not iterable i.e. no forEach
+  for (let i = 0; i &lt; dataTransferItemList.length; i++) {
+    // Note webkitGetAsEntry a non-standard feature and may change
+    // Usage is necessary for handling directories
+    queue.push(dataTransferItemList[i].webkitGetAsEntry());
+  }
+  while (queue.length &gt; 0) {
+    let entry = queue.shift();
+    if (entry.isFile) {
+      fileEntries.push(entry);
+    } else if (entry.isDirectory) {
+      queue.push(...await readAllDirectoryEntries(entry.createReader()));
+    }
+  }
+  return fileEntries;
+}
+
+// Get all the entries (files or sub-directories) in a directory 
+// by calling readEntries until it returns empty array
+async function readAllDirectoryEntries(directoryReader) {
+  let entries = [];
+  let readEntries = await readEntriesPromise(directoryReader);
+  while (readEntries.length &gt; 0) {
+    entries.push(...readEntries);
+    readEntries = await readEntriesPromise(directoryReader);
+  }
+  return entries;
+}
+
+// Wrap readEntries in a promise to make working with readEntries easier
+// readEntries will return only some of the entries in a directory
+// e.g. Chrome returns at most 100 entries at a time
+async function readEntriesPromise(directoryReader) {
+  try {
+    return await new Promise((resolve, reject) =&gt; {
+      directoryReader.readEntries(resolve, reject);
+    });
+  } catch (err) {
+    console.log(err);
+  }
+}
+</code></pre>
+<p>Complete working example on Codepen: <a href="https://codepen.io/pen/QWmvxwV" rel="noreferrer">https://codepen.io/pen/QWmvxwV</a></p>
+<p>FWIW I only picked this up because I wasn't getting back all the files I expected in a directory containing 40,000 files (many directories containing well over 100 files/sub-directories) when using the accepted answer.</p>
+<p><strong>Documentation:</strong></p>
+<p>This behaviour is documented in <a href="https://developer.mozilla.org/en-US/docs/Web/API/FileSystemDirectoryReader" rel="noreferrer">FileSystemDirectoryReader</a>. Excerpt with emphasis added:</p>
+<blockquote>
+<p><strong>readEntries()</strong><br />
+Returns a an array containing <em><strong>some number of the</strong></em>
+<em><strong>directory's entries</strong></em>. Each item in the array is an object based on
+FileSystemEntry—typically either FileSystemFileEntry or
+FileSystemDirectoryEntry.</p>
+</blockquote>
+<p>But to be fair, the MDN documentation could make this clearer in other sections. The <a href="https://developer.mozilla.org/en-US/docs/Web/API/FileSystemDirectoryReader/readEntries" rel="noreferrer">readEntries()</a> documentation simply notes:</p>
+<blockquote>
+<p><strong>readEntries()</strong> method retrieves the directory entries within the directory being read and delivers them in an array to the provided callback function</p>
+</blockquote>
+<p>And the only mention/hint that multiple calls are needed is in the description of <strong>successCallback</strong> parameter:</p>
+<blockquote>
+<p>If there are no files left, or you've already called readEntries() on
+this FileSystemDirectoryReader, the array is empty.</p>
+</blockquote>
+<p>Arguably the API could be more intuitive as well.</p>
+<p>It's also worth noting that <a href="https://developer.mozilla.org/en-US/docs/Web/API/DataTransferItem/webkitGetAsEntry" rel="noreferrer">DataTransferItem.webkitGetAsEntry()</a> is a non-standard feature and may change e.g. renamed <code>getAsEntry()</code>. Its usage is necessary to handle uploading files nested within directories.</p>
+<p><strong>Related:</strong></p>
+<ul>
+<li><a href="3590058.html">johnozbay comments</a> that on Chrome, <code>readEntries</code> will return at most 100 entries for a directory (verified as of Chrome 64).</li>
+<li><a href="https://stackoverflow.com/users/934239/xan">Xan</a> explains the correct usage of <code>readEntries</code> quite well in this <a href="https://stackoverflow.com/a/23823587/885922">answer</a> (albeit without code).</li>
+<li><a href="https://stackoverflow.com/a/51850683/885922">Pablo Barría Urenda's answer</a> correctly calls <code>readEntries</code> in a asynchronous manner without BFS. He also notes that Firefox returns all the entries in a directory (unlike Chrome) but we can't rely on this given the specification.</li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>27 votes</b> · by grabantot · 2017-07-04 · <a href="https://stackoverflow.com/a/44918780">original</a></p><p>This function will give you a promise for array of all dropped files, like <code>&lt;input type=&quot;file&quot;/&gt;.files</code>:</p>
+<pre class="lang-js prettyprint-override"><code>function getFilesWebkitDataTransferItems(dataTransferItems) {
+  function traverseFileTreePromise(item, path='') {
+    return new Promise( resolve =&gt; {
+      if (item.isFile) {
+        item.file(file =&gt; {
+          file.filepath = path + file.name //save full path
+          files.push(file)
+          resolve(file)
+        })
+      } else if (item.isDirectory) {
+        let dirReader = item.createReader()
+        dirReader.readEntries(entries =&gt; {
+          let entriesPromises = []
+          for (let entr of entries)
+            entriesPromises.push(traverseFileTreePromise(entr, path + item.name + &quot;/&quot;))
+          resolve(Promise.all(entriesPromises))
+        })
+      }
+    })
+  }
+
+  let files = []
+  return new Promise((resolve, reject) =&gt; {
+    let entriesPromises = []
+    for (let it of dataTransferItems)
+      entriesPromises.push(traverseFileTreePromise(it.webkitGetAsEntry()))
+    Promise.all(entriesPromises)
+      .then(entries =&gt; {
+        //console.log(entries)
+        resolve(files)
+      })
+  })
+}
+</code></pre>
+<p>Usage:</p>
+<pre class="lang-js prettyprint-override"><code>dropArea.addEventListener(&quot;drop&quot;, function(event) {
+  event.preventDefault();
+
+  var items = event.dataTransfer.items;
+  getFilesFromWebkitDataTransferItems(items)
+    .then(files =&gt; {
+      ...
+    })
+}, false);
+</code></pre>
+<p>NPM package:
+<a href="https://www.npmjs.com/package/datatransfer-files-promise" rel="noreferrer">https://www.npmjs.com/package/datatransfer-files-promise</a></p>
+<p>Usage example:
+<a href="https://github.com/grabantot/datatransfer-files-promise/blob/master/index.html" rel="noreferrer">https://github.com/grabantot/datatransfer-files-promise/blob/master/index.html</a></p>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by Marcel Korpel · 2010-08-28 · <a href="https://stackoverflow.com/a/3592964">original</a></p><p>In <a href="http://lists.whatwg.org/htdig.cgi/help-whatwg.org/2009-August/000285.html" rel="noreferrer">this message</a> to the HTML 5 mailing list Ian Hickson says:</p>
+
+<blockquote>
+  <p>HTML5 now has  to upload many files at
+  once.  Browsers could allow users to
+  pick multiple files at once, including
+  across multiple directories; that's a
+  bit out of scope of the spec.</p>
+</blockquote>
+
+<p>(Also see the original <a href="http://lists.whatwg.org/htdig.cgi/help-whatwg.org/2008-June/000134.html" rel="noreferrer">feature proposal</a>.)
+So it's safe to assume he considers uploading folders using drag-and-drop also out of scope. Apparently it's up to the browser to serve individual files.</p>
+
+<p>Uploading folders would also have some other difficulties, as described by <a href="http://lists.whatwg.org/htdig.cgi/help-whatwg.org/2008-June/000135.html" rel="noreferrer">Lars Gunther</a>:</p>
+
+<blockquote>
+  <p>This […] proposal <em>must</em> have two
+  checks (if it is doable  at all):</p>
+  
+  <ol>
+  <li><p>Max size, to stop someone from uploading a full directory of several 
+  hundred uncompressed raw images...</p></li>
+  <li><p>Filtering even if the accept attribute is omitted. Mac OS metadata 
+  and Windows thumbnails, etc should be
+  omitted. All hidden files and 
+  directories should default to be
+  excluded.</p></li>
+  </ol>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by kongaraju · 2012-07-24 · <a href="https://stackoverflow.com/a/11630815">original</a></p><p>Now you can upload directories with both drag and drop and input.</p>
+
+<pre><code>&lt;input type='file' webkitdirectory &gt;
+</code></pre>
+
+<p>and for drag and drop(For webkit browsers).</p>
+
+<p>Handling drag and drop folders.</p>
+
+<pre><code>&lt;div id="dropzone"&gt;&lt;/div&gt;
+&lt;script&gt;
+var dropzone = document.getElementById('dropzone');
+dropzone.ondrop = function(e) {
+  var length = e.dataTransfer.items.length;
+  for (var i = 0; i &lt; length; i++) {
+    var entry = e.dataTransfer.items[i].webkitGetAsEntry();
+    if (entry.isFile) {
+      ... // do whatever you want
+    } else if (entry.isDirectory) {
+      ... // do whatever you want
+    }
+  }
+};
+&lt;/script&gt;
+</code></pre>
+
+<p>Resources:</p>
+
+<p><a href="http://updates.html5rocks.com/2012/07/Drag-and-drop-a-folder-onto-Chrome-now-available" rel="noreferrer">http://updates.html5rocks.com/2012/07/Drag-and-drop-a-folder-onto-Chrome-now-available</a> </p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Dan Roberts · 2016-11-19 · <a href="https://stackoverflow.com/a/40695422">original</a></p><p>Firefox now supports folder upload, as of November 15, 2016, in v50.0: <a href="https://developer.mozilla.org/en-US/Firefox/Releases/50#Files_and_directories" rel="nofollow noreferrer">https://developer.mozilla.org/en-US/Firefox/Releases/50#Files_and_directories</a></p>
+
+<p>You can drag and drop folders into Firefox or you can browse and select a local folder to upload. It also supports folders nested in subfolders.</p>
+
+<p>That means you can now use either Chrome, Firefox, Edge or Opera to upload folders. You can't use Safari or Internet Explorer at present.</p>
+</div>
+<p class="meta">Showing 6 of 12 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

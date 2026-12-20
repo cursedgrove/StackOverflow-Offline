@@ -1,0 +1,172 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How can I send messages between browser tabs on the same domain?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How can I send messages between browser tabs on the same domain?</h1>
+<p class="meta"><b>317 votes</b> · asked 2015-01-29 by Tomas M · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">browser</span><span class="tag">broadcast-channel</span> · <a href="https://stackoverflow.com/questions/28230845/how-can-i-send-messages-between-browser-tabs-on-the-same-domain">original on Stack Overflow</a></p>
+<p>I was searching for a way how to communicate between multiple tabs or windows in a browser (on the same domain, not <a href="https://en.wikipedia.org/wiki/Cross-origin_resource_sharing" rel="noreferrer">CORS</a>) without leaving traces. There were several solutions:</p>
+<ol>
+<li><a href="https://stackoverflow.com/questions/4167965/how-do-you-communicate-between-2-browser-tabs-windows">using the <em>window</em> object</a></li>
+<li><a href="https://stackoverflow.com/questions/2236828/javascript-communication-between-tabs-windows-with-same-origin/12514384">postMessage</a></li>
+<li><a href="https://stackoverflow.com/questions/4079280/javascript-communication-between-browser-tabs-windows/4079423#4079423">cookies</a></li>
+<li><a href="https://stackoverflow.com/questions/1100336/sending-a-message-to-all-open-windows-tabs-using-javascript">localStorage</a></li>
+</ol>
+<p>The first is probably the worst solution - you need to open a window from your current window and then you can communicate only as long as you keep the windows open. If you reload the page in any of the windows, you most likely lose the communication.</p>
+<p>The second approach, using postMessage, probably enables cross-origin communication, but it suffers the same problem as the first approach. You need to maintain a window object.</p>
+<p>The third way, using cookies, store some data in the browser, which can effectively look like sending a message to all windows on the same domain, but the problem is that you can never know if all tabs read the &quot;message&quot; already or not before cleaning up. You have to implement some sort of timeout to read the cookie periodically. Furthermore, you are limited by the maximum cookie length, which is 4 KB.</p>
+<p>The fourth solution, using localStorage, seemed to overcome the limitations of cookies, and it can be even listen-to using events. How to use it is described in the accepted answer.</p>
+
+<div class="ans acc"><p class="meta"><b>220 votes</b> · ✔ accepted answer · by Tomas M · 2015-01-29 · <a href="https://stackoverflow.com/a/28230846">original</a></p><p>You may better use BroadcastChannel for this purpose. See other answers below. Yet if you still prefer to use localstorage for communication between tabs, do it this way:</p>
+<p>In order to get notified when a tab sends a message to other tabs, you simply need to bind on 'storage' event. In all tabs, do this:</p>
+<pre><code>$(window).on('storage', message_receive);
+</code></pre>
+<p>The function <code>message_receive</code> will be called every time you set any value of localStorage in any other tab. The event listener contains also the data newly set to localStorage, so you don't even need to parse localStorage object itself. This is very handy because you can reset the value just right after it was set, to effectively clean up any traces. Here are functions for messaging:</p>
+<pre><code>// use local storage for messaging. Set message in local storage and clear it right away
+// This is a safe way how to communicate with other tabs while not leaving any traces
+//
+function message_broadcast(message)
+{
+    localStorage.setItem('message',JSON.stringify(message));
+    localStorage.removeItem('message');
+}
+
+
+// receive message
+//
+function message_receive(ev)
+{
+    if (ev.originalEvent.key!='message') return; // ignore other keys
+    var message=JSON.parse(ev.originalEvent.newValue);
+    if (!message) return; // ignore empty msg or msg reset
+
+    // here you act on messages.
+    // you can send objects like { 'command': 'doit', 'data': 'abcd' }
+    if (message.command == 'doit') alert(message.data);
+
+    // etc.
+}
+</code></pre>
+<p>So now once your tabs bind on the onstorage event, and you have these two functions implemented, you can simply broadcast a message to other tabs calling, for example:</p>
+<pre><code>message_broadcast({'command':'reset'})
+</code></pre>
+<p>Remember that sending the exact same message twice will be propagated only once, so if you need to repeat messages, add some unique identifier to them, like</p>
+<pre><code>message_broadcast({'command':'reset', 'uid': (new Date).getTime()+Math.random()})
+</code></pre>
+<p>Also remember that the current tab which broadcasts the message doesn't actually receive it, only other tabs or windows on the same domain.</p>
+<p>You may ask what happens if the user loads a different webpage or closes his tab just after the setItem() call before the removeItem(). Well, from my own testing the browser puts unloading on hold until the entire function <code>message_broadcast()</code> is finished. I tested to put some very long for() cycle in there and it still waited for the cycle to finish before closing. If the user kills the tab just in-between, then the browser won't have enough time to save the message to disk, thus this approach seems to me like safe way how to send messages without any traces.</p>
+</div>
+<div class="ans"><p class="meta"><b>238 votes</b> · by user · 2017-05-07 · <a href="https://stackoverflow.com/a/43830980">original</a></p><p>There is a modern API dedicated for this purpose - <a href="https://developer.mozilla.org/en-US/docs/Web/API/Broadcast_Channel_API" rel="noreferrer">Broadcast Channel</a></p>
+<p>It is as easy as:</p>
+<pre><code>var bc = new BroadcastChannel('test_channel');
+
+bc.postMessage('This is a test message.'); /* send */
+
+bc.onmessage = function (ev) { console.log(ev); } /* receive */
+</code></pre>
+<blockquote>
+<p>Data sent to the channel is serialized using the structured clone algorithm. That means you can send a broad variety of data objects safely without having to serialize them yourself.</p>
+</blockquote>
+<p>It is <a href="https://caniuse.com/#feat=broadcastchannel" rel="noreferrer">supported</a> on all major browser, but you can find a <a href="https://en.wikipedia.org/wiki/Polyfill_(programming)" rel="noreferrer">polyfill</a> that uses localStorage.</p>
+</div>
+<div class="ans"><p class="meta"><b>56 votes</b> · by Nacho Coloma · 2015-09-25 · <a href="https://stackoverflow.com/a/32780180">original</a></p><p>For those searching for a solution not based on jQuery, this is a plain JavaScript version of the solution <a href="28230845.html">provided by Thomas M</a>:</p>
+<pre><code>window.addEventListener(&quot;storage&quot;, message_receive);
+
+function message_broadcast(message) {
+    localStorage.setItem('message',JSON.stringify(message));
+}
+
+function message_receive(ev) {
+    if (ev.key == 'message') {
+        var message=JSON.parse(ev.newValue);
+    }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>31 votes</b> · by softvar · 2017-04-09 · <a href="https://stackoverflow.com/a/43304858">original</a></p><p>Checkout <a href="https://github.com/wingify/across-tabs" rel="noreferrer"><strong>AcrossTabs</strong></a> - <strong>Easy communication between cross-origin browser tabs.</strong> It uses a combination of the <a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage" rel="noreferrer">postMessage</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage" rel="noreferrer">sessionStorage</a> APIs to make communication much easier and reliable.</p>
+<hr />
+<p>There are different approaches and each one has its own advantages and disadvantages. Let’s discuss each:</p>
+<ol>
+<li><p><strong><a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage" rel="noreferrer">LocalStorage</a></strong></p>
+<p><strong>Pros</strong>:</p>
+<ol>
+<li>Web storage can be viewed simplistically as an improvement on cookies, providing much greater storage capacity. If you look at the Mozilla source code we can see that <strong>5120 KB</strong> (<strong>5 MB</strong> which equals <strong>2.5 million characters</strong> on Chrome) is the default storage size for an entire domain. This gives you considerably more space to work with than a typical 4 KB cookie.</li>
+<li>The data is not sent back to the server for every HTTP request (HTML, images, JavaScript, CSS, etc.) - reducing the amount of traffic between client and server.</li>
+<li>The data stored in localStorage persists until explicitly deleted. Changes made are saved and available for all current and future visits to the site.</li>
+</ol>
+<p><strong>Cons</strong>:</p>
+<ol>
+<li>It works on <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy" rel="noreferrer">same-origin policy</a>. So, data stored will only be able available on the same origin.</li>
+</ol>
+</li>
+<li><p><strong><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Cookies" rel="noreferrer">Cookies</a></strong></p>
+<p><strong>Pros:</strong></p>
+<ol>
+<li>Compared to others, there's nothing AFAIK.</li>
+</ol>
+<p><strong>Cons:</strong></p>
+<ol>
+<li>The 4 KB limit is for the entire cookie, including name, value, expiry date, etc. To support most browsers, keep the name under 4000 bytes, and the overall cookie size under 4093 bytes.</li>
+<li>The data is sent back to the server for every HTTP request (HTML, images, JavaScript, CSS, etc.) - increasing the amount of traffic between client and server.</li>
+</ol>
+<p>Typically, the following are allowed:</p>
+<ul>
+<li><strong>300</strong> cookies in total</li>
+<li><strong>4096 bytes</strong> per cookie</li>
+<li><strong>20 cookies</strong> per domain</li>
+<li><strong>81920 bytes</strong> per domain (given 20 cookies of the maximum size 4096 = 81920 bytes.)</li>
+</ul>
+</li>
+<li><p><strong><a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage" rel="noreferrer">sessionStorage</a></strong></p>
+<p><strong>Pros:</strong></p>
+<ol>
+<li>It is similar to <code>localStorage</code>.</li>
+<li>Changes are only available per window (or tab in browsers like Chrome and Firefox). Changes made are saved and available for the current page, as well as future visits to the site on the same window. Once the window is closed, the storage is deleted</li>
+</ol>
+<p><strong>Cons:</strong></p>
+<ol>
+<li>The data is available only inside the window/tab in which it was set.</li>
+<li>The data is not persistent, i.e., it will be lost once the window/tab is closed.</li>
+<li>Like <code>localStorage</code>, tt works on <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy" rel="noreferrer">same-origin policy</a>. So, data stored will only be able available on the same origin.</li>
+</ol>
+</li>
+<li><p><strong><a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage" rel="noreferrer">PostMessage</a></strong></p>
+<p><strong>Pros:</strong></p>
+<ol>
+<li>Safely enables <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy#Cross-origin_network_access" rel="noreferrer">cross-origin</a> communication.</li>
+<li>As a data point, the <a href="https://en.wikipedia.org/wiki/WebKit" rel="noreferrer">WebKit</a> implementation (used by Safari and Chrome) doesn't currently enforce any limits (other than those imposed by running out of memory).</li>
+</ol>
+<p><strong>Cons:</strong></p>
+<ol>
+<li>Need to open a window from the current window and then can communicate only as long as you keep the windows open.</li>
+<li><em><strong>Security concerns</strong></em> - Sending strings via postMessage is that you will pick up other postMessage events published by other JavaScript plugins, so be sure to implement a <code>targetOrigin</code> and a sanity check for the data being passed on to the messages listener.</li>
+</ol>
+</li>
+<li><p><strong>A combination of <a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage" rel="noreferrer">PostMessage</a> + <a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage" rel="noreferrer">SessionStorage</a></strong></p>
+<p>Using postMessage to communicate between multiple tabs and at the same time using sessionStorage in all the newly opened tabs/windows to persist data being passed. Data will be persisted as long as the tabs/windows remain opened. So, even if the opener tab/window gets closed, the opened tabs/windows will have the entire data even after getting refreshed.</p>
+</li>
+</ol>
+<p>I have written a JavaScript library for this, named <a href="https://github.com/wingify/across-tabs" rel="noreferrer"><strong>AcrossTabs</strong></a> which uses postMessage API to communicate between cross-origin tabs/windows and sessionStorage to persist the opened tabs/windows identity as long as they live.</p>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by jcubic · 2019-01-04 · <a href="https://stackoverflow.com/a/54038329">original</a></p><p>I've created a library <a href="https://github.com/jcubic/sysend.js/" rel="noreferrer">sysend.js for sending messages between browser tabs and windows</a>. The library doesn't have any external dependencies.</p>
+<p>You can use it for communication between tabs/windows in the same browser and domain. The library uses BroadcastChannel, if supported, or storage event from localStorage.</p>
+<p>The API is very simple:</p>
+<pre><code>sysend.on('foo', function(data) {
+    console.log(data);
+});
+sysend.broadcast('foo', {message: 'Hello'});
+sysend.broadcast('foo', &quot;hello&quot;);
+sysend.broadcast('foo', [&quot;hello&quot;, &quot;world&quot;]);
+sysend.broadcast('foo'); // empty notification
+</code></pre>
+<p>When your browser supports BroadcastChannel it sends a literal object (but it's in fact auto-serialized by the browser) and if not, it's serialized to JSON first and deserialized on another end.</p>
+<p>The recent version also has a helper API to create a proxy for cross-domain communication (it requires a single HTML file on the target domain).</p>
+<p>Here is <a href="https://jcubic.pl/sysend.php" rel="noreferrer">a demo</a>.</p>
+<p>The new version also supports <strong>cross-domain</strong> communication, if you include a special <code>proxy.html</code> file on the target domain and call <code>proxy</code> function from the source domain:</p>
+<pre><code>sysend.proxy('https://target.com');
+</code></pre>
+<p>(proxy.html is a very simple HTML file, that only have one script tag with the library).</p>
+<p>If you want two-way communication you need to do the same on other domains.</p>
+<p><strong>NOTE</strong>: If you will implement the same functionality using localStorage, there is an issue in Internet Explorer. The storage event is sent to the same window, which triggers the event and for other browsers, it's only invoked for other tabs/windows.</p>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by datasedai · 2016-02-11 · <a href="https://stackoverflow.com/a/35350268">original</a></p><p>Another method that people should consider using is <em>shared workers</em>. I know it's a cutting-edge concept, but you can create a relay on a shared worker that is <em>much</em> faster than localstorage, and doesn't require a relationship between the parent/child window, as long as you're on the same origin.</p>
+<p>See my answer <a href="https://stackoverflow.com/questions/19352279/inter-page-communication-in-www/35348415#35348415">here</a> for some discussion I made about this.</p>
+</div>
+<p class="meta">Showing 6 of 10 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

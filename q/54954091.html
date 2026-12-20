@@ -1,0 +1,320 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to use callback with useState hook in react</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to use callback with useState hook in react</h1>
+<p class="meta"><b>244 votes</b> · asked 2019-03-01 by Atul · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">react-hooks</span> · <a href="https://stackoverflow.com/questions/54954091/how-to-use-callback-with-usestate-hook-in-react">original on Stack Overflow</a></p>
+<p>I am using functional component with hooks. I need to update state in parent from a child. I am using a prop function in Parent. 
+All works fine except my prop function is getting the previous state and not the current state. My prop function gets executed before <strong>useState</strong> hook setting current state.
+How can I can I wait for my call back function to be executed after useState call. I am looking for something like <strong>setState(state,callback)</strong> from class based components.</p>
+
+<p>Here is the code snippet:</p>
+
+<pre><code>function Parent() {
+  const [Name, setName] = useState("");
+  getChildChange = getChildChange.bind(this);
+  function getChildChange(value) {
+    setName(value);
+  }
+
+  return &lt;div&gt; {Name} :
+    &lt;Child getChildChange={getChildChange} &gt;&lt;/Child&gt;
+  &lt;/div&gt;
+}
+
+function Child(props) {
+  const [Name, setName] = useState("");
+  handleChange = handleChange.bind(this);
+
+  function handleChange(ele) {
+    setName(ele.target.value);
+    props.getChildChange(collectState());
+  }
+
+  function collectState() {
+    return Name;
+  }
+
+  return (&lt;div&gt;
+    &lt;input onChange={handleChange} value={Name}&gt;&lt;/input&gt;
+  &lt;/div&gt;);
+} 
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>179 votes</b> · ✔ accepted answer · by Robin Wieruch · 2019-05-31 · <a href="https://stackoverflow.com/a/56394177">original</a></p><p>You can use useEffect/useLayoutEffect to achieve this:</p>
+<pre><code>const SomeComponent = () =&gt; {
+  const [count, setCount] = React.useState(0)
+
+  React.useEffect(() =&gt; {
+    if (count &gt; 1) {
+      document.title = 'Threshold of over 1 reached.';
+    } else {
+      document.title = 'No threshold reached.';
+    }
+  }, [count]);
+
+  return (
+    &lt;div&gt;
+      &lt;p&gt;{count}&lt;/p&gt;
+
+      &lt;button type=&quot;button&quot; onClick={() =&gt; setCount(count + 1)}&gt;
+        Increase
+      &lt;/button&gt;
+    &lt;/div&gt;
+  );
+};
+</code></pre>
+<p>If you want to prevent the callback from running on <a href="https://www.robinwieruch.de/react-useeffect-only-on-update/" rel="noreferrer">first render</a>, adjust the previous version:</p>
+<pre><code>const SomeComponent = () =&gt; {
+  const [count, setCount] = React.useState(0)
+
+  const didMount = React.useRef(false);
+
+  React.useEffect(() =&gt; {
+    if (!didMount.current) {
+      didMount.current = true;
+      return;
+    }
+
+    if (count &gt; 1) {
+      document.title = 'Threshold of over 1 reached.';
+    } else {
+      document.title = 'No threshold reached.';
+    }
+  }, [count]);
+
+  return (
+    &lt;div&gt;
+      &lt;p&gt;{count}&lt;/p&gt;
+
+      &lt;button type=&quot;button&quot; onClick={() =&gt; setCount(count + 1)}&gt;
+        Increase
+      &lt;/button&gt;
+    &lt;/div&gt;
+  );
+};
+</code></pre>
+<p>More about it over <a href="https://www.robinwieruch.de/react-usestate-callback" rel="noreferrer">here</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>157 votes</b> · by ford04 · 2020-05-16 · <a href="https://stackoverflow.com/a/61842546">original</a></p><h3><code>setState(updater, callback)</code> for <code>useState</code></h3>
+<p>Following implementation comes really close to the original <a href="https://reactjs.org/docs/react-component.html#setstate" rel="noreferrer"><code>setState</code></a> callback of classes.</p>
+<p>Improvements made to <a href="https://stackoverflow.com/a/56394177/5669456">accepted answer</a>:</p>
+<ol>
+<li>Callback execution is omitted on initial render - we only want to call it on state <em>updates</em></li>
+<li>Callback can be dynamic for each <code>setState</code> invocation, like with classes</li>
+</ol>
+<h3>Usage</h3>
+<pre><code>const App = () =&gt; {
+  const [state, setState] = useStateCallback(0); // same API as useState
+
+  const handleClick = () =&gt; {
+    setState(
+      prev =&gt; prev + 1,
+      // second argument is callback, `s` being the *updated* state
+      s =&gt; console.log(&quot;I am called after setState, state:&quot;, s)
+    );
+  };
+
+  return &lt;button onClick={handleClick}&gt;Increment&lt;/button&gt;;
+}
+</code></pre>
+<h3><code>useStateCallback</code></h3>
+<pre><code>function useStateCallback(initialState) {
+  const [state, setState] = useState(initialState);
+  const cbRef = useRef(null); // init mutable ref container for callbacks
+
+  const setStateCallback = useCallback((state, cb) =&gt; {
+    cbRef.current = cb; // store current, passed callback in ref
+    setState(state);
+  }, []); // keep object reference stable, exactly like `useState`
+
+  useEffect(() =&gt; {
+    // cb.current is `null` on initial render, 
+    // so we only invoke callback on state *updates*
+    if (cbRef.current) {
+      cbRef.current(state);
+      cbRef.current = null; // reset callback after execution
+    }
+  }, [state]);
+
+  return [state, setStateCallback];
+}
+</code></pre>
+
+TypeScript version
+<pre><code>function useStateCallback&lt;T&gt;(
+  initialState: T
+): [T, (state: T, cb?: (state: T) =&gt; void) =&gt; void] {
+  const [state, setState] = useState(initialState);
+  const cbRef = useRef&lt;((state: T) =&gt; void) | undefined&gt;(undefined); // init mutable ref container for callbacks
+
+  const setStateCallback = useCallback((state: T, cb?: (state: T) =&gt; void) =&gt; {
+    cbRef.current = cb; // store current, passed callback in ref
+    setState(state);
+  }, []); // keep object reference stable, exactly like `useState`
+
+  useEffect(() =&gt; {
+    // cb.current is `undefined` on initial render,
+    // so we only invoke callback on state *updates*
+    if (cbRef.current) {
+      cbRef.current(state);
+      cbRef.current = undefined; // reset callback after execution
+    }
+  }, [state]);
+
+  return [state, setStateCallback];
+}
+</code></pre>
+
+<p>Further info: <a href="https://reactjs.org/docs/hooks-faq.html#is-there-something-like-instance-variables" rel="noreferrer">React Hooks FAQ: Is there something like instance variables?</a></p>
+<h3>Working example</h3>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="true">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const App = () =&gt; {
+  const [state, setState] = useStateCallback(0);
+
+  const handleClick = () =&gt;
+    setState(
+      prev =&gt; prev + 1,
+      // important: use `s`, not the stale/old closure value `state`
+      s =&gt; console.log("I am called after setState, state:", s)
+    );
+
+  return (
+    &lt;div&gt;
+      &lt;p&gt;Hello Comp. State: {state} &lt;/p&gt;
+      &lt;button onClick={handleClick}&gt;Click me&lt;/button&gt;
+    &lt;/div&gt;
+  );
+}
+
+function useStateCallback(initialState) {
+  const [state, setState] = useState(initialState);
+  const cbRef = useRef(null);
+
+  const setStateCallback = useCallback((state, cb) =&gt; {
+    cbRef.current = cb; 
+    setState(state);
+  }, []);
+
+  useEffect(() =&gt; {
+    if (cbRef.current) {
+      cbRef.current(state);
+      cbRef.current = null;
+    }
+  }, [state]);
+
+  return [state, setStateCallback];
+}
+
+ReactDOM.render(&lt;App /&gt;, document.getElementById("root"));</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/react/16.13.0/umd/react.production.min.js" integrity="sha256-32Gmw5rBDXyMjg/73FgpukoTZdMrxuYW7tj8adbN8z4=" crossorigin="anonymous"&gt;&lt;/script&gt;
+&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/16.13.0/umd/react-dom.production.min.js" integrity="sha256-bjQ42ac3EN0GqK40pC9gGi/YixvKyZ24qMP/9HiGW7w=" crossorigin="anonymous"&gt;&lt;/script&gt;
+&lt;script&gt;var { useReducer, useEffect, useState, useRef, useCallback } = React&lt;/script&gt;
+&lt;div id="root"&gt;&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>44 votes</b> · by Abhijith Sasikumar · 2019-07-08 · <a href="https://stackoverflow.com/a/56944842">original</a></p><p>With React16.x and up, if you want to invoke a callback function on state change using <code>useState</code> hook, you can use the <code>useEffect</code> hook attached to the state change.</p>
+<pre><code>import React, { useEffect } from &quot;react&quot;;
+
+useEffect(() =&gt; {
+  props.getChildChange(name); // using camelCase for functions is recommended.
+}, [name]); // this will call getChildChange on initial render and when ever name changes.
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by 徐銘谷 · 2019-05-22 · <a href="https://stackoverflow.com/a/56267744">original</a></p><p>Actually, you should avoid using <code>this</code> when using react hooks. It causes side effects. That's why react team create <code>react hooks</code>. </p>
+
+<p>If you remove codes that tries to bind <code>this</code>, you can just simply pass <code>setName</code> of <code>Parent</code> to <code>Child</code> and call it in <code>handleChange</code>. Cleaner code!</p>
+
+<pre><code>function Parent() {
+  const [Name, setName] = useState("");
+
+  return &lt;div&gt; {Name} :
+    &lt;Child setName={setName} &gt;&lt;/Child&gt;
+  &lt;/div&gt;
+}
+
+function Child(props) {
+  const [Name, setName] = useState("");
+
+  function handleChange(ele) {
+    setName(ele.target.value);
+    props.setName(ele.target.value);
+  }
+
+  return (&lt;div&gt;
+    &lt;input onChange={handleChange} value={Name}&gt;&lt;/input&gt;
+  &lt;/div&gt;);
+} 
+</code></pre>
+
+<p>Moreover, you don't have to create two copies of <code>Name</code>(one in <code>Parent</code> and the other one in <code>Child</code>). Stick to "Single Source of Truth" principle, <code>Child</code> doesn't have to own the state <code>Name</code> but receive it from <code>Parent</code>. Cleanerer node!</p>
+
+<pre><code>function Parent() {
+  const [Name, setName] = useState("");
+
+  return &lt;div&gt; {Name} :
+    &lt;Child setName={setName} Name={Name}&gt;&lt;/Child&gt;
+  &lt;/div&gt;
+}
+
+function Child(props) {    
+  function handleChange(ele) {
+    props.setName(ele.target.value);
+  }
+
+  return (&lt;div&gt;
+    &lt;input onChange={handleChange} value={props.Name}&gt;&lt;/input&gt;
+  &lt;/div&gt;);
+} 
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Sunil Kumar · 2019-11-14 · <a href="https://stackoverflow.com/a/58856107">original</a></p><p>we can write customise function which will call the callBack function if any changes in the state </p>
+
+<pre><code>import React, { useState, useEffect } from "react";
+import ReactDOM from "react-dom";
+
+import "./styles.css";
+
+const useStateCallbackWrapper = (initilValue, callBack) =&gt; {
+  const [state, setState] = useState(initilValue);
+  useEffect(() =&gt; callBack(state), [state]);
+  return [state, setState];
+};
+
+const callBack = state =&gt; {
+  console.log("---------------", state);
+};
+function App() {
+  const [count, setCount] = useStateCallbackWrapper(0, callBack);
+  return (
+    &lt;div className="App"&gt;
+      &lt;h1&gt;{count}&lt;/h1&gt;
+      &lt;button onClick={() =&gt; setCount(count + 1)}&gt;+&lt;/button&gt;
+      &lt;h2&gt;Start editing to see some magic happen!&lt;/h2&gt;
+    &lt;/div&gt;
+  );
+}
+
+const rootElement = document.getElementById("root");
+ReactDOM.render(&lt;App /&gt;, rootElement);
+</code></pre>
+
+<p>`</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by james h · 2020-04-29 · <a href="https://stackoverflow.com/a/61499963">original</a></p><p>Another way to achieve this:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const [Name, setName] = useState({val:"", callback: null});
+React.useEffect(()=&gt;{
+  console.log(Name)
+  const {callback} = Name;
+  callback &amp;&amp; callback();
+}, [Name]);
+setName({val:'foo', callback: ()=&gt;setName({val: 'then bar'})})</code></pre>
+</div>
+</div>
+</p>
+</div>
+<p class="meta">Showing 6 of 8 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

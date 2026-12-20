@@ -1,0 +1,532 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WebView and HTML5 &lt;video&gt;</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>WebView and HTML5 &lt;video&gt;</h1>
+<p class="meta"><b>127 votes</b> · asked 2010-09-28 by brian moore · <span class="tag">android</span><span class="tag">html</span><span class="tag">video</span><span class="tag">webview</span><span class="tag">android-webview</span> · <a href="https://stackoverflow.com/questions/3815090/webview-and-html5-video">original on Stack Overflow</a></p>
+<p>I'm piecing together a cheapo app that amongst other things "frames" some of our websites...  Pretty simple with the <code>WebViewClient</code>. until I hit the video.</p>
+
+<p>The video is done as <code>HTML5</code>  elements, and these work fine and dandy on Chrome, iPhones, and now that we fixed the encoding issues it works great on <code>Android</code> in the native browser.</p>
+
+<p>Now the rub: <code>WebView</code> doesn't like it.  At all.  I can click on the poster image, and nothing happens.</p>
+
+<p>Googling, I found <a href="http://www.codelark.com/2010/05/12/android-viewing-video-from-embedded-webview/" rel="noreferrer">this</a> which is close, but seems to be based on a 'link' (as in a href...) instead of a video element.  (onDownloadListener does not appear to get invoked on video elements...)</p>
+
+<p>I also see references to overriding onShowCustomView, but that seems to not get called on video elements... nor does shouldOverrideUrlLoading.. </p>
+
+<p>I would rather not get into "pull xml from the server, reformat it in the app".. by keeping the story layout on the server, I can control the content a bit better without forcing people to keep updating an app.  So if I can convince WebView to handle  tags like the native browser, that would be best.</p>
+
+<p>I'm clearly missing something obvious.. but I have no clue what.</p>
+
+<div class="ans acc"><p class="meta"><b>94 votes</b> · ✔ accepted answer · by mdelolmo · 2010-10-07 · <a href="https://stackoverflow.com/a/3882736">original</a></p><p>It is possible to view a video element (video html5 tag) within a WebView, but I must say I had to deal with it for few days. These are the steps I had to follow so far:</p>
+<ul>
+<li><p>Find a properly encoded video</p>
+</li>
+<li><p>When initializing the WebView, set the JavaScript, Plug-ins the WebViewClient and the WebChromeClient.</p>
+<pre><code>url = new String(&quot;http://broken-links.com/tests/video/&quot;); 
+mWebView = (WebView) findViewById(R.id.webview);
+mWebView.setWebChromeClient(chromeClient);
+mWebView.setWebViewClient(wvClient);
+mWebView.getSettings().setJavaScriptEnabled(true);
+mWebView.getSettings().setPluginState(PluginState.ON);
+mWebView.loadUrl(url);
+</code></pre>
+</li>
+<li><p>Handle the onShowCustomView in the WebChromeClient object.</p>
+<pre><code>@Override
+public void onShowCustomView(View view, CustomViewCallback callback) {
+    super.onShowCustomView(view, callback);
+    if (view instanceof FrameLayout){
+        FrameLayout frame = (FrameLayout) view;
+        if (frame.getFocusedChild() instanceof VideoView){
+            VideoView video = (VideoView) frame.getFocusedChild();
+            frame.removeView(video);
+            a.setContentView(video);
+            video.setOnCompletionListener(this);
+            video.setOnErrorListener(this);
+            video.start();
+        }
+    }
+}
+</code></pre>
+</li>
+<li><p>Handle the onCompletion and the onError events for the video, in order to get back to the web view.</p>
+<pre><code>public void onCompletion(MediaPlayer mp) {
+    Log.d(TAG, &quot;Video completo&quot;);
+    a.setContentView(R.layout.main);
+    WebView wb = (WebView) a.findViewById(R.id.webview);
+    a.initWebView();
+}
+</code></pre>
+</li>
+</ul>
+<p>But now I should say there are still an important issue. I can play it only once. The second time I click on the video dispatcher (either the poster or some play button), it does nothing.</p>
+<p>I would also like the video to play inside the WebView frame, instead of opening the Media Player window, but this is for me a secondary issue.</p>
+</div>
+<div class="ans"><p class="meta"><b>62 votes</b> · by surendra · 2012-06-06 · <a href="https://stackoverflow.com/a/10912199">original</a></p><p>After long research, I got this thing working. See the following code:</p>
+
+<p><strong>Test.java</strong></p>
+
+<pre><code>import android.app.Activity;
+import android.os.Bundle;
+import android.view.KeyEvent;
+
+public class Test extends Activity {
+
+    HTML5WebView mWebView;
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        mWebView = new HTML5WebView(this);
+
+        if (savedInstanceState != null) {
+            mWebView.restoreState(savedInstanceState);
+        } else {    
+            mWebView.loadUrl("http://192.168.1.18/xxxxxxxxxxxxxxxx/");
+        }
+
+        setContentView(mWebView.getLayout());
+    }
+
+    @Override
+    public void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        mWebView.saveState(outState);
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        mWebView.stopLoading();
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (mWebView.inCustomView()) {
+                mWebView.hideCustomView();
+            //  mWebView.goBack();
+                //mWebView.goBack();
+                return true;
+            }
+
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+}
+</code></pre>
+
+<p><strong>HTML%VIDEO.java</strong></p>
+
+<pre><code>package com.ivz.idemandtest;
+
+import android.app.Activity;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.util.AttributeSet;
+import android.util.Log;
+import android.view.KeyEvent;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.webkit.GeolocationPermissions;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+
+public class HTML5WebView extends WebView {
+
+    private Context                             mContext;
+    private MyWebChromeClient                   mWebChromeClient;
+    private View                                mCustomView;
+    private FrameLayout                         mCustomViewContainer;
+    private WebChromeClient.CustomViewCallback  mCustomViewCallback;
+
+    private FrameLayout                         mContentView;
+    private FrameLayout                         mBrowserFrameLayout;
+    private FrameLayout                         mLayout;
+
+    static final String LOGTAG = "HTML5WebView";
+
+    private void init(Context context) {
+        mContext = context;     
+        Activity a = (Activity) mContext;
+
+        mLayout = new FrameLayout(context);
+
+        mBrowserFrameLayout = (FrameLayout) LayoutInflater.from(a).inflate(R.layout.custom_screen, null);
+        mContentView = (FrameLayout) mBrowserFrameLayout.findViewById(R.id.main_content);
+        mCustomViewContainer = (FrameLayout) mBrowserFrameLayout.findViewById(R.id.fullscreen_custom_content);
+
+        mLayout.addView(mBrowserFrameLayout, COVER_SCREEN_PARAMS);
+
+        // Configure the webview
+        WebSettings s = getSettings();
+        s.setBuiltInZoomControls(true);
+        s.setLayoutAlgorithm(WebSettings.LayoutAlgorithm.NARROW_COLUMNS);
+        s.setUseWideViewPort(true);
+        s.setLoadWithOverviewMode(true);
+      //  s.setSavePassword(true);
+        s.setSaveFormData(true);
+        s.setJavaScriptEnabled(true);
+        mWebChromeClient = new MyWebChromeClient();
+        setWebChromeClient(mWebChromeClient);
+
+        setWebViewClient(new WebViewClient());
+
+setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
+
+        // enable navigator.geolocation 
+       // s.setGeolocationEnabled(true);
+       // s.setGeolocationDatabasePath("/data/data/org.itri.html5webview/databases/");
+
+        // enable Web Storage: localStorage, sessionStorage
+        s.setDomStorageEnabled(true);
+
+        mContentView.addView(this);
+    }
+
+    public HTML5WebView(Context context) {
+        super(context);
+        init(context);
+    }
+
+    public HTML5WebView(Context context, AttributeSet attrs) {
+        super(context, attrs);
+        init(context);
+    }
+
+    public HTML5WebView(Context context, AttributeSet attrs, int defStyle) {
+        super(context, attrs, defStyle);
+        init(context);
+    }
+
+    public FrameLayout getLayout() {
+        return mLayout;
+    }
+
+    public boolean inCustomView() {
+        return (mCustomView != null);
+    }
+
+    public void hideCustomView() {
+        mWebChromeClient.onHideCustomView();
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if ((mCustomView == null) &amp;&amp; canGoBack()){
+                goBack();
+                return true;
+            }
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
+    private class MyWebChromeClient extends WebChromeClient {
+        private Bitmap      mDefaultVideoPoster;
+        private View        mVideoProgressView;
+
+        @Override
+        public void onShowCustomView(View view, WebChromeClient.CustomViewCallback callback)
+        {
+            //Log.i(LOGTAG, "here in on ShowCustomView");
+            HTML5WebView.this.setVisibility(View.GONE);
+
+            // if a view already exists then immediately terminate the new one
+            if (mCustomView != null) {
+                callback.onCustomViewHidden();
+                return;
+            }
+
+            mCustomViewContainer.addView(view);
+            mCustomView = view;
+            mCustomViewCallback = callback;
+            mCustomViewContainer.setVisibility(View.VISIBLE);
+        }
+
+        @Override
+        public void onHideCustomView() {
+            System.out.println("customview hideeeeeeeeeeeeeeeeeeeeeeeeeee");
+            if (mCustomView == null)
+                return;        
+
+            // Hide the custom view.
+            mCustomView.setVisibility(View.GONE);
+
+            // Remove the custom view from its container.
+            mCustomViewContainer.removeView(mCustomView);
+            mCustomView = null;
+            mCustomViewContainer.setVisibility(View.GONE);
+            mCustomViewCallback.onCustomViewHidden();
+
+            HTML5WebView.this.setVisibility(View.VISIBLE);
+            HTML5WebView.this.goBack();
+            //Log.i(LOGTAG, "set it to webVew");
+        }
+
+
+        @Override
+        public View getVideoLoadingProgressView() {
+            //Log.i(LOGTAG, "here in on getVideoLoadingPregressView");
+
+            if (mVideoProgressView == null) {
+                LayoutInflater inflater = LayoutInflater.from(mContext);
+                mVideoProgressView = inflater.inflate(R.layout.video_loading_progress, null);
+            }
+            return mVideoProgressView; 
+        }
+
+         @Override
+         public void onReceivedTitle(WebView view, String title) {
+            ((Activity) mContext).setTitle(title);
+         }
+
+         @Override
+         public void onProgressChanged(WebView view, int newProgress) {
+             ((Activity) mContext).getWindow().setFeatureInt(Window.FEATURE_PROGRESS, newProgress*100);
+         }
+
+         @Override
+         public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+             callback.invoke(origin, true, false);
+         }
+    }
+
+
+    static final FrameLayout.LayoutParams COVER_SCREEN_PARAMS =
+        new FrameLayout.LayoutParams( ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+}
+</code></pre>
+
+<p><strong>custom_screen.xml</strong></p>
+
+<pre><code>&lt;?xml version="1.0" encoding="utf-8"?&gt;
+&lt;!-- Copyright (C) 2009 The Android Open Source Project
+
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+
+          http://www.apache.org/licenses/LICENSE-2.0
+
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License.
+--&gt;
+
+&lt;FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"&gt;
+    &lt;FrameLayout android:id="@+id/fullscreen_custom_content"
+        android:visibility="gone"
+        android:background="@color/black"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+    /&gt;
+    &lt;LinearLayout android:orientation="vertical"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"&gt;
+
+        &lt;LinearLayout android:id="@+id/error_console"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+        /&gt;
+
+        &lt;FrameLayout android:id="@+id/main_content"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+        /&gt;
+    &lt;/LinearLayout&gt;
+&lt;/FrameLayout&gt;
+</code></pre>
+
+<p><strong>video_loading_progress.xml</strong></p>
+
+<pre><code>&lt;?xml version="1.0" encoding="utf-8"?&gt;
+&lt;!-- Copyright (C) 2009 The Android Open Source Project
+
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+
+          http://www.apache.org/licenses/LICENSE-2.0
+
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License.
+--&gt;
+
+&lt;LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+         android:id="@+id/progress_indicator"
+         android:orientation="vertical"
+         android:layout_centerInParent="true"
+         android:layout_width="wrap_content"
+         android:layout_height="wrap_content"&gt;
+
+       &lt;ProgressBar android:id="@android:id/progress"
+           style="?android:attr/progressBarStyleLarge"
+           android:layout_gravity="center"
+           android:layout_width="wrap_content"
+           android:layout_height="wrap_content" /&gt;
+
+       &lt;TextView android:paddingTop="5dip"
+           android:layout_width="wrap_content"
+           android:layout_height="wrap_content"
+           android:layout_gravity="center"
+           android:text="@string/loading_video" android:textSize="14sp"
+           android:textColor="?android:attr/textColorPrimary" /&gt;
+ &lt;/LinearLayout&gt;
+</code></pre>
+
+<p><strong>colors.xml</strong></p>
+
+<pre><code>&lt;?xml version="1.0" encoding="utf-8"?&gt;
+&lt;!--
+/* //device/apps/common/assets/res/any/http_authentication_colors.xml
+**
+** Copyright 2006, The Android Open Source Project
+**
+** Licensed under the Apache License, Version 2.0 (the "License"); 
+** you may not use this file except in compliance with the License. 
+** You may obtain a copy of the License at 
+**
+**     http://www.apache.org/licenses/LICENSE-2.0 
+**
+** Unless required by applicable law or agreed to in writing, software 
+** distributed under the License is distributed on an "AS IS" BASIS, 
+** WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. 
+** See the License for the specific language governing permissions and 
+** limitations under the License.
+*/
+--&gt;
+&lt;!-- FIXME: Change the name of this file!  It is now being used generically
+    for the browser --&gt;
+&lt;resources&gt;
+    &lt;color name="username_text"&gt;#ffffffff&lt;/color&gt;
+    &lt;color name="username_edit"&gt;#ff000000&lt;/color&gt;
+
+    &lt;color name="password_text"&gt;#ffffffff&lt;/color&gt;
+    &lt;color name="password_edit"&gt;#ff000000&lt;/color&gt;
+
+    &lt;color name="ssl_text_label"&gt;#ffffffff&lt;/color&gt;
+    &lt;color name="ssl_text_value"&gt;#ffffffff&lt;/color&gt;
+
+    &lt;color name="white"&gt;#ffffffff&lt;/color&gt;
+    &lt;color name="black"&gt;#ff000000&lt;/color&gt;
+
+
+
+    &lt;color name="geolocation_permissions_prompt_background"&gt;#ffdddddd&lt;/color&gt;
+&lt;/resources&gt;
+</code></pre>
+
+<p><strong>Manifest.xml</strong></p>
+
+<pre><code>&lt;?xml version="1.0" encoding="utf-8"?&gt;
+&lt;manifest xmlns:android="http://schemas.android.com/apk/res/android"
+      package="com.test"
+      android:versionCode="1"
+      android:versionName="1.0"&gt;
+    &lt;uses-sdk android:minSdkVersion="7" /&gt;
+
+    &lt;application android:icon="@drawable/icon" android:label="@string/app_name"&gt;
+        &lt;activity android:name=".Test"
+                  android:label="@string/app_name" android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+            android:configChanges="orientation|keyboardHidden|keyboard"&gt;
+            &lt;intent-filter&gt;
+                &lt;action android:name="android.intent.action.MAIN" /&gt;
+                &lt;category android:name="android.intent.category.LAUNCHER" /&gt;
+            &lt;/intent-filter&gt;
+        &lt;/activity&gt;
+
+    &lt;/application&gt;  
+&lt;uses-permission android:name="android.permission.INTERNET"&gt;&lt;/uses-permission&gt;
+&lt;uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/&gt;
+&lt;uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/&gt;
+&lt;uses-permission android:name="android.permission.ACCESS_MOCK_LOCATION"/&gt;
+&lt;uses-permission android:name="android.permission.ACCESS_GPS" /&gt;
+&lt;uses-permission android:name="android.permission.ACCESS_ASSISTED_GPS" /&gt;
+&lt;uses-permission android:name="android.permission.ACCESS_LOCATION" /&gt;
+&lt;/manifest&gt;
+</code></pre>
+
+<p>Expecting rest of things you can understand.</p>
+</div>
+<div class="ans"><p class="meta"><b>34 votes</b> · by cottonBallPaws · 2011-01-08 · <a href="https://stackoverflow.com/a/4637739">original</a></p><p>mdelolmo's answer was incredibly helpful, but like he said, the video only plays once and then you can't open it again.</p>
+<p>I looked into this a bit and here is what I found, in case any weary WebView travelers like myself stumble on this post in the future.</p>
+<p>First off, I looked at the <a href="http://developer.android.com/reference/android/widget/VideoView.html" rel="nofollow noreferrer">VideoView</a> and <a href="http://developer.android.com/reference/android/media/MediaPlayer.html" rel="nofollow noreferrer">MediaPlayer</a>'s documentation and got a better sense of how those work.  I strongly recommend those.</p>
+<p>Then, I looked at the <a href="http://www.google.co.in/codesearch/p?hl=en#8mlkOkTjpMM/src/com/android/browser/BrowserActivity.java&amp;q=android%20package:git://android.git.kernel.org%20onShowCustomView&amp;sa=N&amp;cd=3&amp;ct=rc" rel="nofollow noreferrer">source code to see how the Android Browser</a> does it.  Do a page find and go look at how they handle <code>onShowCustomView()</code>.   They keep a reference to the <code>CustomViewCallback</code>and to the custom view.</p>
+<p>With all of that, and with mdelolmo's answer in mind, when you are done with the video, all you need to do is two things.  First, on the <code>VideoView</code> that you saved a reference to, call <code>stopPlayback()</code> that will release the <code>MediaPlayer</code> to be used later elsewhere.  You can see it in the <a href="http://android.git.kernel.org/?p=platform/frameworks/base.git;a=blob;f=core/java/android/widget/VideoView.java" rel="nofollow noreferrer">VideoView</a> source code.  Second, on the <code>CustomViewCallback</code> you saved a reference to call <code>CustomViewCallback.onCustomViewHidden()</code>.</p>
+<p>After doing those two things, you can click on the same video or any other video and it will open like before.  No need to restart the entire WebView.</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Russ Schnapp · 2012-03-08 · <a href="https://stackoverflow.com/a/9627444">original</a></p><p>Actually, it seems sufficient to merely attach a stock WebChromeClient to the client view, ala</p>
+
+<pre><code>mWebView.setWebChromeClient(new WebChromeClient());
+</code></pre>
+
+<p>and  you need to have hardware acceleration turned on!</p>
+
+<p>At least, if you don't need to play a full-screen video, there's no need to pull the VideoView out of the WebView and push it into the Activity's view.  It will play in the video element's allotted rect.  </p>
+
+<p>Any ideas how to intercept the expand video button? </p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by A-M · 2011-08-09 · <a href="https://stackoverflow.com/a/6995961">original</a></p><p>I know this thread is several months old, but I found a solution for playing the video inside the WebView without doing it fullscreen (but still in the media player...). So far, I didn't find any hint on this in the internet so maybe this is also interesting for others.
+I'm still struggling on some issues (i.e. placing the media player in the right section of the screen, don't know why I'm doing it wrong but it's a relatively small issue I think...).</p>
+
+<p>In the Custom ChromeClient specify LayoutParams:</p>
+
+<pre><code>// 768x512 is the size of my video
+FrameLayout.LayoutParams LayoutParameters = 
+                                     new FrameLayout.LayoutParams (768, 512); 
+</code></pre>
+
+<p>My onShowCustomView method looks like this:</p>
+
+<pre><code>public void onShowCustomView(final View view, final CustomViewCallback callback) {
+     // super.onShowCustomView(view, callback);
+     if (view instanceof FrameLayout) {
+         this.mCustomViewContainer = (FrameLayout) view;
+         this.mCustomViewCallback = callback;
+         this.mContentView = (WebView) this.kameha.findViewById(R.id.webview);
+         if (this.mCustomViewContainer.getFocusedChild() instanceof VideoView) {
+             this.mCustomVideoView = (VideoView) 
+                                     this.mCustomViewContainer.getFocusedChild();
+             this.mCustomViewContainer.setVisibility(View.VISIBLE);
+             final int viewWidth = this.mContentView.getWidth();
+             final int viewLeft = (viewWidth - 1024) / 2;
+             // get the x-position for the video (I'm porting an iPad-Webapp to Xoom, 
+             // so I can use those numbers... you have to find your own of course...
+             this.LayoutParameters.leftMargin = viewLeft + 256; 
+             this.LayoutParameters.topMargin = 128;
+             // just add this view so the webview underneath will still be visible, 
+             // but apply the LayoutParameters specified above
+             this.kameha.addContentView(this.mCustomViewContainer, 
+                                             this.LayoutParameters); 
+             this.mCustomVideoView.setOnCompletionListener(this);
+             this.mCustomVideoView.setOnErrorListener(this);
+             // handle clicks on the screen (turning off the video) so you can still
+             // navigate in your WebView without having the video lying over it
+             this.mCustomVideoView.setOnFocusChangeListener(this); 
+             this.mCustomVideoView.start();
+         }
+     }
+ }
+</code></pre>
+
+<p>So, I hope I could help... I too had to play around with video-Encoding and saw different kinds of using the WebView with html5 video - in the end my working code was a wild mix of different code-parts I found in the internet and some things I had to figure out by myself. It really was a pain in the a*.</p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Nova · 2012-03-11 · <a href="https://stackoverflow.com/a/9655462">original</a></p><p>This approach works well very till 2.3
+And by adding hardwareaccelerated=true it even works from 3.0 to ICS
+One problem i am facing currently is upon second launch of media player application is getting crashed because i have not stopped playback and released Media player.
+As VideoSurfaceView object, which we get in onShowCustomView function from 3.0 OS, are specific to browser and not a VideoView object as in, till 2.3 OS
+How can i access it and stopPlayback and release resources?</p>
+</div>
+<p class="meta">Showing 6 of 13 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

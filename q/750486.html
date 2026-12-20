@@ -1,0 +1,371 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to ensure closures created in a loop capture the value of the loop variable from their particular iteration?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to ensure closures created in a loop capture the value of the loop variable from their particular iteration?</h1>
+<p class="meta"><b>3264 votes</b> · asked 2009-04-14 by nickf · <span class="tag">javascript</span><span class="tag">loops</span><span class="tag">closures</span> · <a href="https://stackoverflow.com/questions/750486/how-to-ensure-closures-created-in-a-loop-capture-the-value-of-the-loop-variable">original on Stack Overflow</a></p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var funcs = [];
+// let's create 3 functions
+for (var i = 0; i &lt; 3; i++) {
+  // and store them in funcs
+  funcs[i] = function() {
+    // each should log its value.
+    console.log("My value:", i);
+  };
+}
+for (var j = 0; j &lt; 3; j++) {
+  // and now let's run each one to see
+  funcs[j]();
+}</code></pre>
+</div>
+</div>
+</p>
+<p>It outputs this:</p>
+<blockquote>
+<p>My value: 3<br />
+My value: 3<br />
+My value: 3</p>
+</blockquote>
+<p>Whereas I'd like it to output:</p>
+<blockquote>
+<p>My value: 0<br />
+My value: 1<br />
+My value: 2</p>
+</blockquote>
+<hr />
+<p>The same problem occurs when the delay in running the function is caused by using event listeners:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var buttons = document.getElementsByTagName("button");
+// let's create 3 functions
+for (var i = 0; i &lt; buttons.length; i++) {
+  // as event listeners
+  buttons[i].addEventListener("click", function() {
+    // each should log its value.
+    console.log("My value:", i);
+  });
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;button&gt;0&lt;/button&gt;
+&lt;br /&gt;
+&lt;button&gt;1&lt;/button&gt;
+&lt;br /&gt;
+&lt;button&gt;2&lt;/button&gt;</code></pre>
+</div>
+</div>
+</p>
+<p>… or asynchronous code, e.g. using Promises:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// Some async wait function
+const wait = (ms) =&gt; new Promise((resolve, reject) =&gt; setTimeout(resolve, ms));
+
+for (var i = 0; i &lt; 3; i++) {
+  // Log `i` as soon as each promise resolves.
+  wait(i * 100).then(() =&gt; console.log(i));
+}</code></pre>
+</div>
+</div>
+</p>
+<p>It is also apparent in <code>for in</code> and <code>for of</code> loops:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const arr = [1,2,3];
+const fns = [];
+
+for (var i in arr){
+  fns.push(() =&gt; console.log("index:", i));
+}
+
+for (var v of arr){
+  fns.push(() =&gt; console.log("value:", v));
+}
+
+for (const n of arr) {
+  var obj = { number: n }; // or new MyLibObject({ ... })
+  fns.push(() =&gt; console.log("n:", n, "|", "obj:", JSON.stringify(obj)));
+}
+
+for(var f of fns){
+  f();
+}</code></pre>
+</div>
+</div>
+</p>
+<p>What’s the solution to this basic problem?</p>
+
+<div class="ans acc"><p class="meta"><b>2406 votes</b> · ✔ accepted answer · by harto · 2009-04-14 · <a href="https://stackoverflow.com/a/750506">original</a></p><p>Well, the problem is that the variable <code>i</code>, within each of your anonymous functions, is bound to the same variable outside of the function.</p>
+<h1>ES6 solution: <code>let</code></h1>
+<p>ECMAScript 6 (ES6) introduces new <code>let</code> and <code>const</code> keywords that are scoped differently than <code>var</code>-based variables. For example, in a loop with a <code>let</code>-based index, each iteration through the loop will have a new variable <code>i</code> with loop scope, so your code would work as you expect. There are many resources, but I'd recommend <a href="http://www.2ality.com/2015/02/es6-scoping.html" rel="noreferrer">2ality's block-scoping post</a> as a great source of information.</p>
+<pre><code>for (let i = 0; i &lt; 3; i++) {
+  funcs[i] = function() {
+    console.log(&quot;My value: &quot; + i);
+  };
+}
+</code></pre>
+<p>Beware, though, that IE9-IE11 and Edge prior to Edge 14 support <code>let</code> but get the above wrong (they don't create a new <code>i</code> each time, so all the functions above would log 3 like they would if we used <code>var</code>). Edge 14 finally gets it right.</p>
+<hr />
+<h1>ES5.1 solution: forEach</h1>
+<p>With the relatively widespread availability of the <code>Array.prototype.forEach</code> function (in 2015), it's worth noting that in those situations involving iteration primarily over an array of values, <code>.forEach()</code> provides a clean, natural way to get a distinct closure for every iteration. That is, assuming you've got some sort of array containing values (DOM references, objects, whatever), and the problem arises of setting up callbacks specific to each element, you can do this:</p>
+<pre><code>var someArray = [ /* whatever */ ];
+// ...
+someArray.forEach(function(arrayElement) {
+  // ... code code code for this one element
+  someAsynchronousFunction(arrayElement, function() {
+    arrayElement.doSomething();
+  });
+});
+</code></pre>
+<p>The idea is that each invocation of the callback function used with the <code>.forEach</code> loop will be its own closure. The parameter passed in to that handler is the array element specific to that particular step of the iteration. If it's used in an asynchronous callback, it won't collide with any of the other callbacks established at other steps of the iteration.</p>
+<p>If you happen to be working in jQuery, the <code>$.each()</code> function gives you a similar capability.</p>
+<hr />
+<h1>Classic solution: Closures</h1>
+<p>What you want to do is bind the variable within each function to a separate, unchanging value outside of the function:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var funcs = [];
+
+function createfunc(i) {
+  return function() {
+    console.log("My value: " + i);
+  };
+}
+
+for (var i = 0; i &lt; 3; i++) {
+  funcs[i] = createfunc(i);
+}
+
+for (var j = 0; j &lt; 3; j++) {
+  // and now let's run each one to see
+  funcs[j]();
+}</code></pre>
+</div>
+</div>
+</p>
+<p>Since there is no block scope in JavaScript - only function scope - by wrapping the function creation in a new function, you ensure that the value of &quot;i&quot; remains as you intended.</p>
+</div>
+<div class="ans"><p class="meta"><b>423 votes</b> · by Bjorn · 2009-04-14 · <a href="https://stackoverflow.com/a/750495">original</a></p><p>Try:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var funcs = [];
+    
+for (var i = 0; i &lt; 3; i++) {
+    funcs[i] = (function(index) {
+        return function() {
+            console.log("My value: " + index);
+        };
+    }(i));
+}
+
+for (var j = 0; j &lt; 3; j++) {
+    funcs[j]();
+}</code></pre>
+</div>
+</div>
+</p>
+
+<p><strong>Edit</strong> (2014):</p>
+
+<p>Personally I think @Aust's <a href="https://stackoverflow.com/a/19323214/918959">more recent answer about using <code>.bind</code></a> is the best way to do this kind of thing now. There's also lo-dash/underscore's <code>_.partial</code> when you don't need or want to mess with <code>bind</code>'s <code>thisArg</code>.</p>
+</div>
+<div class="ans"><p class="meta"><b>392 votes</b> · by Aust · 2013-10-11 · <a href="https://stackoverflow.com/a/19323214">original</a></p><p>Another way that hasn't been mentioned yet is the use of <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/bind" rel="noreferrer"><code>Function.prototype.bind</code></a></p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var funcs = {};
+for (var i = 0; i &lt; 3; i++) {
+  funcs[i] = function(x) {
+    console.log('My value: ' + x);
+  }.bind(this, i);
+}
+for (var j = 0; j &lt; 3; j++) {
+  funcs[j]();
+}</code></pre>
+</div>
+</div>
+</p>
+
+<p><strong>UPDATE</strong></p>
+
+<p>As pointed out by @squint and @mekdev, you get better performance by creating the function outside the loop first and then binding the results within the loop.</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function log(x) {
+  console.log('My value: ' + x);
+}
+
+var funcs = [];
+
+for (var i = 0; i &lt; 3; i++) {
+  funcs[i] = log.bind(this, i);
+}
+
+for (var j = 0; j &lt; 3; j++) {
+  funcs[j]();
+}</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>295 votes</b> · by neurosnap · 2013-10-11 · <a href="https://stackoverflow.com/a/19324832">original</a></p><p>Using an <a href="http://en.wikipedia.org/wiki/Immediately-invoked_function_expression" rel="noreferrer">Immediately-Invoked Function Expression</a>, the simplest and most readable way to enclose an index variable:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>for (var i = 0; i &lt; 3; i++) {
+
+    (function(index) {
+
+        console.log('iterator: ' + index);
+        //now you can also loop an ajax call here 
+        //without losing track of the iterator value:   $.ajax({});
+    
+    })(i);
+
+}</code></pre>
+</div>
+</div>
+</p>
+
+<p>This sends the iterator <code>i</code> into the anonymous function of which we define as <code>index</code>.  This creates a closure, where the variable <code>i</code> gets saved for later use in any asynchronous functionality within the IIFE.</p>
+</div>
+<div class="ans"><p class="meta"><b>184 votes</b> · by woojoo666 · 2015-04-10 · <a href="https://stackoverflow.com/a/29558498">original</a></p><p>Bit late to the party, but I was exploring this issue today and noticed that many of the answers don't completely address how Javascript treats scopes, which is essentially what this boils down to.</p>
+<p>So as many others mentioned, the problem is that the inner function is referencing the same <code>i</code> variable. So why don't we just create a new local variable each iteration, and have the inner function reference that instead?</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>//overwrite console.log() so you can see the console output
+console.log = function(msg) {document.body.innerHTML += '&lt;p&gt;' + msg + '&lt;/p&gt;';};
+
+var funcs = {};
+for (var i = 0; i &lt; 3; i++) {
+    var ilocal = i; //create a new local variable
+    funcs[i] = function() {
+        console.log("My value: " + ilocal); //each should reference its own local variable
+    };
+}
+for (var j = 0; j &lt; 3; j++) {
+    funcs[j]();
+}</code></pre>
+</div>
+</div>
+</p>
+<p>Just like before, where each inner function outputted the last value assigned to <code>i</code>, now each inner function just outputs the last value assigned to <code>ilocal</code>. But shouldn't each iteration have it's own <code>ilocal</code>?</p>
+<p>Turns out, that's the issue. Each iteration is sharing the same scope, so every iteration after the first is just overwriting <code>ilocal</code>. From <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/block#No_block_scope" rel="noreferrer">MDN</a>:</p>
+<blockquote>
+<p>Important: JavaScript does not have block scope. Variables introduced with a block are scoped to the containing function or script, and the effects of setting them persist beyond the block itself. In other words, block statements do not introduce a scope. Although &quot;standalone&quot; blocks are valid syntax, you do not want to use standalone blocks in JavaScript, because they don't do what you think they do, if you think they do anything like such blocks in C or Java.</p>
+</blockquote>
+<p>Reiterated for emphasis:</p>
+<blockquote>
+<h2>JavaScript does not have block scope. Variables introduced with a block are scoped to the containing function or script</h2>
+</blockquote>
+<p>We can see this by checking <code>ilocal</code> before we declare it in each iteration:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>//overwrite console.log() so you can see the console output
+console.log = function(msg) {document.body.innerHTML += '&lt;p&gt;' + msg + '&lt;/p&gt;';};
+
+var funcs = {};
+for (var i = 0; i &lt; 3; i++) {
+  console.log(ilocal);
+  var ilocal = i;
+}</code></pre>
+</div>
+</div>
+</p>
+<p>This is exactly why this bug is so tricky. Even though you are redeclaring a variable, Javascript won't throw an error, and JSLint won't even throw a warning. This is also why the best way to solve this is to take advantage of closures, which is essentially the idea that in Javascript, inner functions have access to outer variables because inner scopes &quot;enclose&quot; outer scopes.</p>
+<p><img src="https://i.sstatic.net/60fH9.png" alt="Closures" /></p>
+<p>This also means that inner functions &quot;hold onto&quot; outer variables and keep them alive, even if the outer function returns. To utilize this, we create and call a wrapper function purely to make a new scope, declare <code>ilocal</code> in the new scope, and return an inner function that uses <code>ilocal</code> (more explanation below):</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>//overwrite console.log() so you can see the console output
+console.log = function(msg) {document.body.innerHTML += '&lt;p&gt;' + msg + '&lt;/p&gt;';};
+
+var funcs = {};
+for (var i = 0; i &lt; 3; i++) {
+    funcs[i] = (function() { //create a new scope using a wrapper function
+        var ilocal = i; //capture i into a local var
+        return function() { //return the inner function
+            console.log("My value: " + ilocal);
+        };
+    })(); //remember to run the wrapper function
+}
+for (var j = 0; j &lt; 3; j++) {
+    funcs[j]();
+}</code></pre>
+</div>
+</div>
+</p>
+<p>Creating the inner function inside a wrapper function gives the inner function a private environment that only it can access, a &quot;closure&quot;. Thus, every time we call the wrapper function we create a new inner function with it's own separate environment, ensuring that the <code>ilocal</code> variables don't collide and overwrite each other. A few minor optimizations gives the final answer that many other SO users gave:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>//overwrite console.log() so you can see the console output
+console.log = function(msg) {document.body.innerHTML += '&lt;p&gt;' + msg + '&lt;/p&gt;';};
+
+var funcs = {};
+for (var i = 0; i &lt; 3; i++) {
+    funcs[i] = wrapper(i);
+}
+for (var j = 0; j &lt; 3; j++) {
+    funcs[j]();
+}
+//creates a separate environment for the inner function
+function wrapper(ilocal) {
+    return function() { //return the inner function
+        console.log("My value: " + ilocal);
+    };
+}</code></pre>
+</div>
+</div>
+</p>
+<p><strong>Update</strong></p>
+<p>With ES6 now mainstream, we can now use the new <code>let</code> keyword to create block-scoped variables:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>//overwrite console.log() so you can see the console output
+console.log = function(msg) {document.body.innerHTML += '&lt;p&gt;' + msg + '&lt;/p&gt;';};
+
+var funcs = {};
+for (let i = 0; i &lt; 3; i++) { // use "let" to declare "i"
+    funcs[i] = function() {
+        console.log("My value: " + i); //each should reference its own local variable
+    };
+}
+for (var j = 0; j &lt; 3; j++) { // we can use "var" here without issue
+    funcs[j]();
+}</code></pre>
+</div>
+</div>
+</p>
+<p>Look how easy it is now! For more information see <a href="https://stackoverflow.com/a/16661498/1852456">this answer</a>, which my info is based off of.</p>
+</div>
+<div class="ans"><p class="meta"><b>169 votes</b> · by Ben McCormick · 2013-05-20 · <a href="https://stackoverflow.com/a/16661498">original</a></p><p>With ES6 now widely supported, the best answer to this question has changed.  ES6 provides the <code>let</code> and <code>const</code> keywords for this exact circumstance.  Instead of messing around with closures, we can just use <code>let</code> to set a loop scope variable like this:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var funcs = [];
+
+for (let i = 0; i &lt; 3; i++) {          
+    funcs[i] = function() {            
+      console.log("My value: " + i); 
+    };
+}</code></pre>
+</div>
+</div>
+</p>
+
+<p><code>val</code> will then point to an object that is specific to that particular turn of the loop, and will return the correct value without the additional closure notation.  This obviously significantly simplifies this problem.</p>
+
+<p><code>const</code> is similar to <code>let</code> with the additional restriction that the variable name can't be rebound to a new reference after initial assignment.</p>
+
+<p>Browser support is now here for those targeting the latest versions of browsers. <code>const</code>/<code>let</code> are currently supported in the latest Firefox, Safari, Edge and Chrome. It also is supported in Node, and you can use it anywhere by taking advantage of build tools like Babel.  You can see a working example here: <a href="http://jsfiddle.net/ben336/rbU4t/2/" rel="noreferrer">http://jsfiddle.net/ben336/rbU4t/2/</a></p>
+
+<p>Docs here:</p>
+
+<ul>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/const" rel="noreferrer">const</a></li>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/let" rel="noreferrer">let</a></li>
+</ul>
+
+<p>Beware, though, that IE9-IE11 and Edge prior to Edge 14 support <code>let</code> but get the above wrong (they don't create a new <code>i</code> each time, so all the functions above would log 3 like they would if we used <code>var</code>). Edge 14 finally gets it right.</p>
+</div>
+<p class="meta">Showing 6 of 45 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

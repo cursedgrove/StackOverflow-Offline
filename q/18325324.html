@@ -1,0 +1,593 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AngularJS Authentication + RESTful API</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>AngularJS Authentication + RESTful API</h1>
+<p class="meta"><b>71 votes</b> · asked 2013-08-19 by couzzi · <span class="tag">javascript</span><span class="tag">angularjs</span><span class="tag">node.js</span><span class="tag">restful-authentication</span><span class="tag">angular-http-interceptors</span> · <a href="https://stackoverflow.com/questions/18325324/angularjs-authentication-restful-api">original on Stack Overflow</a></p>
+<h1>Angular+RESTful Client-side Communication w/ API for Auth/(re)Routing</h1>
+
+<p>This has been covered in a few different questions, and in a few different tutorials, but all of the previous resources I've encountered don't quite hit the nail on the head. </p>
+
+<h2><strong>In a nut-shell, I need to</strong></h2>
+
+<ul>
+<li>Login via POST from <code>http://client.foo</code> to <code>http://api.foo/login</code></li>
+<li>Have a "logged in" GUI/component state for the user that provides a <code>logout</code> route</li>
+<li>Be able to "update" the UI when the user logs out / logs out. 
+ <em>This has been the most frustrating</em></li>
+<li>Secure my routes to check for authenticated-state (should they need it) and redirect the user to the login page accordingly</li>
+</ul>
+
+<h2><strong>My issues are</strong></h2>
+
+<ul>
+<li>Every time I navigate to a different page, I need to make the call to <code>api.foo/status</code> to determine whether or not user is logged in. (ATM I'm using Express for routes) This causes a hiccup as Angular determines things like <code>ng-show="user.is_authenticated"</code></li>
+<li>When I successfully login/logout, I need to refresh the page (I don't want to have to do this) in order to populate things like <code>{{user.first_name}}</code>, or in the case of logging out, empty that value out. </li>
+</ul>
+
+   
+
+<pre><code>// Sample response from `/status` if successful 
+
+{
+   customer: {...},
+   is_authenticated: true,
+   authentication_timeout: 1376959033,
+   ...
+}
+</code></pre>
+
+<h2><strong>What I've tried</strong></h2>
+
+<ul>
+<li><a href="http://witoldsz.github.io/angular-http-auth/" rel="noreferrer">http://witoldsz.github.io/angular-http-auth/</a><sup>1</sup></li>
+<li><a href="http://www.frederiknakstad.com/authentication-in-single-page-applications-with-angular-js/" rel="noreferrer">http://www.frederiknakstad.com/authentication-in-single-page-applications-with-angular-js/</a><sup>2</sup> </li>
+<li><a href="https://github.com/mgonto/restangular" rel="noreferrer">https://github.com/mgonto/restangular</a> (For the life of me I could not figure out how to <code>POST</code> with <code>post data</code> and not <code>query params</code>. The docs turned up nothing on the matter. </li>
+</ul>
+
+<h2><strong>Why I feel like I'm losing my mind</strong></h2>
+
+<ul>
+<li>It seems as though every tutorial relies on some database (lots of Mongo, Couch, PHP+MySQL, ad infinitum) solution, and none rely purely on communication with a RESTful API to persist logged-in states. Once logged in, additional POSTs/GETs are sent with <code>withCredentials:true</code>, so that's not the issue</li>
+<li>I cannot find ANY examples/tutorials/repos that do Angular+REST+Auth, sans a backend language. </li>
+</ul>
+
+<h2><strong>I'm not too proud</strong></h2>
+
+<p>Admittedly, I'm new to Angular, and would not be surprised if I'm approaching this in a ridiculous way; I'd be thrilled if someone suggest an alternative—even if it's soup-to-nuts. </p>
+
+<p>I'm using <code>Express</code> mostly because I really love <code>Jade</code> and <code>Stylus</code>— I'm not married to the <code>Express</code>' routing and will give it up if what I want to do is only possible with Angular's routing.  </p>
+
+<p>Thanks in advance for any help anyone can provide. And please don't ask me to Google it, because I have about 26 pages of purple links. ;-)</p>
+
+<hr>
+
+<p><sup>1</sup>This solution relies on Angular's $httpBackend mock, and it's unclear how to make it talk to a real server.</p>
+
+<p><sup>2</sup>This was the closest, but since I have an existing API I need to authenticate with, I could not use passport's 'localStrategy', and it seemed <strong>insane</strong> to write an OAUTH service...that only I intended to use. </p>
+
+<div class="ans acc"><p class="meta"><b>35 votes</b> · ✔ accepted answer · by Jon · 2014-08-02 · <a href="https://stackoverflow.com/a/25093091">original</a></p><p>This is taken from my blog post on url route authorisation and element security <a href="http://jonsamwell.com/url-route-authorization-and-security-in-angular/">here</a> but I will briefly summaries the main points :-)</p>
+
+<p><strong>Security in frontend web application is merely a starting measure to stop Joe Public, however any user with some web knowledge can circumvent it so you should always have security server-side as well.</strong></p>
+
+<p>The main concern around security stuff in angular is route security, luckily when defining a route in angular you are create an object, an object that can have other properties.  The cornerstone to my approach is to add a security object to this route object which basically defines the roles the user must be in to be able to access a particular route.</p>
+
+<pre><code> // route which requires the user to be logged in and have the 'Admin' or 'UserManager' permission
+    $routeProvider.when('/admin/users', {
+        controller: 'userListCtrl',
+        templateUrl: 'js/modules/admin/html/users.tmpl.html',
+        access: {
+            requiresLogin: true,
+            requiredPermissions: ['Admin', 'UserManager'],
+            permissionType: 'AtLeastOne'
+        });
+</code></pre>
+
+<p>The whole approach focuses around an authorisation service which basically does the check to see if the user has the required permissions.  This service abstract the concerns away from the other parts of this solution to do with the user and their actual permission that would have been retrieved from the server during login.  While the code is quite verbose it is fully explained in my blog post.  However, it basically handle the permission check and two modes of authorisation.  The first is that the user must have at least on of the defined permissions, the second is the user must have all of the defined permissions.</p>
+
+<pre><code>angular.module(jcs.modules.auth.name).factory(jcs.modules.auth.services.authorization, [  
+'authentication',  
+function (authentication) {  
+ var authorize = function (loginRequired, requiredPermissions, permissionCheckType) {
+    var result = jcs.modules.auth.enums.authorised.authorised,
+        user = authentication.getCurrentLoginUser(),
+        loweredPermissions = [],
+        hasPermission = true,
+        permission, i;
+
+    permissionCheckType = permissionCheckType || jcs.modules.auth.enums.permissionCheckType.atLeastOne;
+    if (loginRequired === true &amp;&amp; user === undefined) {
+        result = jcs.modules.auth.enums.authorised.loginRequired;
+    } else if ((loginRequired === true &amp;&amp; user !== undefined) &amp;&amp;
+        (requiredPermissions === undefined || requiredPermissions.length === 0)) {
+        // Login is required but no specific permissions are specified.
+        result = jcs.modules.auth.enums.authorised.authorised;
+    } else if (requiredPermissions) {
+        loweredPermissions = [];
+        angular.forEach(user.permissions, function (permission) {
+            loweredPermissions.push(permission.toLowerCase());
+        });
+
+        for (i = 0; i &lt; requiredPermissions.length; i += 1) {
+            permission = requiredPermissions[i].toLowerCase();
+
+            if (permissionCheckType === jcs.modules.auth.enums.permissionCheckType.combinationRequired) {
+                hasPermission = hasPermission &amp;&amp; loweredPermissions.indexOf(permission) &gt; -1;
+                // if all the permissions are required and hasPermission is false there is no point carrying on
+                if (hasPermission === false) {
+                    break;
+                }
+            } else if (permissionCheckType === jcs.modules.auth.enums.permissionCheckType.atLeastOne) {
+                hasPermission = loweredPermissions.indexOf(permission) &gt; -1;
+                // if we only need one of the permissions and we have it there is no point carrying on
+                if (hasPermission) {
+                    break;
+                }
+            }
+        }
+
+        result = hasPermission ?
+                 jcs.modules.auth.enums.authorised.authorised :
+                 jcs.modules.auth.enums.authorised.notAuthorised;
+    }
+
+    return result;
+};
+</code></pre>
+
+<p>Now that a route has security you need a way of determining if a user can access the route when a route change has been started. To do this we be intercepting the route change request, examining the route object (with our new access object on it) and if the user cannot access the view we replace the route with another one.</p>
+
+<pre><code>angular.module(jcs.modules.auth.name).run([  
+    '$rootScope',
+    '$location',
+    jcs.modules.auth.services.authorization,
+    function ($rootScope, $location, authorization) {
+        $rootScope.$on('$routeChangeStart', function (event, next) {
+            var authorised;
+            if (next.access !== undefined) {
+                authorised = authorization.authorize(next.access.loginRequired,
+                                                     next.access.permissions,
+                                                     next.access.permissionCheckType);
+                if (authorised === jcs.modules.auth.enums.authorised.loginRequired) {
+                    $location.path(jcs.modules.auth.routes.login);
+                } else if (authorised === jcs.modules.auth.enums.authorised.notAuthorised) {
+                    $location.path(jcs.modules.auth.routes.notAuthorised).replace();
+                }
+            }
+        });
+    }]);
+</code></pre>
+
+<p>The key here really is the '.replace()' as this replace the current route (the one they have not got rights to see) with the route we are redirecting them to.  This stop any then navigating back to the unauthorised route.</p>
+
+<p>Now we can intercept routes we can do quite a few cool things including <a href="http://jonsamwell.com/url-route-authorization-and-security-in-angular/#redirecting_after_login">redirecting after a login</a> if a user landed on a route that they needed to be logged in for.</p>
+
+<p>The second part of the solution is being able to hide/show UI element to the user depending on there rights.  This is achieve via a simple directive.</p>
+
+<pre><code>angular.module(jcs.modules.auth.name).directive('access', [  
+        jcs.modules.auth.services.authorization,
+        function (authorization) {
+            return {
+              restrict: 'A',
+              link: function (scope, element, attrs) {
+                  var makeVisible = function () {
+                          element.removeClass('hidden');
+                      },
+                      makeHidden = function () {
+                          element.addClass('hidden');
+                      },
+                      determineVisibility = function (resetFirst) {
+                          var result;
+                          if (resetFirst) {
+                              makeVisible();
+                          }
+
+                          result = authorization.authorize(true, roles, attrs.accessPermissionType);
+                          if (result === jcs.modules.auth.enums.authorised.authorised) {
+                              makeVisible();
+                          } else {
+                              makeHidden();
+                          }
+                      },
+                      roles = attrs.access.split(',');
+
+
+                  if (roles.length &gt; 0) {
+                      determineVisibility(true);
+                  }
+              }
+            };
+        }]);
+</code></pre>
+
+<p>You would then sure an element like so:</p>
+
+<pre><code> &lt;button type="button" access="CanEditUser, Admin" access-permission-type="AtLeastOne"&gt;Save User&lt;/button&gt;
+</code></pre>
+
+<p>Read my <a href="http://jonsamwell.com/url-route-authorization-and-security-in-angular/">full blog post</a> for a much more detailed overview to the approach.</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by shaunhusain · 2013-08-19 · <a href="https://stackoverflow.com/a/18326060">original</a></p><p>I haven't been using $resource because I'm just hand crafting my service calls for my application.  That said I've handled login by having a service which depends on all the other services that get some sort of initialization data.  When the login succeeds it triggers for initialization of all the services.</p>
+
+<p>Within my controller scope I watch the loginServiceInformation and populate some properties of the model accordingly (to trigger the appropriate ng-show/hide).  With regard to routing I'm using Angular's built in routing and I simply have an ng-hide based on the loggedIn boolean shown here, it shows text to request login or else the div with the ng-view attribute (so if not logged in immediately after login you're on the correct page, currently I load data for all views but I believe this could be more selective if necessary)</p>
+
+<pre><code>//Services
+angular.module("loginModule.services", ["gardenModule.services",
+                                        "surveyModule.services",
+                                        "userModule.services",
+                                        "cropModule.services"
+                                        ]).service(
+                                            'loginService',
+                                            [   "$http",
+                                                "$q",
+                                                "gardenService",
+                                                "surveyService",
+                                                "userService",
+                                                "cropService",
+                                                function (  $http,
+                                                            $q,
+                                                            gardenService,
+                                                            surveyService,
+                                                            userService,
+                                                            cropService) {
+
+    var service = {
+        loginInformation: {loggedIn:false, username: undefined, loginAttemptFailed:false, loggedInUser: {}, loadingData:false},
+
+        getLoggedInUser:function(username, password)
+        {
+            service.loginInformation.loadingData = true;
+            var deferred = $q.defer();
+
+            $http.get("php/login/getLoggedInUser.php").success(function(data){
+                service.loginInformation.loggedIn = true;
+                service.loginInformation.loginAttemptFailed = false;
+                service.loginInformation.loggedInUser = data;
+
+                gardenService.initialize();
+                surveyService.initialize();
+                userService.initialize();
+                cropService.initialize();
+
+                service.loginInformation.loadingData = false;
+
+                deferred.resolve(data);
+            }).error(function(error) {
+                service.loginInformation.loggedIn = false;
+                deferred.reject(error);
+            });
+
+            return deferred.promise;
+        },
+        login:function(username, password)
+        {
+            var deferred = $q.defer();
+
+            $http.post("php/login/login.php", {username:username, password:password}).success(function(data){
+                service.loginInformation.loggedInUser = data;
+                service.loginInformation.loggedIn = true;
+                service.loginInformation.loginAttemptFailed = false;
+
+                gardenService.initialize();
+                surveyService.initialize();
+                userService.initialize();
+                cropService.initialize();
+
+                deferred.resolve(data);
+            }).error(function(error) {
+                service.loginInformation.loggedInUser = {};
+                service.loginInformation.loggedIn = false;
+                service.loginInformation.loginAttemptFailed = true;
+                deferred.reject(error);
+            });
+
+            return deferred.promise;
+        },
+        logout:function()
+        {
+            var deferred = $q.defer();
+
+            $http.post("php/login/logout.php").then(function(data){
+                service.loginInformation.loggedInUser = {};
+                service.loginInformation.loggedIn = false;
+                deferred.resolve(data);
+            }, function(error) {
+                service.loginInformation.loggedInUser = {};
+                service.loginInformation.loggedIn = false;
+                deferred.reject(error);
+            });
+
+            return deferred.promise;
+        }
+    };
+    service.getLoggedInUser();
+    return service;
+}]);
+
+//Controllers
+angular.module("loginModule.controllers", ['loginModule.services']).controller("LoginCtrl", ["$scope", "$location", "loginService", function($scope, $location, loginService){
+
+    $scope.loginModel = {
+                        loadingData:true,
+                        inputUsername: undefined,
+                        inputPassword: undefined,
+                        curLoginUrl:"partials/login/default.html",
+                        loginFailed:false,
+                        loginServiceInformation:{}
+                        };
+
+    $scope.login = function(username, password) {
+        loginService.login(username,password).then(function(data){
+            $scope.loginModel.curLoginUrl = "partials/login/logoutButton.html";
+        });
+    }
+    $scope.logout = function(username, password) {
+        loginService.logout().then(function(data){
+            $scope.loginModel.curLoginUrl = "partials/login/default.html";
+            $scope.loginModel.inputPassword = undefined;
+            $scope.loginModel.inputUsername = undefined;
+            $location.path("home");
+        });
+    }
+    $scope.switchUser = function(username, password) {
+        loginService.logout().then(function(data){
+            $scope.loginModel.curLoginUrl = "partials/login/loginForm.html";
+            $scope.loginModel.inputPassword = undefined;
+            $scope.loginModel.inputUsername = undefined;
+        });
+    }
+    $scope.showLoginForm = function() {
+        $scope.loginModel.curLoginUrl = "partials/login/loginForm.html";
+    }
+    $scope.hideLoginForm = function() {
+        $scope.loginModel.curLoginUrl = "partials/login/default.html";
+    }
+
+    $scope.$watch(function(){return loginService.loginInformation}, function(newVal) {
+        $scope.loginModel.loginServiceInformation = newVal;
+        if(newVal.loggedIn)
+        {
+            $scope.loginModel.curLoginUrl = "partials/login/logoutButton.html";
+        }
+    }, true);
+}]);
+
+angular.module("loginModule", ["loginModule.services", "loginModule.controllers"]);
+</code></pre>
+
+<p>The HTML</p>
+
+<pre><code>&lt;div style="height:40px;z-index:200;position:relative"&gt;
+    &lt;div class="well"&gt;
+        &lt;form
+            ng-submit="login(loginModel.inputUsername, loginModel.inputPassword)"&gt;
+            &lt;input
+                type="text"
+                ng-model="loginModel.inputUsername"
+                placeholder="Username"/&gt;&lt;br/&gt;
+            &lt;input
+                type="password"
+                ng-model="loginModel.inputPassword"
+                placeholder="Password"/&gt;&lt;br/&gt;
+            &lt;button
+                class="btn btn-primary"&gt;Submit&lt;/button&gt;
+            &lt;button
+                class="btn"
+                ng-click="hideLoginForm()"&gt;Cancel&lt;/button&gt;
+        &lt;/form&gt;
+        &lt;div
+            ng-show="loginModel.loginServiceInformation.loginAttemptFailed"&gt;
+            Login attempt failed
+        &lt;/div&gt;
+    &lt;/div&gt;
+&lt;/div&gt;
+</code></pre>
+
+<p>The Base HTML that uses the parts above to complete the picture:</p>
+
+<pre><code>&lt;body ng-controller="NavigationCtrl" ng-init="initialize()"&gt;
+        &lt;div id="outerContainer" ng-controller="LoginCtrl"&gt;
+            &lt;div style="height:20px"&gt;&lt;/div&gt;
+            &lt;ng-include src="'partials/header.html'"&gt;&lt;/ng-include&gt;
+            &lt;div  id="contentRegion"&gt;
+                &lt;div ng-hide="loginModel.loginServiceInformation.loggedIn"&gt;Please login to continue.
+                &lt;br/&gt;&lt;br/&gt;
+                This new version of this site is currently under construction.
+                &lt;br/&gt;&lt;br/&gt;
+                If you need the legacy site and database &lt;a href="legacy/"&gt;click here.&lt;/a&gt;&lt;/div&gt;
+                &lt;div ng-view ng-show="loginModel.loginServiceInformation.loggedIn"&gt;&lt;/div&gt;
+            &lt;/div&gt;
+            &lt;div class="clear"&gt;&lt;/div&gt;
+            &lt;ng-include src="'partials/footer.html'"&gt;&lt;/ng-include&gt;
+        &lt;/div&gt;
+    &lt;/body&gt;
+</code></pre>
+
+<p>I have the login controller defined with an ng-controller higher up in the DOM so that I can change the body area of my page based on the loggedIn variable.</p>
+
+<p>Note I haven't implemented form validation here yet.  Also admittedly still quite fresh to Angular so any pointers to things in this post are welcome.  Although this doesn't answer the question directly since it isn't a RESTful based implementation I believe the same can be adapted to $resources since it's built on top of $http calls.</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Timothy E. Johansson · 2013-12-16 · <a href="https://stackoverflow.com/a/20623813">original</a></p><p>I've written an <a href="https://github.com/userapp-io/userapp-angular" rel="noreferrer">AngularJS module</a> for <a href="https://www.userapp.io/" rel="noreferrer">UserApp</a> that does pretty much everything you ask for. You could either:</p>
+
+<ol>
+<li>Modify the module and attach the functions to your own API, or </li>
+<li>Use the module together with the user management API, <a href="https://www.userapp.io/" rel="noreferrer">UserApp</a></li>
+</ol>
+
+<p><a href="https://github.com/userapp-io/userapp-angular" rel="noreferrer">https://github.com/userapp-io/userapp-angular</a></p>
+
+<p>It supports protected/public routes, rerouting on login/logout, heartbeats for status checks, stores the session token in a cookie, events, etc. </p>
+
+<p>If you want to give UserApp a try, take the <a href="http://www.codecademy.com/courses/web-beginner-en-v2b3k" rel="noreferrer">course on Codecademy</a>.</p>
+
+<p>Here's some examples of how it works:</p>
+
+<ul>
+<li><p><strong>Login form with error handling:</strong></p>
+
+<pre><code>&lt;form ua-login ua-error="error-msg"&gt;
+    &lt;input name="login" placeholder="Username"&gt;&lt;br&gt;
+    &lt;input name="password" placeholder="Password" type="password"&gt;&lt;br&gt;
+    &lt;button type="submit"&gt;Log in&lt;/button&gt;
+    &lt;p id="error-msg"&gt;&lt;/p&gt;
+&lt;/form&gt;
+</code></pre></li>
+<li><p><strong>Signup form with error handling:</strong></p>
+
+<pre><code>&lt;form ua-signup ua-error="error-msg"&gt;
+  &lt;input name="first_name" placeholder="Your name"&gt;&lt;br&gt;
+  &lt;input name="login" ua-is-email placeholder="Email"&gt;&lt;br&gt;
+  &lt;input name="password" placeholder="Password" type="password"&gt;&lt;br&gt;
+  &lt;button type="submit"&gt;Create account&lt;/button&gt;
+  &lt;p id="error-msg"&gt;&lt;/p&gt;
+&lt;/form&gt;
+</code></pre></li>
+<li><p><strong>How to specify which routes that should be public, and which route that is the login form:</strong></p>
+
+<pre><code>$routeProvider.when('/login', {templateUrl: 'partials/login.html', public: true, login: true});
+$routeProvider.when('/signup', {templateUrl: 'partials/signup.html', public: true});
+</code></pre>
+
+<p>The <code>.otherwise()</code> route should be set to where you want your users to be redirected after login. Example:</p>
+
+<p><code>$routeProvider.otherwise({redirectTo: '/home'});</code></p></li>
+<li><p><strong>Log out link:</strong></p>
+
+<p><code>&lt;a href="#" ua-logout&gt;Log Out&lt;/a&gt;</code></p>
+
+<p>(Ends the session and redirects to the login route)</p></li>
+<li><p><strong>Access user properties:</strong></p>
+
+<p>User info is accessed using the <code>user</code> service, e.g: <code>user.current.email</code></p>
+
+<p>Or in the template: <code>&lt;span&gt;{{ user.email }}&lt;/span&gt;</code></p></li>
+<li><p><strong>Hide elements that should only be visible when logged in:</strong></p>
+
+<p><code>&lt;div ng-show="user.authorized"&gt;Welcome {{ user.first_name }}!&lt;/div&gt;</code></p></li>
+<li><p><strong>Show an element based on permissions:</strong></p>
+
+<p><code>&lt;div ua-has-permission="admin"&gt;You are an admin&lt;/div&gt;</code></p></li>
+</ul>
+
+<p>And to authenticate to your back-end services, just use <code>user.token()</code> to get the session token and send it with the AJAX request. At the back-end, use the <a href="https://app.userapp.io/#/docs/" rel="noreferrer">UserApp API</a> (if you use UserApp) to check if the token is valid or not.</p>
+
+<p>If you need any help, just let me know :)</p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Alex Arvanitidis · 2014-10-04 · <a href="https://stackoverflow.com/a/26198842">original</a></p><p>I've created a github repo summing up this article basically: <a href="https://medium.com/opinionated-angularjs/techniques-for-authentication-in-angularjs-applications-7bbf0346acec" rel="nofollow">https://medium.com/opinionated-angularjs/techniques-for-authentication-in-angularjs-applications-7bbf0346acec</a></p>
+
+<p><a href="https://github.com/alarv/ng-login" rel="nofollow">ng-login Github repo</a></p>
+
+<p><a href="http://embed.plnkr.co/Mvrte4/preview" rel="nofollow">Plunker</a></p>
+
+<p>I'll try to explain as good as possible, hope I help some of you out there:</p>
+
+<p><strong>(1) app.js:</strong> Creation of authentication constants on app definition</p>
+
+<pre><code>var loginApp = angular.module('loginApp', ['ui.router', 'ui.bootstrap'])
+/*Constants regarding user login defined here*/
+.constant('USER_ROLES', {
+    all : '*',
+    admin : 'admin',
+    editor : 'editor',
+    guest : 'guest'
+}).constant('AUTH_EVENTS', {
+    loginSuccess : 'auth-login-success',
+    loginFailed : 'auth-login-failed',
+    logoutSuccess : 'auth-logout-success',
+    sessionTimeout : 'auth-session-timeout',
+    notAuthenticated : 'auth-not-authenticated',
+    notAuthorized : 'auth-not-authorized'
+})
+</code></pre>
+
+<p><strong>(2) Auth Service:</strong> All following functions are implemented in auth.js service. The $http service is used to communicate with the server for the authentication procedures. Also contains functions on authorization, that is if the user is allowed to perform a certain action.</p>
+
+<pre><code>angular.module('loginApp')
+.factory('Auth', [ '$http', '$rootScope', '$window', 'Session', 'AUTH_EVENTS', 
+function($http, $rootScope, $window, Session, AUTH_EVENTS) {
+
+authService.login() = [...]
+authService.isAuthenticated() = [...]
+authService.isAuthorized() = [...]
+authService.logout() = [...]
+
+return authService;
+} ]);
+</code></pre>
+
+<p><strong>(3) Session:</strong> A singleton to keep user data. The implementation here depends on you. </p>
+
+<pre><code>angular.module('loginApp').service('Session', function($rootScope, USER_ROLES) {
+
+    this.create = function(user) {
+        this.user = user;
+        this.userRole = user.userRole;
+    };
+    this.destroy = function() {
+        this.user = null;
+        this.userRole = null;
+    };
+    return this;
+});
+</code></pre>
+
+<p><strong>(4) Parent controller:</strong> Consider this as the "main" function of your application, all controllers inherit from this controller, and it's the backbone of the authentication of this app. </p>
+
+<pre><code>&lt;body ng-controller="ParentController"&gt;
+[...]
+&lt;/body&gt;
+</code></pre>
+
+<p><strong>(5) Access control:</strong> To deny access on certain routes 2 steps have to be implemented:</p>
+
+<p>a) Add data of the roles allowed to access each route, on ui router's $stateProvider service as can be seen below (same can work for ngRoute). </p>
+
+<pre><code>.config(function ($stateProvider, USER_ROLES) {
+  $stateProvider.state('dashboard', {
+    url: '/dashboard',
+    templateUrl: 'dashboard/index.html',
+    data: {
+      authorizedRoles: [USER_ROLES.admin, USER_ROLES.editor]
+    }
+  });
+})
+</code></pre>
+
+<p>b) On $rootScope.$on('$stateChangeStart') add the function to prevent state change if the user is not authorized. </p>
+
+<pre><code>$rootScope.$on('$stateChangeStart', function (event, next) {
+    var authorizedRoles = next.data.authorizedRoles;
+    if (!Auth.isAuthorized(authorizedRoles)) {
+      event.preventDefault();
+      if (Auth.isAuthenticated()) {
+        // user is not allowed
+        $rootScope.$broadcast(AUTH_EVENTS.notAuthorized);
+      } else {d
+        // user is not logged in
+        $rootScope.$broadcast(AUTH_EVENTS.notAuthenticated);
+      }
+    }
+});
+</code></pre>
+
+<p><strong>(6) Auth interceptor:</strong> This is implemented, but can't be checked on the scope of this code. After each $http request, this interceptor checks the status code, if one of the below is returned, then it broadcasts an event to force the user to log-in again.</p>
+
+<pre><code>angular.module('loginApp')
+.factory('AuthInterceptor', [ '$rootScope', '$q', 'Session', 'AUTH_EVENTS',
+function($rootScope, $q, Session, AUTH_EVENTS) {
+    return {
+        responseError : function(response) {
+            $rootScope.$broadcast({
+                401 : AUTH_EVENTS.notAuthenticated,
+                403 : AUTH_EVENTS.notAuthorized,
+                419 : AUTH_EVENTS.sessionTimeout,
+                440 : AUTH_EVENTS.sessionTimeout
+            }[response.status], response);
+            return $q.reject(response);
+        }
+    };
+} ]);
+</code></pre>
+
+<p><strong>P.S.</strong> A bug with the form data autofill as stated on the 1st article can be easily avoided by adding the directive that is included in directives.js. </p>
+
+<p><strong>P.S.2</strong> This code can be easily tweaked by the user, to allow different routes to be seen, or display content that was not meant to be displayed. The logic MUST be implemented server-side, this is just a way to show things properly on your ng-app.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

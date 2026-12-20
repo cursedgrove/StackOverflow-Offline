@@ -1,0 +1,231 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Handling errors in Promise.all</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Handling errors in Promise.all</h1>
+<p class="meta"><b>465 votes</b> · asked 2015-05-20 by Jon · <span class="tag">javascript</span><span class="tag">es6-promise</span> · <a href="https://stackoverflow.com/questions/30362733/handling-errors-in-promise-all">original on Stack Overflow</a></p>
+<p>I have an array of Promises that I'm resolving with <code>Promise.all(arrayOfPromises);</code></p>
+<p>I go on to continue the promise chain. Looks something like this</p>
+<pre><code>existingPromiseChain = existingPromiseChain.then(function() {
+  var arrayOfPromises = state.routes.map(function(route){
+    return route.handler.promiseHandler();
+  });
+  return Promise.all(arrayOfPromises)
+});
+
+existingPromiseChain = existingPromiseChain.then(function(arrayResolved) {
+  // do stuff with my array of resolved promises, eventually ending with a res.send();
+});
+</code></pre>
+<p>I want to add a catch statement to handle an individual promise in case it errors, but when I try, <code>Promise.all</code> returns the first error it finds (disregards the rest), and then I can't get the data from the rest of the promises in the array (that didn't error).</p>
+<p>I've tried doing something like:</p>
+<pre><code>existingPromiseChain = existingPromiseChain.then(function() {
+      var arrayOfPromises = state.routes.map(function(route){
+        return route.handler.promiseHandler()
+          .then(function(data) {
+             return data;
+          })
+          .catch(function(err) {
+             return err
+          });
+      });
+      return Promise.all(arrayOfPromises)
+    });
+
+existingPromiseChain = existingPromiseChain.then(function(arrayResolved) {
+      // do stuff with my array of resolved promises, eventually ending with a res.send();
+});
+</code></pre>
+<p>But that doesn't resolve.</p>
+
+<div class="ans acc"><p class="meta"><b>308 votes</b> · ✔ accepted answer · by jib · 2015-05-21 · <a href="https://stackoverflow.com/a/30378082">original</a></p><p><code>Promise.all</code> is all or nothing. It resolves once all promises in the array resolve, or reject as soon as <em>one</em> of them rejects. In other words, it either resolves with an array of all resolved values, or rejects with a single error.</p>
+
+<p>Some libraries have something called <code>Promise.when</code>, which I understand would instead wait for <em>all</em> promises in the array to either resolve or reject, but I'm not familiar with it, and it's not in ES6.</p>
+
+<p><strong>Your code</strong></p>
+
+<p>I agree with others here that your fix should work. It should resolve with an array that may contain a mix of successful values and errors objects. It's unusual to pass error objects in the success-path but assuming your code is expecting them, I see no problem with it.</p>
+
+<p>The only reason I can think of why it would "not resolve" is that it's failing in code you're not showing us and the reason you're not seeing any error message about this is because this promise chain is not terminated with a final catch (as far as what you're showing us anyway).</p>
+
+<p>I've taken the liberty of factoring out the "existing chain" from your example and terminating the chain with a catch. This may not be right for you, but for people reading this, it's important to always either return or terminate chains, or potential errors, even coding errors, will get hidden (which is what I suspect happened here):</p>
+
+<pre><code>Promise.all(state.routes.map(function(route) {
+  return route.handler.promiseHandler().catch(function(err) {
+    return err;
+  });
+}))
+.then(function(arrayOfValuesOrErrors) {
+  // handling of my array containing values and/or errors. 
+})
+.catch(function(err) {
+  console.log(err.message); // some coding error in handling happened
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>254 votes</b> · by Solominh · 2017-09-03 · <a href="https://stackoverflow.com/a/46024590">original</a></p><p><strong>NEW ANSWER</strong></p>
+
+<pre><code>const results = await Promise.all(promises.map(p =&gt; p.catch(e =&gt; e)));
+const validResults = results.filter(result =&gt; !(result instanceof Error));
+</code></pre>
+
+<p><strong>FUTURE Promise API</strong></p>
+
+<ul>
+<li>Chrome 76: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/allSettled" rel="noreferrer">https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/allSettled</a></li>
+<li>You can download <a href="https://www.npmjs.com/package/promise.allsettled" rel="noreferrer">https://www.npmjs.com/package/promise.allsettled</a> to get it now. In certain browsers allSettled comes preinstalled with the browser itself. It's worth downloading the package for peace of mind because eg. TypeScript doesn't have default definitions for allSettled.</li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>149 votes</b> · by MosheZada · 2019-12-21 · <a href="https://stackoverflow.com/a/59436488">original</a></p><p><strong>ES2020</strong> introduces new method for the <code>Promise</code> type: <code>Promise.allSettled()</code>.</p>
+<blockquote>
+<p><code>Promise.allSettled</code> gives you a signal when all the input promises are settled, which means they’re either fulfilled or rejected. This is useful in cases where you don’t care about the state of the promise, you just want to know when the work is done, regardless of whether it was successful.</p>
+</blockquote>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>(async () =&gt; {
+  const promises = [
+    Promise.resolve('success'), // succeeds
+    Promise.reject('fails'), // fails
+  ];
+
+  const result = await Promise.allSettled(promises);
+  console.log(result.map(promise =&gt; promise.status));
+  // ['fulfilled', 'rejected']
+})();</code></pre>
+</div>
+</div>
+</p>
+<p>Read more in the <a href="https://v8.dev/features/promise-combinators" rel="nofollow noreferrer">v8 blog post</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>38 votes</b> · by Kamil Kiełczewski · 2020-06-29 · <a href="https://stackoverflow.com/a/62634645">original</a></p><h1>Promise.allSettled</h1>
+<p>Instead of Promise.all use <a href="https://javascript.info/promise-api#promise-allsettled" rel="noreferrer">Promise.allSettled</a> which waits for all promises to settle, regardless of the result</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>let p1 = new Promise(resolve =&gt; resolve("result1"));
+let p2 = new Promise( (resolve,reject) =&gt; reject('some troubles') );
+let p3 = new Promise(resolve =&gt; resolve("result3"));
+
+// It returns info about each promise status and value
+Promise.allSettled([p1,p2,p3]).then(result=&gt; console.log(result));</code></pre>
+</div>
+</div>
+</p>
+<p><a href="https://javascript.info/promise-api#promise-allsettled" rel="noreferrer">Polyfill</a></p>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="false" data-babel="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>if (!Promise.allSettled) {
+  const rejectHandler = reason =&gt; ({ status: 'rejected', reason });
+  const resolveHandler = value =&gt; ({ status: 'fulfilled', value });
+
+  Promise.allSettled = function (promises) {
+    const convertedPromises = promises
+      .map(p =&gt; Promise.resolve(p).then(resolveHandler, rejectHandler));
+    return Promise.all(convertedPromises);
+  };
+}</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>26 votes</b> · by Benny Neugebauer · 2017-01-06 · <a href="https://stackoverflow.com/a/41507806">original</a></p><p>To continue the <code>Promise.all</code> loop (even when a Promise rejects) I wrote a utility function which is called <code>executeAllPromises</code>. This utility function returns an object with <code>results</code> and <code>errors</code>.</p>
+
+<p>The idea is that all Promises you pass to <code>executeAllPromises</code> will be wrapped into a new Promise which will always resolve. The new Promise resolves with an array which has 2 spots. The first spot holds the resolving value (if any)  and the second spot keeps the error (if the wrapped Promise rejects). </p>
+
+<p>As a final step the <code>executeAllPromises</code> accumulates all values of the wrapped promises and returns the final object with an array for <code>results</code> and an array for <code>errors</code>.</p>
+
+<p><strong>Here is the code:</strong></p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function executeAllPromises(promises) {
+  // Wrap all Promises in a Promise that will always "resolve"
+  var resolvingPromises = promises.map(function(promise) {
+    return new Promise(function(resolve) {
+      var payload = new Array(2);
+      promise.then(function(result) {
+          payload[0] = result;
+        })
+        .catch(function(error) {
+          payload[1] = error;
+        })
+        .then(function() {
+          /* 
+           * The wrapped Promise returns an array:
+           * The first position in the array holds the result (if any)
+           * The second position in the array holds the error (if any)
+           */
+          resolve(payload);
+        });
+    });
+  });
+
+  var errors = [];
+  var results = [];
+
+  // Execute all wrapped Promises
+  return Promise.all(resolvingPromises)
+    .then(function(items) {
+      items.forEach(function(payload) {
+        if (payload[1]) {
+          errors.push(payload[1]);
+        } else {
+          results.push(payload[0]);
+        }
+      });
+
+      return {
+        errors: errors,
+        results: results
+      };
+    });
+}
+
+var myPromises = [
+  Promise.resolve(1),
+  Promise.resolve(2),
+  Promise.reject(new Error('3')),
+  Promise.resolve(4),
+  Promise.reject(new Error('5'))
+];
+
+executeAllPromises(myPromises).then(function(items) {
+  // Result
+  var errors = items.errors.map(function(error) {
+    return error.message
+  }).join(',');
+  var results = items.results.join(',');
+  
+  console.log(`Executed all ${myPromises.length} Promises:`);
+  console.log(`— ${items.results.length} Promises were successful: ${results}`);
+  console.log(`— ${items.errors.length} Promises failed: ${errors}`);
+});</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by Herman · 2019-02-14 · <a href="https://stackoverflow.com/a/54699084">original</a></p><p>As @jib said,</p>
+
+<blockquote>
+  <p><code>Promise.all</code> is all or nothing.</p>
+</blockquote>
+
+<p>Though, you can control certain promises that are "allowed" to fail and we would like to proceed to <code>.then</code>.</p>
+
+<p>For example.</p>
+
+<pre><code>  Promise.all([
+    doMustAsyncTask1,
+    doMustAsyncTask2,
+    doOptionalAsyncTask
+    .catch(err =&gt; {
+      if( /* err non-critical */) {
+        return
+      }
+      // if critical then fail
+      throw err
+    })
+  ])
+  .then(([ mustRes1, mustRes2, optionalRes ]) =&gt; {
+    // proceed to work with results
+  })
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 22 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

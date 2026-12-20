@@ -1,0 +1,170 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Send message to specific client with socket.io and node.js</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Send message to specific client with socket.io and node.js</h1>
+<p class="meta"><b>248 votes</b> · asked 2011-01-10 by Rodolfo Palma · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">websocket</span><span class="tag">socket.io</span><span class="tag">server-side</span> · <a href="https://stackoverflow.com/questions/4647348/send-message-to-specific-client-with-socket-io-and-node-js">original on Stack Overflow</a></p>
+<p>I'm working with socket.io and node.js and until now it seems pretty good, but I don't know how to send a message from the server to an specific client, something like this:</p>
+
+<pre><code>client.send(message, receiverSessionId)
+</code></pre>
+
+<p>But neither the <code>.send()</code> nor the <code>.broadcast()</code> methods seem to supply my need.</p>
+
+<p>What I have found as a possible solution, is that the <code>.broadcast()</code> method accepts as a second parameter an array of SessionIds to which not send the message, so I could pass an array with all the SessionIds connected at that moment to the server, except the one I wish send the message, but I feel there must be a better solution.</p>
+
+<p>Any ideas?</p>
+
+<div class="ans acc"><p class="meta"><b>99 votes</b> · ✔ accepted answer · by Ivo Wetzel · 2011-01-10 · <a href="https://stackoverflow.com/a/4647661">original</a></p><p>Well you have to grab the client for that (surprise), you can either go the simple way:</p>
+
+<pre><code>var io = io.listen(server);
+io.clients[sessionID].send()
+</code></pre>
+
+<p>Which may break, I doubt it, but it's always a possibility that <code>io.clients</code> might get changed, so use the above with caution</p>
+
+<p>Or you keep track of the clients yourself, therefore you add them to your own <code>clients</code> object in the <code>connection</code> listener and remove them in the <code>disconnect</code> listener.</p>
+
+<p>I would use the latter one, since depending on your application you might want to have more state on the clients anyway, so something like <code>clients[id] = {conn: clientConnect, data: {...}}</code> might do the job.</p>
+</div>
+<div class="ans"><p class="meta"><b>205 votes</b> · by esamatti · 2012-03-22 · <a href="https://stackoverflow.com/a/9818600">original</a></p><p>Ivo Wetzel's answer doesn't seem to be valid in Socket.io 0.9 anymore.</p>
+
+<p>In short you must now save the <code>socket.id</code> and use <code>io.sockets.socket(savedSocketId).emit(...)</code>  to send messages to it.</p>
+
+<p>This is how I got this working in clustered Node.js server:</p>
+
+<p>First you need to set Redis store as the store so that messages can go cross processes:</p>
+
+<pre><code>var express = require("express");
+var redis = require("redis");
+var sio = require("socket.io");
+
+var client = redis.createClient()
+var app = express.createServer();
+var io = sio.listen(app);
+
+io.set("store", new sio.RedisStore);
+
+
+// In this example we have one master client socket 
+// that receives messages from others.
+
+io.sockets.on('connection', function(socket) {
+
+  // Promote this socket as master
+  socket.on("I'm the master", function() {
+
+    // Save the socket id to Redis so that all processes can access it.
+    client.set("mastersocket", socket.id, function(err) {
+      if (err) throw err;
+      console.log("Master socket is now" + socket.id);
+    });
+  });
+
+  socket.on("message to master", function(msg) {
+
+    // Fetch the socket id from Redis
+    client.get("mastersocket", function(err, socketId) {
+      if (err) throw err;
+      io.sockets.socket(socketId).emit(msg);
+    });
+  });
+
+});
+</code></pre>
+
+<p>I omitted the clustering code here, because it makes this more cluttered, but it's trivial to add. Just add everything to the worker code. More docs here <a href="http://nodejs.org/api/cluster.html" rel="noreferrer">http://nodejs.org/api/cluster.html</a></p>
+</div>
+<div class="ans"><p class="meta"><b>151 votes</b> · by Matic Kogovšek · 2014-12-03 · <a href="https://stackoverflow.com/a/27270604">original</a></p><p>For your convenience, each socket automatically joins a room identified by its id (see Socket#id). This makes it easy to broadcast messages to other sockets:</p>
+<pre class="lang-js prettyprint-override"><code>io.on(&quot;connection&quot;, (socket) =&gt; {
+  socket.on(&quot;say to someone&quot;, (id, msg) =&gt; {
+    // send a private message to the socket with the given id
+    socket.to(id).emit(&quot;my message&quot;, msg);
+  });
+});
+</code></pre>
+<p>docs: <a href="https://socket.io/docs/v4/server-api/#socketjoinroom" rel="nofollow noreferrer">https://socket.io/docs/v4/server-api/#socketjoinroom</a></p>
+</div>
+<div class="ans"><p class="meta"><b>104 votes</b> · by Lucio Paiva · 2014-06-15 · <a href="https://stackoverflow.com/a/24232050">original</a></p><h1>The simplest, most elegant way</h1>
+<p><em>verified working with socket.io v3.1.1</em></p>
+<p>It's as easy as:</p>
+<pre><code>client.emit(&quot;your message&quot;);
+</code></pre>
+<p>And that's it. Ok, but how does it work?</p>
+<h2>Minimal working example</h2>
+<p>Here's an example of a simple client-server interaction where each client regularly receives a message containing a sequence number. There is a unique sequence for each client and that's where the <em>&quot;I need to send a message to a particular client&quot;</em> comes into play.</p>
+<h3>Server</h3>
+<p><code>server.js</code></p>
+<pre class="lang-js prettyprint-override"><code>const
+    {Server} = require(&quot;socket.io&quot;),
+    server = new Server(8000);
+
+let
+    sequenceNumberByClient = new Map();
+
+// event fired every time a new client connects:
+server.on(&quot;connection&quot;, (socket) =&gt; {
+    console.info(`Client connected [id=${socket.id}]`);
+    // initialize this client's sequence number
+    sequenceNumberByClient.set(socket, 1);
+
+    // when socket disconnects, remove it from the list:
+    socket.on(&quot;disconnect&quot;, () =&gt; {
+        sequenceNumberByClient.delete(socket);
+        console.info(`Client gone [id=${socket.id}]`);
+    });
+});
+
+// sends each client its current sequence number
+setInterval(() =&gt; {
+    for (const [client, sequenceNumber] of sequenceNumberByClient.entries()) {
+        client.emit(&quot;seq-num&quot;, sequenceNumber);
+        sequenceNumberByClient.set(client, sequenceNumber + 1);
+    }
+}, 1000);
+</code></pre>
+<p>The server starts listening on port 8000 for incoming connections. As soon as a new connection is established, that client is added to a map that keeps track of its sequence number. The server also listens for the <code>disconnect</code> event to remove the client from the map when it leaves.</p>
+<p>Each and every second, a timer is fired. When it does, the server walks through the map and sends a message to every client with their current sequence number, incrementing it right after. That's all that is to it. Easy peasy.</p>
+<h3>Client</h3>
+<p>The client part is even simpler. It just connects to the server and listens for the <code>seq-num</code> message, printing it to the console every time it arrives.</p>
+<p><code>client.js</code></p>
+<pre class="lang-js prettyprint-override"><code>const
+    io = require(&quot;socket.io-client&quot;),
+    ioClient = io.connect(&quot;http://localhost:8000&quot;);
+
+ioClient.on(&quot;seq-num&quot;, (msg) =&gt; console.info(msg));
+</code></pre>
+<h2>Running the example</h2>
+<p>Install the required libraries:</p>
+<pre><code>npm install socket.io@3.1.1 socket.io-client@3.1.1
+</code></pre>
+<p>Run the server:</p>
+<pre><code>node server
+</code></pre>
+<p>Open other terminal windows and spawn as many clients as you want by running:</p>
+<pre><code>node client
+</code></pre>
+<p><em>I have also prepared a gist with the full code <a href="https://gist.github.com/luciopaiva/e6f60bd6e156714f0c5505c2be8e06d8" rel="noreferrer">here</a>.</em></p>
+</div>
+<div class="ans"><p class="meta"><b>42 votes</b> · by PHPthinking · 2014-10-29 · <a href="https://stackoverflow.com/a/26643788">original</a></p><p>In 1.0 you should use:</p>
+
+<pre><code>io.sockets.connected[socketid].emit();
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>42 votes</b> · by DecoderNT · 2016-06-25 · <a href="https://stackoverflow.com/a/38026094">original</a></p><p>You can use</p>
+
+<p>//send message only to sender-client</p>
+
+<p><code>socket.emit('message', 'check this');</code></p>
+
+<p>//or you can send to all listeners including the sender</p>
+
+<p><code>io.emit('message', 'check this');</code></p>
+
+<p>//send to all listeners except the sender</p>
+
+<p><code>socket.broadcast.emit('message', 'this is a message');</code></p>
+
+<p>//or you can send it to a room</p>
+
+<p><code>socket.broadcast.to('chatroom').emit('message', 'this is the message to all');</code></p>
+</div>
+<p class="meta">Showing 6 of 13 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

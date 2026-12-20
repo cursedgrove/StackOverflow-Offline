@@ -1,0 +1,135 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Delete Author form</title><link rel="stylesheet" href="../../../../../../style.css"></head><body data-root="../../../../../../" data-section="course" data-tree="course" data-path="extensions/server-side/express_nodejs/forms/delete_author_form"><main><h1>Delete Author form</h1><p>This subarticle shows how to define a page to delete <code>Author</code> objects.</p>
+<p>As discussed in the <a href="../index.html#form_design">form design</a> section, our strategy will be to only allow deletion of objects that are not referenced by other objects (in this case that means we won't allow an <code>Author</code> to be deleted if it is referenced by a <code>Book</code>).
+In terms of implementation this means that the form needs to confirm that there are no associated books before the author is deleted.
+If there are associated books, it should display them, and state that they must be deleted before the <code>Author</code> object can be deleted.</p>
+<h2 id="controllerget_route">Controller—get route</h2>
+<p>Open <strong>controllers/authorController.js</strong>. Find the exported <code>authorDeleteGet()</code> controller method and replace it with the following code.</p>
+<pre><code class="language-js">// Display Author delete form on GET.
+export const authorDeleteGet = async (req, res, next) =&gt; {
+  // Get details of author and all their books (in parallel)
+  const [author, allBooksByAuthor] = await Promise.all([
+    Author.findById(req.params.id).exec(),
+    Book.find({ author: req.params.id }, &quot;title summary&quot;).exec(),
+  ]);
+
+  if (author === null) {
+    // No results.
+    res.redirect(&quot;/catalog/authors&quot;);
+    return;
+  }
+
+  res.render(&quot;author_delete&quot;, {
+    title: &quot;Delete Author&quot;,
+    author,
+    author_books: allBooksByAuthor,
+  });
+};
+</code></pre>
+<p>The controller gets the id of the <code>Author</code> instance to be deleted from the URL parameter (<code>req.params.id</code>).
+It uses <code>await</code> on the promise returned by <code>Promise.all()</code> to asynchronously wait on the specified author record and all associated books (in parallel).
+When both operations have completed it renders the <strong>author_delete.pug</strong> view, passing variables for the <code>title</code>, <code>author</code>, and <code>author_books</code>.</p>
+<blockquote>
+<p><strong>Note:</strong>
+If <code>findById()</code> returns no results the author is not in the database.
+In this case there is nothing to delete, so we immediately redirect to the list of all authors.</p>
+<pre><code class="language-js">if (author === null) {
+  // No results.
+  res.redirect(&quot;/catalog/authors&quot;);
+  return;
+}
+</code></pre>
+</blockquote>
+<h2 id="controllerpost_route">Controller—post route</h2>
+<p>Find the exported <code>authorDeletePost()</code> controller method, and replace it with the following code.</p>
+<pre><code class="language-js">// Handle Author delete on POST.
+export const authorDeletePost = async (req, res, next) =&gt; {
+  // Get details of author and all their books (in parallel)
+  const [author, allBooksByAuthor] = await Promise.all([
+    Author.findById(req.params.id).exec(),
+    Book.find({ author: req.params.id }, &quot;title summary&quot;).exec(),
+  ]);
+
+  if (allBooksByAuthor.length &gt; 0) {
+    // Author has books. Render in same way as for GET route.
+    res.render(&quot;author_delete&quot;, {
+      title: &quot;Delete Author&quot;,
+      author,
+      author_books: allBooksByAuthor,
+    });
+    return;
+  }
+  // Author has no books. Delete object and redirect to the list of authors.
+  await Author.findByIdAndDelete(req.params.id);
+  res.redirect(&quot;/catalog/authors&quot;);
+};
+</code></pre>
+<p>First we get the author and their associated books in the same way as for the <code>GET</code> route, using the id from the URL.
+If there are no books then we delete the author object and redirect to the list of all authors.
+If there are still books then we just re-render the form, passing in the author and list of books to be deleted.</p>
+<blockquote>
+<p><strong>Note:</strong>
+We could check if the call to <code>findById()</code> returns any result, and if not, immediately render the list of all authors.
+We've left the code as it is above for brevity (it will still return the list of authors if the id is not found, but this will happen after <code>findByIdAndDelete()</code>).</p>
+</blockquote>
+<h2 id="view">View</h2>
+<p>Create <strong>views/author_delete.pug</strong> and paste in the text below.</p>
+<pre><code class="language-pug">extends layout
+
+block content
+
+  h1 #{title}: #{author.name}
+  p= author.lifespan
+
+  if author_books.length
+
+    p #[strong Delete the following books before attempting to delete this author.]
+    div(style='margin-left:20px;margin-top:20px')
+      h4 Books
+      dl
+        each book in author_books
+          dt
+            a(href=book.url) #{book.title}
+          dd #{book.summary}
+
+  else
+    p Do you really want to delete this Author?
+
+    form(method='POST')
+      button.btn.btn-primary(type='submit') Delete
+</code></pre>
+<p>The view extends the layout template, overriding the block named <code>content</code>. At the top it displays the author details.
+It then includes a conditional statement based on the number of <strong><code>author_books</code></strong> (the <code>if</code> and <code>else</code> clauses).</p>
+<ul>
+<li>If there <em>are</em> books associated with the author then the page lists the books and states that these must be deleted before this <code>Author</code> may be deleted.</li>
+<li>If there <em>are no</em> books then the page displays a confirmation prompt.</li>
+<li>If the <strong>Delete</strong> button is clicked then the form sends a <code>POST</code> request to the same URL, which includes the author id, and that author's record will be deleted.</li>
+</ul>
+<h2 id="add_a_delete_control">Add a delete control</h2>
+<p>Next we will add a <strong>Delete</strong> control to the <em>Author detail</em> view (the detail page is a good place from which to delete a record).</p>
+<blockquote>
+<p><strong>Note:</strong>
+In a full implementation the control would be made visible only to authorized users.
+However at this point we haven't got an authorization system in place!</p>
+</blockquote>
+<p>Open the <strong>author_detail.pug</strong> view and add the following lines at the end of <code>block content</code> (they're indented two spaces to match the rest of the block).</p>
+<pre><code class="language-pug">  hr
+  p
+    a(href=author.url+'/delete') Delete author
+</code></pre>
+<p>The control should now appear as a link, as shown below on the <em>Author detail</em> page.</p>
+<p><img src="locallibary_express_author_detail_delete.png" alt="The Author details section of the Local library application. The left column has a vertical navigation bar. The right section contains the author details with a heading that has the Author's name followed by the life dates of the author and lists the books written by the author below it. There is a link labeled 'Delete author' at the bottom." /></p>
+<h2 id="what_does_it_look_like">What does it look like?</h2>
+<p>Run the application and open your browser to <code>http://localhost:3000/</code>.
+Then select the <em>All authors</em> link, and then select a particular author. Finally select the <em>Delete author</em> link.</p>
+<p>If the author has no books, you'll be presented with a page like this.
+After pressing delete, the server will delete the author and redirect to the author list.</p>
+<p><img src="locallibary_express_author_delete_nobooks.png" alt="The Delete Author section of the Local library application of an author who does not have any books. The left column has a vertical navigation bar. The right section contains the author's name and life dates. There is the question &quot;Do you really want to delete this author&quot; with a button labeled 'Delete'." /></p>
+<p>If the author does have books, then you'll be presented with a view like the following.
+You can then delete the books from their detail pages (once that code is implemented!).</p>
+<p><img src="locallibary_express_author_delete_withbooks.png" alt="The Delete Author section of the Local library application of an author who does have books under his name. The section contains the author's name and life dates of the author. There is a statement that reads &quot;Delete the following books before attempting to delete this author&quot; followed by the author's books. The list includes the titles of each book, as links, followed by a brief description in plain text." /></p>
+<blockquote>
+<p><strong>Note:</strong>
+The other pages for deleting objects can be implemented in much the same way.
+We've left that as a challenge.</p>
+</blockquote>
+<hr><p class="meta">“Delete Author form” by <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/Express_Nodejs/forms/Delete_author_form/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/Express_Nodejs/forms/Delete_author_form">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../../../nav-course.js"></script><script src="../../../../../../site.js"></script></body></html>

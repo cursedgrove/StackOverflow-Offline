@@ -1,0 +1,81 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Adding context menu item on a non-persistent background script?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/navbars-and-menus.html">Navbars and menus</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Adding context menu item on a non-persistent background script?</h1>
+<p class="meta"><b>15 votes</b> · asked 2014-10-07 by Zhianc · <span class="tag">javascript</span><span class="tag">google-chrome</span><span class="tag">google-chrome-extension</span> · <a href="https://stackoverflow.com/questions/26245888/adding-context-menu-item-on-a-non-persistent-background-script">original on Stack Overflow</a></p>
+<p>I am adding a context menu item from a <strong>non-persistent</strong> background script using:</p>
+
+<pre><code>chrome.contextMenus.create({
+  title: 'Get Code',
+  id: 'myUniqueIdForThisExtension123',
+  contexts: ['all'],
+  onclick: onClickHandler
+});
+
+function onClickHandler() {}
+</code></pre>
+
+<p>The <a href="https://developer.chrome.com/extensions/contextMenus" rel="noreferrer">documentation</a> simply states: </p>
+
+<blockquote>
+  <p>The unique ID to assign to this item. Mandatory for event pages. Cannot be the same as another ID for this extension.</p>
+</blockquote>
+
+<p>So I added a unique ID, but I still cannot make it work. Nothing new inserted on the context menu.</p>
+
+<div class="ans acc"><p class="meta"><b>37 votes</b> · ✔ accepted answer · by Marco Bonelli · 2014-10-07 · <a href="https://stackoverflow.com/a/26246735">original</a></p><p>You are saying you've got a non-persistent background page, so you should have a <code>manifest.json</code> file that looks like this:</p>
+<pre><code>{
+    &quot;manifest_version&quot;: 2,
+
+    &quot;name&quot;: &quot;My extension&quot;,
+    &quot;description&quot;: &quot;My description&quot;,
+    &quot;version&quot;: &quot;1&quot;,
+    
+    &quot;permissions&quot;: [&quot;contextMenus&quot;],
+    &quot;background&quot;: {
+        &quot;persistent&quot;: false,
+        &quot;scripts&quot;: [
+            &quot;/background.js&quot;
+        ] 
+    }
+}
+</code></pre>
+<p>Now, since you've got a non-persistent background page, you have to use the right listeners to &quot;wake it up&quot; when you need to use the context menu.</p>
+<p>Quoting from the <a href="http://web.archive.org/web/20140302025634/https://developer.chrome.com/extensions/event_pages" rel="nofollow noreferrer">official documentation</a> (NOTE: this link points to an archived copy of the documentation from 2014 and is outdated):</p>
+<blockquote>
+<p>Best practices when using event pages:</p>
+<p>[...]</p>
+<ol start="7">
+<li>If you're using the context menus API, pass a string id parameter to <code>contextMenus.create</code>, and use the <strong><a href="https://developer.chrome.com/extensions/contextMenus#event-onClicked" rel="nofollow noreferrer"><code>contextMenus.onClicked</code></a> callback instead of an <code>onclick</code></strong> parameter to <code>contextMenus.create</code>.</li>
+</ol>
+</blockquote>
+<p>So, simply, your error is using the <code>onclick</code> parameter instead of the <code>contextMenus.onClicked.addListener()</code> method in your <code>background.js</code>.</p>
+<h2>Solution</h2>
+<p>I already said that you should use the <code>onClicked</code> event, but I would like to add that, referring to <a href="https://stackoverflow.com/a/27251743/3889449">x a's answer</a>:</p>
+<blockquote>
+<p><strong>You should register a context menu via <code>contextMenus.create</code> in the event handler of <a href="https://developer.chrome.com/extensions/runtime#event-onInstalled" rel="nofollow noreferrer"><code>runtime.onInstalled</code></a></strong>, as these context menu registrations persist anyway.</p>
+</blockquote>
+<p>So simply, given that once created the context menus persist in your extension, it's best practice to only define them a single time: when your extension is installed (or updated), and add the listener each time the background page is loaded.</p>
+<pre><code>chrome.runtime.onInstalled.addListener(function() {
+    chrome.contextMenus.create({
+        title: 'My menu',
+        id: 'menu1', // you'll use this in the handler function to identify this context menu item
+        contexts: ['all'],
+    });
+});
+
+chrome.contextMenus.onClicked.addListener(function(info, tab) {
+    if (info.menuItemId === &quot;menu1&quot;) { // here's where you'll need the ID
+        // do something
+    }
+});
+</code></pre>
+<p>That's what you need to create a context menu in an event page, as shown in the <strong><a href="https://developer.chrome.com/extensions/contextMenus" rel="nofollow noreferrer">documentation page</a></strong> of the <code>chrome.contextMenus</code> API.</p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by x a · 2014-12-02 · <a href="https://stackoverflow.com/a/27251743">original</a></p><p>Ammending what Marco Bonelli <a href="https://stackoverflow.com/a/26246735/2439834">wrote</a>:</p>
+
+<p>If you want to use an <em>event page</em> or a <em>non-persistent background page</em>, as you call it, you should register a context menu via <code>contextMenus.create</code> in the event handler of <code>runtime.onInstalled</code>, as these context menu registrations ”persist“ anyway.</p>
+
+<p>You have to add the listener-function for the <code>contextMenus.onClicked</code> event every time the <em>event page</em> gets reloaded, though, as the registration of your <em>wish</em> to listen on that event persists, while the <em>handler</em> callback itself does <em>not</em>.</p>
+
+<p>So to do it right™, register your context-menu-to-be from <code>runtime.onInstalled</code>, but set the event handler callback itself using <code>contextMenus.onClicked.addListener</code> from top level or other code, that is guaranteed to be executed each time the <em>event page</em> loads.<sup>[<a href="http://developer.chrome.com/extensions/event_pages.html" rel="noreferrer" title="Chrome extensions documentation">1</a>]</sup></p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,125 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bootstrap Modal Backdrop Remaining</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/popups-and-modals.html">Popups and modals</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Bootstrap Modal Backdrop Remaining</h1>
+<p class="meta"><b>93 votes</b> · asked 2014-02-26 by Patrick · <span class="tag">javascript</span><span class="tag">twitter-bootstrap-3</span> · <a href="https://stackoverflow.com/questions/22056147/bootstrap-modal-backdrop-remaining">original on Stack Overflow</a></p>
+<p>I am showing a Bootstrap modal window for loading when performing AJAX calls. I broadcast a "progress.init" event when the loading modal should show and a "progress.finish" when I want the modal to hide. There are certain conditions where the modal is hidden very quickly after being shown, causing the modal backdrop to remain on the screen. Subsequent calls to hiding the element do not remove the backdrop. I also can't simply remove all backdrops as other modal windows might be displaying over the loading window. I have put together a <a href="http://jsfiddle.net/4tKtQ/" rel="noreferrer">jsfiddle</a> demonstrating the problem with simply calling the modal function (instead of triggering events).</p>
+
+<pre><code>var loadingModal = $("#loadingModal");
+
+$("#btnShow").click(function () {
+   loadingModal.modal("show");
+    //hide after 3 seconds
+    setTimeout(function () {
+        loadingModal.modal("hide");
+    }, 3000);
+});
+
+$("#btnProblem").click(function () {
+   //simulate a loading screen finishing fast, followed by another loading screen
+    loadingModal.modal("show");
+    loadingModal.modal("hide");
+    loadingModal.modal("show");
+
+    //Again simulate 3 seconds
+    setTimeout(function () {
+        loadingModal.modal("hide");
+    }, 3000);
+});
+</code></pre>
+
+<p>And the HTML:</p>
+
+<pre><code>&lt;div id="loadingModal" class="modal fade"&gt;
+  &lt;div class="modal-dialog"&gt;
+    &lt;div class="modal-content"&gt;
+      &lt;div class="modal-body"&gt;
+        &lt;p&gt;Loading...&lt;/p&gt;
+      &lt;/div&gt;
+    &lt;/div&gt;
+  &lt;/div&gt;
+&lt;/div&gt;
+&lt;button id="btnShow"&gt;Show Loading&lt;/button&gt;
+&lt;button id="btnProblem"&gt;Cause show/hide problem&lt;/button&gt;
+</code></pre>
+
+<p>Ideally, I would like to resolve this without waiting a specified time before calling modal("hide"). In other words, I want to try to avoid something like:</p>
+
+<pre><code>elem.on("progress.finish", function () {
+    window.setTimeout(loadingModal.modal("hide");
+}, 750);
+</code></pre>
+
+<p>I have also tried subscribing to the hidden.bs.modal and shown.bs.modal events from bootstrap to try to show/hide the element if it needs to be, but may be going about this wrong... Any ideas to allow this modal to show/hide?</p>
+
+<div class="ans acc"><p class="meta"><b>88 votes</b> · ✔ accepted answer · by Patrick · 2014-02-28 · <a href="https://stackoverflow.com/a/22101894">original</a></p><p>Just in case anybody else runs into a similar issue: I found taking the class "fade" off of the modal will prevent this backdrop from sticking to the screen even after the modal is hidden. It appears to be a bug in the bootstrap.js for modals.</p>
+
+<p>Another (while keeping the fade effects) would be to replace the call to jQueryElement.modal with your own custom javascript that adds the "in" class, sets display: block, and add a backdrop when showing, then to perform the opposite operations when you want to hide the modal.</p>
+
+<p>Simply removing fade was sufficient for my project.</p>
+</div>
+<div class="ans"><p class="meta"><b>128 votes</b> · by Gampesh · 2015-12-11 · <a href="https://stackoverflow.com/a/34237186">original</a></p><p>If after modal hide, faded background is remained and does not let you click any where you can forcefully remove those by using below piece of code.</p>
+<p>First hide (all) your modal div elements.</p>
+<pre><code>$('.modal').modal('hide');
+</code></pre>
+<p>Secondly remove 'modal-open' class from body and '.modal-backdrop' at the end of the page.</p>
+<pre><code>$('body').removeClass('modal-open');
+$('.modal-backdrop').remove();
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>45 votes</b> · by user2443343 · 2015-07-28 · <a href="https://stackoverflow.com/a/31680566">original</a></p><p>Just in case anybody else runs into a similar issue: I kept the fade, but just added <code>data-dismiss="modal"</code> to the save button. Works for me.</p>
+</div>
+<div class="ans"><p class="meta"><b>39 votes</b> · by JibstaMan · 2016-01-07 · <a href="https://stackoverflow.com/a/34665045">original</a></p><p>The problem is that bootstrap removes the backdrop asynchronously. So when you call <code>hide</code> and <code>show</code> quickly after each other, the backdrop isn't removed.</p>
+
+<p>The solution (as you've mentioned) is to wait for the modal to have been hidden completely, using the <code>'hidden.bs.modal'</code> event. Use jQuery <a href="http://api.jquery.com/one/" rel="noreferrer">one</a> to only perform the callback once. I've forked your <a href="http://jsfiddle.net/JibstaMan/n5sz4jzo/" rel="noreferrer">jsfiddle</a> to show how this would work. </p>
+
+<pre><code>// wait for the backdrop to be removed nicely.
+loadingModal.one('hidden.bs.modal', function()
+{
+    loadingModal.modal("show");
+
+    //Again simulate 3 seconds
+    setTimeout(function () {
+        loadingModal.modal("hide");
+    }, 3000);
+});
+// hide for the first time, after binding to the hidden event.
+loadingModal.modal("hide");
+</code></pre>
+
+<p>Looking through the code in Bootstrap:</p>
+
+<p><a href="https://github.com/twbs/bootstrap/blob/cf3f8e0d580888ec9459270ed67dc86c13f5b41a/js/modal.js#L132-L136" rel="noreferrer">This is what makes hiding the modal asynchronous</a>:</p>
+
+<pre><code>$.support.transition &amp;&amp; this.$element.hasClass('fade') ?
+    this.$element
+        .one('bsTransitionEnd', $.proxy(this.hideModal, this))
+        .emulateTransitionEnd(Modal.TRANSITION_DURATION) :
+    this.hideModal()
+</code></pre>
+
+<p>This checks whether transitions are supported and the <code>fade</code> class is included on the modal. When both are <code>true</code>, it waits for the fade effect to complete, before hiding the modal. This waiting <a href="https://github.com/twbs/bootstrap/blob/cf3f8e0d580888ec9459270ed67dc86c13f5b41a/js/modal.js#L226-L230" rel="noreferrer">happens again</a> before <a href="https://github.com/twbs/bootstrap/blob/cf3f8e0d580888ec9459270ed67dc86c13f5b41a/js/modal.js#L223" rel="noreferrer">removing the backdrop</a>.</p>
+
+<p>This is why removing the fade class will make hiding the modal synchronous (no more waiting for CSS fade effect to complete) and why the solution by reznic works.</p>
+
+<p><a href="https://github.com/twbs/bootstrap/blob/cf3f8e0d580888ec9459270ed67dc86c13f5b41a/js/modal.js#L189" rel="noreferrer">This check</a> determines whether to add or remove the backdrop. <a href="https://github.com/twbs/bootstrap/blob/cf3f8e0d580888ec9459270ed67dc86c13f5b41a/js/modal.js#L59" rel="noreferrer"><code>isShown = true</code> is performed synchronously</a>. When you call <code>hide</code> and <code>show</code> quickly after each other,  <code>isShown</code> becomes <code>true</code> and the check adds a backdrop, instead of removing the previous one, creating the problem you're having.</p>
+</div>
+<div class="ans"><p class="meta"><b>35 votes</b> · by DIG · 2015-05-29 · <a href="https://stackoverflow.com/a/30535905">original</a></p><p>Workaround is to hide the backdrop entirely if you don't need one like this:
+data-backdrop=""</p>
+
+<pre><code>&lt;div class="modal fade preview-modal" data-backdrop="" id="preview-modal"  role="dialog" aria-labelledby="preview-modal" aria-hidden="true"&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by Aakash · 2016-06-19 · <a href="https://stackoverflow.com/a/37916303">original</a></p><p>This is what worked for me - </p>
+
+<p>When the <code>hidden.bs.modal</code> event is fired, <code>jQuery</code>'s <code>.remove()</code> function can remove the element that has <code>.modal-backdrop</code> class.  So each time the modal is closed, the <em>modal-backdrop</em> will be <em>removed</em>.</p>
+
+<pre><code>//setting callback function for 'hidden.bs.modal' event
+$('#modal').on('hidden.bs.modal', function(){
+  //remove the backdrop
+  $('.modal-backdrop').remove();
+})
+</code></pre>
+
+<p>Good Luck.</p>
+</div>
+<p class="meta">Showing 6 of 32 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

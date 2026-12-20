@@ -1,0 +1,121 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to manage a redirect request after a jQuery Ajax call</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to manage a redirect request after a jQuery Ajax call</h1>
+<p class="meta"><b>1541 votes</b> · asked 2008-10-13 by Elliot Vargas · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">ajax</span><span class="tag">http-redirect</span> · <a href="https://stackoverflow.com/questions/199099/how-to-manage-a-redirect-request-after-a-jquery-ajax-call">original on Stack Overflow</a></p>
+<p>I'm using <code>$.post()</code> to call a servlet using Ajax and then using the resulting HTML fragment to replace a <code>div</code> element in the user's current page. However, if the session times out, the server sends a redirect directive to send the user to the login page. In this case, jQuery is replacing the <code>div</code> element with the contents of the login page, forcing the user's eyes to witness a rare scene indeed. </p>
+
+<p>How can I manage a redirect directive from an Ajax call with jQuery 1.2.6?</p>
+
+<div class="ans acc"><p class="meta"><b>106 votes</b> · ✔ accepted answer · by Elliot Vargas · 2009-01-27 · <a href="https://stackoverflow.com/a/484541">original</a></p><p>The solution that was eventually implemented was to use a wrapper for the callback function of the Ajax call and in this wrapper check for the existence of a specific element on the returned HTML chunk. If the element was found then the wrapper executed a redirection. If not, the wrapper forwarded the call to the actual callback function. </p>
+
+<p>For example, our wrapper function was something like:</p>
+
+<pre><code>function cbWrapper(data, funct){
+    if($("#myForm", data).length &gt; 0)
+        top.location.href="login.htm";//redirection
+    else
+        funct(data);
+}
+</code></pre>
+
+<p>Then, when making the Ajax call we used something like:</p>
+
+<pre><code>$.post("myAjaxHandler", 
+       {
+        param1: foo,
+        param2: bar
+       },
+       function(data){
+           cbWrapper(data, myActualCB);
+       }, 
+       "html"
+);
+</code></pre>
+
+<p>This worked for us because all Ajax calls always returned HTML inside a DIV element that we use to replace a piece of the page. Also, we only needed to redirect to the login page.</p>
+</div>
+<div class="ans"><p class="meta"><b>767 votes</b> · by Steg · 2009-10-07 · <a href="https://stackoverflow.com/a/1534662">original</a></p><p>I read this question and implemented the approach that has been stated regarding setting the response <em>HTTP status code</em> to 278 in order to avoid the browser transparently handling the redirects. Even though this worked, I was a little dissatisfied as it is a bit of a hack.</p>
+
+<p>After more digging around, I ditched this approach and used <a href="http://en.wikipedia.org/wiki/JSON" rel="noreferrer">JSON</a>. In this case, all responses to AJAX requests have the <em>status code</em> 200 and the body of the response contains a JSON object that is constructed on the server. The JavaScript on the client can then use the JSON object to decide what it needs to do.</p>
+
+<p>I had a similar problem to yours. I perform an AJAX request that has 2 possible responses: one that <em>redirects</em> the browser to a new page and one that <em>replaces</em> an existing HTML form on the current page with a new one. The jQuery code to do this looks something like:</p>
+
+<pre><code>$.ajax({
+    type: "POST",
+    url: reqUrl,
+    data: reqBody,
+    dataType: "json",
+    success: function(data, textStatus) {
+        if (data.redirect) {
+            // data.redirect contains the string URL to redirect to
+            window.location.href = data.redirect;
+        } else {
+            // data.form contains the HTML for the replacement form
+            $("#myform").replaceWith(data.form);
+        }
+    }
+});
+</code></pre>
+
+<p>The JSON object "data" is constructed on the server to have 2 members: <code>data.redirect</code> and <code>data.form</code>. I found this approach to be much better.</p>
+</div>
+<div class="ans"><p class="meta"><b>270 votes</b> · by SuperG · 2009-02-23 · <a href="https://stackoverflow.com/a/579895">original</a></p><p>I solved this issue by:</p>
+
+<ol>
+<li><p>Adding a custom header to the response:</p>
+
+<pre><code>public ActionResult Index(){
+    if (!HttpContext.User.Identity.IsAuthenticated)
+    {
+        HttpContext.Response.AddHeader("REQUIRES_AUTH","1");
+    }
+    return View();
+}
+</code></pre></li>
+<li><p>Binding a JavaScript function to the <a href="http://api.jquery.com/ajaxsuccess/" rel="noreferrer"><code>ajaxSuccess</code></a> event and checking to see if the header exists:</p>
+
+<pre><code>$(document).ajaxSuccess(function(event, request, settings) {
+    if (request.getResponseHeader('REQUIRES_AUTH') === '1') {
+       window.location = '/';
+    }
+});
+</code></pre></li>
+</ol>
+</div>
+<div class="ans"><p class="meta"><b>126 votes</b> · by Thomas Hansen · 2008-11-20 · <a href="https://stackoverflow.com/a/304654">original</a></p><p>No browsers handle 301 and 302 responses correctly. And in fact the standard even says they should handle them "transparently" which is a MASSIVE headache for Ajax Library vendors. In <a href="http://code.google.com/p/ra-ajax/" rel="noreferrer">Ra-Ajax</a> we were forced into using HTTP response status code 278 (just some "unused" success code) to handle transparently redirects from the server...</p>
+
+<p>This really annoys me, and if someone here have some "pull" in W3C I would appreciate that you could let W3C <em>know</em> that we really need to handle 301 and 302 codes ourselves...! ;)</p>
+</div>
+<div class="ans"><p class="meta"><b>77 votes</b> · by BrianY · 2011-08-23 · <a href="https://stackoverflow.com/a/7166385">original</a></p><p>I like Timmerz's method with a slight twist of lemon. If you ever get returned <strong>contentType</strong> of <strong>text/html</strong> when you're expecting <strong>JSON</strong>, you are most likely being redirected. In my case, I just simply reload the page, and it gets redirected to the login page. Oh, and check that the jqXHR status is 200, which seems silly, because you are in the error function, right? Otherwise, legitimate error cases will force an iterative reload (oops)</p>
+
+<pre><code>$.ajax(
+   error:  function (jqXHR, timeout, message) {
+    var contentType = jqXHR.getResponseHeader("Content-Type");
+    if (jqXHR.status === 200 &amp;&amp; contentType.toLowerCase().indexOf("text/html") &gt;= 0) {
+        // assume that our login has expired - reload our current page
+        window.location.reload();
+    }
+
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>59 votes</b> · by Till · 2008-10-13 · <a href="https://stackoverflow.com/a/199156">original</a></p><p>Use the low-level <code>$.ajax()</code> call:</p>
+
+<pre><code>$.ajax({
+  url: "/yourservlet",
+  data: { },
+  complete: function(xmlHttp) {
+    // xmlHttp is a XMLHttpRquest object
+    alert(xmlHttp.status);
+  }
+});
+</code></pre>
+
+<p>Try this for a redirect:</p>
+
+<pre><code>if (xmlHttp.code != 200) {
+  top.location.href = '/some/other/page';
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 34 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

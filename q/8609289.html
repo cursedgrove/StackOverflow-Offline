@@ -1,0 +1,210 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Convert a binary NodeJS Buffer to JavaScript ArrayBuffer</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Convert a binary NodeJS Buffer to JavaScript ArrayBuffer</h1>
+<p class="meta"><b>245 votes</b> · asked 2011-12-22 by Drake Amara · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">binary</span><span class="tag">buffer</span><span class="tag">arraybuffer</span> · <a href="https://stackoverflow.com/questions/8609289/convert-a-binary-nodejs-buffer-to-javascript-arraybuffer">original on Stack Overflow</a></p>
+<p>How can I convert a NodeJS binary buffer into a JavaScript ArrayBuffer?</p>
+
+<div class="ans"><p class="meta"><b>255 votes</b> · by Martin Thomson · 2012-08-23 · <a href="https://stackoverflow.com/a/12101012">original</a></p><p><a href="https://nodejs.org/docs/latest/api/buffer.html#buffer_buffers_and_typedarray" rel="noreferrer">Instances of <code>Buffer</code> are also instances of <code>Uint8Array</code></a> in node.js 4.x and higher.  Thus, the most efficient solution is to access the buffer's own <code>.buffer</code> property directly, as per <a href="https://stackoverflow.com/a/31394257/1375574">https://stackoverflow.com/a/31394257/1375574</a>.  The Buffer constructor also takes an ArrayBufferView argument if you need to go the other direction.</p>
+<p>Note that this will not create a copy, which means that writes to any ArrayBufferView will write through to the original Buffer instance.</p>
+<hr>
+In older versions, node.js has both ArrayBuffer as part of v8, but the Buffer class provides a more flexible API.  In order to read or write to an ArrayBuffer, you only need to create a view and copy across.
+<p>From Buffer to ArrayBuffer:</p>
+<pre><code>function toArrayBuffer(buffer) {
+  const arrayBuffer = new ArrayBuffer(buffer.length);
+  const view = new Uint8Array(arrayBuffer);
+  for (let i = 0; i &lt; buffer.length; ++i) {
+    view[i] = buffer[i];
+  }
+  return arrayBuffer;
+}
+</code></pre>
+<p>From ArrayBuffer to Buffer:</p>
+<pre><code>function toBuffer(arrayBuffer) {
+  const buffer = Buffer.alloc(arrayBuffer.byteLength);
+  const view = new Uint8Array(arrayBuffer);
+  for (let i = 0; i &lt; buffer.length; ++i) {
+    buffer[i] = view[i];
+  }
+  return buffer;
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>126 votes</b> · by kraag22 · 2013-06-12 · <a href="https://stackoverflow.com/a/17064149">original</a></p><p>To go the opposite way (from ArrayBuffer to Buffer):</p>
+<pre><code>var buffer = Buffer.from( new Uint8Array(arrayBuffer) );
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>108 votes</b> · by ZachB · 2015-07-13 · <a href="https://stackoverflow.com/a/31394257">original</a></p><h3>No dependencies, fastest, Node.js 4.x and later</h3>
+
+<p><code>Buffer</code>s are <code>Uint8Array</code>s, so you just need to slice (copy) its region of the backing <code>ArrayBuffer</code>.</p>
+
+<pre><code>// Original Buffer
+let b = Buffer.alloc(512);
+// Slice (copy) its segment of the underlying ArrayBuffer
+let ab = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+</code></pre>
+
+<p>The <code>slice</code> and offset stuff is <strong>required</strong> because small <code>Buffer</code>s (less than 4 kB by default, half the <a href="https://nodejs.org/dist/latest-v12.x/docs/api/buffer.html#buffer_class_property_buffer_poolsize" rel="noreferrer">pool size</a>) can be views on a shared <code>ArrayBuffer</code>. Without slicing, you can end up with an <code>ArrayBuffer</code> containing data from another <code>Buffer</code>. See <a href="https://nodejs.org/dist/latest-v12.x/docs/api/buffer.html#buffer_buf_byteoffset" rel="noreferrer">explanation in the docs</a>.</p>
+
+<p><strong>If you ultimately need a <code>TypedArray</code>, you can create one without copying the data:</strong></p>
+
+<pre><code>// Create a new view of the ArrayBuffer without copying
+let ui32 = new Uint32Array(b.buffer, b.byteOffset, b.byteLength / Uint32Array.BYTES_PER_ELEMENT);
+</code></pre>
+
+<hr>
+
+<h3>No dependencies, moderate speed, any version of Node.js</h3>
+
+<p>Use <a href="https://stackoverflow.com/a/12101012/1218408">Martin Thomson's answer</a>, which runs in <em>O(n)</em> time. (See also my replies to comments on his answer about non-optimizations. Using a DataView is slow. Even if you need to flip bytes, there are faster ways to do so.)</p>
+
+<h3>Dependency, fast, Node.js ≤ 0.12 or iojs 3.x</h3>
+
+<p>You can use <a href="https://www.npmjs.com/package/memcpy" rel="noreferrer">https://www.npmjs.com/package/memcpy</a> to go in either direction (Buffer to ArrayBuffer and back). It's faster than the other answers posted here and is a well-written library. Node 0.12 through iojs 3.x require ngossen's fork (see <a href="https://github.com/dcodeIO/node-memcpy/pull/6" rel="noreferrer">this</a>).</p>
+</div>
+<div class="ans"><p class="meta"><b>50 votes</b> · by David Fooks · 2013-10-23 · <a href="https://stackoverflow.com/a/19544002">original</a></p><p>A quicker way to write it</p>
+
+<pre><code>var arrayBuffer = new Uint8Array(nodeBuffer).buffer;
+</code></pre>
+
+<p>However, this appears to run roughly 4 times slower than the suggested toArrayBuffer function on a buffer with 1024 elements.</p>
+</div>
+<div class="ans"><p class="meta"><b>25 votes</b> · by Константин Ван · 2018-01-24 · <a href="https://stackoverflow.com/a/48418283">original</a></p><h1>1. A <code>Buffer</code> is just a <em>view</em> for looking into an <code>ArrayBuffer</code>.</h1>
+<p>A <code>Buffer</code>, in fact, is a <code>FastBuffer</code>, which <code>extends</code> (inherits from) <code>Uint8Array</code>, which is an octet-unit <em>view</em> (“partial accessor”) of the actual memory, an <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/ArrayBuffer" rel="noreferrer"><code>ArrayBuffer</code></a>.</p>
+  <em>📜</em><a href="https://github.com/nodejs/node/blob/a083786c7733b5828102661a04a86884c934950a/lib/buffer.js#L65-L73" rel="noreferrer"><strong><code>/lib/buffer.js#L65-L73</code></strong></a> <sup>Node.js 9.4.0</sup>
+<pre><code>class FastBuffer extends Uint8Array {
+  constructor(arg1, arg2, arg3) {
+    super(arg1, arg2, arg3);
+  }
+}
+FastBuffer.prototype.constructor = Buffer;
+internalBuffer.FastBuffer = FastBuffer;
+
+Buffer.prototype = FastBuffer.prototype;
+</code></pre>
+<hr />
+<h1>2. The size of an <code>ArrayBuffer</code> and the size of its <em>view</em> may vary.</h1>
+<h2>Reason #1: <code>Buffer.from(arrayBuffer[, byteOffset[, length]])</code>.</h2>
+<p>With <code>Buffer.from(arrayBuffer[, byteOffset[, length]])</code>, you can create a <code>Buffer</code> with specifying its underlying <code>ArrayBuffer</code> and the view's position and size.</p>
+<pre><code>const test_buffer = Buffer.from(new ArrayBuffer(50), 40, 10);
+console.info(test_buffer.buffer.byteLength); // 50; the size of the memory.
+console.info(test_buffer.length); // 10; the size of the view.
+</code></pre>
+<h2>Reason #2: <code>FastBuffer</code>'s memory allocation.</h2>
+<p>It allocates the memory in two different ways depending on the size.</p>
+<ul>
+<li><strong>If the size is less than the half of the size of a <em>memory pool</em> and is not 0 (“small”)</strong>: it makes use of a <em>memory pool</em> to prepare the required memory.</li>
+<li><strong>Else</strong>: it creates a dedicated <code>ArrayBuffer</code> that exactly fits the required memory.</li>
+</ul>
+  <em>📜</em><a href="https://github.com/nodejs/node/blob/a083786c7733b5828102661a04a86884c934950a/lib/buffer.js#L306-L320" rel="noreferrer"><strong><code>/lib/buffer.js#L306-L320</code></strong></a> <sup>Node.js 9.4.0</sup>
+<pre><code>function allocate(size) {
+  if (size &lt;= 0) {
+    return new FastBuffer();
+  }
+  if (size &lt; (Buffer.poolSize &gt;&gt;&gt; 1)) {
+    if (size &gt; (poolSize - poolOffset))
+      createPool();
+    var b = new FastBuffer(allocPool, poolOffset, size);
+    poolOffset += size;
+    alignPool();
+    return b;
+  } else {
+    return createUnsafeBuffer(size);
+  }
+}
+</code></pre>
+  <em>📜</em><a href="https://github.com/nodejs/node/blob/a083786c7733b5828102661a04a86884c934950a/lib/buffer.js#L98-L100" rel="noreferrer"><strong><code>/lib/buffer.js#L98-L100</code></strong></a> <sup>Node.js 9.4.0</sup>
+<pre><code>function createUnsafeBuffer(size) {
+  return new FastBuffer(createUnsafeArrayBuffer(size));
+}
+</code></pre>
+<hr />
+<h3>What do you mean by a “<em>memory pool</em>?”</h3>
+<p>A <a href="https://en.wikipedia.org/wiki/Memory_pool" rel="noreferrer"><em>memory pool</em></a> is a fixed-size <strong>pre-allocated</strong> memory block for keeping small-size memory chunks for <code>Buffer</code>s. Using it keeps the small-size memory chunks tightly together, so prevents <a href="https://en.wikipedia.org/wiki/Fragmentation_(computing)" rel="noreferrer"><em>fragmentation</em></a> caused by separate management (allocation and deallocation) of small-size memory chunks.</p>
+<p>In this case, the memory pools are <code>ArrayBuffer</code>s whose size is 8 KiB by default, which is specified in <a href="https://nodejs.org/api/buffer.html#buffer_class_property_buffer_poolsize" rel="noreferrer"><code>Buffer.poolSize</code></a>. When it is to provide a small-size memory chunk for a <code>Buffer</code>, it checks if the last memory pool has enough available memory to handle this; if so, it creates a <code>Buffer</code> that <em>“views”</em> the given partial chunk of the memory pool, otherwise, it creates a new memory pool and so on.</p>
+<hr />
+<p>You can access the underlying <code>ArrayBuffer</code> of a <code>Buffer</code>. The <code>Buffer</code>'s <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/TypedArray/buffer" rel="noreferrer"><code>buffer</code> property</a> (that is, inherited from <code>Uint8Array</code>) holds it. <strong>A <em>“small”</em> <code>Buffer</code>'s <code>buffer</code> property is an <code>ArrayBuffer</code> that represents the entire memory pool.</strong> So in this case, the <code>ArrayBuffer</code> and the <code>Buffer</code> varies in size.</p>
+<pre><code>const zero_sized_buffer = Buffer.allocUnsafe(0);
+const small_buffer = Buffer.from([0xC0, 0xFF, 0xEE]);
+const big_buffer = Buffer.allocUnsafe(Buffer.poolSize &gt;&gt;&gt; 1);
+
+// A `Buffer`'s `length` property holds the size, in octets, of the view.
+// An `ArrayBuffer`'s `byteLength` property holds the size, in octets, of its data.
+
+console.info(zero_sized_buffer.length); /// 0; the view's size.
+console.info(zero_sized_buffer.buffer.byteLength); /// 0; the memory..'s size.
+console.info(Buffer.poolSize); /// 8192; a memory pool's size.
+
+console.info(small_buffer.length); /// 3; the view's size.
+console.info(small_buffer.buffer.byteLength); /// 8192; the memory pool's size.
+console.info(Buffer.poolSize); /// 8192; a memory pool's size.
+
+console.info(big_buffer.length); /// 4096; the view's size.
+console.info(big_buffer.buffer.byteLength); /// 4096; the memory's size.
+console.info(Buffer.poolSize); /// 8192; a memory pool's size.
+</code></pre>
+<hr />
+<h1>3. So we need to extract the memory it “<em>views</em>.”</h1>
+<p>An <code>ArrayBuffer</code> is fixed in size, so we need to extract it out by making a copy of the part. To do this, we use <code>Buffer</code>'s <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/TypedArray/byteOffset" rel="noreferrer"><code>byteOffset</code> property</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/TypedArray/length" rel="noreferrer"><code>length</code> property</a>, which are inherited from <code>Uint8Array</code>, and <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/ArrayBuffer/slice" rel="noreferrer">the <code>ArrayBuffer.prototype.slice</code> method</a>, which makes a copy of a part of an <code>ArrayBuffer</code>. The <code>slice()</code>-ing method herein was inspired by <a href="https://stackoverflow.com/a/31394257/4510033">@ZachB</a>.</p>
+<pre><code>const test_buffer = Buffer.from(new ArrayBuffer(10));
+const zero_sized_buffer = Buffer.allocUnsafe(0);
+const small_buffer = Buffer.from([0xC0, 0xFF, 0xEE]);
+const big_buffer = Buffer.allocUnsafe(Buffer.poolSize &gt;&gt;&gt; 1);
+
+function extract_arraybuffer(buf)
+{
+    // You may use the `byteLength` property instead of the `length` one.
+    return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length);
+}
+
+// A copy -
+const test_arraybuffer = extract_arraybuffer(test_buffer); // of the memory.
+const zero_sized_arraybuffer = extract_arraybuffer(zero_sized_buffer); // of the... void.
+const small_arraybuffer = extract_arraybuffer(small_buffer); // of the part of the memory.
+const big_arraybuffer = extract_arraybuffer(big_buffer); // of the memory.
+
+console.info(test_arraybuffer.byteLength); // 10
+console.info(zero_sized_arraybuffer.byteLength); // 0
+console.info(small_arraybuffer.byteLength); // 3
+console.info(big_arraybuffer.byteLength); // 4096
+</code></pre>
+<hr />
+<h1>4. Performance improvement</h1>
+<p><strong>If you're to use the results as read-only, or it is okay to modify the input <code>Buffer</code>s' contents</strong>, you can avoid unnecessary memory copying.</p>
+<pre><code>const test_buffer = Buffer.from(new ArrayBuffer(10));
+const zero_sized_buffer = Buffer.allocUnsafe(0);
+const small_buffer = Buffer.from([0xC0, 0xFF, 0xEE]);
+const big_buffer = Buffer.allocUnsafe(Buffer.poolSize &gt;&gt;&gt; 1);
+
+function obtain_arraybuffer(buf)
+{
+    if(buf.length === buf.buffer.byteLength)
+    {
+        return buf.buffer;
+    } // else:
+    // You may use the `byteLength` property instead of the `length` one.
+    return buf.subarray(0, buf.length);
+}
+
+// Its underlying `ArrayBuffer`.
+const test_arraybuffer = obtain_arraybuffer(test_buffer);
+// Just a zero-sized `ArrayBuffer`.
+const zero_sized_arraybuffer = obtain_arraybuffer(zero_sized_buffer);
+// A copy of the part of the memory.
+const small_arraybuffer = obtain_arraybuffer(small_buffer);
+// Its underlying `ArrayBuffer`.
+const big_arraybuffer = obtain_arraybuffer(big_buffer);
+
+console.info(test_arraybuffer.byteLength); // 10
+console.info(zero_sized_arraybuffer.byteLength); // 0
+console.info(small_arraybuffer.byteLength); // 3
+console.info(big_arraybuffer.byteLength); // 4096
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by Feross · 2014-03-03 · <a href="https://stackoverflow.com/a/22165328">original</a></p><p>Use the following excellent npm package: <a href="https://www.npmjs.com/package/to-arraybuffer" rel="noreferrer"><code>to-arraybuffer</code></a>.</p>
+
+<p>Or, you can implement it yourself. If your buffer is called <code>buf</code>, do this:</p>
+
+<pre><code>buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 14 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

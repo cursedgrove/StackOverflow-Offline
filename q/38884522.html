@@ -1,0 +1,181 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Why is my asynchronous function returning Promise { &lt;pending&gt; } instead of a value?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Why is my asynchronous function returning Promise { &lt;pending&gt; } instead of a value?</h1>
+<p class="meta"><b>292 votes</b> · asked 2016-08-10 by Src · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">promise</span> · <a href="https://stackoverflow.com/questions/38884522/why-is-my-asynchronous-function-returning-promise-pending-instead-of-a-val">original on Stack Overflow</a></p>
+<p>My code:</p>
+
+<pre><code>let AuthUser = data =&gt; {
+  return google.login(data.username, data.password).then(token =&gt; { return token } )
+}
+</code></pre>
+
+<p>And when i try to run something like this:</p>
+
+<pre><code>let userToken = AuthUser(data)
+console.log(userToken)
+</code></pre>
+
+<p>I'm getting:</p>
+
+<pre><code>Promise { &lt;pending&gt; }
+</code></pre>
+
+<p>But why?</p>
+
+<p>My main goal is to get token from <code>google.login(data.username, data.password)</code> which returns a promise, into a variable. And only then preform some actions.</p>
+
+<div class="ans acc"><p class="meta"><b>396 votes</b> · ✔ accepted answer · by Bamieh · 2016-08-10 · <a href="https://stackoverflow.com/a/38884856">original</a></p><p>The promise will always log pending as long as its results are not resolved yet. You must call <code>.then</code> on the promise to capture the results regardless of the promise state (resolved or still pending):</p>
+
+<pre><code>let AuthUser = function(data) {
+  return google.login(data.username, data.password).then(token =&gt; { return token } )
+}
+
+let userToken = AuthUser(data)
+console.log(userToken) // Promise { &lt;pending&gt; }
+
+userToken.then(function(result) {
+   console.log(result) // "Some User token"
+})
+</code></pre>
+
+<p>Why is that?</p>
+
+<p>Promises are forward direction only; You can only resolve them once. The resolved value of a <code>Promise</code> is passed to its <code>.then</code> or <code>.catch</code> methods.</p>
+
+<h1>Details</h1>
+
+<p>According to the Promises/A+ spec:</p>
+
+<blockquote>
+  <p>The promise resolution procedure is an abstract operation taking as
+  input a promise and a value, which we denote as [[Resolve]](promise,
+  x). If x is a thenable, it attempts to make promise adopt the state of
+  x, under the assumption that x behaves at least somewhat like a
+  promise. Otherwise, it fulfills promise with the value x.</p>
+  
+  <p>This treatment of thenables allows promise implementations to
+  interoperate, as long as they expose a Promises/A+-compliant then
+  method. It also allows Promises/A+ implementations to “assimilate”
+  nonconformant implementations with reasonable then methods.</p>
+</blockquote>
+
+<p>This spec is a little hard to parse, so let's break it down. The rule is:</p>
+
+<p>If the function in the <code>.then</code> handler returns a value, then the <code>Promise</code> resolves with that value. If the handler returns another <code>Promise</code>, then the original <code>Promise</code> resolves with the resolved value of the chained <code>Promise</code>. The next <code>.then</code> handler will always contain the resolved value of the chained promise returned in the preceding <code>.then</code>.</p>
+
+<p>The way it actually works is described below in more detail:</p>
+
+<p><strong>1. The return of the <code>.then</code> function will be the resolved value of the promise.</strong></p>
+
+<pre><code>function initPromise() {
+  return new Promise(function(res, rej) {
+    res("initResolve");
+  })
+}
+
+initPromise()
+  .then(function(result) {
+    console.log(result); // "initResolve"
+    return "normalReturn";
+  })
+  .then(function(result) {
+    console.log(result); // "normalReturn"
+  });
+</code></pre>
+
+<p><strong>2. If the <code>.then</code> function returns a <code>Promise</code>, then the resolved value of that chained promise is passed to the following <code>.then</code>.</strong></p>
+
+<pre><code>function initPromise() {
+  return new Promise(function(res, rej) {
+    res("initResolve");
+  })
+}
+
+initPromise()
+  .then(function(result) {
+    console.log(result); // "initResolve"
+    return new Promise(function(resolve, reject) {
+       setTimeout(function() {
+          resolve("secondPromise");
+       }, 1000)
+    })
+  })
+  .then(function(result) {
+    console.log(result); // "secondPromise"
+  });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>69 votes</b> · by Marius Seack · 2018-12-01 · <a href="https://stackoverflow.com/a/53571207">original</a></p><p>I ran into the same issue and the answer for the problem is since ES2017, that you can simply <code>await</code> the functions return value (as of now, only works in <code>async</code> functions), like:</p>
+<pre><code>let AuthUser = function(data) {
+  return google.login(data.username, data.password)
+}
+
+let userToken = await AuthUser(data)
+console.log(userToken) // your data
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Hasan Tezcan · 2021-05-30 · <a href="https://stackoverflow.com/a/67760147">original</a></p><p>If that situation happens for a multiple values like an array.</p>
+<pre class="lang-sh prettyprint-override"><code>[ 
+  Promise { &lt;pending&gt; },
+  Promise { &lt;pending&gt; },
+  Promise { &lt;pending&gt; },
+  Promise { &lt;pending&gt; },
+  Promise { &lt;pending&gt; }
+]
+</code></pre>
+<p>You can use <code>Promise.all()</code> this will resolve all promises.</p>
+<blockquote>
+<p><a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all" rel="noreferrer">https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all</a></p>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by traktor · 2016-08-10 · <a href="https://stackoverflow.com/a/38884814">original</a></p><p>The <code>then</code> method returns a pending promise which can be resolved asynchronously by the return value of a result handler registered in the call to <code>then</code>, or rejected by throwing an error inside the handler called.</p>
+
+<p>So calling <code>AuthUser</code> will not suddenly log the user in synchronously, but returns a promise whose then registered handlers will be called after the login succeeds ( or fails). I would suggest triggering all login processing by a <code>then</code> clause of the login promise. E.G. using named functions to highlight the sequence of flow:</p>
+
+<pre><code>let AuthUser = data =&gt; {   // just the login promise
+  return google.login(data.username, data.password);
+};
+
+AuthUser(data).then( processLogin).catch(loginFail);
+
+function processLogin( token) {
+      // do logged in stuff:
+      // enable, initiate, or do things after login
+}
+function loginFail( err) {
+      console.log("login failed: " + err);
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Jesse Amano · 2016-08-10 · <a href="https://stackoverflow.com/a/38884721">original</a></p><p>See the MDN section on <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise" rel="nofollow">Promises.</a> In particular, look at the return type of <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/then" rel="nofollow">then().</a></p>
+
+<p>To log in, the user-agent has to submit a request to the server and wait to receive a response. Since making your application totally stop execution during a request round-trip usually makes for a bad user experience, practically every JS function that logs you in (or performs any other form of server interaction) will use a Promise, or something very much like it, to deliver results asynchronously.</p>
+
+<p>Now, also notice that <code>return</code> statements are always evaluated in the context of the function they appear in. So when you wrote:</p>
+
+<pre><code>let AuthUser = data =&gt; {
+  return google
+    .login(data.username, data.password)
+    .then( token =&gt; {
+      return token;
+    });
+};
+</code></pre>
+
+<p>the statement <code>return token;</code> meant that the anonymous function being passed into <code>then()</code> should return the token, not that the <code>AuthUser</code> function should. What <code>AuthUser</code> returns is the result of calling <code>google.login(username, password).then(callback);</code>, which happens to be a Promise.</p>
+
+<p>Ultimately your callback <code>token =&gt; { return token; }</code> does nothing; instead, your input to <code>then()</code> needs to be a function that actually handles the token in some way.</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Christopher Nolan · 2019-09-26 · <a href="https://stackoverflow.com/a/58128792">original</a></p><p>Your <strong>Promise</strong> is pending, complete it by</p>
+
+<pre><code>userToken.then(function(result){
+console.log(result)
+})
+</code></pre>
+
+<p>after your remaining code.
+All this code does is that <code>.then()</code> completes your promise &amp; captures the end result in <strong>result</strong> variable &amp; print result in console.
+Keep in mind, you cannot store the result in global variable.
+Hope that explanation might help you.</p>
+</div>
+<p class="meta">Showing 6 of 9 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

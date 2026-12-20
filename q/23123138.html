@@ -1,0 +1,439 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How can I perform a debounce?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How can I perform a debounce?</h1>
+<p class="meta"><b>701 votes</b> · asked 2014-04-16 by Chetan Ankola · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">debouncing</span> · <a href="https://stackoverflow.com/questions/23123138/how-can-i-perform-a-debounce">original on Stack Overflow</a></p>
+<p>How do you perform debounce in React?</p>
+<p>I want to debounce the handleOnChange function.</p>
+<p>I tried with <code>debounce(this.handleOnChange, 200)</code>, but it doesn't work.</p>
+<pre><code>function debounce(fn, delay) {
+  var timer = null;
+  return function() {
+    var context = this,
+      args = arguments;
+    clearTimeout(timer);
+    timer = setTimeout(function() {
+      fn.apply(context, args);
+    }, delay);
+  };
+}
+
+var SearchBox = React.createClass({
+  render: function() {
+    return &lt;input type=&quot;search&quot; name=&quot;p&quot; onChange={this.handleOnChange} /&gt;;
+  },
+
+  handleOnChange: function(event) {
+    // Make Ajax call
+  }
+});
+</code></pre>
+
+<div class="ans"><p class="meta"><b>995 votes</b> · by Sebastien Lorber · 2015-01-20 · <a href="https://stackoverflow.com/a/28046731">original</a></p><h3>2019: try hooks + promise debouncing</h3>
+<p>This is the most up-to-date version of how I would solve this problem. I would use:</p>
+<ul>
+<li><a href="https://github.com/slorber/awesome-debounce-promise" rel="nofollow noreferrer">awesome-debounce-promise</a> to debounce the async function</li>
+<li><a href="https://github.com/Andarist/use-constant" rel="nofollow noreferrer">use-constant</a> to store that debounced function into the component</li>
+<li><a href="https://github.com/slorber/react-async-hook" rel="nofollow noreferrer">react-async-hook</a> to get the result into my component</li>
+</ul>
+<p>This is some initial wiring, but you are composing primitive blocks on your own, and you can make your own custom hook so that you only need to do this once.</p>
+<pre><code>// Generic reusable hook
+const useDebouncedSearch = (searchFunction) =&gt; {
+
+  // Handle the input text state
+  const [inputText, setInputText] = useState('');
+
+  // Debounce the original search async function
+  const debouncedSearchFunction = useConstant(() =&gt;
+    AwesomeDebouncePromise(searchFunction, 300)
+  );
+
+  // The async callback is run each time the text changes,
+  // but as the search function is debounced, it does not
+  // fire a new request on each keystroke
+  const searchResults = useAsync(
+    async () =&gt; {
+      if (inputText.length === 0) {
+        return [];
+      } else {
+        return debouncedSearchFunction(inputText);
+      }
+    },
+    [debouncedSearchFunction, inputText]
+  );
+
+  // Return everything needed for the hook consumer
+  return {
+    inputText,
+    setInputText,
+    searchResults,
+  };
+};
+</code></pre>
+<p>And then you can use your hook:</p>
+<pre><code>const useSearchStarwarsHero = () =&gt; useDebouncedSearch(text =&gt; searchStarwarsHeroAsync(text))
+
+const SearchStarwarsHeroExample = () =&gt; {
+  const { inputText, setInputText, searchResults } = useSearchStarwarsHero();
+  return (
+    &lt;div&gt;
+      &lt;input value={inputText} onChange={e =&gt; setInputText(e.target.value)} /&gt;
+      &lt;div&gt;
+        {searchResults.loading &amp;&amp; &lt;div&gt;...&lt;/div&gt;}
+        {searchResults.error &amp;&amp; &lt;div&gt;Error: {search.error.message}&lt;/div&gt;}
+        {searchResults.result &amp;&amp; (
+          &lt;div&gt;
+            &lt;div&gt;Results: {search.result.length}&lt;/div&gt;
+            &lt;ul&gt;
+              {searchResults.result.map(hero =&gt; (
+                &lt;li key={hero.name}&gt;{hero.name}&lt;/li&gt;
+              ))}
+            &lt;/ul&gt;
+          &lt;/div&gt;
+        )}
+      &lt;/div&gt;
+    &lt;/div&gt;
+  );
+};
+</code></pre>
+<p>You will find this example running <a href="https://react-async-hook.netlify.com" rel="nofollow noreferrer">here</a> and you should read the <a href="https://github.com/slorber/react-async-hook" rel="nofollow noreferrer">react-async-hook</a> documentation for more details.</p>
+<hr />
+<h3>2018: try promise debouncing</h3>
+<p>We often want to debounce API calls to avoid flooding the backend with useless requests.</p>
+<p>In 2018, working with callbacks (<a href="https://en.wikipedia.org/wiki/Lodash" rel="nofollow noreferrer">Lodash</a>/<a href="https://en.wikipedia.org/wiki/Underscore.js" rel="nofollow noreferrer">Underscore.js</a>) feels bad and error-prone to me. It's easy to encounter boilerplate and concurrency issues due to API calls resolving in an arbitrary order.</p>
+<p>I've created a little library with React in mind to solve your pains: <a href="https://github.com/slorber/awesome-debounce-promise" rel="nofollow noreferrer">awesome-debounce-promise</a>.</p>
+<p>This should not be more complicated than that:</p>
+<pre><code>const searchAPI = text =&gt; fetch('/search?text=' + encodeURIComponent(text));
+
+const searchAPIDebounced = AwesomeDebouncePromise(searchAPI, 500);
+
+class SearchInputAndResults extends React.Component {
+  state = {
+    text: '',
+    results: null,
+  };
+
+  handleTextChange = async text =&gt; {
+    this.setState({ text, results: null });
+    const result = await searchAPIDebounced(text);
+    this.setState({ result });
+  };
+}
+</code></pre>
+<p>The debounced function ensures that:</p>
+<ul>
+<li>API calls will be debounced</li>
+<li>the debounced function always returns a promise</li>
+<li>only the last call's returned promise will resolve</li>
+<li>a single <code>this.setState({ result });</code> will happen per API call</li>
+</ul>
+<p>Eventually, you may add another trick if your component unmounts:</p>
+<pre><code>componentWillUnmount() {
+  this.setState = () =&gt; {};
+}
+</code></pre>
+<p>Note that <strong>Observables</strong> (<a href="https://github.com/Reactive-Extensions/RxJS" rel="nofollow noreferrer">RxJS</a>) can also be a great fit for debouncing inputs, but it's a more powerful abstraction which may be harder to learn/use correctly.</p>
+<hr />
+<h3>&lt; 2017: still want to use callback debouncing?</h3>
+<p>The important part here is <strong>to create a single debounced (or throttled) function per component instance</strong>. You don't want to recreate the debounce (or throttle) function everytime, and you don't want either multiple instances to share the same debounced function.</p>
+<p>I'm not defining a debouncing function in this answer as it's not really relevant, but this answer will work perfectly fine with <code>_.debounce</code> of Underscore.js or Lodash, as well as any user-provided debouncing function.</p>
+<hr />
+<h4>Good idea:</h4>
+<p>Because debounced functions are stateful, we have to create <strong>one debounced function per component instance</strong>.</p>
+<p><strong><a href="https://en.wikipedia.org/wiki/ECMAScript#6th_Edition_%E2%80%93_ECMAScript_2015" rel="nofollow noreferrer">ES6</a> (class property)</strong>: recommended</p>
+<pre><code>class SearchBox extends React.Component {
+    method = debounce(() =&gt; {
+      ...
+    });
+}
+</code></pre>
+<p><strong>ES6 (class constructor)</strong></p>
+<pre><code>class SearchBox extends React.Component {
+    constructor(props) {
+        super(props);
+        this.method = debounce(this.method.bind(this),1000);
+    }
+    method() { ... }
+}
+</code></pre>
+<p><strong><a href="https://en.wikipedia.org/wiki/ECMAScript#5th_Edition_%E2%80%93_ECMAScript_2009" rel="nofollow noreferrer">ES5</a></strong></p>
+<pre><code>var SearchBox = React.createClass({
+    method: function() {...},
+    componentWillMount: function() {
+       this.method = debounce(this.method.bind(this),100);
+    },
+});
+</code></pre>
+<p>See <a href="https://jsfiddle.net/0mLb4vnp/" rel="nofollow noreferrer">JSFiddle</a>: three instances are producing one log entry per instance (that makes three globally).</p>
+<hr />
+<h5><em>Not</em> a good idea:</h5>
+<pre><code>var SearchBox = React.createClass({
+  method: function() {...},
+  debouncedMethod: debounce(this.method, 100);
+});
+</code></pre>
+<p>It won't work, because during class description object creation, <code>this</code> is not the object created itself. <code>this.method</code> does not return what you expect, because the <code>this</code> context is not the object itself (which actually does not really exist yet BTW as it is just being created).</p>
+<hr />
+<h5><em>Not</em> a good idea:</h5>
+<pre><code>var SearchBox = React.createClass({
+  method: function() {...},
+  debouncedMethod: function() {
+      var debounced = debounce(this.method,100);
+      debounced();
+  },
+});
+</code></pre>
+<p>This time you are effectively creating a debounced function that calls your <code>this.method</code>. The problem is that you are recreating it on every <code>debouncedMethod</code> call, so the newly created debounce function does not know anything about former calls! You must reuse the same debounced function over time or the debouncing will not happen.</p>
+<hr />
+<h5><em>Not</em> a good idea:</h5>
+<pre><code>var SearchBox = React.createClass({
+  debouncedMethod: debounce(function () {...},100),
+});
+</code></pre>
+<p>This is a little bit tricky here.</p>
+<p>All the mounted instances of the class will share the same debounced function, and most often this is not what you want! See <a href="https://jsfiddle.net/5trmuzau/" rel="nofollow noreferrer">JSFiddle</a>: three instances are producing only one log entry globally.</p>
+<p>You have to create a debounced function <strong>for each component instance</strong>, and not a single debounced function at the class level, shared by each component instance.</p>
+<hr />
+<h3>Take care of React's event pooling</h3>
+<p>This is related because we often want to debounce or throttle DOM events.</p>
+<p>In React, the event objects (i.e., <code>SyntheticEvent</code>) that you receive in callbacks are pooled (this is now <a href="https://facebook.github.io/react/docs/events.html#event-pooling" rel="nofollow noreferrer">documented</a>). This means that after the event callback has be called, the SyntheticEvent you receive will be put back in the pool with empty attributes to reduce the <a href="https://en.wikipedia.org/wiki/Garbage_collection_%28computer_science%29" rel="nofollow noreferrer">GC</a> pressure.</p>
+<p>So if you access <code>SyntheticEvent</code> properties asynchronously to the original callback (as may be the case if you throttle/debounce), the properties you access may be erased. If you want the event to never be put back in the pool, you can use the <code>persist()</code> method.</p>
+<h5>Without persist (default behavior: pooled event)</h5>
+<pre><code>onClick = e =&gt; {
+  alert(`sync -&gt; hasNativeEvent=${!!e.nativeEvent}`);
+  setTimeout(() =&gt; {
+    alert(`async -&gt; hasNativeEvent=${!!e.nativeEvent}`);
+  }, 0);
+};
+</code></pre>
+<p>The second (async) will print <code>hasNativeEvent=false</code>, because the event properties have been cleaned up.</p>
+<h5>With persist</h5>
+<pre><code>onClick = e =&gt; {
+  e.persist();
+  alert(`sync -&gt; hasNativeEvent=${!!e.nativeEvent}`);
+  setTimeout(() =&gt; {
+    alert(`async -&gt; hasNativeEvent=${!!e.nativeEvent}`);
+  }, 0);
+};
+</code></pre>
+<p>The second (async) will print <code>hasNativeEvent=true</code>, because <code>persist</code> allows you to avoid putting the event back in the pool.</p>
+<p>You can test these two behaviors here: <a href="https://jsfiddle.net/d1mghxm5/" rel="nofollow noreferrer">JSFiddle</a></p>
+<p>Read <a href="https://stackoverflow.com/a/24679479/82609">Julen's answer</a> for an example of using <code>persist()</code> with a throttle/debounce function.</p>
+</div>
+<div class="ans"><p class="meta"><b>233 votes</b> · by julen · 2014-07-10 · <a href="https://stackoverflow.com/a/24679479">original</a></p><h3>Uncontrolled Components</h3>
+<p>You can use the <a href="https://facebook.github.io/react/docs/events.html#event-pooling" rel="nofollow noreferrer"><code>event.persist()</code> method</a>.</p>
+<p>An example follows using <a href="https://en.wikipedia.org/wiki/Underscore.js" rel="nofollow noreferrer">Underscore.js</a>' <code>_.debounce()</code>:</p>
+<pre class="lang-js prettyprint-override"><code>var SearchBox = React.createClass({
+
+  componentWillMount: function () {
+     this.delayedCallback = _.debounce(function (event) {
+       // `event.target` is accessible now
+     }, 1000);
+  },
+
+  onChange: function (event) {
+    event.persist();
+    this.delayedCallback(event);
+  },
+
+  render: function () {
+    return (
+      &lt;input type=&quot;search&quot; onChange={this.onChange} /&gt;
+    );
+  }
+
+});
+</code></pre>
+<p>See <a href="http://jsfiddle.net/TzLZq/2/" rel="nofollow noreferrer">this JSFiddle</a>.</p>
+<hr />
+<h3>Controlled Components</h3>
+<p>The example above shows an <a href="http://facebook.github.io/react/docs/forms.html#uncontrolled-components" rel="nofollow noreferrer">uncontrolled component</a>. I use controlled elements all the time so here's another example of the above, but without using the <code>event.persist()</code> &quot;trickery&quot;.</p>
+<p>A <a href="http://jsfiddle.net/87epx3yt/6/" rel="nofollow noreferrer">JSFiddle is available</a> as well. <a href="http://jsfiddle.net/c7a0joha" rel="nofollow noreferrer">Example without underscore</a></p>
+<pre class="lang-js prettyprint-override"><code>var SearchBox = React.createClass({
+    getInitialState: function () {
+        return {
+            query: this.props.query
+        };
+    },
+
+    componentWillMount: function () {
+       this.handleSearchDebounced = _.debounce(function () {
+           this.props.handleSearch.apply(this, [this.state.query]);
+       }, 500);
+    },
+
+    onChange: function (event) {
+      this.setState({query: event.target.value});
+      this.handleSearchDebounced();
+    },
+
+    render: function () {
+      return (
+        &lt;input type=&quot;search&quot;
+               value={this.state.query}
+               onChange={this.onChange} /&gt;
+      );
+    }
+});
+
+
+var Search = React.createClass({
+    getInitialState: function () {
+        return {
+            result: this.props.query
+        };
+    },
+
+    handleSearch: function (query) {
+        this.setState({result: query});
+    },
+
+    render: function () {
+      return (
+        &lt;div id=&quot;search&quot;&gt;
+          &lt;SearchBox query={this.state.result}
+                     handleSearch={this.handleSearch} /&gt;
+          &lt;p&gt;You searched for: &lt;strong&gt;{this.state.result}&lt;/strong&gt;&lt;/p&gt;
+        &lt;/div&gt;
+      );
+    }
+});
+
+React.render(&lt;Search query=&quot;Initial query&quot; /&gt;, document.body);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>132 votes</b> · by Sameer Ingavale · 2019-10-28 · <a href="https://stackoverflow.com/a/58594348">original</a></p><h2>2019: Use the 'useCallback' react hook</h2>
+<p>After trying many different approaches, I found using <code>useCallback</code> to be the simplest and most efficient at solving the multiple calls problem of using <code>debounce</code> within an <code>onChange</code> event.</p>
+<p>As per the <a href="https://reactjs.org/docs/hooks-reference.html#usecallback" rel="noreferrer">Hooks API documentation</a>,</p>
+<blockquote>
+<p>useCallback returns a memorized version of the callback that only changes if one of the dependencies has changed.</p>
+</blockquote>
+<p>Passing an empty array as a dependency makes sure the callback is called only once. Here's a simple implementation :</p>
+<pre><code>import React, { useCallback } from &quot;react&quot;;
+import { debounce } from &quot;lodash&quot;;
+
+const handler = useCallback(debounce(someFunction, 2000), []);
+    
+const onChange = (event) =&gt; {
+    // perform any event related action here
+    
+    handler();
+ };
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>27 votes</b> · by Hooman Askari · 2017-11-01 · <a href="https://stackoverflow.com/a/47054511">original</a></p><p>After struggling with the text inputs for a while and not finding a perfect solution on my own, I found this on npm: <a href="https://www.npmjs.com/package/react-debounce-input" rel="nofollow noreferrer">react-debounce-input</a>.</p>
+<p>Here is a simple example:</p>
+<pre><code>import React from 'react';
+import ReactDOM from 'react-dom';
+import {DebounceInput} from 'react-debounce-input';
+
+class App extends React.Component {
+state = {
+    value: ''
+};
+
+render() {
+    return (
+    &lt;div&gt;
+        &lt;DebounceInput
+        minLength={2}
+        debounceTimeout={300}
+        onChange={event =&gt; this.setState({value: event.target.value})} /&gt;
+
+        &lt;p&gt;Value: {this.state.value}&lt;/p&gt;
+    &lt;/div&gt;
+    );
+}
+}
+
+const appRoot = document.createElement('div');
+document.body.appendChild(appRoot);
+ReactDOM.render(&lt;App /&gt;, appRoot);
+</code></pre>
+<p>The DebounceInput component accepts all of the props you can assign to a normal input element. Try it out on <a href="http://codepen.io/nkbt/pen/VvmzLQ?editors=0010" rel="nofollow noreferrer">CodePen</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by Ashutosh Tripathi · 2022-01-02 · <a href="https://stackoverflow.com/a/70562820">original</a></p><p>There can be a simple approach using <a href="https://en.wikipedia.org/wiki/React_(web_framework)#React_hooks" rel="nofollow noreferrer">React hooks</a>.</p>
+<p>Step 1: define a state to maintain searched text</p>
+<pre><code>const [searchTerm, setSearchTerm] = useState('')
+</code></pre>
+<p>Step 2: Use useEffect to capture any change in <code>searchTerm</code></p>
+<pre class="lang-js prettyprint-override"><code>useEffect(() =&gt; {
+  const delayDebounceFn = setTimeout(() =&gt; {
+    if (searchTerm) {
+      // Write your logic here
+    }
+  }, 400)
+
+  return () =&gt; clearTimeout(delayDebounceFn)
+}, [searchTerm])
+</code></pre>
+<p>Step 3: Write a function to handle input change</p>
+<pre><code>function handleInputChange(value) {
+  if (value) {
+    setSearchTerm(value)
+  }
+}
+</code></pre>
+<p>That's all! Call this method as and when required.</p>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by pie6k · 2020-04-10 · <a href="https://stackoverflow.com/a/61140811">original</a></p><p>My solution is <a href="https://en.wikipedia.org/wiki/React_(web_framework)#React_hooks" rel="nofollow noreferrer">hooks</a>-based (written in TypeScript).</p>
+<p>I've got two main hooks <code>useDebouncedValue</code> and <code>useDebouncedCallback</code></p>
+<p>First - <code>useDebouncedValue</code></p>
+<p>Let's say we've got a search box, but we want to ask the server for search results after the user has stopped typing for 0.5 seconds:</p>
+<pre><code>function SearchInput() {
+  const [realTimeValue, setRealTimeValue] = useState('');
+
+  const debouncedValue = useDebouncedValue(realTimeValue, 500); // this value will pick real time value, but will change it's result only when it's seattled for 500ms
+
+  useEffect(() =&gt; {
+    // this effect will be called on seattled values
+    api.fetchSearchResults(debouncedValue);
+  }, [debouncedValue])
+
+  return &lt;input onChange={event =&gt; setRealTimeValue(event.target.value)} /&gt;
+}
+</code></pre>
+<p>Implementation</p>
+<pre><code>import { useState, useEffect } from &quot;react&quot;;
+
+export function useDebouncedValue&lt;T&gt;(input: T, time = 500) {
+  const [debouncedValue, setDebouncedValue] = useState(input);
+
+  // Every time the input value has changed - set interval before it's actually committed
+  useEffect(() =&gt; {
+    const timeout = setTimeout(() =&gt; {
+      setDebouncedValue(input);
+    }, time);
+
+    return () =&gt; {
+      clearTimeout(timeout);
+    };
+  }, [input, time]);
+
+  return debouncedValue;
+}
+</code></pre>
+<p>Second <code>useDebouncedCallback</code></p>
+<p>It just creates a 'debounced' function in the scope of your component.</p>
+<p>Let's say we've got a component with a button that will show an alert 500 ms after you stopped clicking it.</p>
+<pre><code>function AlertButton() {
+  function showAlert() {
+    alert('Clicking has seattled');
+  }
+
+  const debouncedShowAlert = useDebouncedCallback(showAlert, 500);
+
+  return &lt;button onClick={debouncedShowAlert}&gt;Click&lt;/button&gt;
+}
+</code></pre>
+<p>Implementation (note I'm using <a href="https://en.wikipedia.org/wiki/Lodash" rel="nofollow noreferrer">Lodash</a>/debounce as a helper)</p>
+<pre><code>import debounce from 'lodash/debounce';
+import { useMemo } from 'react';
+
+export function useDebouncedCallback&lt;T extends (...args: any) =&gt; any&gt;(callback: T, wait?: number) {
+  const debouncedCallback = useMemo(() =&gt; debounce(callback, wait), [callback, wait]);
+
+  return debouncedCallback;
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 49 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

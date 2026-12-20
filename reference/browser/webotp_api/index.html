@@ -1,0 +1,146 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WebOTP API</title><link rel="stylesheet" href="../../../style.css"></head><body data-root="../../../" data-section="reference" data-tree="browser" data-path="webotp_api"><main><h1>WebOTP API</h1><p class="warn"><b>Experimental:</b> check the browser support table before you use this.</p>
+<p class="meta"><b>Needs a secure page:</b> works on <code>https://</code> sites and on <code>localhost</code>.</p>
+<p>The <strong>WebOTP API</strong> provides a streamlined user experience for web apps to verify that a phone number belongs to a user when using it as a sign-in factor. WebOTP is an extension of the <a href="../credential_management_api/index.html">Credential Management API</a>.</p>
+<p>The verification is done via a two-step process:</p>
+<ol>
+<li>The app client requests a one-time password (OTP), which is obtained from a specially-formatted SMS message sent by the app server.</li>
+<li>JavaScript is used to enter the OTP into a validation form on the app client and it is submitted back to the server to verify that it matches what was originally sent in the SMS.</li>
+</ol>
+<h2 id="concepts_and_usage">Concepts and usage</h2>
+<p>Phone numbers are often used as a way to identify the user of an app. An SMS is frequently deployed to verify that the number belongs to the user. The SMS typically contains an OTP that the user is required to copy and paste into a form in the app to verify that they own the number. This is a somewhat clunky user experience.</p>
+<p>OTP use cases include:</p>
+<ul>
+<li>Improving sign-in security by using a phone number as an extra factor as part of a <a href="https://developer.mozilla.org/en-US/docs/Glossary/multi-factor_authentication">multi-factor authentication</a> system.</li>
+<li>Verifying sensitive actions such as payments.</li>
+</ul>
+<p>The WebOTP API allows web apps to expedite this validation process by copying the OTP from the SMS and passing it to the app automatically after the user has provided consent (most native platforms have an equivalent API).</p>
+<p>Note that an OTP is bound to the sending domain. This is a useful security constraint for verifying that the OTP is coming from the right source, which can mitigate the risk of phishing attacks during day-to-day reauthentication.</p>
+<h3 id="security_concerns_with_sms_otps">Security concerns with SMS OTPs</h3>
+<p>SMS OTPs are useful for verifying phone numbers, and using SMS for a second factor is certainly better than having no second factor. In some regions, other identifiers such as email addresses and authenticators are not widely-used, so SMS OTPs are very common.</p>
+<p>However, SMSes aren't that secure. Attackers can spoof an SMS and hijack a person's phone number. Carriers can recycle phone numbers to new users after an account is closed.</p>
+<p>You are, therefore, recommended to use a stronger form of authentication if possible, such as a <a href="../web_authentication_api/index.html">Web Authentication API</a>-based solution involving a password and security key or a passkey.</p>
+<h2 id="how_does_the_webotp_api_work">How does the WebOTP API work?</h2>
+<p>The process works like so:</p>
+<ol>
+<li>At the point where phone number verification is required, an app client will ask a user to enter their phone number into a form, which is then submitted to the app server.</li>
+<li>The app client then invokes <a href="../credentialscontainer/get/index.html"><code>navigator.credentials.get()</code></a> with an <code>otp</code> option specifying a <code>transport</code> type of <code>&quot;sms&quot;</code>. This triggers a request for an OTP from the underlying system, the source of which will be a <a href="#sms_message_format">specially-formatted SMS message</a> (containing the OTP and the app's domain) received from the app server. The <code>get()</code> call is <a href="../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a>-based and waits for the SMS message to be received.</li>
+<li>The app server sends the SMS message to the specified phone number. This must be done just after Step 2 has occurred.</li>
+<li>When the SMS is received on the device, provided it contains the app's domain, the browser will ask the user if they consent to the OTP being retrieved/used. Chrome, for example, displays a dialog asking them for their permission to retrieve the OTP from the SMS; other browsers may handle it differently. If they do consent, the <code>get()</code> call will fulfill with an <a href="../otpcredential/index.html"><code>OTPCredential</code></a> object containing the OTP.</li>
+<li>You can then use the OTP in any way you wish. Typical usage would be to set it as the value of the validation form on the app client and then submit the form, making the process as seamless as possible.</li>
+<li>The app server will then verify that the OTP sent back to it matches what it originally sent in the SMS and, if so, complete the process (for example, sign the user in).</li>
+</ol>
+<h3 id="sms_message_format">SMS message format</h3>
+<p>A typical SMS message looks like so:</p>
+<pre><code class="language-plain">Your verification code is 123456.
+
+@www.example.com #123456
+</code></pre>
+<ul>
+<li>The first line and second blank line are optional and are for human readability.</li>
+<li>The last line is mandatory. It must be the last line if there are others present, and must consist of:
+<ul>
+<li>The domain part of the URL of the website that invoked the API, preceded by a <code>@</code>.</li>
+<li>Followed by a space.</li>
+<li>Followed by the OTP, preceded by a pound sign (<code>#</code>).</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p><strong>Note:</strong>
+The provided domain value must not include a URL scheme, port, or other URL features not shown above.</p>
+</blockquote>
+<p>If the <code>get()</code> method is invoked by a third-party site embedded in an <a href="../../html/reference/elements/iframe/index.html"><code>&lt;iframe&gt;</code></a>, the SMS structure should be:</p>
+<pre><code class="language-plain">Your verification code is 123456.
+
+@top-level.example.com #123456 @embedded.com
+</code></pre>
+<p>In this case, the last line must consist of:</p>
+<ul>
+<li>The domain part of the top-level domain, preceded by a <code>@</code>.</li>
+<li>Followed by a space.</li>
+<li>Followed by the OTP, preceded by a pound sign (<code>#</code>).</li>
+<li>Followed by a space.</li>
+<li>Followed by the domain part of the embedded domain, preceded by a <code>@</code>.</li>
+</ul>
+<h2 id="controlling_access_to_the_api">Controlling access to the API</h2>
+<p>The availability of WebOTP can be controlled using a <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy">Permissions Policy</a> specifying an <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy/otp-credentials"><code>otp-credentials</code></a> directive. This directive has a default allowlist value of <code>&quot;self&quot;</code>, meaning that by default, these methods can be used in top-level document contexts.</p>
+<p>You could specify a directive allowing the use of WebOTP in a specific cross-origin domain (i.e., inside an <a href="../../html/reference/elements/iframe/index.html"><code>&lt;iframe&gt;</code></a>) like this:</p>
+<pre><code class="language-http">Permissions-Policy: otp-credentials=(self &quot;https://embedded.com&quot;)
+</code></pre>
+<p>Or you could specify it directly on the <code>&lt;iframe&gt;</code> like this:</p>
+<pre><code class="language-html">&lt;iframe src=&quot;https://embedded.com/...&quot; allow=&quot;otp-credentials&quot;&gt; ... &lt;/iframe&gt;
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+Where a policy forbids use of WebOTP <code>get()</code>, <a href="../../javascript/reference/global_objects/promise/index.html"><code>promises</code></a> returned by it will reject with a <code>SecurityError</code> <a href="../domexception/index.html"><code>DOMException</code></a>.</p>
+</blockquote>
+<h2 id="interfaces">Interfaces</h2>
+<ul>
+<li><a href="../otpcredential/index.html"><code>OTPCredential</code></a>
+<ul>
+<li class="def">Returned when a WebOTP <code>get()</code> call fulfills; includes a <code>code</code> property that contains the retrieved OTP.</li>
+</ul>
+</li>
+</ul>
+<h3 id="extensions_to_other_interfaces">Extensions to other interfaces</h3>
+<ul>
+<li><a href="../credentialscontainer/get/index.html"><code>CredentialsContainer.get()</code></a>, the <code>otp</code> option
+<ul>
+<li class="def">Calling <code>get()</code> with an <code>otp</code> option instructs the user agent to attempt to retrieve an OTP from the underlying system's SMS app.</li>
+</ul>
+</li>
+</ul>
+<h2 id="examples">Examples</h2>
+<p>In this example, when an SMS message arrives and the user grants permission, an <a href="../otpcredential/index.html"><code>OTPCredential</code></a> object is returned with an OTP. This password is then prefilled into the verification form field, and the form is submitted.</p>
+<p><a href="https://chrome.dev/web-otp-demo/">Try this demo using a phone</a>.</p>
+<p>The form field includes an <a href="../../html/reference/attributes/autocomplete/index.html"><code>autocomplete</code></a> attribute with the value of <code>one-time-code</code>. This is not needed for the WebOTP API to work, but it is worth including. As a result, Safari will prompt the user to autofill this field with the OTP when a correctly-formatted SMS is received, even though the WebOTP API isn't fully supported in Safari.</p>
+<pre><code class="language-html">&lt;input type=&quot;text&quot; autocomplete=&quot;one-time-code&quot; inputmode=&quot;numeric&quot; /&gt;
+</code></pre>
+<p>The JavaScript is as follows:</p>
+<pre><code class="language-js">// Detect feature support via OTPCredential availability
+if (&quot;OTPCredential&quot; in window) {
+  const input = document.querySelector('input[autocomplete=&quot;one-time-code&quot;]');
+  if (!input) return;
+  // Set up an AbortController to use with the OTP request
+  const ac = new AbortController();
+  const form = input.closest(&quot;form&quot;);
+  if (form) {
+    // Abort the OTP request if the user attempts to submit the form manually
+    form.addEventListener(&quot;submit&quot;, (e) =&gt; {
+      ac.abort();
+    });
+  }
+  // Request the OTP via get()
+  navigator.credentials
+    .get({
+      otp: { transport: [&quot;sms&quot;] },
+      signal: ac.signal,
+    })
+    .then((otp) =&gt; {
+      // When the OTP is received by the app client, enter it into the form
+      // input and submit the form automatically
+      input.value = otp.code;
+      if (form) form.submit();
+    })
+    .catch((err) =&gt; {
+      console.error(err);
+    });
+}
+</code></pre>
+<p>Another good use for the <a href="../abortcontroller/index.html"><code>AbortController</code></a> is to cancel the <code>get()</code> request after a certain amount of time:</p>
+<pre><code class="language-js">setTimeout(() =&gt; {
+  // abort after 30 seconds
+  ac.abort();
+}, 30 * 1000);
+</code></pre>
+<p>If the user becomes distracted or navigates somewhere else, it is good to cancel the request so that they don't get presented with a permission prompt that is no longer relevant to them.</p>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://wicg.github.io/web-otp/#OTPCredential">wicg.github.io/web-otp/#OTPCredential</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>OTPCredential</code></th><td class="yes">✔ Since 93</td><td class="yes">✔ Since 93</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 84</td><td class="no">✘ No</td></tr><tr><th><code>code</code></th><td class="yes">✔ Since 93</td><td class="yes">✔ Since 93</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 84</td><td class="no">✘ No</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="https://developer.chrome.com/docs/identity/web-apis/web-otp">Verify phone numbers on the web with WebOTP</a> on developer.chrome.com (2023)</li>
+<li><a href="https://web.dev/articles/web-otp-iframe">Fill OTP forms within cross-origin iframes with WebOTP API</a></li>
+</ul>
+<hr><p class="meta">“WebOTP API” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/WebOTP_API/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/WebOTP_API">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../nav-browser.js"></script><script src="../../../site.js"></script></body></html>

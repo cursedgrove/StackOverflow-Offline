@@ -1,0 +1,252 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chrome sendrequest error: TypeError: Converting circular structure to JSON</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Chrome sendrequest error: TypeError: Converting circular structure to JSON</h1>
+<p class="meta"><b>644 votes</b> · asked 2011-01-27 by Skizit · <span class="tag">javascript</span><span class="tag">json</span><span class="tag">google-chrome</span><span class="tag">google-chrome-extension</span> · <a href="https://stackoverflow.com/questions/4816099/chrome-sendrequest-error-typeerror-converting-circular-structure-to-json">original on Stack Overflow</a></p>
+<p>I've got the following...</p>
+
+<pre><code>chrome.extension.sendRequest({
+  req: "getDocument",
+  docu: pagedoc,
+  name: 'name'
+}, function(response){
+  var efjs = response.reply;
+});
+</code></pre>
+
+<p>which calls the following..</p>
+
+<pre><code>case "getBrowserForDocumentAttribute":
+  alert("ZOMG HERE");
+  sendResponse({
+    reply: getBrowserForDocumentAttribute(request.docu,request.name)
+  });
+  break;
+</code></pre>
+
+<p>However, my code never reaches "ZOMG HERE" but rather throws the following error while running <code>chrome.extension.sendRequest</code></p>
+
+<pre><code> Uncaught TypeError: Converting circular structure to JSON
+ chromeHidden.JSON.stringify
+ chrome.Port.postMessage
+ chrome.initExtension.chrome.extension.sendRequest
+ suggestQuery
+</code></pre>
+
+<p>Does anyone have any idea what is causing this?</p>
+
+<div class="ans acc"><p class="meta"><b>692 votes</b> · ✔ accepted answer · by Felix Kling · 2011-01-27 · <a href="https://stackoverflow.com/a/4816258">original</a></p><p>It means that the object you pass in the request (I guess it is <code>pagedoc</code>) has a circular reference, something like:</p>
+
+<pre><code>var a = {};
+a.b = a;
+</code></pre>
+
+<p><code>JSON.stringify</code> cannot convert structures like this.</p>
+
+<p><strong>N.B.</strong>: This would be the case with DOM nodes, which have circular references, even if they are not attached to the DOM tree. Each node has an <em><code>ownerDocument</code></em> which refers to <code>document</code> in most cases. <code>document</code> has a reference to the DOM tree at least through <code>document.body</code> and <code>document.body.ownerDocument</code> refers back to <code>document</code> again, which is only <em>one</em> of multiple circular references in the DOM tree.</p>
+</div>
+<div class="ans"><p class="meta"><b>197 votes</b> · by contextlimit · 2012-03-10 · <a href="https://stackoverflow.com/a/9653082">original</a></p><p>As per <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/stringify#parameters" rel="noreferrer">the JSON docs at Mozilla</a>, <code>JSON.stringify</code> has a second parameter <code>replacer</code> which can be used to filter/ignore children items while parsing the tree. However, perhaps you can avoid the circular references.</p>
+<p>In Node.js we cannot. So we can do something like this:</p>
+<pre><code>function censor(censor) {
+  var i = 0;
+  
+  return function(key, value) {
+    if(i !== 0 &amp;&amp; typeof(censor) === 'object' &amp;&amp; typeof(value) == 'object' &amp;&amp; censor == value) 
+      return '[Circular]'; 
+    
+    if(i &gt;= 29) // seems to be a harded maximum of 30 serialized objects?
+      return '[Unknown]';
+    
+    ++i; // so we know we aren't using the original object anymore
+    
+    return value;  
+  }
+}
+
+var b = {foo: {bar: null}};
+
+b.foo.bar = b;
+
+console.log(&quot;Censoring: &quot;, b);
+
+console.log(&quot;Result: &quot;, JSON.stringify(b, censor(b)));
+</code></pre>
+<p>The result:</p>
+<pre><code>Censoring:  { foo: { bar: [Circular] } }
+Result: {&quot;foo&quot;:{&quot;bar&quot;:&quot;[Circular]&quot;}}
+</code></pre>
+<p>Unfortunately there seems to be a maximum of 30 iterations before it automatically assumes it's circular. Otherwise, this should work. I even used <code>areEquivalent</code> <a href="1068834.html">from here</a>, but <code>JSON.stringify</code> still throws the exception after 30 iterations. Still, it's good enough to get a decent representation of the object at a top level, if you really need it. Perhaps somebody can improve upon this though? In Node.js for an HTTP request object, I'm getting:</p>
+<pre><code>{
+&quot;limit&quot;: null,
+&quot;size&quot;: 0,
+&quot;chunks&quot;: [],
+&quot;writable&quot;: true,
+&quot;readable&quot;: false,
+&quot;_events&quot;: {
+    &quot;pipe&quot;: [null, null],
+    &quot;error&quot;: [null]
+},
+&quot;before&quot;: [null],
+&quot;after&quot;: [],
+&quot;response&quot;: {
+    &quot;output&quot;: [],
+    &quot;outputEncodings&quot;: [],
+    &quot;writable&quot;: true,
+    &quot;_last&quot;: false,
+    &quot;chunkedEncoding&quot;: false,
+    &quot;shouldKeepAlive&quot;: true,
+    &quot;useChunkedEncodingByDefault&quot;: true,
+    &quot;_hasBody&quot;: true,
+    &quot;_trailer&quot;: &quot;&quot;,
+    &quot;finished&quot;: false,
+    &quot;socket&quot;: {
+        &quot;_handle&quot;: {
+            &quot;writeQueueSize&quot;: 0,
+            &quot;socket&quot;: &quot;[Unknown]&quot;,
+            &quot;onread&quot;: &quot;[Unknown]&quot;
+        },
+        &quot;_pendingWriteReqs&quot;: &quot;[Unknown]&quot;,
+        &quot;_flags&quot;: &quot;[Unknown]&quot;,
+        &quot;_connectQueueSize&quot;: &quot;[Unknown]&quot;,
+        &quot;destroyed&quot;: &quot;[Unknown]&quot;,
+        &quot;bytesRead&quot;: &quot;[Unknown]&quot;,
+        &quot;bytesWritten&quot;: &quot;[Unknown]&quot;,
+        &quot;allowHalfOpen&quot;: &quot;[Unknown]&quot;,
+        &quot;writable&quot;: &quot;[Unknown]&quot;,
+        &quot;readable&quot;: &quot;[Unknown]&quot;,
+        &quot;server&quot;: &quot;[Unknown]&quot;,
+        &quot;ondrain&quot;: &quot;[Unknown]&quot;,
+        &quot;_idleTimeout&quot;: &quot;[Unknown]&quot;,
+        &quot;_idleNext&quot;: &quot;[Unknown]&quot;,
+        &quot;_idlePrev&quot;: &quot;[Unknown]&quot;,
+        &quot;_idleStart&quot;: &quot;[Unknown]&quot;,
+        &quot;_events&quot;: &quot;[Unknown]&quot;,
+        &quot;ondata&quot;: &quot;[Unknown]&quot;,
+        &quot;onend&quot;: &quot;[Unknown]&quot;,
+        &quot;_httpMessage&quot;: &quot;[Unknown]&quot;
+    },
+    &quot;connection&quot;: &quot;[Unknown]&quot;,
+    &quot;_events&quot;: &quot;[Unknown]&quot;,
+    &quot;_headers&quot;: &quot;[Unknown]&quot;,
+    &quot;_headerNames&quot;: &quot;[Unknown]&quot;,
+    &quot;_pipeCount&quot;: &quot;[Unknown]&quot;
+},
+&quot;headers&quot;: &quot;[Unknown]&quot;,
+&quot;target&quot;: &quot;[Unknown]&quot;,
+&quot;_pipeCount&quot;: &quot;[Unknown]&quot;,
+&quot;method&quot;: &quot;[Unknown]&quot;,
+&quot;url&quot;: &quot;[Unknown]&quot;,
+&quot;query&quot;: &quot;[Unknown]&quot;,
+&quot;ended&quot;: &quot;[Unknown]&quot;
+}
+</code></pre>
+<p>I created a small Node.js module to do this here: <a href="https://github.com/highruned/stringy" rel="noreferrer">https://github.com/highruned/stringy</a> Feel free to improve/contribute!</p>
+</div>
+<div class="ans"><p class="meta"><b>97 votes</b> · by zainengineer · 2015-07-22 · <a href="https://stackoverflow.com/a/31557814">original</a></p><p>One approach is to strip object and functions from main object. And stringify the simpler form</p>
+<pre><code>function simpleStringify(object) {
+  const simpleObject = {};
+  for (const prop in object) {
+      if (!object.hasOwnProperty(prop)) {
+          continue;
+      }
+      if (typeof(object[prop]) == 'object') {
+          continue;
+      }
+      if (typeof(object[prop]) == 'function') {
+          continue;
+      }
+      simpleObject[prop] = object[prop];
+  }
+  return JSON.stringify(simpleObject);
+}
+</code></pre>
+<p>if you are using node js use <code>inspect()</code></p>
+<pre><code>import {inspect} from &quot;util&quot;;
+console.log(inspect(object));
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>56 votes</b> · by gdskid · 2017-03-22 · <a href="https://stackoverflow.com/a/42950571">original</a></p><p>I normally use the circular-json npm package to solve this.</p>
+
+<pre><code>// Felix Kling's example
+var a = {};
+a.b = a;
+// load circular-json module
+var CircularJSON = require('circular-json');
+console.log(CircularJSON.stringify(a));
+//result
+{"b":"~"}
+</code></pre>
+
+<p>Note: circular-json has been deprecated, I now use flatted (from the creator of CircularJSON):</p>
+
+<pre><code>// ESM
+import {parse, stringify} from 'flatted/esm';
+
+// CJS
+const {parse, stringify} = require('flatted/cjs');
+
+const a = [{}];
+a[0].a = a;
+a.push(a);
+
+stringify(a); // [["1","0"],{"a":"0"}]
+</code></pre>
+
+<p>from: <a href="https://www.npmjs.com/package/flatted" rel="noreferrer">https://www.npmjs.com/package/flatted</a></p>
+</div>
+<div class="ans"><p class="meta"><b>31 votes</b> · by C.M. · 2018-02-17 · <a href="https://stackoverflow.com/a/48845206">original</a></p><p>Based on zainengineer's answer... Another approach is to make a deep copy of the object and strip circular references and stringify the result.</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function cleanStringify(object) {
+    if (object &amp;&amp; typeof object === 'object') {
+        object = copyWithoutCircularReferences([object], object);
+    }
+    return JSON.stringify(object);
+
+    function copyWithoutCircularReferences(references, object) {
+        var cleanObject = {};
+        Object.keys(object).forEach(function(key) {
+            var value = object[key];
+            if (value &amp;&amp; typeof value === 'object') {
+                if (references.indexOf(value) &lt; 0) {
+                    references.push(value);
+                    cleanObject[key] = copyWithoutCircularReferences(references, value);
+                    references.pop();
+                } else {
+                    cleanObject[key] = '###_Circular_###';
+                }
+            } else if (typeof value !== 'function') {
+                cleanObject[key] = value;
+            }
+        });
+        return cleanObject;
+    }
+}
+
+// Example
+
+var a = {
+    name: "a"
+};
+
+var b = {
+    name: "b"
+};
+
+b.a = a;
+a.b = b;
+
+console.log(cleanStringify(a));
+console.log(cleanStringify(b));</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by ArtemNovikov · 2021-07-07 · <a href="https://stackoverflow.com/a/68291973">original</a></p><p>In my case I simply forgot to use async/await thing while building the route:</p>
+<pre><code>app.get('/products', async (req, res) =&gt; {
+    const products = await Product.find();
+    res.send(products );
+});
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 18 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,181 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Detect Back Button in Navigation Guards of Vue-Router</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/navbars-and-menus.html">Navbars and menus</a> · <a href="../topics/forms-and-buttons.html">Forms and buttons</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Detect Back Button in Navigation Guards of Vue-Router</h1>
+<p class="meta"><b>21 votes</b> · asked 2018-08-23 by Asqan · <span class="tag">javascript</span><span class="tag">cordova</span><span class="tag">vue.js</span><span class="tag">vuejs2</span><span class="tag">vue-router</span> · <a href="https://stackoverflow.com/questions/51980296/detect-back-button-in-navigation-guards-of-vue-router">original on Stack Overflow</a></p>
+<p>How the route is changed, matters for my case.
+So, I want to catch when the route is changed by a back button of browser or gsm.</p>
+
+<p>This is what I have:</p>
+
+<pre><code>router.beforeEach((to, from, next) =&gt; {
+  if ( /* IsItABackButton &amp;&amp; */ from.meta.someLogica) {
+    next(false) 
+    return ''
+  }
+  next()
+})
+</code></pre>
+
+<p>Is there some built-in solutions that I can use instead of <code>IsItABackButton</code> comment? Vue-router itself hasn't I guess but any workaround could also work here. Or would there be another way preferred to recognize it?</p>
+
+<div class="ans acc"><p class="meta"><b>20 votes</b> · ✔ accepted answer · by Nuno Balbona Pérez · 2018-10-09 · <a href="https://stackoverflow.com/a/52721706">original</a></p><p>This is the only way that I've found:</p>
+
+<p>We can listen for popstate, save it in a variable, and then check that variable</p>
+
+<pre><code>// This listener will execute before router.beforeEach only if registered
+// before vue-router is registered with Vue.use(VueRouter)
+
+window.popStateDetected = false
+window.addEventListener('popstate', () =&gt; {
+  window.popStateDetected = true
+})
+
+
+router.beforeEach((to, from, next) =&gt; {
+  const IsItABackButton = window.popStateDetected
+  window.popStateDetected = false
+  if (IsItABackButton &amp;&amp; from.meta.someLogica) {
+    next(false) 
+    return ''
+  }
+  next()
+})
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Speak · 2023-01-06 · <a href="https://stackoverflow.com/a/75032945">original</a></p><p>I found a simple way to solve this after spending a lot of time trying to refine the codes to work well in my case and without a glitch.</p>
+<pre><code>export const handleBackButton = () =&gt; {
+    router.beforeEach((to, from, next) =&gt; {
+        if (window.event.type == 'popstate' &amp;&amp; from.name == 'HomePage'){  
+            next(false);
+        }else{  
+            next(); 
+        }
+    });
+}
+</code></pre>
+<ul>
+<li>The <code>window.event.type == 'popstate'</code> checks if the back button is pressed</li>
+<li>And <code>from.name == 'HomePage'</code> checks the page on which the back button is pressed or you are routing from.</li>
+<li>HomePage as the name where you want to disable back button. You can leave this condition if you want to disable it throughout the site.</li>
+<li><code>next(false) and next()</code> to stop or allow navigation respectively.</li>
+<li>You can place the code in a navigationGuard.js file and import it to your main.js file</li>
+<li>I tried other methods, including calling from the components but it produces a glitch and the rerouting becomes obvious. But this leaves no glitch at all.</li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by farincz · 2020-12-10 · <a href="https://stackoverflow.com/a/65242660">original</a></p><p>Slight improvement to @yair-levy answer.</p>
+<p>Wrapping <code>push</code> to own <code>navigate</code> method is not convenient because you usually want to call <code>push</code>() from various places. Instead, router original methods can be patched in one place without changes in remaining code.</p>
+<p>Following code is my Nuxt plugin to prevent navigation triggered by back/forward buttons (used in Electron app to avoid back caused by mouse additional &quot;back&quot; button, which makes mess in Electron app)
+Same principle can be used for vanilla Vue and to track common back button together with your custom handling.</p>
+<pre><code>export default ({ app }, inject) =&gt; {
+  // this is Nuxt stuff, in vanilla Vue use just your router intances 
+  const { router } = app
+
+  let programmatic = false
+  ;(['push', 'replace', 'go', 'back', 'forward']).forEach(methodName =&gt; {
+    const method = router[methodName]
+    router[methodName] = (...args) =&gt; {
+      programmatic = true
+      method.apply(router, args)
+    }
+  })
+
+  router.beforeEach((to, from, next) =&gt; {
+    // name is null for initial load or page reload
+    if (from.name === null || programmatic) {
+      // triggered bu router.push/go/... call
+      // route as usual
+      next()
+    } else {
+      // triggered by user back/forward 
+      // do not route
+      next(false)
+    }
+    programmatic = false // clear flag
+  })
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Yair Levy · 2020-01-25 · <a href="https://stackoverflow.com/a/59907925">original</a></p><p>As stated by @Yuci, all the router hook callbacks are performed <em>before</em> popstate is updated (and therefore not helpful for this use case)</p>
+
+<p>What you can do:</p>
+
+<pre><code>methods: {
+    navigate(location) {
+        this.internalNavigation = true;
+        this.$router.push(location, function () {
+            this.internalNavigation = false;
+        }.bind(this));
+    }
+}
+</code></pre>
+
+<ol>
+<li>Wrap 'router.push' with you own 'navigate' function</li>
+<li>Before calling router.push, set 'internalNavigation' flag to true</li>
+<li>Use vue router 'oncomplete' callback to set internalNavigation flag back to false</li>
+</ol>
+
+<p>Now you can check the flag from within beforeEach callback and handle it accordingly.</p>
+
+<pre><code>router.beforeEach((to, from, next) =&gt; {
+  if ( this.internalNavigation ) {
+      //Do your stufff
+  }
+  next()
+})
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Alexandr Sadykov · 2024-01-16 · <a href="https://stackoverflow.com/a/77828857">original</a></p><p>There is a build-in method in Vue Router Api that can help to solve this challenge. See here: <a href="https://router.vuejs.org/api/interfaces/RouterHistory.html#listen" rel="nofollow noreferrer">https://router.vuejs.org/api/interfaces/RouterHistory.html#listen</a></p>
+<p>Here is the idea:</p>
+<pre class="lang-js prettyprint-override"><code>// /src/router/index.ts
+
+// outer variable to track if the back button was used
+let navigationInfo = null;
+router.options.history.listen((to, from, info) =&gt; {
+  // we cannot control navigation flow from here
+  // just apply some side effects
+  navigationInfo = info;
+});
+
+router.beforeEach((to, from) =&gt; {
+  if (navigationInfo &amp;&amp; navigationInfo.direction === 'back') {
+    // do whatever you want
+  }
+});
+</code></pre>
+<p>In my case I was trying to intercept a mobile browser back button click to manually navigate 1 level up from the current page. I ended up with a code like this:</p>
+<pre class="lang-js prettyprint-override"><code>let direction = &quot;&quot;;
+router.options.history.listen((to, from, info) =&gt; {
+  direction = info.direction;
+});
+
+router.beforeEach((to, from) =&gt; {
+  const isBackNavigation = direction === &quot;back&quot;;
+  // reset outer varialbe
+  direction = &quot;&quot;;
+
+  // back-navigation path should not be longer that the current one, right?
+  if (isBackNavigation &amp;&amp; to.path.length &gt; from.path.length) {
+    // construct a sliced &quot;1 level up&quot; path
+    return from.path.split(&quot;/&quot;).slice(0, -1).join(&quot;/&quot;);
+  }
+});
+</code></pre>
+<p>Worth to mention that to make a &quot;1 level up&quot; strategy work properly you should have a corresponding route to /every/path/part of a URL address.</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by njachowski · 2021-06-10 · <a href="https://stackoverflow.com/a/67918141">original</a></p><p>I had the same problem regarding detecting Back Button navigation as opposed to other types of navigation in my Vue App.</p>
+<p>What I ended up doing was adding a hash to my real internal App navigation to differentiate between intended App navigation and Back Button navigation.</p>
+<p>For example, on this route <code>/page1</code> I want to catch Back Button navigations to close models that are open. Imagine I really wanted to navigate to another route, I'll add a hash to that route: <code>/page2#force</code></p>
+<pre><code>beforeRouteLeave(to, from, next) {
+    // if no hash then handle back button
+    if (!to.hash) {
+      handleBackButton();
+      next(false); // this stops the navigation
+      return;
+    }
+    next(); // otherwise navigate
+}
+</code></pre>
+<p>This is rather simplistic, but it works. You'll want to check what the hash actually contains if you use them for more than this in your app.</p>
+</div>
+<p class="meta">Showing 6 of 10 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

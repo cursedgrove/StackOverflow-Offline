@@ -1,0 +1,58 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Node.js and CPU intensive requests</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Node.js and CPU intensive requests</h1>
+<p class="meta"><b>241 votes</b> · asked 2010-08-16 by Olivier Lalonde · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">serverside-javascript</span><span class="tag">web-worker</span> · <a href="https://stackoverflow.com/questions/3491811/node-js-and-cpu-intensive-requests">original on Stack Overflow</a></p>
+<p>I've started tinkering with Node.js HTTP server and really like to write server side Javascript but something is keeping me from starting to use Node.js for my web application.</p>
+
+<p>I understand the whole async I/O concept but I'm somewhat concerned about the edge cases where procedural code is very CPU intensive such as image manipulation or sorting large data sets.</p>
+
+<p>As I understand it, the server will be very fast for simple web page requests such as viewing a listing of users or viewing a blog post. However, if I want to write very CPU intensive code (in the admin back end for example) that generates graphics or resizes thousands of images, the request will be very slow (a few seconds). Since this code is not async, every requests coming to the server during those few seconds will be blocked until my slow request is done. </p>
+
+<p>One suggestion was to use Web Workers for CPU intensive tasks. However, I'm afraid web workers will make it hard to write clean code since it works by including a separate JS file. What if the CPU intensive code is located in an object's method? It kind of sucks to write a JS file for every method that is CPU intensive.</p>
+
+<p>Another suggestion was to spawn a child process, but that makes the code even less maintainable.</p>
+
+<p>Any suggestions to overcome this (perceived) obstacle? How do you write clean object oriented code with Node.js while making sure CPU heavy tasks are executed async? </p>
+
+<div class="ans acc"><p class="meta"><b>61 votes</b> · ✔ accepted answer · by Tim · 2010-08-20 · <a href="https://stackoverflow.com/a/3536183">original</a></p><p>What you need is a task queue! Moving your long running tasks out of the web-server is a GOOD thing. Keeping each task in "separate" js file promotes modularity and code reuse. It forces you to think about how to structure your program in a way that will make it easier to debug and maintain in the long run. Another benefit of a task queue is the workers can be written in a different language. Just pop a task, do the work, and write the response back.</p>
+
+<p>something like this <a href="https://github.com/resque/resque" rel="noreferrer">https://github.com/resque/resque</a></p>
+
+<p>Here is an article from github about why they built it <a href="http://github.com/blog/542-introducing-resque" rel="noreferrer">http://github.com/blog/542-introducing-resque</a></p>
+</div>
+<div class="ans"><p class="meta"><b>309 votes</b> · by mbq · 2010-08-16 · <a href="https://stackoverflow.com/a/3491931">original</a></p><p>This is misunderstanding of the definition of web server -- it should only be used to "talk" with clients. Heavy load tasks should be delegated to standalone programs (that of course can be also written in JS).<br>
+You'd probably say that it is dirty, but I assure you that a web server process stuck in resizing images is just worse (even for lets say Apache, when it does not block other queries). Still, you may use a common library to avoid code redundancy.    </p>
+
+<p>EDIT: I have come up with an analogy; web application should be as a restaurant. You have waiters (web server) and cooks (workers). Waiters are in contact with clients and do simple tasks like providing menu or explaining if some dish is vegetarian. On the other hand they delegate harder tasks to the kitchen. Because waiters are doing only simple things they respond quick, and cooks can concentrate on their job.</p>
+
+<p>Node.js here would be a single but very talented waiter that can process many requests at a time, and Apache would be a gang of dumb waiters that just process one request each. If this one Node.js waiter would begin to cook, it would be an immediate catastrophe. Still, cooking could also exhaust even a large supply of Apache waiters, not mentioning the chaos in the kitchen and the progressive decrease of responsitivity.</p>
+</div>
+<div class="ans"><p class="meta"><b>27 votes</b> · by masonk · 2017-02-20 · <a href="https://stackoverflow.com/a/42359309">original</a></p><p>You don't want your CPU intensive code to execute async, you want it to execute <em>in parallel</em>. You need to get the processing work out of the thread that's serving HTTP requests. It's the only way to solve this problem. With NodeJS the answer is the <a href="https://nodejs.org/api/cluster.html" rel="noreferrer">cluster module</a>, for spawning child processes to do the heavy lifting. (AFAIK Node doesn't have any concept of threads/shared memory; it's processes or nothing). You have two options for how you structure your application. You can get the 80/20 solution by spawning 8 HTTP servers and handling compute-intensive tasks synchronously on the child processes. Doing that is fairly simple. You could take an hour to read about it at that link. In fact, if you just rip off the example code at the top of that link you will get yourself 95% of the way there.</p>
+
+<p>The other way to structure this is to set up a job queue and send big compute tasks over the queue. Note that there is a lot of overhead associated with the IPC for a job queue, so this is only useful when the tasks are appreciably larger than the overhead.</p>
+
+<p>I'm surprised that none of these other answers even <em>mention</em> cluster.</p>
+
+<p>Background:
+Asynchronous code is code that suspends until something happens <em>somewhere else</em>, at which point the code wakes up and continues execution. One very common case where something slow must happen somewhere else is I/O. </p>
+
+<p>Asynchronous code isn't useful if it's <em>your processor</em> that is responsible for doing the work. That is precisely the case with "compute intensive" tasks. </p>
+
+<p>Now, it might seem that asynchronous code is niche, but in fact it's very common. It just happens not to be useful for compute intensive tasks.</p>
+
+<p>Waiting on I/O is a pattern that always happens in web servers, for example. Every client who connects to your sever gets a socket. Most of the time the sockets are empty. You don't want to do anything until a socket receives some data, at which point you want to handle the request. Under the hood an HTTP server like Node is using an eventing library (libev) to keep track of the thousands of open sockets. The OS notifies libev, and then libev notifies NodeJS when one of the sockets gets data, and then NodeJS puts an event on the event queue, and your http code kicks in at this point and handles the events one after the other. Events don't get put on the queue until the socket has some data, so events are never waiting on data - it's already there for them.</p>
+
+<p>Single threaded event-based web servers makes sense as a paradigm when the bottleneck is waiting on a bunch of mostly empty socket connections and you don't want a whole thread or process for every idle connection and you don't want to poll your 250k sockets to find the next one that has data on it.</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by Toby Hede · 2010-08-22 · <a href="https://stackoverflow.com/a/3544754">original</a></p><p>Couple of approaches you can use.</p>
+
+<p>As @Tim notes, you can create an asynchronous task that sits outside or parallel to your main serving logic. Depends on your exact requirements, but even <a href="https://en.wikipedia.org/wiki/Cron" rel="nofollow noreferrer">cron</a> can act as a queueing mechanism. </p>
+
+<p>WebWorkers can work for your async processes but they are currently not supported by node.js. There are a couple of extensions that provide support, for example: <a href="http://github.com/cramforce/node-worker" rel="nofollow noreferrer">http://github.com/cramforce/node-worker</a></p>
+
+<p>You still get you can still reuse modules and code through the standard "requires" mechanism. You just need to ensure that the initial dispatch to the worker passes all the information needed to process the results. </p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by neo · 2018-06-20 · <a href="https://stackoverflow.com/a/50946007">original</a></p><p>Use <code>child_process</code> is one solution. But each child process spawned may consume a lot of memory compared to Go <code>goroutines</code></p>
+
+<p>You can also use queue based solution such as <a href="https://github.com/Automattic/kue" rel="nofollow noreferrer">kue</a></p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

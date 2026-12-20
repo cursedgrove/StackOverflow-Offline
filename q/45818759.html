@@ -1,0 +1,291 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Why does Text.splitText() affect layout?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../html.html">HTML</a> · <a href="../css.html">CSS</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Why does Text.splitText() affect layout?</h1>
+<p class="meta"><b>18 votes</b> · asked 2017-08-22 by raina77ow · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">css</span><span class="tag">dom</span> · <a href="https://stackoverflow.com/questions/45818759/why-does-text-splittext-affect-layout">original on Stack Overflow</a></p>
+<p>Let's say we have a paragraph in our page, with a single block of text.</p>
+
+<pre><code>&lt;p&gt;laborum beatae est nihil, non hic ab, deserunt repellat quas. Est molestiae ipsum minus nesciunt tempore voluptate laboriosam&lt;/p&gt;
+</code></pre>
+
+<p>DOM-wise, the structure is:</p>
+
+<pre><code>HTMLParagraphElement
+  Text [laborum beatae est nihil...]
+</code></pre>
+
+<p>Now we split it (with <code>Text.splitText()</code>) twice, to separate <em>"deserunt repellat quas. Est"</em> fragment. The structure becomes:</p>
+
+<pre><code>HTMLParagraphElement
+  Text [laborum beatae est nihil...]
+  Text [deserunt repellat quas. Est]
+  Text [ molestiae ipsum minus nesciunt...]
+</code></pre>
+
+<p>While this operation affects DOM, it never changes it on the Element level (Text !== Element), so I expected no visual changes.</p>
+
+<p>Yet <code>splitText()</code> affects layout as well, triggering both relayout and repaint in all the tested browsers (Chrome 60, Firefox 55, Edge 14 - all on Windows 10 OS). The same happens when we call <code>ParagraphElement.normalize()</code>, reducing the number of Text nodes back to 1; again both relayout and repaint are triggered.</p>
+
+<p>There is a nasty side-effect of this, which can be seen in <a href="https://jsfiddle.net/v5qab2v0/" rel="noreferrer"><strong>this demo</strong></a>. If you check the words near 'quas. Est', you see they actually change positions! </p>
+
+<p>It's clearly visible in Firefox, and is far more subtle (yet also distinguishable) in Chrome. To my amusement, no such "word dance" occurred in Edge.</p>
+
+<p>The reason why this is important is shown in <a href="https://jsfiddle.net/x1nxtynv/2/" rel="noreferrer"><strong>this demo</strong></a> of (kind of) shimmed selection engine. This particular version won't work in Firefox (no support for <code>caretRangeFromPoint</code> yet - argh!), but even with "point2dom" rewired onto <code>caretPositionFromPoint</code> the highlighted text is repositioned there - as much in Chrome, or even worse. Again, it seems to work well in Edge.</p>
+
+<p>So, in fact, I'm mostly interested in both understanding the reasons and finding the workarounds.</p>
+
+<p>Here's the animated gif showing how the first demo plays in Chrome (I just trigger a click in interval) </p>
+
+<p><a href="https://i.sstatic.net/smG6R.gif" rel="noreferrer"><img src="https://i.sstatic.net/smG6R.gif" alt="when the words go marching in..."></a></p>
+
+<p>The tremble IS subtle here, but still can be observed on all the words. I'm especially puzzled by why <code>i</code> in <code>molestiae</code> shakes, as surrounding letters seems to stay where they are. </p>
+
+<p>And it gets worse (far worse) with less common fonts and more text, like in selection demo.</p>
+
+<p>Switching to <code>font-family:monospace</code> didn't solve this, but made it seemingly worse:</p>
+
+<p><a href="https://i.sstatic.net/n6s5F.gif" rel="noreferrer"><img src="https://i.sstatic.net/n6s5F.gif" alt="enter image description here"></a></p>
+
+<p>Switching <code>font-kerning</code> to <code>none</code> didn't help either.</p>
+
+<p><strong>UPDATE:</strong> The issue <a href="https://bugs.chromium.org/p/chromium/issues/detail?id=763661" rel="noreferrer">is registered</a> on the Blink tracker.</p>
+
+<div class="ans"><p class="meta"><b>6 votes</b> · by Salketer · 2017-08-22 · <a href="https://stackoverflow.com/a/45819139">original</a></p><p>About the relayout/repaint  it is to be expected, as the text nodes are DOM nodes too... Not DOM elements, but the browsers do have to reconsider the layout even if you would expect it to stay the same, they may have to move. Maybe because of kerning.</p>
+
+<p>Now, why splitting text causes some moving? What I'd expect is because the browsers draw the text parts separately. Two neighbouring letters usually have a space that may be reduced by the font depending on the letters, take "WA" for example, the end of the W is above the start of the A, that is called <a href="https://en.wikipedia.org/wiki/Kerning" rel="nofollow noreferrer">kerning</a> (Thx Ismael Miguel). When text nodes are drawn separately, each one has to finish before the next starts, so it may create a bigger space between those letters as it prevents any kerning.</p>
+
+<p>Sorry, the space between letters does have a name but I forgot...</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-css lang-css prettyprint-override"><code>.one {
+  background-color: #FF9999;
+}
+
+.two {
+  background-color: #99FF99;
+}
+
+body {
+  font-size: 40px;
+}
+
+div&gt;span {
+  border: 1px solid black;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div&gt;&lt;span&gt;AW&lt;/span&gt; - in the same DOM node.&lt;/div&gt;
+&lt;div&gt;&lt;span&gt;&lt;span&gt;A&lt;/span&gt;&lt;span&gt;W&lt;/span&gt;&lt;/span&gt; - in two different nodes&lt;/div&gt;
+&lt;div&gt;&lt;span&gt;&lt;span class="one"&gt;A&lt;/span&gt;&lt;span class="two"&gt;W&lt;/span&gt;&lt;/span&gt; - in two different nodes, colored&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<p>As to how to prevent this behaviour, the most easy solution is to use a monospace font. This might not always be aesthetically feasible. Kerning is an information embedded in the font files, stripping a font from this information seems to be the most robust way to prevent flicker from it. ALso, the CSS property <a href="https://developer.mozilla.org/en/docs/Web/CSS/font-kerning" rel="nofollow noreferrer">font-kerning</a> could help when set to <code>none</code>.</p>
+
+<p>Another way is to add absolute elements behind or in front of the text to mimic the fact of surrounding a part of text into an element, but that is all depending on the end goal.</p>
+
+<p>Looking a bit further <a href="https://css-tricks.com/almanac/properties/t/text-rendering/" rel="nofollow noreferrer">CSS-Tricks have a nice article about text-rendering</a> and it could also help on font-kerning.</p>
+
+<p>EDIT: When writing this answer, I had overlooked the fact that the text was justified. While my answer explains why a certain flicker could happen when cutting a text node into multiple ones, it by no mean explains why the browsers seem to have problems calculating the justified spaces.</p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by LightBender · 2017-09-09 · <a href="https://stackoverflow.com/a/46132362">original</a></p><h1>tl:dr Version</h1>
+
+<p><code>splitText()</code> may be the action that is triggering the change, but the change 
+is actually being caused by the updated dom being run through the text 
+justification engine. Change from <code>text-align: justify;</code> to 
+<code>text-align: left;</code> to see what I mean.</p>
+
+<p><strong>Addendum</strong></p>
+
+<p>That handles the words shifting around. As to the letters shifting around when justify is turned off, this is a little harder to quantify, but it appears to be a rounding threshold that is being crossed.</p>
+
+<h1>Full answer</h1>
+
+<h2>Considerations in Text Justification</h2>
+
+<p>Text justification is complicated to implement to say the least. To simplify, 
+there are three basic considerations:</p>
+
+<ol>
+<li>Accuracy</li>
+<li>Aesthetics</li>
+<li>Speed</li>
+</ol>
+
+<p>A gain in any one, requires a loss on one or both of the others. For example, 
+InDesign, which favors aesthetics, uses both word spacing (positive and negative), letter spacing (positive and negative), and considering all lines in a paragraph to find the most pleasing layout at a cost of speed, and allows for optical margin alignment at the cost of accuracy. But because it only goes through all this once and caches the results in the file, it can get away with being (relatively) very slow.</p>
+
+<p>Browsers tend to care a lot more about speed, partly because they need to be 
+able to justify text quickly on outdated hardware, but also because thanks to 
+the interactivity we now enjoy, it sometimes needs to re-justify the same block of text thousands of times during a session.</p>
+
+<h2>Variance in browser implementation</h2>
+
+<p>The <a href="https://www.w3.org/TR/css-text-3/#justification" rel="nofollow noreferrer">spec</a> is somewhat vague 
+on the topic of justification, saying things like:</p>
+
+<blockquote>
+  <p>When justifying text, the user agent takes the remaining space between the 
+  ends of a line’s contents and the edges of its line box, and distributes that 
+  space throughout its contents so that the contents exactly fill the line box. 
+  The user agent may alternatively distribute negative space, putting more 
+  content on the line than would otherwise fit under normal spacing conditions. </p>
+</blockquote>
+
+<p>And</p>
+
+<blockquote>
+  <p>For auto justification, this specification does not define what all of the 
+  justification opportunities are, how they are prioritized, or when and how 
+  multiple levels of justification opportunities interact.</p>
+</blockquote>
+
+<p>As a result, every browser is free to optimize this functionality as they see 
+fit.</p>
+
+<h2>An Example</h2>
+
+<p>A modern text justification engine is more complicated than can be reasonably
+explained in the space we have here. Add that they are continuously tweaked to 
+find a better balance between the primary considerations and anything I write 
+here will be out of date in a few nanoseconds anyway, I'm going to use a very
+old (and much simpler) text justification algorithm to demonstrate how an engine
+might have difficulty rendering consistently in this situation.</p>
+
+<p>Suppose we have the string <code>'Lorem ipsum dolor sit amet, consectetur.'</code> and we 
+can fit 35 characters on a line. So let's use this justification algorithm:</p>
+
+<ol>
+<li>Create an array</li>
+<li>Working through the string until you find an end of word or punctuation mark
+followed by a space or end of string</li>
+<li>When you find an end of word, check to see if the length of the word + the
+length of all the words in the array plus the number of justification
+opportunities. If so, trim it off the string and put it in the array.</li>
+<li>When no more words can be added to the array, take the difference between
+the space needed and the space available, divide by the number of 
+justification opportunities, and draw the array, placing that amount of
+space between each word.</li>
+</ol>
+
+<p>Using this algorithm:</p>
+
+<ol>
+<li><p>Split the string</p>
+
+<pre><code>'Lorem ipsum dolor sit amet, consectetur.' =&gt; 
+    ['Lorem','ipsum','dolor','sit','amet,'] &amp; 'consectetur.'
+</code></pre></li>
+<li><p>With 23 characters of text width and 35 characters of space available, we add 3 spaces between each word (I'm quadrupling the space for emphasis, which will be important later)</p>
+
+<pre><code>-------------------------------------------------------------------------
+|Lorem            ipsum            dolor            sit            amet,|
+|consectetur.                                                           |
+-------------------------------------------------------------------------
+</code></pre></li>
+</ol>
+
+<p>This is fast because we can draw everything from left to right with no need to backtrack, and we don't need to look ahead.</p>
+
+<p>If we run <code>textSplit</code> on this and effectively turn it into an array:<br>
+<code>['Lorem ipsum dolor ','sit',' amet, consectetur.']</code><br>
+So we'd need to modify our rules, let's change rule 2 to work through each
+string in the array, following the same rules as before.</p>
+
+<ol>
+<li><p>Split the strings, note that there is a space before amet, so the word boundary won't catch it</p>
+
+<pre><code>`['Lorem ipsum dolor ','sit',' amet, consectetur.']` =&gt; 
+    ['Lorem','ipsum','dolor','sit',' amet,'] &amp;  'consectetur.'
+</code></pre></li>
+<li><p>With 24 characters of text width and 35 characters of space available, we add 
+2.75 spaces between each word (Again quadrupling the space). The extra space 
+in the amet string is also drawn.</p>
+
+<pre><code>-------------------------------------------------------------------------
+|Lorem           ipsum           dolor           sit               amet,|
+|consectetur.                                                           |
+-------------------------------------------------------------------------
+</code></pre></li>
+</ol>
+
+<p>If we look at the two lines side be side, we can see the difference.</p>
+
+<pre><code>  -------------------------------------------------------------------------
+a |Lorem            ipsum            dolor            sit            amet,|
+b |Lorem           ipsum           dolor           sit               amet,|
+  -------------------------------------------------------------------------
+</code></pre>
+
+<p>Again, these are exaggerated, a quarter space in real life this would only be a 
+pixel or two.</p>
+
+<p>Our set of rules is very simple, so we could very easily solve this problem.</p>
+
+<p>Consider how complicated that debug would be when you've got a justification 
+engine that has to support:</p>
+
+<ol>
+<li>Other (adjustable) css properties for justification</li>
+<li>Multiple languages and all their rules</li>
+<li>Fonts that have:
+
+<ul>
+<li>Variable character widths</li>
+<li>Kerning metrics</li>
+<li>vectors that don't necessarily line up with a pixel</li>
+</ul></li>
+<li>Inline (and inline-block) elements that have their own styling</li>
+<li>...on and on</li>
+</ol>
+
+<p>Not to mention, most of this is actually handed off to the GPU to actually draw.</p>
+
+<h2>Anyway all this to say</h2>
+
+<p>Bear in mind that you are, in fact, altering the dom and forcing the entire
+block to re-render as a result. Given the number of factors involved, it's very
+hard to expect two different dom structures to always render exactly the same.</p>
+
+<h2>Addendum</h2>
+
+<p>Concerning the letters that seem to occasionally shift around a bit, most of what I've said about the complexity of how these things gets handled continues to apply to the following.</p>
+
+<p>Again, in an effort to improve speed, numbers are often rounded down before passing them over to the GPU for rendering.</p>
+
+<p>By way of providing a simplified example, a hundredth of a pixel does not make much difference, it would be imperceptible to the human eye and is therefore a waste of processing power. So you decide to round to the nearest pixel.</p>
+
+<p>Let's say the character draw sequence is:</p>
+
+<ol>
+<li>Take the start of the container</li>
+<li>Add the offset</li>
+<li>Draw the character at this location, rounded to the nearest pixel</li>
+<li>Update the offset by adding the unrounded width of the character.</li>
+</ol>
+
+<p>Characters with widths:</p>
+
+<pre><code>10.2 10.3 10.4 10.2 10.6 11 8.9 9.9 7.6 9.2 9.8 10.4 10.4 11.1 10.5 10.5
+</code></pre>
+
+<p>Starting at point 0 will draw at:</p>
+
+<pre><code>0    10   21   31   41   52 63  72  82  89  98  108  119  129  140  151
+</code></pre>
+
+<p>But what if you reach the end of a node? Well that's easy, just start the new node at the next draw position and move on?</p>
+
+<p>Characters with widths:</p>
+
+<pre><code>10.2 10.3 10.4 10.2 10.6 11 8.9|9.9 7.6 9.2 9.8 10.4 10.4 11.1 10.5 10.5
+</code></pre>
+
+<p>Starting at point 0 will draw at:</p>
+
+<pre><code>0    10   21   31   41   52 63  72  82  89  99  108  119  129  140  151
+</code></pre>
+
+<p>Even though the underlying numbers are different, the render location remains the same for every location except the 11th character due to the rounding.</p>
+
+<p>It may not necessarily be the start position, again, there is a tremendous amount of complexity here. The symptoms do point to a rounding threshold of some kind. As I said before, when rendering two different dom trees, differences should be expected.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

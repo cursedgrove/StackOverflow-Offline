@@ -1,0 +1,309 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How do I CSS transition a modal dialog element when it opens?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../topics/popups-and-modals.html">Popups and modals</a> · <a href="../html.html">HTML</a> · <a href="../css.html">CSS</a></p>
+<h1>How do I CSS transition a modal dialog element when it opens?</h1>
+<p class="meta"><b>10 votes</b> · asked 2023-07-17 by Daniel Kaplan · <span class="tag">html</span><span class="tag">css</span><span class="tag">modal-dialog</span> · <a href="https://stackoverflow.com/questions/76708361/how-do-i-css-transition-a-modal-dialog-element-when-it-opens">original on Stack Overflow</a></p>
+<p>I want to apply a <code>transition</code> to dialog elements when they are opened, but my <code>transition</code> attribute doesn't seem to be having any effect. Here's my code:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const dialog = document.querySelector("dialog");
+
+document.querySelector("#open-button").addEventListener("click", () =&gt; {
+  dialog.showModal();
+});
+document.querySelector("#close-button").addEventListener("click", () =&gt; {
+  dialog.close();
+});</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>button {
+  display: block;
+}
+
+dialog {
+  position: absolute;
+  top: 50px;
+  margin: auto;
+  padding: 0;
+  width: 50%;
+  height: 50%;
+  background-color: red;
+  opacity: 0;
+  -webkit-transition: opacity 2s ease-in, background-color 2s ease-in;
+  -o-transition: opacity 2s ease-in, background-color 2s ease-in;
+  transition: opacity 2s ease-in, background-color 2s ease-in;
+}
+
+dialog[open] {
+  background-color: green;
+  opacity: 1;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;button id="open-button"&gt;Open Dialog Element&lt;/button&gt;
+
+&lt;dialog&gt;
+  &lt;button id="close-button"&gt;Close Dialog Element&lt;/button&gt;
+&lt;/dialog&gt;</code></pre>
+</div>
+</div>
+</p>
+<p>My intent is to slowly fade the dialog into view as its background visibly changes from red to green.</p>
+<p>Instead, the rules of <code>dialog[open]</code> are immediately applied? <a href="https://developer.mozilla.org/en-US/docs/Web/HTML/Element/dialog" rel="noreferrer">The MDN  article</a> doesn't mention <code>transition</code>s or animations anywhere, implying this should work as any other element.</p>
+<p>I am testing this in Firefox on Windows 10.</p>
+
+<div class="ans acc"><p class="meta"><b>15 votes</b> · ✔ accepted answer · by Alexander Nenashev · 2023-07-17 · <a href="https://stackoverflow.com/a/76708387">original</a></p><h2>Update 2026</h2>
+<p>Modern browsers can now transition a <code>&lt;dialog&gt;</code> much more cleanly.</p>
+<p><a href="https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/%40starting-style" rel="nofollow noreferrer"><code>@starting-style</code></a> provides the initial style for an element that has just become rendered, so a regular CSS <code>transition</code> can be used when the dialog opens.</p>
+<p>The <a href="https://developer.mozilla.org/en-US/docs/Web/API/Invoker_Commands_API" rel="nofollow noreferrer">Invoker Commands API</a> also allows opening and requesting the closing of the dialog declaratively from HTML.</p>
+<p>For closing, Firefox still does not transition <code>display</code>, so the actual <code>dialog.close()</code> has to be delayed until the visual transition finishes. <a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/getAnimations" rel="nofollow noreferrer"><code>getAnimations()</code></a> lets us await the CSS transitions without using <code>transitionend</code> or duplicating the transition duration in JavaScript.</p>
+<p>Using <code>command=&quot;request-close&quot;</code> also means the close button and the Escape key go through the same cancelable <code>cancel</code> event.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const dialog = document.querySelector("dialog");
+
+dialog.addEventListener("cancel", async event =&gt; {
+    event.preventDefault();
+
+    if (dialog.classList.contains("closing")) {
+        return;
+    }
+
+    dialog.classList.add("closing");
+
+    await Promise.allSettled(dialog.getAnimations().map(animation =&gt; animation.finished));
+
+    dialog.close();
+    dialog.classList.remove("closing");
+});</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>button {
+  display: block;
+}
+
+dialog {
+  position: absolute;
+  top: 50px;
+  margin: auto;
+  padding: 0;
+  width: 50%;
+  height: 50%;
+  background-color: red;
+  opacity: 0;
+  transition: opacity 2s ease-in, background-color 2s ease-in;
+}
+
+dialog[open] {
+  background-color: green;
+  opacity: 1;
+}
+
+@starting-style {
+  dialog[open] {
+    background-color: red;
+    opacity: 0;
+  }
+}
+
+dialog.closing {
+  background-color: red;
+  opacity: 0;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;button command="show-modal" commandfor="dialog"&gt;Open Dialog Element&lt;/button&gt;
+
+&lt;dialog id="dialog"&gt;
+  &lt;button command="request-close" commandfor="dialog"&gt;Close Dialog Element&lt;/button&gt;
+&lt;/dialog&gt;</code></pre>
+</div>
+</div>
+</p>
+<p>The original solutions below are retained for older browsers and historical context:</p>
+<hr />
+<p>Your dialog transitions from <code>display:none</code> to <code>display:block</code> and that ruins <code>transition</code>. The idea was to add <code>dialog { display:block; }</code> but it turned out bad because the dialog is just hidden and reacts to the keyboard TAB navigation for example... So we need to keep a closed dialog <code>display:none</code>.</p>
+<p>So a couple of solutions:</p>
+<ol>
+<li>You could use <code>animation</code> which I like since it's a pure CSS solution:</li>
+</ol>
+<pre class="lang-css prettyprint-override"><code>dialog[open] {
+  animation: fadein 2s ease-in forwards;
+}
+
+@keyframes fadein{
+  0%{
+    opacity:0;
+  }
+  100%{
+    opacity:1;
+    background-color: green;
+  }
+}
+</code></pre>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const dialog = document.querySelector("dialog");
+
+document.querySelector("#open-button").addEventListener("click", () =&gt; {
+  dialog.showModal();
+});
+document.querySelector("#close-button").addEventListener("click", () =&gt; {
+  dialog.close();
+});</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>button {
+  display: block;
+}
+
+dialog {
+  position: absolute;
+  top: 50px;
+  margin: auto;
+  padding: 0;
+  width: 50%;
+  height: 50%;
+  background-color: red;
+  opacity: 0;
+}
+
+dialog[open] {
+  animation: fadein 2s ease-in forwards;
+}
+
+@keyframes fadein{
+  0%{
+    opacity:0;
+  }
+  100%{
+    opacity:1;
+    background-color: green;
+  }
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;button id="open-button"&gt;Open Dialog Element&lt;/button&gt;
+
+&lt;dialog&gt;
+  &lt;button id="close-button"&gt;Close Dialog Element&lt;/button&gt;
+&lt;/dialog&gt;</code></pre>
+</div>
+</div>
+</p>
+<ol start="2">
+<li>You could also add a CSS class after the opening with <code>setTimeout</code> to allow the DOM to be re-rendered and remove it on the closing with your <code>transition</code> left intact.</li>
+</ol>
+<pre class="lang-js prettyprint-override"><code>setTimeout(()=&gt;dialog.classList.add('open'));
+dialog.addEventListener('close', () =&gt; dialog.classList.remove('open'));
+</code></pre>
+<p>The extra benefit of this approach is that you can close the dialog with the transition also:</p>
+<pre class="lang-js prettyprint-override"><code>document.querySelector(&quot;#close-button&quot;).addEventListener(&quot;click&quot;, () =&gt; {
+  
+  const close = e =&gt; e.propertyName === 'background-color' &amp;&amp; 
+    dialog.close() ||
+    dialog.removeEventListener('transitionend', close);
+    
+  dialog.addEventListener('transitionend', close);
+  dialog.classList.remove('open');
+  
+});
+</code></pre>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const dialog = document.querySelector("dialog");
+
+dialog.addEventListener('close', () =&gt; dialog.classList.remove('open'));
+
+document.querySelector("#open-button").addEventListener("click", () =&gt; {
+  dialog.showModal();
+  setTimeout(()=&gt;dialog.classList.add('open'));
+});
+
+document.querySelector("#close-button").addEventListener("click", () =&gt; {
+  
+  const close = e =&gt; e.propertyName === 'background-color' &amp;&amp; 
+    dialog.close() ||
+    dialog.removeEventListener('transitionend', close);
+    
+  dialog.addEventListener('transitionend', close);
+  dialog.classList.remove('open');
+  
+});</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>button {
+  display: block;
+}
+
+dialog {
+  position: absolute;
+  top: 50px;
+  margin: auto;
+  padding: 0;
+  width: 50%;
+  height: 50%;
+  background-color: red;
+  opacity: 0;
+  -webkit-transition: opacity 2s ease-in, background-color 2s ease-in;
+  -o-transition: opacity 2s ease-in, background-color 2s ease-in;
+  transition: opacity 2s ease-in, background-color 2s ease-in;
+}
+
+dialog.open {
+  background-color: green;
+  opacity: 1;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;button id="open-button"&gt;Open Dialog Element&lt;/button&gt;
+
+&lt;dialog&gt;
+  &lt;button id="close-button"&gt;Close Dialog Element&lt;/button&gt;
+&lt;/dialog&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by MaelkMark · 2024-12-23 · <a href="https://stackoverflow.com/a/79303703">original</a></p><p>Now, in 2024 you can solve this with transition, without animation or js! There's a new property, <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/transition-behavior#browser_compatibility" rel="nofollow noreferrer"><code>transition-behavior</code></a>, has been introduced. Setting this property to <code>allow-discrete</code> enables the animation of discrete animation type properties, such as <code>display</code>. Together with <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/@starting-style" rel="nofollow noreferrer"><code>@starting-style</code></a> you can animate the opening and closing.</p>
+<p><a href="https://caniuse.com/mdn-css_at-rules_starting-style" rel="nofollow noreferrer">Browser support</a> for <code>@starting-style</code> is <s>limited, Firefox doesn't support animating from <code>display: none</code> yet. <em>(2024.12.23.)</em></s><br />
+<strong>Edit:</strong> As of April 14, 2025, <strong>all baseline browsers</strong>, including Firefox, <strong>fully support</strong> <code>@starting-style</code> (<a href="https://github.com/mdn/browser-compat-data/commit/cc7060331984ed4e5982364b0800388e894256e9" rel="nofollow noreferrer">source</a>).</p>
+<p>So, you just need to modify your code like this:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const dialog = document.querySelector("dialog");
+
+document.querySelector("#open-button").addEventListener("click", () =&gt; {
+  dialog.showModal();
+});
+document.querySelector("#close-button").addEventListener("click", () =&gt; {
+  dialog.close();
+});</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>button {
+  display: block;
+}
+
+dialog {
+  position: absolute;
+  top: 50px;
+  margin: auto;
+  padding: 0;
+  width: 50%;
+  height: 50%;
+
+  /* Add display */
+  transition: opacity 2s ease-in, background-color 2s ease-in, display 2s ease-in;
+
+  /* Add transition-behavior */
+  transition-behavior: allow-discrete;
+
+  /* Style when open */
+  background-color: green;
+  opacity: 1;
+}
+
+/* The style when closed */
+@starting-style {
+  dialog {
+    opacity: 0;
+    background-color: red;
+  }
+}
+
+/* The style when closed */
+dialog:not([open]) {
+  opacity: 0;
+  background-color: red;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;button id="open-button"&gt;Open Dialog Element&lt;/button&gt;
+
+&lt;dialog&gt;
+  &lt;button id="close-button"&gt;Close Dialog Element&lt;/button&gt;
+&lt;/dialog&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

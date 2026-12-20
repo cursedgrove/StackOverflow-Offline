@@ -1,0 +1,250 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Polling API every x seconds with react</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Polling API every x seconds with react</h1>
+<p class="meta"><b>92 votes</b> · asked 2017-09-10 by Eduardo Spaki · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">polling</span> · <a href="https://stackoverflow.com/questions/46140764/polling-api-every-x-seconds-with-react">original on Stack Overflow</a></p>
+<p>I have to monitoring some data update info on the screen each one or two seconds.
+The way I figured that was using this implementation:</p>
+<pre class="lang-js prettyprint-override"><code>    componentDidMount() {
+        this.timer = setInterval(()=&gt; this.getItems(), 1000);
+      }
+    
+      componentWillUnmount() {
+        this.timer = null;
+      }
+    
+      getItems() {
+        fetch(this.getEndpoint('api url endpoint'))
+            .then(result =&gt; result.json())
+            .then(result =&gt; this.setState({ items: result }));
+      }
+</code></pre>
+<p>Is this the correct approach?</p>
+
+<div class="ans acc"><p class="meta"><b>78 votes</b> · ✔ accepted answer · by Dangling Cruze · 2018-08-22 · <a href="https://stackoverflow.com/a/51972967">original</a></p><p>Well, since you have only an API and don't have control over it in order to change it to use sockets, the only way you have is to poll.</p>
+<p>As per your polling is concerned, you're doing the decent approach. But there is one catch in your code above.</p>
+<pre><code>componentDidMount() {
+  this.timer = setInterval(()=&gt; this.getItems(), 1000);
+}
+
+componentWillUnmount() {
+  this.timer = null; // here...
+}
+
+getItems() {
+  fetch(this.getEndpoint('api url endpoint'))
+    .then(result =&gt; result.json())
+    .then(result =&gt; this.setState({ items: result }));
+}
+</code></pre>
+<p>The issue here is that once your component unmounts, though the reference to interval that you stored in <code>this.timer</code> is set to <code>null</code>, it is not stopped yet. The interval will keep invoking the handler even after your component has been unmounted and will try to <code>setState</code> in a component which no longer exists.</p>
+<p>To handle it properly use <code>clearInterval(this.timer)</code> first and then set <code>this.timer = null</code>.</p>
+<p>Also, the <code>fetch</code> call is asynchronous, which might cause the same issue. Make it <a href="https://developers.google.com/web/updates/2017/09/abortable-fetch" rel="noreferrer">cancelable</a> and cancel if any <code>fetch</code> is incomplete.</p>
+<p>I hope this helps.</p>
+</div>
+<div class="ans"><p class="meta"><b>71 votes</b> · by GavKilbride · 2020-03-02 · <a href="https://stackoverflow.com/a/60498111">original</a></p><p>Although an old question it was the top result when I searched for React Polling and didn't have an answer that worked with Hooks.</p>
+<blockquote>
+<pre><code>// utils.js
+
+import React, { useState, useEffect, useRef } from 'react';
+
+export const useInterval = (callback, delay) =&gt; {
+
+  const savedCallback = useRef();
+
+  useEffect(() =&gt; {
+    savedCallback.current = callback;
+  }, [callback]);
+
+
+  useEffect(() =&gt; {
+    function tick() {
+      savedCallback.current();
+    }
+    if (delay !== null) {
+      const id = setInterval(tick, delay);
+      return () =&gt; clearInterval(id);
+    }
+  }, [delay]);
+}
+</code></pre>
+</blockquote>
+<p>Source: <a href="https://overreacted.io/making-setinterval-declarative-with-react-hooks/" rel="noreferrer">https://overreacted.io/making-setinterval-declarative-with-react-hooks/</a></p>
+<p>You can then just import and use.</p>
+<pre><code>// MyPage.js
+
+import useInterval from '../utils';
+
+const MyPage = () =&gt; {
+
+  useInterval(() =&gt; {
+    // put your interval code here.
+  }, 1000 * 10);
+
+  return &lt;div&gt;my page content&lt;/div&gt;;
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by Vasanth Gopal · 2020-07-28 · <a href="https://stackoverflow.com/a/63134447">original</a></p><p>You could use a combination of <code>setTimeout</code> and <code>clearTimeout</code>.</p>
+<p><code>setInterval</code> would fire the API call every 'x' seconds irrespective whether the previous call succeeded or failed. This can eat into your browser memory and degrade performance over time. Moreover, if the server is down, <code>setInterval</code> would continue to bombard the server not knowing its down status.</p>
+<p>Whereas,</p>
+<p>You could do a recursion using <code>setTimeout</code>. Fire a subsequent API call, only if the previous API call succeed. If previous call has failed, clear the timeout and do not fire any further calls. if required, alert the user on failure. Let the user refresh the page to restart this process.</p>
+<p>Here is an example code:</p>
+<pre><code>let apiTimeout = setTimeout(fetchAPIData, 1000);
+
+function fetchAPIData(){
+    fetch('API_END_POINT')
+    .then(res =&gt; {
+            if(res.statusCode == 200){
+                // Process the response and update the view.
+                // Recreate a setTimeout API call which will be fired after 1 second.
+                apiTimeout = setTimeout(fetchAPIData, 1000);
+            }else{
+                clearTimeout(apiTimeout);
+                // Failure case. If required, alert the user.
+            }
+    })
+    .fail(function(){
+         clearTimeout(apiTimeout);
+         // Failure case. If required, alert the user.
+    });
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by user12715210 · 2020-06-20 · <a href="https://stackoverflow.com/a/62493179">original</a></p><p>@AmitJS94, there's a detailed section on how to stop an interval that adds onto the methods that GavKilbride mentioned <a href="https://overreacted.io/making-setinterval-declarative-with-react-hooks/" rel="nofollow noreferrer">in this article</a>.</p>
+<p>The author says to add a state for a delay variable, and to pass in &quot;null&quot; for that delay when you want to pause the interval:</p>
+<pre><code>const [delay, setDelay] = useState(1000);
+const [isRunning, setIsRunning] = useState(true);
+  useInterval(() =&gt; {
+    setCount(count + 1);
+  }, isRunning ? delay : null);
+
+    useEffect(() =&gt; {
+    function tick() {
+      savedCallback.current();
+    }
+
+    if (delay !== null) {
+      let id = setInterval(tick, delay);
+      return () =&gt; clearInterval(id);
+    }
+  }, [delay]);
+</code></pre>
+<p>Definitely read the article to get a better understanding of the details -- it's super thorough and well-written!</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by keemor · 2021-08-24 · <a href="https://stackoverflow.com/a/68903786">original</a></p><p>As Vasanth mention, I preferred to:</p>
+<ul>
+<li>use setTimeout to measure the time between the end of the last request and the beginning of the next one</li>
+<li>make the first request straight away, not after the delay</li>
+<li>inspired by the answer from @KyleMit <a href="https://stackoverflow.com/a/64654157/343900">https://stackoverflow.com/a/64654157/343900</a></li>
+</ul>
+<pre class="lang-js prettyprint-override"><code>import { useEffect, useRef } from 'react';
+
+export const useInterval = (
+  callback: Function,
+  fnCondition: Function,
+  delay: number,
+) =&gt; {
+  const savedCallback = useRef&lt;Function&gt;();
+  useEffect(() =&gt; {
+    savedCallback.current = callback;
+  }, [callback]);
+  useEffect(() =&gt; {
+    let id: NodeJS.Timeout;
+    const tick = async () =&gt; {
+      try {
+        const response =
+          typeof savedCallback.current === 'function' &amp;&amp;
+          (await savedCallback.current());
+        if (fnCondition(response)) {
+          id = setTimeout(tick, delay);
+        } else {
+          clearTimeout(id);
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    };
+    tick();
+    return () =&gt; id &amp;&amp; clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [delay]);
+};
+</code></pre>
+<p><strong>WORKS</strong>: Using <em>fnCondition</em> inside which can be a condition based on the response from the last request.</p>
+<pre class="lang-js prettyprint-override"><code>//axios-hooks
+const {
+    data,
+    isLoadingData,
+    getData,
+} = api.useGetData();
+
+const fnCondition = (result: any) =&gt; {
+    const randomContidion = Math.random();
+    //return true to continue
+    return randomContidion &lt; 0.9;
+  };
+useInterval(() =&gt; getData(), fnCondition, 1000);
+</code></pre>
+<p><strong>DOES NOT WORK</strong>: Passing <em>delay</em> as <em>null</em> to stop <em>useInterval</em> like this <strong>does not work for me</strong>
+with this code: <a href="https://www.aaron-powell.com/posts/2019-09-23-recursive-settimeout-with-react-hooks/" rel="nofollow noreferrer">https://www.aaron-powell.com/posts/2019-09-23-recursive-settimeout-with-react-hooks/</a></p>
+<p>(You might get the impression it works, but after a few starts/stops it breaks)</p>
+<pre class="lang-js prettyprint-override"><code>  const [isRunning, setIsRunning] = useState(true);
+  const handleOnclick = () =&gt; {
+    setIsRunning(!isRunning);
+  };
+
+  useInterval(() =&gt; getData(), isRunning ? 1000 : null);
+</code></pre>
+<pre><code>  &lt;button onClick={handleOnclick}&gt;{isRunning ? 'Stop' : 'Start'}&lt;/button&gt;
+</code></pre>
+<p>Sum up: I'm able to stop useInterval by passing fnCondition, but not by passing <em>delay=null</em></p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by santra72 · 2022-11-17 · <a href="https://stackoverflow.com/a/74480603">original</a></p><p>Here is a simple example using hooks in function component and this will refresh your data in a set interval.</p>
+<pre><code>import React from 'react';
+
+import { useEffect, useState } from 'react';
+
+export default function App() {
+  let [jokes, setJokes] = useState('Initial');
+
+  async function fetchJokes() {
+    let a = await fetch('https://api.chucknorris.io/jokes/random');
+    let b = await a.json();
+    setJokes(b.value);
+  }
+
+// Below function works like compomentWillUnmount and hence it clears the timeout
+  useEffect(() =&gt; {
+    let id = setTimeout(fetchJokes, 2000);
+    return () =&gt; clearTimeout(id);
+  });
+
+  return &lt;div&gt;{jokes}&lt;/div&gt;;
+}
+</code></pre>
+<p>or, you can use axios as well to make the API calls.</p>
+<pre><code>function App() {
+  const [state, setState] = useState(&quot;Loading.....&quot;);
+
+  function fetchData() {
+    axios.get(`https://api.chucknorris.io/jokes/random`).then((response) =&gt; {
+      setState(response.data.value);
+    });
+  }
+
+  useEffect(() =&gt; {
+    console.log(&quot;Hi there!&quot;);
+    let timerId = setTimeout(fetchData, 2000);
+     return ()=&gt; clearInterval(timerId); 
+  });
+
+  return (
+    &lt;&gt;
+      This component
+      &lt;h3&gt;{state}&lt;/h3&gt;
+    &lt;/&gt;
+  );
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 7 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

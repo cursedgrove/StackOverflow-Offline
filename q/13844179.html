@@ -1,0 +1,123 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>What is the standard way to get the active (running) D3 v3 Transition for a given element?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>What is the standard way to get the active (running) D3 v3 Transition for a given element?</h1>
+<p class="meta"><b>13 votes</b> · asked 2012-12-12 by Chuck · <span class="tag">javascript</span><span class="tag">d3.js</span><span class="tag">transition</span> · <a href="https://stackoverflow.com/questions/13844179/what-is-the-standard-way-to-get-the-active-running-d3-v3-transition-for-a-give">original on Stack Overflow</a></p>
+<p>The abstractions of D3 still make my mind bend, so hopefully I'm presenting this correctly.</p>
+
+<p>In D3 <strong>version 3</strong>, given an element (say a circle), and <a href="http://bost.ocks.org/mike/transition/#per-element">given only one transition possibly running per element</a> what is the best way to determine what the current running transition on that element is, if there is one at all?</p>
+
+<p>I'm aware that I can manually inspect <code>__transition__</code> on the element (though help there is welcome too), but I'm really hoping for something a little higher-level.</p>
+
+<p>My larger goal here is to create a subtransition if-and-only-if there's a transition to sub.  Otherwise, I'll be creating a new transition.</p>
+
+<div class="ans"><p class="meta"><b>4 votes</b> · by AmeliaBR · 2014-03-01 · <a href="https://stackoverflow.com/a/22119681">original</a></p><p>Another way to do it:  Create your own property on each node that stores an array of the actual <code>d3.transition</code> objects.  When creating a new transition, grab the last transition from the array and create a sub-transition.</p>
+
+<p>The complication is that your new transition may not be based on the same selection as the active transition.  Therefore, I create the new "safe" transitions on a per-element basis within an <code>.each()</code> call.</p>
+
+<pre><code>function saveTransition(t) {
+    //save the transition immediately (don't wait for "start")
+    //clear it on "end"
+    t.each(function() {
+        var tArr = this.__tObj__
+        if (!tArr) tArr = this.__tObj__ = [];
+
+        tArr.push(t);
+        //console.log("saving ", t, " for ",this);
+      } )
+     .each("end", function() {
+        var test =  this.__tObj__.shift();
+        // console.log("clearing ", t, " from " ,this, 
+         //            (test == t ? "correctly" : "ERROR") );
+       } );
+}
+function newSafeTransition(node) { 
+    var tArr = node.__tObj__; 
+    if ( tArr &amp;&amp; tArr.length ) {
+
+        var t = tArr[ tArr.length - 1 ];
+        return t.filter( function(){ return this === node; } )
+                .transition().call(saveTransition);
+    }
+    else {
+        return  d3.select(node).transition().call(saveTransition);
+    }
+}
+
+d3.selectAll("div.foo")
+    .transition().duration(3000)
+    .call( saveTransition )
+    .style("left", "100px");
+
+d3.selectAll("div.bar")
+    .transition().duration(3000)
+    .call( saveTransition )
+    .style("top", "100px");
+
+setTimeout( function() { 
+    console.log("blue");
+
+    d3.selectAll("div.blue")
+      .each( function() {
+            newSafeTransition(this).style("color", "blue");
+        });
+}, 1000);
+
+setTimeout( function() { 
+    console.log("reposition");
+
+    d3.selectAll("div.foo")
+      .each( function() {
+            newSafeTransition(this).style("left", "0px");
+        });
+}, 2000);
+</code></pre>
+
+<p><a href="http://jsfiddle.net/7SQBe/3/" rel="nofollow">http://jsfiddle.net/7SQBe/3/</a></p>
+
+<p>It could probably be cleaned up, you could even over-write the <code>selection.transition()</code> and <code>transition.transition()</code> methods to do this automatically.  However, you'd probably want to keep a way to indicate whether you want to queue the new transition after any scheduled transitions or whether you want to interrupt.</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Lars Kotthoff · 2014-02-28 · <a href="https://stackoverflow.com/a/22108208">original</a></p><p>The short answer is that there's no standard way to get the transition and you're not meant to do that. As in, it's not supported.</p>
+
+<p>The slightly longer answer is that for your purposes, you can probably hack it using <code>__transition__</code>. The idea is to check whether <code>__transition__</code> exists and if so, wait until it doesn't before starting the new (sub)transition.</p>
+
+<p>To do that, it helps to extend the selection prototype with an appropriate function:</p>
+
+<pre><code>d3.selection.prototype.getTransition = function() {
+  if(this[0][0].__transition__) {
+    return this[0][0].__transition__[1];
+  } else return undefined;
+}
+</code></pre>
+
+<p>Note that this here is <em>extremely hacky</em> and will <em>only</em> work if there is <em>exactly one element in the selection</em> with <em>exactly one transition</em>. You should get the idea though.</p>
+
+<p>Now, we can use this function to determine whether a transition is running.</p>
+
+<pre><code>if(sel.getTransition() !== undefined) {
+  // transition is there
+} else {
+  // no transition
+}
+</code></pre>
+
+<p>Unfortunately, <code>__transition__</code> does not allow you to reconstruct the transition object, i.e. the following won't work.</p>
+
+<pre><code>sel.getTransition().transition()...
+</code></pre>
+
+<p>So to simulate a subtransition that starts after the currently running one is complete, use <code>setTimeout</code> to check whether something is running and as soon as nothing is, start your new transition:</p>
+
+<pre><code>function check() {
+  if(sel.getTransition() !== undefined) {
+    setTimeout(check, 100);
+  } else {
+    sel.transition().duration(1000)...;
+  }
+}
+check();
+</code></pre>
+
+<p>You can reduce the interval between checks (100ms here) to create a better impression of a transition that immediately follows the previous one.</p>
+
+<p>Complete example <a href="http://jsfiddle.net/7SQBe/" rel="nofollow">here</a>. Note that in almost all cases, it's far easier and better to keep a reference to the transition object somewhere and use that. This example really only serves as a hacky proof of concept.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

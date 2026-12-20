@@ -1,0 +1,240 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>setImmediate vs. nextTick</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>setImmediate vs. nextTick</h1>
+<p class="meta"><b>392 votes</b> · asked 2013-03-11 by Benjamin Gruenbaum · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">setimmediate</span> · <a href="https://stackoverflow.com/questions/15349733/setimmediate-vs-nexttick">original on Stack Overflow</a></p>
+<p>Node.js version 0.10 was released today and introduced  <code>setImmediate</code>. The <a href="https://github.com/nodejs/node/wiki/API-changes-between-v0.8-and-v0.10" rel="noreferrer">API changes</a> documentation suggests using it when doing recursive <code>nextTick</code> calls.</p>
+
+<p>From what <a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/setImmediate" rel="noreferrer">MDN says</a> it seems very similar to <code>process.nextTick</code>.</p>
+
+<p>When should I use <code>nextTick</code> and when should I use <code>setImmediate</code>?</p>
+
+<div class="ans acc"><p class="meta"><b>568 votes</b> · ✔ accepted answer · by JohnnyHK · 2013-03-11 · <a href="https://stackoverflow.com/a/15349865">original</a></p><p>Use <code>setImmediate</code> if you want to queue the function behind whatever I/O event callbacks that are already in the event queue.  Use <code>process.nextTick</code> to effectively queue the function at the head of the event queue so that it executes immediately after the current function completes.</p>
+
+<p>So in a case where you're trying to break up a long running, CPU-bound job using recursion, you would now want to use <code>setImmediate</code> rather than <code>process.nextTick</code> to queue the next iteration as otherwise any I/O event callbacks wouldn't get the chance to run between iterations.</p>
+</div>
+<div class="ans"><p class="meta"><b>109 votes</b> · by DraganS · 2017-02-03 · <a href="https://stackoverflow.com/a/42030923">original</a></p><p>As an illustration:</p>
+<pre class="lang-js prettyprint-override"><code>import fs from 'fs';
+import http from 'http';
+    
+const options = {
+  host: 'www.stackoverflow.com',
+  port: 80,
+  path: '/index.html'
+};
+
+describe('deferredExecution', () =&gt; {
+  it('deferredExecution', (done) =&gt; {
+    console.log('Start');
+    setTimeout(() =&gt; console.log('setTimeout 1'), 0);
+    setImmediate(() =&gt; console.log('setImmediate 1'));
+    process.nextTick(() =&gt; console.log('nextTick 1'));
+    setImmediate(() =&gt; console.log('setImmediate 2'));
+    process.nextTick(() =&gt; console.log('nextTick 2'));
+    http.get(options, () =&gt; console.log('network IO'));
+    fs.readdir(process.cwd(), () =&gt; console.log('file system IO 1'));
+    setImmediate(() =&gt; console.log('setImmediate 3'));
+    process.nextTick(() =&gt; console.log('nextTick 3'));
+    setImmediate(() =&gt; console.log('setImmediate 4'));
+    fs.readdir(process.cwd(), () =&gt; console.log('file system IO 2'));
+    console.log('End');
+    setTimeout(done, 1500);
+  });
+});
+</code></pre>
+<p>will give the following output</p>
+<pre class="lang-none prettyprint-override"><code>Start // synchronous
+End // synchronous
+nextTick 1 // microtask
+nextTick 2 // microtask
+nextTick 3 // microtask
+setTimeout 1 // macrotask
+file system IO 1 // macrotask
+file system IO 2 // macrotask
+setImmediate 1 // macrotask
+setImmediate 2 // macrotask
+setImmediate 3 // macrotask
+setImmediate 4 // macrotask
+network IO // macrotask
+</code></pre>
+<p>I hope this can help to understand the difference.</p>
+<p>Updated:</p>
+<blockquote>
+<p>Callbacks deferred with <code>process.nextTick()</code> run before any other I/O
+event is fired, while with setImmediate(), the execution is queued
+behind any I/O event that is already in the queue.</p>
+<p><strong>Node.js Design Patterns</strong>, by Mario Casciaro (probably the best book about node.js/js)</p>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>80 votes</b> · by ChevCast · 2017-05-30 · <a href="https://stackoverflow.com/a/44275063">original</a></p><p>I think I can illustrate this quite nicely. Since <code>nextTick</code> is called at the end of the current operation, calling it recursively can end up blocking the event loop from continuing. <code>setImmediate</code> solves this by firing in the check phase of the event loop, allowing event loop to continue normally.</p>
+<pre><code>   ┌───────────────────────┐
+┌─&gt;│        timers         │
+│  └──────────┬────────────┘
+│  ┌──────────┴────────────┐
+│  │     I/O callbacks     │
+│  └──────────┬────────────┘
+│  ┌──────────┴────────────┐
+│  │     idle, prepare     │
+│  └──────────┬────────────┘      ┌───────────────┐
+│  ┌──────────┴────────────┐      │   incoming:   │
+│  │         poll          │&lt;─────┤  connections, │
+│  └──────────┬────────────┘      │   data, etc.  │
+│  ┌──────────┴────────────┐      └───────────────┘
+│  │        check          │
+│  └──────────┬────────────┘
+│  ┌──────────┴────────────┐
+└──┤    close callbacks    │
+   └───────────────────────┘
+</code></pre>
+<p>source: <a href="https://nodejs.org/en/docs/guides/event-loop-timers-and-nexttick/" rel="noreferrer">https://nodejs.org/en/docs/guides/event-loop-timers-and-nexttick/</a></p>
+<p>Notice that the check phase is immediately after the poll phase. This is because the poll phase and I/O callbacks are the most likely places your calls to <code>setImmediate</code> are going to run. So ideally most of those calls will actually be pretty immediate, just not as immediate as <code>nextTick</code> which is checked after every operation and technically exists outside of the event loop.</p>
+<p>Let's take a look at a little example of the difference between <code>setImmediate</code> and <code>process.nextTick</code>:</p>
+<pre><code>function step(iteration) {
+  if (iteration === 10) return;
+  setImmediate(() =&gt; {
+    console.log(`setImmediate iteration: ${iteration}`);
+    step(iteration + 1); // Recursive call from setImmediate handler.
+  });
+  process.nextTick(() =&gt; {
+    console.log(`nextTick iteration: ${iteration}`);
+  });
+}
+step(0);
+</code></pre>
+<p>Let's say we just ran this program and are stepping through the first iteration of the event loop. It will call into the <code>step</code> function with iteration zero. It will then register two handlers, one for <code>setImmediate</code> and one for <code>process.nextTick</code>. We then recursively call this function from the <code>setImmediate</code> handler which will run in the next check phase. The <code>nextTick</code> handler will run at the end of the current operation interrupting the event loop, so even though it was registered second it will actually run first.</p>
+<p>The order ends up being: <code>nextTick</code> fires as current operation ends, next event loop begins, normal event loop phases execute, <code>setImmediate</code> fires and recursively calls our <code>step</code> function to start the process all over again. Current operation ends, <code>nextTick</code> fires, etc.</p>
+<p>The output of the above code would be:</p>
+<pre><code>nextTick iteration: 0
+setImmediate iteration: 0
+nextTick iteration: 1
+setImmediate iteration: 1
+nextTick iteration: 2
+setImmediate iteration: 2
+nextTick iteration: 3
+setImmediate iteration: 3
+nextTick iteration: 4
+setImmediate iteration: 4
+nextTick iteration: 5
+setImmediate iteration: 5
+nextTick iteration: 6
+setImmediate iteration: 6
+nextTick iteration: 7
+setImmediate iteration: 7
+nextTick iteration: 8
+setImmediate iteration: 8
+nextTick iteration: 9
+setImmediate iteration: 9
+</code></pre>
+<p>Now let's move our recursive call to <code>step</code> into our <code>nextTick</code> handler instead of the <code>setImmediate</code>.</p>
+<pre><code>function step(iteration) {
+  if (iteration === 10) return;
+  setImmediate(() =&gt; {
+    console.log(`setImmediate iteration: ${iteration}`);
+  });
+  process.nextTick(() =&gt; {
+    console.log(`nextTick iteration: ${iteration}`);
+    step(iteration + 1); // Recursive call from nextTick handler.
+  });
+}
+step(0);
+</code></pre>
+<p>Now that we have moved the recursive call to <code>step</code> into the <code>nextTick</code> handler things will behave in a different order. Our first iteration of the event loop runs and calls <code>step</code> registering a <code>setImmedaite</code> handler as well as a <code>nextTick</code> handler. After the current operation ends our <code>nextTick</code> handler fires which recursively calls <code>step</code> and registers another <code>setImmediate</code> handler as well as another <code>nextTick</code> handler. Since a <code>nextTick</code> handler fires after the current operation, registering a <code>nextTick</code> handler within a <code>nextTick</code> handler will cause the second handler to run immediately after the current handler operation finishes. The <code>nextTick</code> handlers will keep firing, preventing the current event loop from ever continuing. We will get through all our <code>nextTick</code> handlers before we see a single <code>setImmediate</code> handler fire.</p>
+<p>The output of the above code ends up being:</p>
+<pre><code>nextTick iteration: 0
+nextTick iteration: 1
+nextTick iteration: 2
+nextTick iteration: 3
+nextTick iteration: 4
+nextTick iteration: 5
+nextTick iteration: 6
+nextTick iteration: 7
+nextTick iteration: 8
+nextTick iteration: 9
+setImmediate iteration: 0
+setImmediate iteration: 1
+setImmediate iteration: 2
+setImmediate iteration: 3
+setImmediate iteration: 4
+setImmediate iteration: 5
+setImmediate iteration: 6
+setImmediate iteration: 7
+setImmediate iteration: 8
+setImmediate iteration: 9
+</code></pre>
+<p>Note that had we not interrupted the recursive call and aborted it after 10 iterations then the <code>nextTick</code> calls would keep recursing and never letting the event loop continue to the next phase. This is how <code>nextTick</code> can become blocking when used recursively whereas <code>setImmediate</code> will fire in the next event loop and setting another <code>setImmediate</code> handler from within one won't interrupt the current event loop at all, allowing it to continue executing phases of the event loop as normal.</p>
+<p>PS - I agree with other commenters that the names of the two functions could easily be swapped since <code>nextTick</code> sounds like it's going to fire in the next event loop rather than the end of the current one, and the end of the current loop is more &quot;immediate&quot; than the beginning of the next loop. Oh well, that's what we get as an API matures and people come to depend on existing interfaces.</p>
+</div>
+<div class="ans"><p class="meta"><b>32 votes</b> · by Jay Day Zee · 2015-01-26 · <a href="https://stackoverflow.com/a/28161894">original</a></p><p>In the comments in the answer, it does not explicitly state that nextTick shifted from Macrosemantics to Microsemantics. </p>
+
+<p>before node 0.9 (when setImmediate was introduced), nextTick operated at the start of the next callstack.</p>
+
+<p>since node 0.9, nextTick operates at the end of the existing callstack, whereas setImmediate is at the start of the next callstack</p>
+
+<p>check out <a href="https://github.com/YuzuJS/setImmediate">https://github.com/YuzuJS/setImmediate</a> for tools and details</p>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by Brian Adams · 2019-03-14 · <a href="https://stackoverflow.com/a/55175549">original</a></p><p>Some great answers here detailing how they both work.</p>
+
+<p>Just adding one that answers the specific question asked:</p>
+
+<blockquote>
+  <p>When should I use <code>nextTick</code> and when should I use <code>setImmediate</code>?</p>
+</blockquote>
+
+<hr>
+
+<h2>Always use <code>setImmediate</code>.</h2>
+
+<hr>
+
+<p>The <a href="https://nodejs.org/en/docs/guides/event-loop-timers-and-nexttick/#process-nexttick-vs-setimmediate" rel="noreferrer">Node.js Event Loop, Timers, and <code>process.nextTick()</code></a> doc includes the following:</p>
+
+<blockquote>
+  <p><em>We recommend developers use <code>setImmediate()</code> in all cases because it's easier to reason about (and it leads to code that's compatible with a wider variety of environments, like browser JS.)</em></p>
+</blockquote>
+
+<hr>
+
+<p>Earlier in the doc it warns that <code>process.nextTick</code> can lead to...</p>
+
+<blockquote>
+  <p>some bad situations because <strong>it allows you to "starve" your I/O by making recursive <code>process.nextTick()</code> calls</strong>, which prevents the event loop from reaching the <strong>poll</strong> phase.</p>
+</blockquote>
+
+<p>As it turns out, <code>process.nextTick</code> can even starve <code>Promises</code>:</p>
+
+<pre><code>Promise.resolve().then(() =&gt; { console.log('this happens LAST'); });
+
+process.nextTick(() =&gt; {
+  console.log('all of these...');
+  process.nextTick(() =&gt; {
+    console.log('...happen before...');
+    process.nextTick(() =&gt; {
+      console.log('...the Promise ever...');
+      process.nextTick(() =&gt; {
+        console.log('...has a chance to resolve');
+      })
+    })
+  })
+})
+</code></pre>
+
+<p>On the other hand, <code>setImmediate</code> is "<em>easier to reason about</em>" and avoids these types of issues:</p>
+
+<pre><code>Promise.resolve().then(() =&gt; { console.log('this happens FIRST'); });
+
+setImmediate(() =&gt; {
+  console.log('this happens LAST');
+})
+</code></pre>
+
+<hr>
+
+<p>So unless there is a specific need for the unique behavior of <code>process.nextTick</code>, the recommended approach is to "<em>use <code>setImmediate()</code> in all cases</em>".</p>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by GingerBeer · 2017-12-29 · <a href="https://stackoverflow.com/a/48020814">original</a></p><p>In simple terms, process.NextTick() would executed at next tick of event loop. However, the setImmediate, basically has a separate phase which ensures that the callback registered under setImmediate() will be called only after the IO callback and polling phase.</p>
+
+<p>Please refer to this link for nice explanation:
+<a href="https://medium.com/the-node-js-collection/what-you-should-know-to-really-understand-the-node-js-event-loop-and-its-metrics-c4907b19da4c" rel="noreferrer">https://medium.com/the-node-js-collection/what-you-should-know-to-really-understand-the-node-js-event-loop-and-its-metrics-c4907b19da4c</a></p>
+
+<p><a href="https://i.sstatic.net/or0UH.png" rel="noreferrer"><img src="https://i.sstatic.net/or0UH.png" alt="simplified event loop events"></a></p>
+</div>
+<p class="meta">Showing 6 of 8 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

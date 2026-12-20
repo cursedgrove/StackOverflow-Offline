@@ -1,0 +1,154 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to disable dark mode in TailwindCSS 4</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/colors-fonts-and-dark-mode.html">Colors, fonts and dark mode</a> · <a href="../css.html">CSS</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to disable dark mode in TailwindCSS 4</h1>
+<p class="meta"><b>6 votes</b> · asked 2025-03-01 by Carmen · <span class="tag">javascript</span><span class="tag">css</span><span class="tag">tailwind-css</span><span class="tag">darkmode</span><span class="tag">tailwind-css-4</span> · <a href="https://stackoverflow.com/questions/79478252/how-to-disable-dark-mode-in-tailwindcss-4">original on Stack Overflow</a></p>
+<p>TailwindCSS recently released a major updated to version 4. One of the main changes is that it no longer uses a <code>tailwind.config.js</code> file, and instead all the configuration is managed through a single CSS file: <a href="https://tailwindcss.com/docs/upgrade-guide" rel="noreferrer">TailwindCSS upgrade guide</a>. Most of the time, the new configuration method is pretty straight forward. However, there's something I've been unable to do so far.</p>
+<p>I usually want to completely disable dark mode. For this reason, I used to do this in the past in my configuration file:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>module.exports = {
+  darkMode: false, // Disable dark mode
+  theme: {
+    extend: {},
+  },
+  plugins: [],
+}</code></pre>
+</div>
+</div>
+</p>
+<p>These would completely ignore any <code>dark:</code> classes when compiling. According to the <a href="https://tailwindcss.com/docs/dark-mode" rel="noreferrer">official documentation</a>, dark mode now works using the CSS <code>prefers-color-scheme</code> media feature but there's no specific guidance in how to disable it.</p>
+<p>I did find a sample to override the default functionality using this line in the new CSS configuration file: <code>@custom-variant dark (&amp;:where(.dark, .dark *));</code>. Then, if I don't add the class <code>dark</code> up in the DOM tree, dark mode disabled but this feels like a clunky solution. When compiling the CSS file, all classes and styles for dark mode are still there, whereas my previous solution with the JavaScript configuration file omitted those.</p>
+<p>What's the proper way to set up the new CSS configuration file to completely disable dark mode? I know that the logical solution would be to just remove any <code>dark:</code> classes, but I choose to work like this because I use some third part components and plugins that always force dark mode based on system preferences. Hence, my main website has no dark mode but the specific components do render in dark mode making it less visually pleasing. I appreciate any guidance.</p>
+<p>Tailwind CSS' <a href="https://play.tailwindcss.com/" rel="noreferrer">official playground</a> could be used for testing. I've trying to use the following code for something simple:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div class="bg-red-400 dark:bg-green-400 h-screen w-screen"&gt;
+&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+<p>It's possible to review the generated CSS in the bottom left tab. Any code like this shouldn't be compiled with the appropriate configuration file:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-css lang-css prettyprint-override"><code>.dark\:bg-green-400 {
+  @media (prefers-color-scheme: dark) {
+    background-color: var(--color-green-400);
+  }
+}</code></pre>
+</div>
+</div>
+</p>
+
+<div class="ans"><p class="meta"><b>4 votes</b> · by brc-dd · 2025-09-06 · <a href="https://stackoverflow.com/a/79757814">original</a></p><p>When specifying <code>@custom-variant dark (&amp;:where(.dark, .dark *))</code> the user or more commonly some dark mode extension can still add <code>dark</code> to root HTML which will cause the UI to look weird if you've some third party components that support dark mode but you don't. One hacky way to solve this is to use a selector that never matches:</p>
+<pre class="lang-css prettyprint-override"><code>@custom-variant dark (&amp;:not(*));
+</code></pre>
+<p>Make sure to remove any custom <code>.dark { ... }</code> blocks that you might have (e.g., for CSS variables).</p>
+<hr />
+<p>Haven't fully tested, but some postcss plugin like this can be used to remove such selectors from the CSS bundle:</p>
+<pre class="lang-ts prettyprint-override"><code>import type { Plugin } from 'postcss'
+import parser, { type Selector } from 'postcss-selector-parser'
+
+export function postcssRemoveNotStar(): Plugin {
+  return {
+    postcssPlugin: 'postcss-remove-not-star',
+    Once(root) {
+      root.walkRules((rule) =&gt; {
+        let removedAny = false
+        const processed = parser((selectors) =&gt; {
+          selectors.each((selector) =&gt; {
+            if (selectorHasNotStar(selector)) {
+              selector.remove()
+              removedAny = true
+            }
+          })
+        }).processSync(rule.selector)
+        if (removedAny) {
+          if (processed.trim() === '') {
+            rule.remove()
+          } else {
+            rule.selector = processed
+          }
+        }
+      })
+    }
+  }
+}
+
+function selectorHasNotStar(selector: Selector): boolean {
+  let hasNotStar = false
+  selector.walkPseudos((pseudo) =&gt; {
+    if (pseudo.value === ':not' &amp;&amp; pseudo.nodes?.length === 1) {
+      const notNode = pseudo.nodes[0]
+      if (
+        notNode?.type === 'selector' &amp;&amp;
+        notNode.nodes.length === 1 &amp;&amp;
+        notNode.nodes[0]!.value === '*'
+      ) {
+        hasNotStar = true
+      }
+    }
+  })
+  return hasNotStar
+}
+</code></pre>
+<p>PS: Perhaps the plugin can be modified to simply remove all selectors matching <code>/^\.dark\b/</code>, that way the custom-variant at-rule won't be needed.</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by rozsazoltan · 2025-03-02 · <a href="https://stackoverflow.com/a/79478827">original</a></p><p>You can adjust the dark variant behavior using <code>@custom-variant</code> like this:</p>
+<ul>
+<li><a href="https://play.tailwindcss.com/ED5oMgAhw5?file=css" rel="nofollow noreferrer">TailwindCSS v4 Playground</a></li>
+</ul>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://unpkg.com/@tailwindcss/browser@4"&gt;&lt;/script&gt;
+&lt;style type="text/tailwindcss"&gt;
+@custom-variant dark (&amp;:where(.dark, .dark *));
+&lt;/style&gt;
+
+&lt;div class="bg-red-400 dark:bg-green-400 h-24 w-46"&gt;
+  Light bg-red-400
+&lt;/div&gt;
+
+&lt;div class="dark"&gt;
+  &lt;div class="bg-red-400 dark:bg-green-400 h-24 w-46"&gt;
+    Dark dark:bg-green-400
+  &lt;/div&gt;
+&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+<p>This way, it no longer works based on the default prefers-color-scheme, but instead follows the <code>.dark</code> parent class. Of course, you can assign any other setting to it.</p>
+<p>Generated CSS will be:</p>
+<pre class="lang-css prettyprint-override"><code>.bg-red-400 {
+  background-color: var(--color-red-400);
+}
+.dark\:bg-green-400 {
+  &amp;:where(.dark, .dark *) {
+    background-color: var(--color-green-400);
+  }
+}
+</code></pre>
+<p>So, if you want to disable it, simply override the default rule with the <code>@custom-variant</code> directive and optionally set a rule that never applies.</p>
+<p>Related:</p>
+<ul>
+<li><a href="https://tailwindcss.com/docs/functions-and-directives#custom-variant-directive" rel="nofollow noreferrer"><code>@custom-variant</code> directive</a> - TailwindCSS v4 Docs</li>
+<li><a href="https://tailwindcss.com/docs/dark-mode" rel="nofollow noreferrer">Dark mode</a> - TailwindCSS v4 Docs</li>
+<li><a href="https://tailwindcss.com/docs/dark-mode#toggling-dark-mode-manually" rel="nofollow noreferrer">Toggling dark mode <strong>manually</strong></a> - TailwindCSS v4 Docs</li>
+<li><a href="https://stackoverflow.com/a/79423955/15167500">TailwindCSS dark mode can't change by class</a> - StackOverflow</li>
+</ul>
+<p>Other related:</p>
+<ul>
+<li><a href="https://stackoverflow.com/a/79434267/15167500">TailwindCSS: How to do a light mode only modification?</a> - StackOverflow</li>
+<li><a href="https://stackoverflow.com/a/79386856/15167500">Change CSS custom property value depending on theme in Tailwind v4</a> - StackOverflow</li>
+</ul>
+<h3>Known issues</h3>
+<p>My solution works because dark mode will only activate manually. However, a class with a <code>dark:</code> variant still gets included in the production CSS. Once I learn more, I'll update the response on how to completely remove it from the production CSS.</p>
+<ul>
+<li><a href="https://github.com/tailwindlabs/tailwindcss/discussions/16900" rel="nofollow noreferrer"><code>tailwindlabs/tailwindcss</code> #16900: Removing/Disable an existing @custom-variant</a></li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by vguerrero · 2026-02-10 · <a href="https://stackoverflow.com/a/79886963">original</a></p><p>You can disable the dark variant in Tailwind v4 using the <code>@variant</code> directive.</p>
+<p><strong>app.css</strong></p>
+<pre class="lang-css prettyprint-override"><code>@variant dark (false);
+</code></pre>
+<p>This prevents Tailwind from generating any <code>dark:</code> prefixed utilities.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

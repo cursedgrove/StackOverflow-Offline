@@ -1,0 +1,294 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How can jQuery deferred be used?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How can jQuery deferred be used?</h1>
+<p class="meta"><b>284 votes</b> · asked 2011-02-01 by Raynos · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">jquery-deferred</span> · <a href="https://stackoverflow.com/questions/4869609/how-can-jquery-deferred-be-used">original on Stack Overflow</a></p>
+<p>jQuery 1.5 brings the new Deferred object and the attached methods <a href="http://api.jquery.com/jQuery.when/" rel="nofollow noreferrer"><code>.when</code></a>, <a href="http://api.jquery.com/category/deferred-object/" rel="nofollow noreferrer"><code>.Deferred</code></a> and <a href="https://github.com/jquery/jquery/blob/1.5/src/core.js#L808" rel="nofollow noreferrer"><code>._Deferred</code></a>.</p>
+<p>For those who haven't used <code>.Deferred</code> before, I've annotated the <a href="http://jsfiddle.net/Raynos/Hufjr/" rel="nofollow noreferrer">source for it</a>.</p>
+<p>What are the possible usages of these new methods, how do we go about fitting them into patterns?</p>
+<p>I have already read the <a href="http://api.jquery.com/category/deferred-object/" rel="nofollow noreferrer">API</a> and the <a href="https://github.com/jquery/jquery/blob/1.5/src/core.js#L892" rel="nofollow noreferrer">source</a>, so I know what it does. My question is how can we use these new features in everyday code?</p>
+<p>I have a simple <a href="http://jsfiddle.net/Raynos/Vg5sY/9/" rel="nofollow noreferrer">example</a> of a buffer class that calls AJAX requests in order. (Next one starts after the previous one finishes).</p>
+<pre><code>/* Class: Buffer
+ *  methods: append
+ *
+ *  Constructor: takes a function which will be the task handler to be called
+ *
+ *  .append appends a task to the buffer. Buffer will only call a task when the 
+ *  previous task has finished
+ */
+var Buffer = function(handler) {
+    var tasks = [];
+    // empty resolved deferred object
+    var deferred = $.when();
+
+    // handle the next object
+    function handleNextTask() {
+        // if the current deferred task has resolved and there are more tasks
+        if (deferred.isResolved() &amp;&amp; tasks.length &gt; 0) {
+            // grab a task
+            var task = tasks.shift();
+            // set the deferred to be deferred returned from the handler
+            deferred = handler(task);
+            // if its not a deferred object then set it to be an empty deferred object
+            if (!(deferred &amp;&amp; deferred.promise)) {
+                deferred = $.when();
+            }
+            // if we have tasks left then handle the next one when the current one 
+            // is done.
+            if (tasks.length &gt; 0) {
+                deferred.done(handleNextTask);
+            }
+        }
+    }
+
+    // appends a task.
+    this.append = function(task) {
+        // add to the array
+        tasks.push(task);
+        // handle the next task
+        handleNextTask();
+    };
+};
+</code></pre>
+<p>I'm looking for demonstrations and possible uses of <code>.Deferred</code> and <code>.when</code>.</p>
+<p>It would also be lovely to see examples of <code>._Deferred</code>.</p>
+<p>Linking to the new <a href="https://github.com/jquery/jquery/blob/1.5/src/ajax.js" rel="nofollow noreferrer"><code>jQuery.ajax</code></a> source for examples is cheating.</p>
+<p>I am particularly interested in what techniques are available when we abstract away whether an operation is synchronously or asynchronously done.</p>
+
+<div class="ans acc"><p class="meta"><b>217 votes</b> · ✔ accepted answer · by ehynds · 2011-02-02 · <a href="https://stackoverflow.com/a/4874732">original</a></p><p>The best use case I can think of is in caching AJAX responses.  Here's a modified example from <a href="http://rmurphey.com/blog/2010/12/25/deferreds-coming-to-jquery/" rel="noreferrer">Rebecca Murphey's intro post on the topic</a>:</p>
+
+<pre><code>var cache = {};
+
+function getData( val ){
+
+    // return either the cached value or jqXHR object wrapped Promise
+    return $.when(
+        cache[ val ] || 
+        $.ajax('/foo/', {
+            data: { value: val },
+            dataType: 'json',
+            success: function( resp ){
+                cache[ val ] = resp;
+            }
+        })
+    );
+}
+
+getData('foo').then(function(resp){
+    // do something with the response, which may
+    // or may not have been retrieved using an
+    // XHR request.
+});
+</code></pre>
+
+<p>Basically, if the value has already been requested once before it's returned immediately from the cache.  Otherwise, an AJAX request fetches the data and adds it to the cache.  The <code>$.when</code>/<code>.then</code> doesn't care about any of this; all you need to be concerned about is using the response, which is passed to the <code>.then()</code> handler in both cases. <a href="http://api.jquery.com/jQuery.when/" rel="noreferrer"><code>jQuery.when()</code></a> handles a non-Promise/Deferred as a Completed one, immediately executing any <code>.done()</code> or <code>.then()</code> on the chain.</p>
+
+<p>Deferreds are perfect for when the task may or may not operate asynchronously, and you want to abstract that condition out of the code.</p>
+
+<p>Another real world example using the <code>$.when</code> helper:</p>
+
+<pre><code>$.when($.getJSON('/some/data/'), $.get('template.tpl')).then(function (data, tmpl) {
+
+    $(tmpl) // create a jQuery object out of the template
+    .tmpl(data) // compile it
+    .appendTo("#target"); // insert it into the DOM
+
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>79 votes</b> · by Julian D. · 2012-01-22 · <a href="https://stackoverflow.com/a/8960587">original</a></p><p>Here is a slightly different implementation of an AJAX cache as in <a href="https://stackoverflow.com/a/4874732/170132">ehynd's answer</a>.</p>
+
+<p>As noted in <a href="https://stackoverflow.com/q/8960243/170132">fortuneRice's follow-up question</a>, ehynd's implementation didn't actually prevent multiple identical requests if the requests were performed before one of them had returned. That is,</p>
+
+<pre><code>for (var i=0; i&lt;3; i++) {
+    getData("xxx");
+}
+</code></pre>
+
+<p>will most likely result in 3 AJAX requests if the result for "xxx" has not already been cached before.</p>
+
+<p>This can be solved by caching the request's Deferreds instead of the result:</p>
+
+<pre><code>var cache = {};
+
+function getData( val ){
+
+    // Return a promise from the cache (if available)
+    // or create a new one (a jqXHR object) and store it in the cache.
+    var promise = cache[val];
+    if (!promise) {
+        promise = $.ajax('/foo/', {
+            data: { value: val },
+            dataType: 'json'
+        });
+        cache[val] = promise;
+    }
+    return promise;
+}
+
+$.when(getData('foo')).then(function(resp){
+    // do something with the response, which may
+    // or may not have been retreived using an
+    // XHR request.
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>46 votes</b> · by user406905 · 2011-05-23 · <a href="https://stackoverflow.com/a/6101465">original</a></p><p>A deferred can be used in place of a mutex. This is essentially the same as the multiple ajax usage scenarios.</p>
+
+<p><strong>MUTEX</strong></p>
+
+<pre><code>var mutex = 2;
+
+setTimeout(function() {
+ callback();
+}, 800);
+
+setTimeout(function() {
+ callback();
+}, 500);
+
+function callback() {
+ if (--mutex === 0) {
+  //run code
+ }
+}
+</code></pre>
+
+<p><strong>DEFERRED</strong></p>
+
+<pre><code>function timeout(x) {
+ var dfd = jQuery.Deferred();
+ setTimeout(function() {
+  dfd.resolve();
+ }, x);
+ return dfd.promise();
+}
+
+jQuery.when(
+timeout(800), timeout(500)).done(function() {
+ // run code
+});
+</code></pre>
+
+<p>When using a Deferred as a mutex only, watch out for performance impacts (http://jsperf.com/deferred-vs-mutex/2). Though the convenience, as well as additional benefits supplied by a Deferred is well worth it, and in actual (user driven event based) usage the performance impact should not be noticeable.</p>
+</div>
+<div class="ans"><p class="meta"><b>29 votes</b> · by Alex Mcp · 2012-10-10 · <a href="https://stackoverflow.com/a/12829316">original</a></p><p>This is a self-promotional answer, but I spent a few months researching this and presented the results at jQuery Conference San Francisco 2012. </p>
+
+<p>Here is a free video of the talk:</p>
+
+<p><a href="https://www.youtube.com/watch?v=juRtEEsHI9E" rel="nofollow noreferrer">https://www.youtube.com/watch?v=juRtEEsHI9E</a></p>
+</div>
+<div class="ans"><p class="meta"><b>20 votes</b> · by Elf Sternberg · 2011-02-03 · <a href="https://stackoverflow.com/a/4894699">original</a></p><p>Another use that I've been putting to good purpose is fetching data from multiple sources.  In the example below, I'm fetching multiple, independent JSON schema objects used in an existing application for validation between a client and a REST server.  In this case, I don't want the browser-side application to start loading data before it has all the schemas loaded.  $.when.apply().then() is perfect for this.  Thank to Raynos for pointers on using then(fn1, fn2) to monitor for error conditions.  </p>
+
+<pre><code>fetch_sources = function (schema_urls) {
+    var fetch_one = function (url) {
+            return $.ajax({
+                url: url,
+                data: {},
+                contentType: "application/json; charset=utf-8",
+                dataType: "json",
+            });
+        }
+    return $.map(schema_urls, fetch_one);
+}
+
+var promises = fetch_sources(data['schemas']);
+$.when.apply(null, promises).then(
+
+function () {
+    var schemas = $.map(arguments, function (a) {
+        return a[0]
+    });
+    start_application(schemas);
+}, function () {
+    console.log("FAIL", this, arguments);
+});     
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Julian D. · 2012-01-22 · <a href="https://stackoverflow.com/a/8961672">original</a></p><p>Another example using <code>Deferred</code>s to implement a cache for any kind of computation (typically some performance-intensive or long-running tasks):</p>
+
+<pre><code>var ResultsCache = function(computationFunction, cacheKeyGenerator) {
+    this._cache = {};
+    this._computationFunction = computationFunction;
+    if (cacheKeyGenerator)
+        this._cacheKeyGenerator = cacheKeyGenerator;
+};
+
+ResultsCache.prototype.compute = function() {
+    // try to retrieve computation from cache
+    var cacheKey = this._cacheKeyGenerator.apply(this, arguments);
+    var promise = this._cache[cacheKey];
+
+    // if not yet cached: start computation and store promise in cache 
+    if (!promise) {
+        var deferred = $.Deferred();
+        promise = deferred.promise();
+        this._cache[cacheKey] = promise;
+
+        // perform the computation
+        var args = Array.prototype.slice.call(arguments);
+        args.push(deferred.resolve);
+        this._computationFunction.apply(null, args);
+    }
+
+    return promise;
+};
+
+// Default cache key generator (works with Booleans, Strings, Numbers and Dates)
+// You will need to create your own key generator if you work with Arrays etc.
+ResultsCache.prototype._cacheKeyGenerator = function(args) {
+    return Array.prototype.slice.call(arguments).join("|");
+};
+</code></pre>
+
+<p>Here is an example of using this class to perform some (simulated heavy) calculation:</p>
+
+<pre><code>// The addingMachine will add two numbers
+var addingMachine = new ResultsCache(function(a, b, resultHandler) {
+    console.log("Performing computation: adding " + a + " and " + b);
+    // simulate rather long calculation time by using a 1s timeout
+    setTimeout(function() {
+        var result = a + b;
+        resultHandler(result);
+    }, 1000);
+});
+
+addingMachine.compute(2, 4).then(function(result) {
+    console.log("result: " + result);
+});
+
+addingMachine.compute(1, 1).then(function(result) {
+    console.log("result: " + result);
+});
+
+// cached result will be used
+addingMachine.compute(2, 4).then(function(result) {
+    console.log("result: " + result);
+});
+</code></pre>
+
+<p>The same underlying cache could be used to cache Ajax requests:</p>
+
+<pre><code>var ajaxCache = new ResultsCache(function(id, resultHandler) {
+    console.log("Performing Ajax request for id '" + id + "'");
+    $.getJSON('http://jsfiddle.net/echo/jsonp/?callback=?', {value: id}, function(data) {
+        resultHandler(data.value);
+    });
+});
+
+ajaxCache.compute("anID").then(function(result) {
+    console.log("result: " + result);
+});
+
+ajaxCache.compute("anotherID").then(function(result) {
+    console.log("result: " + result);
+});
+
+// cached result will be used
+ajaxCache.compute("anID").then(function(result) {
+    console.log("result: " + result);
+});
+</code></pre>
+
+<p>You can play with the above code in <a href="http://jsfiddle.net/green/7zb3Z/">this jsFiddle</a>.</p>
+</div>
+<p class="meta">Showing 6 of 11 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

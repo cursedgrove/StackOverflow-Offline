@@ -1,0 +1,278 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pause dispatching NgRx actions while animation is in progress</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Pause dispatching NgRx actions while animation is in progress</h1>
+<p class="meta"><b>17 votes</b> · asked 2019-07-14 by Taras Hupalo · <span class="tag">javascript</span><span class="tag">angular</span><span class="tag">rxjs</span><span class="tag">css-transitions</span><span class="tag">ngrx</span> · <a href="https://stackoverflow.com/questions/57026990/pause-dispatching-ngrx-actions-while-animation-is-in-progress">original on Stack Overflow</a></p>
+<p>I have a tiny application that displays a single dot on the screen.
+<a href="https://i.sstatic.net/Co85Y.png" rel="noreferrer"><img src="https://i.sstatic.net/Co85Y.png" alt="application screenshot"></a></p>
+
+<p>This is a simple div bound to state in NgRx store.</p>
+
+<pre><code>&lt;div class="dot"
+   [style.width.px]="size$ | async"
+   [style.height.px]="size$ | async"
+   [style.backgroundColor]="color$ | async"
+   [style.left.px]="x$ | async"
+   [style.top.px]="y$ | async"
+   (transitionstart)="transitionStart()"
+   (transitionend)="transitionEnd()"&gt;&lt;/div&gt;
+</code></pre>
+
+<p>The dot state changes are animated by CSS transitions.</p>
+
+<pre><code>.dot {
+  border-radius: 50%;
+  position: absolute;
+
+  $moveTime: 500ms;
+  $sizeChangeTime: 400ms;
+  $colorChangeTime: 900ms;
+  transition:
+    top $moveTime, left $moveTime,
+    background-color $colorChangeTime,
+    width $sizeChangeTime, height $sizeChangeTime;
+}
+</code></pre>
+
+<p>I have a backend which pushes updates for the dot (position, color and size). I map these updates on NgRx actions.</p>
+
+<pre><code>export class AppComponent implements OnInit {
+  ...
+
+  constructor(private store: Store&lt;AppState&gt;, private backend: BackendService) {}
+
+  ngOnInit(): void {
+    ...
+
+     this.backend.update$.subscribe(({ type, value }) =&gt; {
+       // TODO: trigger new NgRx action when all animations ended
+       if (type === 'position') {
+         const { x, y } = value;
+         this.store.dispatch(move({ x, y }));
+       } else if (type === 'color') {
+         this.store.dispatch(changeColor({ color: value }));
+       } else if (type === 'size') {
+         this.store.dispatch(changeSize({ size: value }));
+       }
+     });
+   }
+ }
+</code></pre>
+
+<p>The problem is that new changes from backend sometimes come earlier than animation ends.
+My objective is to delay updating the state in store (pause triggering new NgRx actions) until all transitions ended. We can easily handle this moment because chrome already supports the <code>transitionstart</code> event.</p>
+
+<p>I can also explain this with such a diagram
+<a href="https://i.sstatic.net/opEht.png" rel="noreferrer"><img src="https://i.sstatic.net/opEht.png" alt="spacing"></a></p>
+
+<p>The spacing depends on the transition duration.</p>
+
+<p>Here is the runnable application <a href="https://stackblitz.com/edit/angular-qlpr2g" rel="noreferrer">https://stackblitz.com/edit/angular-qlpr2g</a> and repo <a href="https://github.com/cwayfinder/pausable-ngrx" rel="noreferrer">https://github.com/cwayfinder/pausable-ngrx</a>.</p>
+
+<div class="ans"><p class="meta"><b>6 votes</b> · by Valeriy Katkov · 2019-07-19 · <a href="https://stackoverflow.com/a/57108470">original</a></p><p>You can use <a href="https://www.learnrxjs.io/operators/transformation/concatmap.html" rel="noreferrer">concatMap</a> and <a href="https://www.learnrxjs.io/operators/utility/delaywhen.html" rel="noreferrer">delayWhen</a> to do this. Also notice that <code>transitionEnd</code> event <a href="https://stackoverflow.com/a/18689069/4858777">can be fired multiple times</a> if multiple properties were changed, so I use <a href="https://www.learnrxjs.io/operators/filtering/debouncetime.html" rel="noreferrer">debounceTime</a> to filter such double events. We cannot use <code>distinctUntilChanged</code> instead, because the first <code>transitionEnd</code> will trigger next update which immediately changes transitionInProgress$ state to true. I don't use <code>transitionStart</code> callback, because multiple updates can come before the transitionStart will be triggered. <a href="https://stackblitz.com/edit/angular-r7m291?file=src%2Fapp%2Fapp.component.ts" rel="noreferrer">Here is</a> the working example.</p>
+
+<pre><code>export class AppComponent implements OnInit {
+  ...
+
+  private readonly  transitionInProgress$ = new BehaviorSubject(false);
+
+  ngOnInit(): void {
+    ...
+
+    this.backend.update$.pipe(
+      concatMap(update =&gt; of(update).pipe(
+        delayWhen(() =&gt; this.transitionInProgress$.pipe(
+          // debounce the transition state, because transitionEnd event fires multiple
+          // times for a single transiation, if multiple properties were changed
+          debounceTime(1),
+          filter(inProgress =&gt; !inProgress)
+        ))
+      ))
+    ).subscribe(update =&gt; {
+        this.transitionInProgress$.next(true)
+
+        if (update.type === 'position') {
+          this.store.dispatch(move(update.value));
+        } else if (update.type === 'color') {
+          this.store.dispatch(changeColor({ color: update.value }));
+        } else if (update.type === 'size') {
+          this.store.dispatch(changeSize({ size: update.value }));
+        }
+    });
+  }
+
+  transitionEnd(event: TransitionEvent) {
+    this.transitionInProgress$.next(false)
+  }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Goga Koreli · 2019-07-17 · <a href="https://stackoverflow.com/a/57075916">original</a></p><p>I modified your StackBlitz demo to offer you working example, have a look at <a href="https://stackblitz.com/edit/angular-pause-animation" rel="nofollow noreferrer">here</a>.</p>
+
+<p>As for explanation I copied important code from StackBlitz to explain important details:</p>
+
+<pre><code>const delaySub = new BehaviorSubject&lt;number&gt;(0);
+const delay$ = delaySub.asObservable().pipe(
+  concatMap(time =&gt; timer(time + 50)),
+  share(),
+)
+
+const src$ = this.backend.update$
+  .pipe(
+    tap(item =&gt; item['type'] === 'position' &amp;&amp; delaySub.next(3000)),
+    tap(item =&gt; item['type'] === 'size' &amp;&amp; delaySub.next(2000)),
+    tap(item =&gt; item['type'] === 'color' &amp;&amp; delaySub.next(1000)),
+  )
+
+zip(src$, delay$).pipe(
+  map(([item, delay]) =&gt; item)
+).subscribe(({ type, value }) =&gt; {
+  // TODO: trigger new NgRx action when all animations ended
+  if (type === 'position') {
+    this.store.dispatch(move(value));
+  } else if (type === 'color') {
+    this.store.dispatch(changeColor({ color: value }));
+  } else if (type === 'size') {
+    this.store.dispatch(changeSize({ size: value }));
+  }
+})
+</code></pre>
+
+<ol>
+<li><p>When the event arrives from <code>this.backend.update$</code>, we will update delay subject according to the event type. We will emit duration number in milliseconds, which will later help us to delay other events that amount of time + 50 for extra care.</p></li>
+<li><p><code>zip(src$, delay$)</code> will emit first event from src$ without any delay, however emit from the <code>src$</code> will cause new value for <code>delay$</code> based on the item type. For example if first even is <code>position</code> delaySub will get value of 3000 and when the next event arrives at <code>src$</code>, zip will pair this new value and latest delay of 3000 with the help of <code>concatMap(time =&gt; timer(time + 50)),</code>. Finally we will get intended behavior, first item is going to arrive without any delay and subsequent events have to wait for specific amount of time based on the previous event, with the help of <code>zip</code>, <code>concatMap</code> and other operators.</p></li>
+</ol>
+
+<p>Let me update my answer if you have any questions about my code.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Taras Hupalo · 2019-07-15 · <a href="https://stackoverflow.com/a/57034797">original</a></p><p>I think I have a more or less good solution. Check <a href="https://stackblitz.com/edit/angular-xh7ndi" rel="nofollow noreferrer">https://stackblitz.com/edit/angular-xh7ndi</a></p>
+
+<p>I have overridden NgRx class <code>ActionSubject</code></p>
+
+<pre><code>import { Injectable } from '@angular/core';
+import { Action, ActionsSubject } from '@ngrx/store';
+import { BehaviorSubject, defer, from, merge, Observable, Subject } from 'rxjs';
+import { bufferToggle, distinctUntilChanged, filter, map, mergeMap, share, tap, windowToggle } from 'rxjs/operators';
+
+@Injectable()
+export class PausableActionsSubject extends ActionsSubject {
+
+  queue$ = new Subject&lt;Action&gt;();
+  active$ = new BehaviorSubject&lt;boolean&gt;(true);
+
+  constructor() {
+    super();
+
+    const active$ = this.active$.pipe(distinctUntilChanged());
+    active$.subscribe(active =&gt; {
+      if (!active) {
+        console.time('pauseTime');
+      } else {
+        console.timeEnd('pauseTime');
+      }
+    });
+
+    const on$ = active$.pipe(filter(v =&gt; v));
+    const off$ = active$.pipe(filter(v =&gt; !v));
+
+    this.queue$.pipe(
+      share(),
+      pause(on$, off$, v =&gt; this.active$.value)
+    ).subscribe(action =&gt; {
+      console.log('action', action);
+      super.next(action);
+    });
+  }
+
+  next(action: Action): void {
+    this.queue$.next(action);
+  }
+
+  pause(): void {
+    this.active$.next(false);
+  }
+
+  resume(): void {
+    this.active$.next(true);
+  }
+}
+
+export function pause&lt;T&gt;(on$: Observable&lt;any&gt;, off$: Observable&lt;any&gt;, haltCondition: (value: T) =&gt; boolean) {
+  return (source: Observable&lt;T&gt;) =&gt; defer(() =&gt; { // defer is used so that each subscription gets its own buffer
+    let buffer: T[] = [];
+    return merge(
+      source.pipe(
+        bufferToggle(off$, () =&gt; on$),
+        // append values to your custom buffer
+        tap(values =&gt; buffer = buffer.concat(values)),
+        // find the index of the first element that matches the halt condition
+        map(() =&gt; buffer.findIndex(haltCondition)),
+        // get all values from your custom buffer until a haltCondition is met
+        map(haltIndex =&gt; buffer.splice(0, haltIndex === -1 ? buffer.length : haltIndex + 1)),
+        // spread the buffer
+        mergeMap(toEmit =&gt; from(toEmit)),
+      ),
+      source.pipe(
+        windowToggle(on$, () =&gt; off$),
+        mergeMap(x =&gt; x),
+      ),
+    );
+  });
+}
+</code></pre>
+
+<p>In the <code>AppModule</code> I specified providers</p>
+
+<pre><code>providers: [
+    PausableActionsSubject,
+    { provide: ActionsSubject, useExisting: PausableActionsSubject }
+]
+</code></pre>
+
+<p>For debugging purpose I increased CSS transition time</p>
+
+<pre><code>.dot {
+  border-radius: 50%;
+  position: absolute;
+
+  $moveTime: 3000ms;
+  $sizeChangeTime: 2000ms;
+  $colorChangeTime: 1000ms;
+  transition:
+    top $moveTime, left $moveTime,
+    background-color $colorChangeTime,
+    width $sizeChangeTime, height $sizeChangeTime;
+}
+</code></pre>
+
+<p>In the browser console I see this</p>
+
+<p><a href="https://i.sstatic.net/BLTDl.png" rel="nofollow noreferrer"><img src="https://i.sstatic.net/BLTDl.png" alt="enter image description here"></a></p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by martin · 2019-07-25 · <a href="https://stackoverflow.com/a/57207353">original</a></p><p>Actually, I think there's a pretty simple solution with <code>zip</code> similar to what @goga-koreli made.</p>
+
+<p>Basically <code>zip</code> emits n-th item only when all its sources emit n-th item. So you can push as many backend updates as possible and then keep another Observable (or Subject in this case) that emits its n-th value only on animation end event. In other words even when backend is sending updates too quickly <code>zip</code> will dispatch actions only as fast as the animations complete.</p>
+
+<pre><code>private animationEnd$ = new Subject();
+
+...
+
+zip(
+    this.backend.update$,
+    this.animationEnd$.pipe(startWith(null)), // `startWith` to trigger the first animation.
+  )
+  .pipe(
+    map(([action]) =&gt; action),
+  )
+  .subscribe(({ type, value }) =&gt; {
+    ...
+  });
+
+...
+
+transitionEnd() {
+  this.animationEnd$.next();
+}
+</code></pre>
+
+<p>Your updated demo: <a href="https://stackblitz.com/edit/angular-42alkp?file=src/app/app.component.ts" rel="nofollow noreferrer">https://stackblitz.com/edit/angular-42alkp?file=src/app/app.component.ts</a></p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

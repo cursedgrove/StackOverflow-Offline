@@ -1,0 +1,128 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to auto size column width in AngularJS ui-grid</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to auto size column width in AngularJS ui-grid</h1>
+<p class="meta"><b>15 votes</b> · asked 2015-05-21 by Tony · <span class="tag">javascript</span><span class="tag">angularjs</span><span class="tag">angularjs-directive</span><span class="tag">angular-ui-grid</span> · <a href="https://stackoverflow.com/questions/30383871/how-to-auto-size-column-width-in-angularjs-ui-grid">original on Stack Overflow</a></p>
+<p>In AngularJS <a href="http://ui-grid.info/">ui-grid</a> , how can I configure the grid so that it can auto adjust the width of the columns according to the contents when it render?</p>
+
+<p>I know there is a <a href="http://ui-grid.info/docs/#/tutorial/204_column_resizing">tutorial</a> showing the auto size function, but that works only when you double click the column, I wish it could happen when the grid is initiated. </p>
+
+<div class="ans"><p class="meta"><b>6 votes</b> · by cramroop · 2015-05-21 · <a href="https://stackoverflow.com/a/30385534">original</a></p><p>use an asterisk in your column definition:</p>
+
+<pre><code>width:"*";
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Leonel Thiesen · 2017-04-13 · <a href="https://stackoverflow.com/a/43395198">original</a></p><p>There is a pluggin that do this: ui-grid-auto-fit-columns</p>
+
+<p>GitHub: <a href="https://github.com/Den-dp/ui-grid-auto-fit-columns" rel="noreferrer">https://github.com/Den-dp/ui-grid-auto-fit-columns</a></p>
+
+<p>Example: <a href="http://jsbin.com/tufazaw/edit?js,output" rel="noreferrer">http://jsbin.com/tufazaw/edit?js,output</a></p>
+
+<p>Usage:</p>
+
+<pre><code>&lt;div ui-grid="gridOptions" ui-grid-auto-fit-columns&gt;&lt;/div&gt;
+
+angular.module('app', ['ui.grid', 'ui.grid.autoFitColumns'])
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Kathir · 2015-05-21 · <a href="https://stackoverflow.com/a/30385566">original</a></p><p>I dont think this feature exists at this point. The uiGridColumnResizer directive is registering event listeners on dblclick, mousedown and mouseup. The dblclick event is basically going thru all the rendered cells and calculating the maximum width and setting it as the column width. This will be a performance issue if you have a lot of rows rendered. </p>
+
+<p>I would probably just set a maximum possible width based on the data the grid will have. </p>
+
+<p>Or try to replicate the behaviour in the uiGridColumnResizer. </p>
+
+<pre><code> $elm.on('dblclick', function(event, args) {
+      event.stopPropagation();
+
+      var col = uiGridResizeColumnsService.findTargetCol($scope.col, $scope.position, rtlMultiplier);
+
+      // Don't resize if it's disabled on this column
+      if (col.colDef.enableColumnResizing === false) {
+        return;
+      }
+
+      // Go through the rendered rows and find out the max size for the data in this column
+      var maxWidth = 0;
+      var xDiff = 0;
+
+      // Get the parent render container element
+      var renderContainerElm = gridUtil.closestElm($elm, '.ui-grid-render-container');
+
+      // Get the cell contents so we measure correctly. For the header cell we have to account for the sort icon and the menu buttons, if present
+      var cells = renderContainerElm.querySelectorAll('.' + uiGridConstants.COL_CLASS_PREFIX + col.uid + ' .ui-grid-cell-contents');
+      Array.prototype.forEach.call(cells, function (cell) {
+          // Get the cell width
+          // gridUtil.logDebug('width', gridUtil.elementWidth(cell));
+
+          // Account for the menu button if it exists
+          var menuButton;
+          if (angular.element(cell).parent().hasClass('ui-grid-header-cell')) {
+            menuButton = angular.element(cell).parent()[0].querySelectorAll('.ui-grid-column-menu-button');
+          }
+
+          gridUtil.fakeElement(cell, {}, function(newElm) {
+            // Make the element float since it's a div and can expand to fill its container
+            var e = angular.element(newElm);
+            e.attr('style', 'float: left');
+
+            var width = gridUtil.elementWidth(e);
+
+            if (menuButton) {
+              var menuButtonWidth = gridUtil.elementWidth(menuButton);
+              width = width + menuButtonWidth;
+            }
+
+            if (width &gt; maxWidth) {
+              maxWidth = width;
+              xDiff = maxWidth - width;
+            }
+          });
+        });
+
+      // check we're not outside the allowable bounds for this column
+      col.width = constrainWidth(col, maxWidth);
+
+      // All other columns because fixed to their drawn width, if they aren't already
+      resizeAroundColumn(col);
+
+      buildColumnsAndRefresh(xDiff);
+
+      uiGridResizeColumnsService.fireColumnSizeChanged(uiGridCtrl.grid, col.colDef, xDiff);
+    });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by SnailCoil · 2016-11-21 · <a href="https://stackoverflow.com/a/40727490">original</a></p><p>So, this worked for me when I needed to shrink all columns except for one. I iterate through all columns after the grid is finished loading, and trigger a double click event on the resizer. Not the prettiest, so if anybody else has a better solution, I'd be very happy to hear it!</p>
+
+<pre><code>function resizeColumn(uid) {
+    // document.querySelector might not be supported; if you have jQuery
+    // in your project, it might be wise to use that for selecting this
+    // element instead
+    var resizer = document.querySelector('.ui-grid-col' + uid + ' .ui-grid-column-resizer.right');
+    angular.element(resizer).triggerHandler('dblclick');
+}
+
+var gridOptions = {
+    ...
+    onRegisterApi: function (gridApi) {
+        // why $interval instead of $timeout? beats me, I'm not smart enough
+        // to figure out why, but $timeout repeated infinitely for me
+        $interval(function() {
+            var columns = gridApi.grid.columns;
+            for(var i = 0; i &lt; columns.length; i++) {
+                // your conditional here
+                if(columns[i].field !== 'name') {
+                    resizeColumn(columns[i].uid)
+                }
+            }
+        }, 0, 1);
+    }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by yanai edri · 2016-06-25 · <a href="https://stackoverflow.com/a/38035704">original</a></p><p>you can use <code>*</code> as in the width property - is consider as <code>auto</code>
+you can see <a href="https://github.com/angular-ui/ui-grid/wiki/Defining-columns" rel="nofollow">here</a></p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by rtvalluri · 2017-02-14 · <a href="https://stackoverflow.com/a/42221010">original</a></p><p>Using <code>width : "*"</code>, will adjust all the columns in the available view port, which results in columns to get compressed.</p>
+
+<p>Specifying <code>minWidth: "somevalue"</code> and <code>width: "*"</code> makes your ui-grid look better </p>
+</div>
+<p class="meta">Showing 6 of 12 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

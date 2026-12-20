@@ -1,0 +1,123 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Navigation is blocked error in Chrome 61+ on Android</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/navbars-and-menus.html">Navbars and menus</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Navigation is blocked error in Chrome 61+ on Android</h1>
+<p class="meta"><b>37 votes</b> · asked 2017-10-13 by thomaux · <span class="tag">javascript</span><span class="tag">android</span><span class="tag">google-chrome</span><span class="tag">http-redirect</span><span class="tag">appauth</span> · <a href="https://stackoverflow.com/questions/46727850/navigation-is-blocked-error-in-chrome-61-on-android">original on Stack Overflow</a></p>
+<p>I'm building a login page that, upon submitting and validation of the user credentials, opens up a native mobile application. Up till last week, I had this working cross mobile OS by using a custom scheme URI, something like:</p>
+
+<pre><code>function onLoginCallback() {
+    const redirectUri = 'customscheme:/action?param1=val1&amp;param2=val2';
+    window.location.replace(redirectUri);
+}
+</code></pre>
+
+<p>The login page is displayed in an IABT, short for In App Browser Tab.</p>
+
+<p>However, since the release of version 61 of Chrome, this is approach is broken on Android. Chrome blocks the redirect because there's no apparent user action related to the redirect (see <a href="https://developer.chrome.com/multidevice/android/intents" rel="noreferrer">here</a> for more information on the matter).</p>
+
+<p>As a consequence, when executing the code above, I'll end up with a warning in the console:</p>
+
+<blockquote>
+  <p>Navigation is blocked: customscheme:/action?param1=val1&amp;param2=val2</p>
+</blockquote>
+
+<p>I've also tried updating the custom scheme url to an intent url but to no avail. Googling about this issue doesn't readily provide a clear solution, so I'm hoping anyone on can help me out.
+<hr>
+<strong>Edit:</strong> Tried to reproduce the issue with the following scenario (as close as possible to the real life scenario):</p>
+
+<ul>
+<li>IABT displays a page with a single button</li>
+<li>Clicking the button fires an jsonp call to a mock endpoint</li>
+<li>The JSONP callback is executed and fires off a custom event</li>
+<li>An event handler for the custom event is triggered and redirects the browser to another mock endpoint</li>
+<li>That mock endpoint responds with a 302 to the custom deeplink scheme.</li>
+</ul>
+
+<p>Alas, this seems to be working. I would have expected that the inclusion of the jsonp call would cause Chrome to block the final redirect as it would not be able to identify it as a user initiated action.</p>
+
+<p><hr>
+<strong>Edit 2:</strong> Managed to get a reproducible scenario. We've set up a dummy endpoint, that upon request simply returns a <code>302</code> with the custom scheme in the Location header. This is blocked on all tries, except for the first one. That fact still boggles the mind. We're using the <a href="https://github.com/openid/AppAuth-Android" rel="noreferrer">AppAuth for Android</a> application to test the setup.</p>
+
+<p>I'm opening a custom tab to the endpoint as shown below. The code is taken from <a href="https://stackoverflow.com/questions/36084681/chrome-custom-tabs-redirect-to-android-app-will-close-the-app">this answer</a>.</p>
+
+<pre class="lang-java prettyprint-override"><code>void launchTab(Context context, Uri uri){
+    final CustomTabsServiceConnection connection = new CustomTabsServiceConnection() {
+        @Override
+        public void onCustomTabsServiceConnected(ComponentName componentName, CustomTabsClient client) {
+            final CustomTabsIntent.Builder builder = new CustomTabsIntent.Builder();
+            final CustomTabsIntent intent = builder.build();
+            client.warmup(0L); // This prevents backgrounding after redirection
+            intent.launchUrl(context, uri);
+        }
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+
+        }
+    };
+    CustomTabsClient.bindCustomTabsService(context, "com.android.chrome", connection);
+}
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>1 votes</b> · ✔ accepted answer · by thomaux · 2019-09-28 · <a href="https://stackoverflow.com/a/58145987">original</a></p><p>We ended up implementing our login and registration forms with a <a href="https://en.wikipedia.org/wiki/Post/Redirect/Get" rel="nofollow noreferrer">classic post-redirect-get</a> pattern.</p>
+
+<p>The server responds with a <code>302</code> to the custom URI scheme. Because in this setup there's no asynchronous execution between the user submitting the form and the browser receiving a redirect, Chrome correctly identifies the chain of actions as trusted and thus will not block the navigation.</p>
+
+<p>I realise this might not be the preferred solution for everyone. A possible alternative to support asynchronous execution flows is the use of <a href="https://developer.apple.com/ios/universal-links/" rel="nofollow noreferrer">universal links</a> as these use regular http(s) schemes, to which redirects were (at the time of posting my question) not considered harmful by Chrome.</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by alloha · 2020-11-02 · <a href="https://stackoverflow.com/a/64648976">original</a></p><p>For those who use App Auth client and Identity Server:</p>
+<p>Startup.cs</p>
+<pre><code>services.AddTransient&lt;IAuthorizeResponseGenerator, AuthorizeRG&gt;();
+</code></pre>
+<p>AuthorizeRG.cs</p>
+<pre><code>public class AuthorizeRG: AuthorizeResponseGenerator 
+{
+    public override async Task&lt;AuthorizeResponse&gt; CreateResponseAsync(ValidatedAuthorizeRequest request)
+    {
+        var response = await base.CreateResponseAsync(request);
+        if (response.RedirectUri != null &amp;&amp; request.IsNativeClient()) 
+            //this fix chrome navigation blocked on native clients https://bugs.chromium.org/p/chromium/issues/detail?id=738724
+            response.Request.RedirectUri = $&quot;/native/redirect/{HttpUtility.UrlEncode(response.RedirectUri)}&quot;;
+
+        return response;
+    }
+}
+</code></pre>
+<p>NativeController.cs</p>
+<pre><code>[Route(&quot;[controller]&quot;)]
+public class NativeController : Controller
+{
+    [HttpGet(&quot;Redirect/{redirectUri}&quot;)]
+    public IActionResult Redirect([FromRoute] string redirectUri)
+    {
+        redirectUri = HttpUtility.UrlDecode(redirectUri);
+        redirectUri += HttpContext.Request.QueryString.ToUriComponent();
+        return this.LoadingPage(&quot;Redirect&quot;, redirectUri);
+    }
+}
+</code></pre>
+<p>Extensions.cs</p>
+<pre><code>    /// &lt;summary&gt;
+    /// Checks if the redirect URI is for a native client.
+    /// &lt;/summary&gt;
+    /// &lt;returns&gt;&lt;/returns&gt;
+    public static bool IsNativeClient(this AuthorizationRequest context)
+    {
+        return !context.RedirectUri.StartsWith(&quot;https&quot;, StringComparison.Ordinal)
+               &amp;&amp; !context.RedirectUri.StartsWith(&quot;http&quot;, StringComparison.Ordinal);
+    }
+
+    public static bool IsNativeClient(this ValidatedAuthorizeRequest context)
+    {
+        return !context.RedirectUri.StartsWith(&quot;https&quot;, StringComparison.Ordinal)
+               &amp;&amp; !context.RedirectUri.StartsWith(&quot;http&quot;, StringComparison.Ordinal);
+    }
+
+    public static IActionResult LoadingPage(this Controller controller, string viewName, string redirectUri)
+    {
+        controller.HttpContext.Response.StatusCode = 200;
+        controller.HttpContext.Response.Headers[&quot;Location&quot;] = &quot;&quot;;
+        
+        return controller.View(viewName, new RedirectViewModel { RedirectUrl = redirectUri });
+    }
+</code></pre>
+<p>This works for me, but please comment if it broke smth in your authorization flow</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

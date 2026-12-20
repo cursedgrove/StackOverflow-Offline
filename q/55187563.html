@@ -1,0 +1,292 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Determine which dependency array variable caused useEffect hook to fire</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Determine which dependency array variable caused useEffect hook to fire</h1>
+<p class="meta"><b>313 votes</b> · asked 2019-03-15 by Cumulo Nimbus · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">react-hooks</span> · <a href="https://stackoverflow.com/questions/55187563/determine-which-dependency-array-variable-caused-useeffect-hook-to-fire">original on Stack Overflow</a></p>
+<p>Is there an easy way to determine which variable in a <code>useEffect</code>'s dependency array triggers a function re-fire?</p>
+
+<p>Simply logging out each variable can be misleading, if <code>a</code> is a function and <code>b</code> is an object they may appear the same when logged but actually be different and causing useEffect fires.</p>
+
+<p>For example:</p>
+
+<pre><code>React.useEffect(() =&gt; {
+  // which variable triggered this re-fire?
+  console.log('---useEffect---')
+}, [a, b, c, d])
+</code></pre>
+
+<p>My current method has been removing dependency variables one by one until I notice the behavior that causes excessive useEffect calls, but there must be a better way to narrow this down.</p>
+
+<div class="ans"><p class="meta"><b>286 votes</b> · by Bradley · 2020-01-21 · <a href="https://stackoverflow.com/a/59843241">original</a></p><p>I ended up taking a little bit from various answers to make my own hook for this. I wanted the ability to just drop something in place of <code>useEffect</code> for quickly debugging what dependency was triggering <code>useEffect</code>.</p>
+<pre><code>const usePrevious = (value, initialValue) =&gt; {
+  const ref = useRef(initialValue);
+  useEffect(() =&gt; {
+    ref.current = value;
+  });
+  return ref.current;
+};
+</code></pre>
+<pre><code>const useEffectDebugger = (effectHook, dependencies, dependencyNames = []) =&gt; {
+  const previousDeps = usePrevious(dependencies, []);
+
+  const changedDeps = dependencies.reduce((accum, dependency, index) =&gt; {
+    if (dependency !== previousDeps[index]) {
+      const keyName = dependencyNames[index] || index;
+      return {
+        ...accum,
+        [keyName]: {
+          before: previousDeps[index],
+          after: dependency
+        }
+      };
+    }
+
+    return accum;
+  }, {});
+
+  if (Object.keys(changedDeps).length) {
+    console.log('[use-effect-debugger] ', changedDeps);
+  }
+
+  useEffect(effectHook, dependencies);
+};
+</code></pre>
+<p>Below are two examples. For each example, I assume that <code>dep2</code> changes from 'foo' to 'bar'. Example 1 shows the output <em>without</em> passing <code>dependencyNames</code> and Example 2 shows an example <em>with</em> <code>dependencyNames</code>.</p>
+<p><strong>Example 1</strong></p>
+<p>Before:</p>
+<pre><code>useEffect(() =&gt; {
+  // useEffect code here... 
+}, [dep1, dep2])
+</code></pre>
+<p>After:</p>
+<pre><code>useEffectDebugger(() =&gt; {
+  // useEffect code here... 
+}, [dep1, dep2])
+</code></pre>
+<p>Console output:</p>
+<pre><code>{
+  1: {
+    before: 'foo',
+    after: 'bar'
+  }
+}
+</code></pre>
+<p>The object key '1' represents the index of the dependency that changed. Here, <code>dep2</code> changed as it is the 2nd item in the dependency, or index 1.</p>
+<p><strong>Example 2</strong></p>
+<p>Before:</p>
+<pre><code>useEffect(() =&gt; {
+  // useEffect code here... 
+}, [dep1, dep2])
+</code></pre>
+<p>After:</p>
+<pre><code>useEffectDebugger(() =&gt; {
+  // useEffect code here... 
+}, [dep1, dep2], ['dep1', 'dep2'])
+</code></pre>
+<p>Console output:</p>
+<pre><code>{
+  dep2: {
+    before: 'foo',
+    after: 'bar'
+  }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>91 votes</b> · by Devin Rhode · 2020-09-10 · <a href="https://stackoverflow.com/a/63837778">original</a></p><p><a href="https://github.com/simbathesailor/use-what-changed" rel="noreferrer"><code>@simbathesailor/use-what-changed</code></a> works like a charm!</p>
+<ol>
+<li><p>Install with <code>npm</code>/<code>yarn</code> and <code>--dev</code> or <code>--no-save</code></p>
+</li>
+<li><p>Add import:</p>
+<pre><code>import { useWhatChanged } from '@simbathesailor/use-what-changed';
+</code></pre>
+</li>
+<li><p>Call it:</p>
+<pre><code>// (guarantee useEffect deps are in sync with useWhatChanged)
+let deps = [a, b, c, d]
+
+useWhatChanged(deps, 'a, b, c, d');
+useEffect(() =&gt; {
+  // your effect
+}, deps);
+</code></pre>
+</li>
+</ol>
+<p>Creates this nice chart in the console:</p>
+<img src="https://github.com/simbathesailor/use-what-changed/raw/master/demoimages/indexandname.png" alt="image loaded from github" title="image loaded from github" />
+<p>There are two common culprits:</p>
+<ol>
+<li>Some Object being pass in like this:</li>
+</ol>
+<pre><code>// Being used like:
+export function App() {
+  return &lt;MyComponent fetchOptions={{
+    urlThing: '/foo',
+    headerThing: 'FOO-BAR'
+  })
+}
+export const MyComponent = ({fetchOptions}) =&gt; {
+  const [someData, setSomeData] = useState()
+  useEffect(() =&gt; {
+    window.fetch(fetchOptions).then((data) =&gt; {
+      setSomeData(data)
+    })
+
+  }, [fetchOptions])
+
+  return &lt;div&gt;hello {someData.firstName}&lt;/div&gt;
+}
+</code></pre>
+<p>The fix in the object case, if you can, break-out a static object outside the component render:</p>
+<pre><code>const fetchSomeDataOptions = {
+  urlThing: '/foo',
+  headerThing: 'FOO-BAR'
+}
+export function App() {
+  return &lt;MyComponent fetchOptions={fetchSomeDataOptions} /&gt;
+}
+</code></pre>
+<p>You can also wrap in useMemo:</p>
+<pre><code>export function App() {
+  return &lt;MyComponent fetchOptions={
+    useMemo(
+      () =&gt; {
+        return {
+          urlThing: '/foo',
+          headerThing: 'FOO-BAR',
+          variableThing: hash(someTimestamp)
+        }
+      },
+      [hash, someTimestamp]
+    )
+  } /&gt;
+}
+</code></pre>
+<p>The same concept applies to functions to an extent, except you can end up with stale closures.</p>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by Ryan Cogswell · 2019-03-15 · <a href="https://stackoverflow.com/a/55189381">original</a></p><p><strong>UPDATE</strong></p>
+
+<p>After a little real-world use, I so far like the following solution which borrows some aspects of Retsam's solution:</p>
+
+<pre><code>const compareInputs = (inputKeys, oldInputs, newInputs) =&gt; {
+  inputKeys.forEach(key =&gt; {
+    const oldInput = oldInputs[key];
+    const newInput = newInputs[key];
+    if (oldInput !== newInput) {
+      console.log("change detected", key, "old:", oldInput, "new:", newInput);
+    }
+  });
+};
+const useDependenciesDebugger = inputs =&gt; {
+  const oldInputsRef = useRef(inputs);
+  const inputValuesArray = Object.values(inputs);
+  const inputKeysArray = Object.keys(inputs);
+  useMemo(() =&gt; {
+    const oldInputs = oldInputsRef.current;
+
+    compareInputs(inputKeysArray, oldInputs, inputs);
+
+    oldInputsRef.current = inputs;
+  }, inputValuesArray); // eslint-disable-line react-hooks/exhaustive-deps
+};
+</code></pre>
+
+<p>This can then be used by copying a dependency array literal and just changing it to be an object literal:</p>
+
+<pre><code>useDependenciesDebugger({ state1, state2 });
+</code></pre>
+
+<p>This allows the logging to know the names of the variables without any separate parameter for that purpose.</p>
+
+<p><a href="https://codesandbox.io/s/o7239kyxlq?fontsize=14" rel="noreferrer"><img src="https://codesandbox.io/static/img/play-codesandbox.svg" alt="Edit useDependenciesDebugger"></a></p>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by Ron Newcomb · 2023-05-18 · <a href="https://stackoverflow.com/a/76283210">original</a></p><p>I think I prefer the one mentioned in the OP comment, just copy-paste a <code>useEffect</code> for each single dependency.  Super easy to understand and no real chance of new, complicated code/library going pear-shaped.</p>
+<pre><code>      . // etc in big hook
+      .
+      return complicated(thing);
+    },
+    [api, error, needsSeqs, throttle]
+  );
+
+  useEffect(() =&gt; console.log('api'), [api]);
+  useEffect(() =&gt; console.log('error'), [error]);
+  useEffect(() =&gt; console.log('needsSeqs'), [needsSeqs]);
+  useEffect(() =&gt; console.log('throttle'), [throttle]);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Retsam · 2019-03-15 · <a href="https://stackoverflow.com/a/55189448">original</a></p><p>As far as I know, there's no really easy way to do this out of the box, but you could drop in a custom hook that keeps track of its dependencies and logs which one changed:</p>
+
+<pre><code>// Same arguments as useEffect, but with an optional string for logging purposes
+const useEffectDebugger = (func, inputs, prefix = "useEffect") =&gt; {
+  // Using a ref to hold the inputs from the previous run (or same run for initial run
+  const oldInputsRef = useRef(inputs);
+  useEffect(() =&gt; {
+    // Get the old inputs
+    const oldInputs = oldInputsRef.current;
+
+    // Compare the old inputs to the current inputs
+    compareInputs(oldInputs, inputs, prefix)
+
+    // Save the current inputs
+    oldInputsRef.current = inputs;
+
+    // Execute wrapped effect
+    func()
+  }, inputs);
+};
+</code></pre>
+
+<p>The <code>compareInputs</code> bit could look something like this:</p>
+
+<pre><code>const compareInputs = (oldInputs, newInputs, prefix) =&gt; {
+  // Edge-case: different array lengths
+  if(oldInputs.length !== newInputs.length) {
+    // Not helpful to compare item by item, so just output the whole array
+    console.log(`${prefix} - Inputs have a different length`, oldInputs, newInputs)
+    console.log("Old inputs:", oldInputs)
+    console.log("New inputs:", newInputs)
+    return;
+  }
+
+  // Compare individual items
+  oldInputs.forEach((oldInput, index) =&gt; {
+    const newInput = newInputs[index];
+    if(oldInput !== newInput) {
+      console.log(`${prefix} - The input changed in position ${index}`);
+      console.log("Old value:", oldInput)
+      console.log("New value:", newInput)
+    }
+  })
+}
+</code></pre>
+
+<hr>
+
+<p>You could use this like this:</p>
+
+<pre><code>useEffectDebugger(() =&gt; {
+  // which variable triggered this re-fire?
+  console.log('---useEffect---')
+}, [a, b, c, d], 'Effect Name')
+</code></pre>
+
+<p>And you would get output like:</p>
+
+<pre><code>Effect Name - The input changed in position 2
+Old value: "Previous value"
+New value: "New value"
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Noumenon · 2022-12-23 · <a href="https://stackoverflow.com/a/74897737">original</a></p><p>The React docs suggest <a href="https://react.dev/reference/react/useMemo#every-time-my-component-renders-the-calculation-in-usememo-re-runs" rel="nofollow noreferrer">these steps</a>:</p>
+<ul>
+<li>Log your dependency array with console.log:</li>
+</ul>
+<pre><code>  const visibleTodos = useMemo(() =&gt; filterTodos(todos, tab), [todos, tab]);
+  console.log([todos, tab]);
+</code></pre>
+<ul>
+<li>Right-click on the arrays from different re-renders in the console and select “Store as a global variable” for both of them. It may be important not to compare two sequential ones if you are in strict mode, I'm not sure.</li>
+<li>Compare each of the dependencies:</li>
+</ul>
+<pre><code>  Object.is(temp1[0], temp2[0]); // Is the first dependency the same between the arrays?
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 10 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

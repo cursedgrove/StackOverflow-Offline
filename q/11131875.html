@@ -1,0 +1,131 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>What is the cleanest way to disable CSS transition effects temporarily?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../css.html">CSS</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>What is the cleanest way to disable CSS transition effects temporarily?</h1>
+<p class="meta"><b>266 votes</b> · asked 2012-06-20 by Sam Saffron · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">css</span> · <a href="https://stackoverflow.com/questions/11131875/what-is-the-cleanest-way-to-disable-css-transition-effects-temporarily">original on Stack Overflow</a></p>
+<p>I have a DOM element with this effect applied:</p>
+<pre><code>#elem {
+  transition: height 0.4s ease;
+}
+</code></pre>
+<p>I am writing a jQuery plugin that is resizing this element, I need to disable these effects temporarily so I can resize it smoothly.</p>
+<p>What is the most elegant way of disabling these effects temporarily (and then re-enabling them), given they may be applied from parents or may not be applied at all.</p>
+
+<div class="ans acc"><p class="meta"><b>600 votes</b> · ✔ accepted answer · by Mark Amery · 2013-05-15 · <a href="https://stackoverflow.com/a/16575811">original</a></p><h2>Short Answer</h2>
+<p><strong>Use this CSS:</strong></p>
+<pre><code>.notransition {
+  -webkit-transition: none !important;
+  -moz-transition: none !important;
+  -o-transition: none !important;
+  transition: none !important;
+}
+</code></pre>
+<p><strong>Plus either this JS (without jQuery)...</strong></p>
+<pre><code>someElement.classList.add('notransition'); // Disable transitions
+doWhateverCssChangesYouWant(someElement);
+someElement.offsetHeight; // Trigger a reflow, flushing the CSS changes
+someElement.classList.remove('notransition'); // Re-enable transitions
+</code></pre>
+<p><strong>Or this JS with jQuery...</strong></p>
+<pre><code>$someElement.addClass('notransition'); // Disable transitions
+doWhateverCssChangesYouWant($someElement);
+$someElement[0].offsetHeight; // Trigger a reflow, flushing the CSS changes
+$someElement.removeClass('notransition'); // Re-enable transitions
+</code></pre>
+<p>... or equivalent code using whatever other library or framework you're working with.</p>
+<h2>Explanation</h2>
+<p>This is actually a fairly subtle problem.</p>
+<p>First up, you probably want to create a 'notransition' class that you can apply to elements to set their <code>*-transition</code> CSS attributes to <code>none</code>. For instance:</p>
+<pre><code>.notransition {
+  -webkit-transition: none !important;
+  -moz-transition: none !important;
+  -o-transition: none !important;
+  transition: none !important;
+}
+</code></pre>
+<p>Some minor remarks on the CSS before moving on:</p>
+<ul>
+<li>These days you may not want to bother with the vendor-prefixed properties like <code>-webkit-transition</code>, or may have a CSS preprocessor that will add them for you. Specifying them manually was the right thing to do for most webapps when I first posted this answer in 2013, but as of 2023, per <a href="https://caniuse.com/mdn-css_properties_transition" rel="noreferrer">https://caniuse.com/mdn-css_properties_transition</a>, only about 0.4% of users in the world are still using a browser that supports only a vendor-prefixed version of <code>transition</code>.</li>
+<li>There's no such thing as <code>-ms-transition</code>. The first version of Internet Explorer to support transitions <em>at all</em> was IE 10, which supported them unprefixed.</li>
+<li>This answer assumes that <code>!important</code> is enough to let this rule override your existing styles. But if you're <em>already</em> using <code>!important</code> on some of your <code>transition</code> rules, that might not work. In that case, you might need to instead do <code>someElement.style.setProperty(&quot;transition&quot;, &quot;none&quot;, &quot;important&quot;)</code> to disable the transitions (and figure out yourself how to revert that change).</li>
+</ul>
+<p>Anyway, when you come to try and use this class, you'll run into a trap. The trap is that code like this won't work the way you might naively expect:</p>
+<pre><code>// Don't do things this way! It doesn't work!
+someElement.classList.add('notransition')
+someElement.style.height = '50px' // just an example; could be any CSS change
+someElement.classList.remove('notransition')
+</code></pre>
+<p>Naively, you might think that the change in height won't be animated, because it happens while the 'notransition' class is applied. In reality, though, it <em>will</em> be animated, at least in all modern browsers I've tried. The problem is that the browser is buffering the styling changes that it needs to make until the JavaScript has finished executing, and then making all the changes in a single &quot;reflow&quot;. As a result, it does a reflow where there is no net change to whether or not transitions are enabled, but there is a net change to the height. Consequently, it animates the height change.</p>
+<p>You might think a reasonable and clean way to get around this would be to wrap the removal of the 'notransition' class in a 1ms timeout, like this:</p>
+<pre><code>// Don't do things this way! It STILL doesn't work!
+someElement.classList.add('notransition')
+someElement.style.height = '50px' // just an example; could be any CSS change
+setTimeout(function () {someElement.classList.remove('notransition')}, 1);
+</code></pre>
+<p>but this doesn't reliably work either. I wasn't able to make the above code break in WebKit browsers, but on Firefox (on both slow and fast machines) you'll sometimes (seemingly at random) get the same behaviour as using the naive approach. I guess the reason for this is that it's possible for the JavaScript execution to be slow enough that the timeout function is waiting to execute by the time the browser is idle and would otherwise be thinking about doing an opportunistic reflow, and if that scenario happens, Firefox executes the queued function before the reflow.</p>
+<p>The only solution I've found to the problem is to <em>force</em> a reflow of the element, flushing the CSS changes made to it, before removing the 'notransition' class. There are various ways to do this - see <a href="http://gent.ilcore.com/2011/03/how-not-to-trigger-layout-in-webkit.html" rel="noreferrer">here</a> for some. The closest thing there is to a 'standard' way of doing this is to read the <code>offsetHeight</code> property of the element.</p>
+<p>One solution that actually works, then, is</p>
+<pre><code>someElement.classList.add('notransition'); // Disable transitions
+doWhateverCssChangesYouWant(someElement);
+someElement.offsetHeight; // Trigger a reflow, flushing the CSS changes
+someElement.classList.remove('notransition'); // Re-enable transitions
+</code></pre>
+<p>Here's a JS fiddle that illustrates the three possible approaches I've described here (both the one successful approach and the two unsuccessful ones):
+<a href="http://jsfiddle.net/2uVAA/131/" rel="noreferrer">http://jsfiddle.net/2uVAA/131/</a></p>
+</div>
+<div class="ans"><p class="meta"><b>28 votes</b> · by Oleg · 2012-06-20 · <a href="https://stackoverflow.com/a/11132887">original</a></p><p>I would advocate disabling animation as suggested by DaneSoul, but making the switch global:</p>
+<pre><code>/*kill the transitions on any descendant elements of .notransition*/
+.notransition * { 
+  transition: none !important; 
+} 
+</code></pre>
+<p><code>.notransition</code> can be then applied to the <code>body</code> element, effectively overriding any transition animation on the page:</p>
+<pre><code>$('body').toggleClass('notransition');
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by DaneSoul · 2012-06-20 · <a href="https://stackoverflow.com/a/11132043">original</a></p><p>Add an additional CSS class that blocks the transition, and then remove it to return to the previous state. This make both CSS and JQuery code short, simple and well understandable.</p>
+<p><strong>CSS</strong>:</p>
+<pre><code>.notransition {
+  transition: none !important;
+}
+</code></pre>
+<p>Note: <code>!important</code> was added to be sure that this rule will have higher preference, because using an ID is more specific than class.</p>
+<p><strong>JQuery</strong>:</p>
+<pre><code>$('#elem').addClass('notransition'); // to remove transition
+$('#elem').removeClass('notransition'); // to return to previouse transition
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>17 votes</b> · by Thomas Higginbotham · 2015-05-13 · <a href="https://stackoverflow.com/a/30228013">original</a></p><p>For a pure JS solution (no CSS classes), just set the <code>transition</code> to <code>'none'</code>. To restore the transition as specified in the CSS, set the <code>transition</code> to an empty string.</p>
+
+<pre><code>// Remove the transition
+elem.style.transition = 'none';
+
+// Restore the transition
+elem.style.transition = '';
+</code></pre>
+
+<p>If you're using vendor prefixes, you'll need to set those too.</p>
+
+<pre><code>elem.style.webkitTransition = 'none'
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by Ali · 2015-10-07 · <a href="https://stackoverflow.com/a/32988279">original</a></p><p>You can disable animation, transition, transforms for all of element in page with this CSS code:</p>
+<pre><code>var style = document.createElement('style');
+style.type = 'text/css';
+style.innerHTML = '* {' +
+'  transition-property: none !important;' +
+'  transform: none !important;' +
+'  animation: none !important;}';
+
+document.getElementsByTagName('head')[0].appendChild(style);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Cyclonecode · 2012-06-20 · <a href="https://stackoverflow.com/a/11132031">original</a></p><p>I think you could create a separate CSS class that you can use in these cases:</p>
+<pre><code>.disable-transition {
+  transition: none;
+}
+</code></pre>
+<p>Then in jQuery you would toggle the class like so:</p>
+<pre><code>$('#&lt;your-element&gt;').addClass('disable-transition');
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 13 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

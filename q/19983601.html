@@ -1,0 +1,250 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Prevent select2 from flipping the dropdown upward</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/navbars-and-menus.html">Navbars and menus</a> · <a href="../css.html">CSS</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Prevent select2 from flipping the dropdown upward</h1>
+<p class="meta"><b>32 votes</b> · asked 2013-11-14 by kjb · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">css</span><span class="tag">jquery-select2</span><span class="tag">select2-rails</span> · <a href="https://stackoverflow.com/questions/19983601/prevent-select2-from-flipping-the-dropdown-upward">original on Stack Overflow</a></p>
+<p>As per title, is there a way to force select2 to always create a dropdown instead of a drop-up?</p>
+
+<p>There also appears to be some javascript that is either causing the flip when you scroll above the dropdown, adding a new CSS class "select2-drop-above", or both.</p>
+
+<p>EDIT: I should've specified that I'm pulling the library in via select2-rails. I'm hoping there is a way around this that doesn't involve pulling the whole select2 lib in myself and editing the select2.js file directly.</p>
+
+<div class="ans acc"><p class="meta"><b>3 votes</b> · ✔ accepted answer · by shanabus · 2014-06-26 · <a href="https://stackoverflow.com/a/24434680">original</a></p><p>Modifying the plugin is not preferred as you mention. I had a similar issue and couldn't find an way to use <code>select2</code> options to force the dropdown to stay below.  The solution I ended up with is the following:</p>
+
+<pre><code>$("#mySelect2").select2({ ...options... })
+    .on('select2-open', function() {
+
+        // however much room you determine you need to prevent jumping
+        var requireHeight = 600;
+        var viewportBottom = $(window).scrollTop() + $(window).height();
+
+        // figure out if we need to make changes
+        if (viewportBottom &lt; requireHeight) 
+        {           
+            // determine how much padding we should add (via marginBottom)
+            var marginBottom = requireHeight - viewportBottom;
+
+            // adding padding so we can scroll down
+            $(".aLwrElmntOrCntntWrppr").css("marginBottom", marginBottom + "px");
+
+            // animate to just above the select2, now with plenty of room below
+            $('html, body').animate({
+                scrollTop: $("#mySelect2").offset().top - 10
+            }, 1000);
+        }
+    });
+</code></pre>
+
+<p>This code determines if there is enough room to place the dropdown at the bottom and if not, creates it by adding margin-bottom to some element on the page.  It then scrolls to just above the select2 so that the dropdown won't flip.</p>
+</div>
+<div class="ans"><p class="meta"><b>42 votes</b> · by andreivictor · 2017-12-20 · <a href="https://stackoverflow.com/a/47912914">original</a></p><p>Since modifying the source code is not an option and adding a hook to the <code>select2:open</code> event is not very elegant, especially when you have multiple select2 instances in the same page, I have written a small extension for the <code>Select2</code> plugin.</p>
+
+<p>My implementation is inspired by a PR from the plugin's repository (<a href="https://github.com/select2/select2/pull/4618" rel="noreferrer">https://github.com/select2/select2/pull/4618</a>) that is not yet merged.</p>
+
+<p>Basically, the following code overrides the original plugin function that handles the dropdown positioning and adds a new option (<code>dropdownPosition</code>) to force the dropdown positioning above/below.</p>
+
+<p>The new <code>dropdownPosition</code> option can take the following values:
+- <code>below</code> - the dropdown is always displayed at the bottom of the input;
+- <code>above</code> - the dropdown is always displayed at the top of the input;
+- <code>auto</code> (default) - it uses the old behavior.</p>
+
+<p>Just insert the following code after <code>select2.js</code> file:</p>
+
+<pre><code>(function($) {
+
+  var Defaults = $.fn.select2.amd.require('select2/defaults');
+
+  $.extend(Defaults.defaults, {
+    dropdownPosition: 'auto'
+  });
+
+  var AttachBody = $.fn.select2.amd.require('select2/dropdown/attachBody');
+
+  var _positionDropdown = AttachBody.prototype._positionDropdown;
+
+  AttachBody.prototype._positionDropdown = function() {
+
+    var $window = $(window);
+
+    var isCurrentlyAbove = this.$dropdown.hasClass('select2-dropdown--above');
+    var isCurrentlyBelow = this.$dropdown.hasClass('select2-dropdown--below');
+
+    var newDirection = null;
+
+    var offset = this.$container.offset();
+
+    offset.bottom = offset.top + this.$container.outerHeight(false);
+
+    var container = {
+        height: this.$container.outerHeight(false)
+    };
+
+    container.top = offset.top;
+    container.bottom = offset.top + container.height;
+
+    var dropdown = {
+      height: this.$dropdown.outerHeight(false)
+    };
+
+    var viewport = {
+      top: $window.scrollTop(),
+      bottom: $window.scrollTop() + $window.height()
+    };
+
+    var enoughRoomAbove = viewport.top &lt; (offset.top - dropdown.height);
+    var enoughRoomBelow = viewport.bottom &gt; (offset.bottom + dropdown.height);
+
+    var css = {
+      left: offset.left,
+      top: container.bottom
+    };
+
+    // Determine what the parent element is to use for calciulating the offset
+    var $offsetParent = this.$dropdownParent;
+
+    // For statically positoned elements, we need to get the element
+    // that is determining the offset
+    if ($offsetParent.css('position') === 'static') {
+      $offsetParent = $offsetParent.offsetParent();
+    }
+
+    var parentOffset = $offsetParent.offset();
+
+    css.top -= parentOffset.top
+    css.left -= parentOffset.left;
+
+    var dropdownPositionOption = this.options.get('dropdownPosition');
+
+    if (dropdownPositionOption === 'above' || dropdownPositionOption === 'below') {
+      newDirection = dropdownPositionOption;
+    } else {
+
+      if (!isCurrentlyAbove &amp;&amp; !isCurrentlyBelow) {
+        newDirection = 'below';
+      }
+
+      if (!enoughRoomBelow &amp;&amp; enoughRoomAbove &amp;&amp; !isCurrentlyAbove) {
+        newDirection = 'above';
+      } else if (!enoughRoomAbove &amp;&amp; enoughRoomBelow &amp;&amp; isCurrentlyAbove) {
+        newDirection = 'below';
+      }
+
+    }
+
+    if (newDirection == 'above' ||
+    (isCurrentlyAbove &amp;&amp; newDirection !== 'below')) {
+        css.top = container.top - parentOffset.top - dropdown.height;
+    }
+
+    if (newDirection != null) {
+      this.$dropdown
+        .removeClass('select2-dropdown--below select2-dropdown--above')
+        .addClass('select2-dropdown--' + newDirection);
+      this.$container
+        .removeClass('select2-container--below select2-container--above')
+        .addClass('select2-container--' + newDirection);
+    }
+
+    this.$dropdownContainer.css(css);
+
+  };
+
+})(window.jQuery);
+</code></pre>
+
+<p>The initialize the plugin with as follows:</p>
+
+<pre><code>$(document).ready(function() {
+  $(".select-el").select2({
+    dropdownPosition: 'below'
+  });
+});
+</code></pre>
+
+<p>Fiddle here:
+<a href="https://jsfiddle.net/byxj73ov/" rel="noreferrer">https://jsfiddle.net/byxj73ov/</a></p>
+
+<p>Github repository: 
+<a href="https://github.com/andreivictor/select2-dropdownPosition" rel="noreferrer">https://github.com/andreivictor/select2-dropdownPosition</a></p>
+
+<hr>
+
+<p><strong>UPDATE</strong> December 30, 2019</p>
+
+<p>Fiddle with the latest Select2 Version (<strong>v4.0.12</strong>):
+<a href="https://jsfiddle.net/g4maj9ox/" rel="noreferrer">https://jsfiddle.net/g4maj9ox/</a></p>
+</div>
+<div class="ans"><p class="meta"><b>30 votes</b> · by kei · 2013-11-14 · <a href="https://stackoverflow.com/a/19984020">original</a></p><p><em>You can just edit <code>select2.js</code></em>
+<br>
+<br>
+<br>
+Where it says</p>
+
+<pre><code>enoughRoomBelow = dropTop + dropHeight &lt;= viewportBottom,
+enoughRoomAbove = (offset.top - dropHeight) &gt;= this.body().scrollTop(),
+</code></pre>
+
+<p>just change it to</p>
+
+<pre><code>enoughRoomBelow = true,
+enoughRoomAbove = false,
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Aivus · 2016-06-27 · <a href="https://stackoverflow.com/a/38056037">original</a></p><p>You can do it by overwriting CSS like so: </p>
+
+<pre><code>.select-dropdown {
+  position: static;
+}
+.select-dropdown .select-dropdown--above {
+      margin-top: 336px;
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by user4542733 · 2015-12-07 · <a href="https://stackoverflow.com/a/34139539">original</a></p><p>I used to find an easier/faster solution for that:</p>
+
+<pre><code>        $("select").select2({
+
+            // Options
+
+        }).on('select2:open',function(){
+
+            $('.select2-dropdown--above').attr('id','fix');
+            $('#fix').removeClass('select2-dropdown--above');
+            $('#fix').addClass('select2-dropdown--below');
+
+        });
+</code></pre>
+
+<p>It's simple, you just change the <strong>.select2-dropdown--above</strong> to <strong>.select2-dropdown--below</strong> in the <strong>opening event</strong> (select2:open).</p>
+
+<p>It will only works under the event, and there could be many other ways to perform it just changing classes when the select is opened.</p>
+
+<p>ps. It won't work if you try to populate your select using jquery.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by aWebDeveloper · 2015-09-04 · <a href="https://stackoverflow.com/a/32396026">original</a></p><p>Updated from [shanabus] answer</p>
+
+<pre><code>jQuery("#line_item").select2({
+            formatResult: Invoice.formatLineItem
+        })
+        .on('select2-open', function() {
+            // however much room you determine you need to prevent jumping
+            var requireHeight = $("#select2-drop").height()+10;
+            var viewportBottom = $(window).height() - $("#line_item").offset().top;
+
+            // figure out if we need to make changes
+            if (viewportBottom &lt; requireHeight)
+            {
+                // determine how much padding we should add (via marginBottom)
+                var marginBottom = requireHeight - viewportBottom;
+
+                // adding padding so we can scroll down
+                $(".aLwrElmntOrCntntWrppr").css("marginBottom", marginBottom + "px");
+
+                // animate to just above the select2, now with plenty of room below
+                $('html, body').animate({
+                    scrollTop: $("#select2-drop").offset().top - 10
+                }, 1000);
+            }
+        });
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 7 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,185 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to handle window scroll event in Angular 4?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to handle window scroll event in Angular 4?</h1>
+<p class="meta"><b>61 votes</b> · asked 2017-06-13 by Robert · <span class="tag">javascript</span><span class="tag">angular</span><span class="tag">typescript</span> · <a href="https://stackoverflow.com/questions/44516017/how-to-handle-window-scroll-event-in-angular-4">original on Stack Overflow</a></p>
+<p>I can't seem to be able to capture the Window scroll event.
+On several sites I found code similar to this:</p>
+
+<pre><code>@HostListener("window:scroll", [])
+onWindowScroll() {
+  console.log("Scrolling!");
+}
+</code></pre>
+
+<p>The snippets often come from version 2. This doesn't seem to work (anymore?) in Angular 4.2.2. If I replace "window:scroll" with "window:touchmove" for example, then then touchmove event is handled fine. </p>
+
+<p>Does anyone know what I'm missing? Thank you very much!</p>
+
+<div class="ans acc"><p class="meta"><b>124 votes</b> · ✔ accepted answer · by Poul Kruijt · 2017-06-13 · <a href="https://stackoverflow.com/a/44516191">original</a></p><p>Probably your <code>document</code> isn't scrolling, but a <code>div</code> inside it is. The scroll event only bubbles up to the <code>window</code> if it's called from <code>document</code>. Also if you capture the event from <code>document</code> and call something like <code>stopPropagation</code>, you will not receive the event in <code>window</code>.</p>
+
+<p>If you want to capture all the scroll events inside your application, which will also be from tiny scrollable containers, you have to use the default <code>addEventListener</code> method with <code>useCapture</code> set to <code>true</code>. </p>
+
+<p>This will fire the event when it goes down the <code>DOM</code>, instead of the bubble stage. Unfortunately, and quite frankly a big miss, angular does not provide an option to pass in the event listener options, so you have to use the <code>addEventListener</code>:</p>
+
+<pre><code>export class WindowScrollDirective {
+
+    ngOnInit() {
+        window.addEventListener('scroll', this.scroll, true); //third parameter
+    }
+
+    ngOnDestroy() {
+        window.removeEventListener('scroll', this.scroll, true);
+    }
+
+    scroll = (event): void =&gt; {
+      //handle your scroll here
+      //notice the 'odd' function assignment to a class field
+      //this is used to be able to remove the event listener
+    };
+
+}
+</code></pre>
+
+<p>Now this is not all there is to it, because all major browsers (except IE and Edge, obviously) have implemented the new <code>addEventListener</code> spec, which makes it possible to pass an object as <a href="https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener" rel="noreferrer">third parameter</a>. </p>
+
+<p>With this object you can mark an event listener as <code>passive</code>. This is a recommend thing to do on an event which fires a lot of time, which can interfere with UI performance, like the scroll event. To implement this, you should first check if the current browser supports this feature. On the mozilla.org they've posted a method <code>passiveSupported</code>, with which you can check for browser support. You can only use this though, when you are sure you are not going to use <code>event.preventDefault()</code></p>
+
+<p>Before I show you how to do that, there is another performance feature you could think of. To prevent change detection from running (the <code>DoCheck</code> gets called every time something async happens within the zone. Like an event firing), you should run your event listener outside the zone, and only enter it when it's really necessary. Soo, let's combine all these things:</p>
+
+<pre><code>export class WindowScrollDirective {
+
+    private eventOptions: boolean|{capture?: boolean, passive?: boolean};
+
+    constructor(private ngZone: NgZone) {}
+
+    ngOnInit() {            
+        if (passiveSupported()) { //use the implementation on mozilla
+            this.eventOptions = {
+                capture: true,
+                passive: true
+            };
+        } else {
+            this.eventOptions = true;
+        }
+        this.ngZone.runOutsideAngular(() =&gt; {
+            window.addEventListener('scroll', this.scroll, &lt;any&gt;this.eventOptions);
+        });
+    }
+
+    ngOnDestroy() {
+        window.removeEventListener('scroll', this.scroll, &lt;any&gt;this.eventOptions);
+        //unfortunately the compiler doesn't know yet about this object, so cast to any
+    }
+
+    scroll = (): void =&gt; {
+        if (somethingMajorHasHappenedTimeToTellAngular) {
+           this.ngZone.run(() =&gt; {
+               this.tellAngular();
+           });
+        }
+    };   
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>40 votes</b> · by ttugates · 2019-01-12 · <a href="https://stackoverflow.com/a/54162804">original</a></p><p>If you happen to be <strong><em>using Angular Material</em></strong>, you can do this:</p>
+
+<pre><code>import { ScrollDispatchModule } from '@angular/cdk/scrolling';
+</code></pre>
+
+<p>In Ts:</p>
+
+<pre><code>import { ScrollDispatcher } from '@angular/cdk/scrolling';
+
+  constructor(private scrollDispatcher: ScrollDispatcher) {    
+    this.scrollDispatcher.scrolled().subscribe(x =&gt; console.log('I am scrolling'));
+  }
+</code></pre>
+
+<p>And in Template:</p>
+
+<pre><code>&lt;div cdkScrollable&gt;
+  &lt;div *ngFor="let one of manyToScrollThru"&gt;
+    {{one}}
+  &lt;/div&gt;
+&lt;/div&gt;
+</code></pre>
+
+<p>Reference: <a href="https://material.angular.io/cdk/scrolling/overview" rel="noreferrer">https://material.angular.io/cdk/scrolling/overview</a></p>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by Jason · 2019-01-02 · <a href="https://stackoverflow.com/a/54005183">original</a></p><p>I am not allowed to comment yet. @PierreDuc your answer is spot on, except as @Robert said the document does not scroll. I modified your answer a little bit to use the event sent by the listener and then monitor the source element.</p>
+<pre><code> ngOnInit() {
+    window.addEventListener('scroll', this.scrollEvent, true);
+  }
+
+  ngOnDestroy() {
+    window.removeEventListener('scroll', this.scrollEvent, true);
+  }
+
+  scrollEvent = (event: any): void =&gt; {
+    const n = event.srcElement.scrollingElement.scrollTop;
+  }
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by jdcreativemaker · 2020-04-30 · <a href="https://stackoverflow.com/a/61528892">original</a></p><p>In angular 8, implement this code, in my case it worked correctly to change the color of the navbar using scroll...
+your template:</p>
+
+<pre><code>&lt;div class="level" (scroll)="scrolling($event)"  [ngClass]="{'level-trans': scroll}"&gt;
+&lt;!-- your template --&gt;
+&lt;/div&gt;
+</code></pre>
+
+<p>your .ts</p>
+
+<pre><code>export class HomeNavbarComponent implements OnInit {
+
+  scroll:boolean=false;
+  constructor() { }
+
+  ngOnInit() {
+    window.addEventListener('scroll', this.scrolling, true)
+  }
+  scrolling=(s)=&gt;{
+    let sc = s.target.scrollingElement.scrollTop;
+    console.log();
+    if(sc &gt;=100){this.scroll=true}
+    else{this.scroll=false}
+  }
+</code></pre>
+
+<p>your css</p>
+
+<pre><code>.level{
+    width: 100%;
+    height: 57px;
+    box-shadow: 0 0 5px 0 rgba(0, 0,0,0.7);
+    background: transparent;
+    display: flex;
+    position: fixed;
+    top: 0;
+    z-index: 5;
+    transition: .8s all ease;
+}
+.level-trans{
+    background: whitesmoke;
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Dan Ortega · 2020-07-31 · <a href="https://stackoverflow.com/a/63199863">original</a></p><p>Just in case I was looking to capture the wheel action over an element that had no way to scroll since it didn't have a scroll bar ...</p>
+<p>So, what I needed was this:</p>
+<pre><code>@HostListener('mousewheel', ['$event']) 
+onMousewheel(event) {
+     console.log(event)
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Hossein · 2022-04-14 · <a href="https://stackoverflow.com/a/71878851">original</a></p><p>an alternative with <code>window</code> in <code>HostListener</code> :
+use <code>body</code></p>
+<p>in <code>core.d.ts</code>:</p>
+<p>The global target names that can be used to prefix an event name are
+<code>document:</code>, <code>window:</code> and <code>body:</code></p>
+<pre><code>@HostListener('body:scroll', ['$event']) onScroll(event: any) {
+    console.log(event);
+
+  }
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

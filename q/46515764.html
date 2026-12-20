@@ -1,0 +1,287 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How can I use async/await at the top level?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How can I use async/await at the top level?</h1>
+<p class="meta"><b>551 votes</b> · asked 2017-10-01 by Felipe · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">async-await</span><span class="tag">ecmascript-2017</span> · <a href="https://stackoverflow.com/questions/46515764/how-can-i-use-async-await-at-the-top-level">original on Stack Overflow</a></p>
+<p>I have been going over <code>async</code>/<code>await</code> and after going over several articles, I decided to test things myself. However, I can't seem to wrap my head around why this does not work:</p>
+<pre class="lang-js prettyprint-override"><code>async function main() {  
+    var value = await Promise.resolve('Hey there');
+    console.log('inside: ' + value);
+    return value;
+}
+
+var text = main();  
+console.log('outside: ' + text);
+</code></pre>
+<p>The console outputs the following (node v8.6.0) :</p>
+<blockquote>
+<p>&gt; outside: [object Promise]</p>
+<p>&gt; inside: Hey there</p>
+</blockquote>
+<p>Why does the log message inside the function execute afterwards? I thought the reason <code>async</code>/<code>await</code> was created was in order to perform synchronous execution using asynchronous tasks.</p>
+<p>Is there a way could I use the value returned inside the function without using a <code>.then()</code> after <code>main()</code>?</p>
+
+<div class="ans acc"><p class="meta"><b>619 votes</b> · ✔ accepted answer · by T.J. Crowder · 2017-10-01 · <a href="https://stackoverflow.com/a/46515787">original</a></p><blockquote>
+<p>I can't seem to wrap my head around why this does not work.</p>
+</blockquote>
+<p>Because <code>main</code> returns a promise; all <code>async</code> functions do.</p>
+<p>At the top level, you must either:</p>
+<ol>
+<li><p>Use <strong>top-level <code>await</code></strong> (<a href="https://github.com/tc39/proposal-top-level-await" rel="noreferrer">proposal</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await#top_level_await" rel="noreferrer">MDN</a>; ES2022, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await#browser_compatibility" rel="noreferrer">broadly supported</a> in modern environments) that allows top-level use of <code>await</code> in a module.</p>
+<p>or</p>
+</li>
+<li><p>Use a top-level <code>async</code> function that never rejects (unless you want &quot;unhandled rejection&quot; errors).</p>
+<p>or</p>
+</li>
+<li><p>Use <code>then</code> and <code>catch</code>.</p>
+</li>
+</ol>
+<h3>#1 top-level <code>await</code> in a module</h3>
+<p>You can use <code>await</code> at the top-level of a module. Your module won't finish loading until the promise you <code>await</code> settles (meaning any module waiting for your module to load won't finish loading until the promise settles). If the promise is rejected, your module will fail to load. Typically, top-level <code>await</code> is used in situations where your module won't be able to do its work until the promise is settled and won't be able to do it at all unless the promise is fulfilled, so that's fine:</p>
+<pre><code>const text = await main();
+console.log(text);
+</code></pre>
+<p>If your module can continue to work even if the promise is rejected, you could wrap the top-level <code>await</code> in a <code>try</code>/<code>catch</code>:</p>
+<pre><code>// In a module, once the top-level `await` proposal lands
+try {
+    const text = await main();
+    console.log(text);
+} catch (e) {
+    // Deal with the fact the chain failed
+}
+// `text` is not available here
+</code></pre>
+<p>when a module using top-level <code>await</code> is evaluated, it returns a promise to the module loader (like an <code>async</code> function does), which waits until that promise is settled before evaluating the bodies of any modules that depend on it.</p>
+<p>You can't use <code>await</code> at the top level of a non-module script, only in modules.</p>
+<h3>#2 - Top-level <code>async</code> function that never rejects</h3>
+<pre><code>(async () =&gt; {
+    try {
+        const text = await main();
+        console.log(text);
+    } catch (e) {
+        // Deal with the fact the chain failed
+    }
+    // `text` is not available here
+})();
+// `text` is not available here, either, and code here is reached before the promise settles
+// and before the code after `await` in the main function above runs
+</code></pre>
+<p>Notice the <code>catch</code>; you <em>must</em> handle promise rejections / async exceptions, since nothing else is going to; you have no caller to pass them on to (unlike with #1 above, where your &quot;caller&quot; is the module loader). If you prefer, you could do that on the result of calling it via the <code>catch</code> function (rather than <code>try</code>/<code>catch</code> syntax):</p>
+<pre><code>(async () =&gt; {
+    const text = await main();
+    console.log(text);
+})().catch(e =&gt; {
+    // Deal with the fact the chain failed
+});
+// `text` is not available here, and code here is reached before the promise settles
+// and before the code after `await` in the main function above runs
+</code></pre>
+<p>...which is a bit more concise, though it somewhat mixes models (<code>async</code>/<code>await</code> and explicit promise callbacks), which I'd normally otherwise advise not to.</p>
+<p>Or, of course, don't handle errors and just allow the &quot;unhandled rejection&quot; error.</p>
+<h3>#3 - <code>then</code> and <code>catch</code></h3>
+<pre><code>main()
+    .then(text =&gt; {
+        console.log(text);
+    })
+    .catch(err =&gt; {
+        // Deal with the fact the chain failed
+    });
+// `text` is not available here, and code here is reached before the promise settles
+// and the handlers above run
+</code></pre>
+<p>The <code>catch</code> handler will be called if errors occur in the chain or in your <code>then</code> handler. (Be sure your <code>catch</code> handler doesn't throw errors, as nothing is registered to handle them.)</p>
+<p>Or both arguments to <code>then</code>:</p>
+<pre><code>main().then(
+    text =&gt; {
+        console.log(text);
+    },
+    err =&gt; {
+        // Deal with the fact the chain failed
+    }
+);
+// `text` is not available here, and code here is reached before the promise settles
+// and the handlers above run
+</code></pre>
+<p>Again notice we're registering a rejection handler. But in this form, be sure that <em>neither</em> of your <code>then</code> callbacks throws any errors, since nothing is registered to handle them.</p>
+</div>
+<div class="ans"><p class="meta"><b>86 votes</b> · by mikemaccana · 2021-08-12 · <a href="https://stackoverflow.com/a/68756418">original</a></p><h1>2023 answer: you can now use top level await in all supported versions of node.js</h1>
+<p>Most of the answers above are a little out of date, contain unrelated info (no, using <code>.then()</code> is <strong>not</strong> top level await) or are very verbose, so here's a quick example for current node.</p>
+<h2>In JavaScript (not using TypeScript) using a <code>.js</code> file and <code>type: module</code></h2>
+<p>Make a file called <code>runme.js</code>:</p>
+<pre><code>import { exec as oldExec } from &quot;node:child_process&quot;;
+import { promisify } from &quot;node:util&quot;;
+const exec = promisify(oldExec);
+const log = console.log.bind(console);
+
+// Top level await works now
+const { stdout, stderr } = await exec(&quot;ls -la&quot;);
+log(&quot;Output:\n&quot;, stdout);
+log(&quot;\n\nErrors:\n&quot;, stderr);
+
+</code></pre>
+<p>Then set <code>type: module</code> in <code>package.json</code>. Run <code>node runme.js</code></p>
+<pre><code>Output:
+ total 20
+drwxr-xr-x  2 mike mike 4096 Aug 12 12:05 .
+drwxr-xr-x 30 mike mike 4096 Aug 12 11:05 ..
+-rw-r--r--  1 mike mike  130 Aug 12 12:01 file.json
+-rw-r--r--  1 mike mike  770 Aug 12 12:12 runme.mjs
+
+Errors:
+</code></pre>
+<h2>In JavaScript (not using TypeScript) using a <code>.mjs</code> file</h2>
+<p>There's a separate TypeScript answer below.</p>
+<p>Make a file called <code>runme.mjs</code>:</p>
+<pre><code>import { exec as oldExec } from &quot;node:child_process&quot;;
+import { promisify } from &quot;node:util&quot;;
+const exec = promisify(oldExec);
+const log = console.log.bind(console);
+
+// Top level await works now
+const { stdout, stderr } = await exec(&quot;ls -la&quot;);
+log(&quot;Output:\n&quot;, stdout);
+log(&quot;\n\nErrors:\n&quot;, stderr);
+
+</code></pre>
+<p>Run <code>node runme.mjs</code></p>
+<pre><code>Output:
+ total 20
+drwxr-xr-x  2 mike mike 4096 Aug 12 12:05 .
+drwxr-xr-x 30 mike mike 4096 Aug 12 11:05 ..
+-rw-r--r--  1 mike mike  130 Aug 12 12:01 file.json
+-rw-r--r--  1 mike mike  770 Aug 12 12:12 runme.mjs
+
+
+
+Errors:
+</code></pre>
+<p>You don't need to set <code>type</code>: <code>module</code> in your <code>package.json</code> because <code>.mjs</code> files are assumed to be ESM.</p>
+<h2>In TypeScript using <code>tsx</code></h2>
+<blockquote>
+<p>Yes, <code>tsx</code> has nothing to do the 'tsx' from react.js. It's a tool that executes TypeScript.</p>
+</blockquote>
+<p>In TypeScript, using <code>tsx</code>.</p>
+<ul>
+<li>Edit your <code>package.json</code> to add</li>
+</ul>
+<pre class="lang-json prettyprint-override"><code>  &quot;type&quot;: &quot;module&quot;,
+</code></pre>
+<p>Run</p>
+<pre><code>npm i tsx
+</code></pre>
+<p>Then run:</p>
+<pre><code>npx tsx runme.ts
+</code></pre>
+<p>Which will return:</p>
+<pre><code>Output:
+ total 20
+drwxr-xr-x  2 mike mike 4096 Aug 12 12:05 .
+drwxr-xr-x 30 mike mike 4096 Aug 12 11:05 ..
+-rw-r--r--  1 mike mike  130 Aug 12 12:01 file.json
+-rw-r--r--  1 mike mike  770 Aug 12 12:12 runme.mjs
+
+
+
+Errors:
+</code></pre>
+<h2>In TypeScript using <code>esrun</code></h2>
+<p>In TypeScript, using <code>esrun</code>. Note as of 2025, <code>esrun</code> is deprecated in favor of <code>tsx</code>.</p>
+<pre><code>npm i esrun
+</code></pre>
+<p>Run just run the TS with <code>npx esrun file.ts</code>:</p>
+<pre><code>Output:
+ total 128
+drwxr-xr-x@  8 mikemaccana  staff    256 18 Jul 13:50 .
+drwxr-xr-x@ 13 mikemaccana  staff    416 17 Jul 14:05 ..
+-rw-r--r--@  1 mikemaccana  staff     40 18 Jul 13:27 deleteme.ts
+-rw-r--r--@  1 mikemaccana  staff    293 18 Jul 13:51 deletemetoo.ts
+drwxr-xr-x@ 85 mikemaccana  staff   2720 18 Jul 13:51 node_modules
+-rw-r--r--@  1 mikemaccana  staff  46952 18 Jul 13:51 package-lock.json
+-rw-r--r--@  1 mikemaccana  staff    503 18 Jul 13:51 package.json
+-rw-r--r--@  1 mikemaccana  staff   1788 18 Jul 13:48 utils.ts
+</code></pre>
+<blockquote>
+<p>⚠️ You don't need to set <code>type</code>: <code>module</code> in your <code>package.json</code> because <code>esrun</code> has smart defaults.</p>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>40 votes</b> · by Taro · 2019-06-13 · <a href="https://stackoverflow.com/a/56590390">original</a></p><p><a href="https://github.com/tc39/proposal-top-level-await" rel="nofollow noreferrer">Top-Level <code>await</code></a> has moved to <del>stage 3</del> stage 4 (see <a href="https://stackoverflow.com/users/1391762">namo</a>'s comment), so the answer to your question <em>How can I use async/await at the top level?</em> is to just use <code>await</code>:</p>
+<pre class="lang-js prettyprint-override"><code>const text = await Promise.resolve('Hey there');
+console.log('outside: ' + text)
+</code></pre>
+<p>Of if you want a <code>main()</code> function: add <code>await</code> to the call to <code>main()</code> :</p>
+<pre class="lang-js prettyprint-override"><code>async function main() {
+    var value = await Promise.resolve('Hey there');
+    console.log('inside: ' + value);
+    return value;
+}
+
+var text = await main();  
+console.log('outside: ' + text)
+</code></pre>
+<h1>Compatibility</h1>
+<ul>
+<li><a href="https://v8.dev/features/top-level-await" rel="nofollow noreferrer">v8 since Oct 2019</a>
+<ul>
+<li>the REPL in <a href="https://developers.google.com/web/updates/2017/08/devtools-release-notes#await" rel="nofollow noreferrer">Chrome DevTools</a>, Node.js and Safari web inspector</li>
+</ul>
+</li>
+<li><a href="https://stackoverflow.com/questions/59585793/top-level-await-doesnt-work-in-the-latest-node-js/59585976#59585976">Node v13.3+</a> behind the flag <code>--harmony-top-level-await</code></li>
+<li><a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-3-8.html" rel="nofollow noreferrer">TypeScript 3.8+</a> (<a href="https://github.com/Microsoft/TypeScript/issues/25988" rel="nofollow noreferrer">issue</a>)</li>
+<li><a href="https://deno.news/issues/deno-newsletter-35-v0-19-0-top-level-await-dialtls-201414" rel="nofollow noreferrer">Deno since Oct 2019</a></li>
+<li><a href="https://github.com/webpack/webpack/pull/9177#issuecomment-499191382" rel="nofollow noreferrer">Webpack@v5.0.0-alpha.15</a></li>
+<li><a href="https://bun.sh/docs/runtime/modules#top-level-await" rel="nofollow noreferrer">Bun v1.0.0</a></li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by Gershom Maes · 2018-12-04 · <a href="https://stackoverflow.com/a/53619694">original</a></p><p>To give some further info on top of current answers:</p>
+<p>The contents of a <code>node.js</code> file are currently concatenated, in a string-like way, to form a function body.</p>
+<p>For example if you have a file <code>test.js</code>:</p>
+<pre><code>// Amazing test file!
+console.log('Test!');
+</code></pre>
+<p>Then <code>node.js</code> will secretly concatenate a function that looks like:</p>
+<pre><code>function(require, __dirname /*, ... perhaps more top-level properties ... */) {
+  // Amazing test file!
+  console.log('Test!');
+}
+</code></pre>
+<p>The major thing to note, is that the resulting function is NOT an async function. So you cannot use the term <code>await</code> directly inside of it!</p>
+<p>But say you need to work with promises in this file, then there are two possible methods:</p>
+<ol>
+<li>Don't use <code>await</code> <em>directly</em> inside the function</li>
+<li>Don't use <code>await</code> at all</li>
+</ol>
+<p>Option 1 requires us to create a new scope (and this scope can be <code>async</code>, because we have control over it):</p>
+<pre><code>// Amazing test file!
+// Create a new async function (a new scope) and immediately call it!
+(async () =&gt; {
+  await new Promise(...);
+  console.log('Test!');
+})()
+  .catch(err =&gt; console.log('Fatal error', err);
+</code></pre>
+<p>Option 2 requires us to use the object-oriented promise API (the less pretty but equally functional paradigm of working with promises)</p>
+<pre><code>// Amazing test file!
+// Create some sort of promise...
+let myPromise = new Promise(...);
+
+// Now use the object-oriented API
+myPromise.then(() =&gt; console.log('Test!'));
+</code></pre>
+<p>It would be interesting to see node add support for top-level <code>await</code>!</p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by wobsoriano · 2020-09-29 · <a href="https://stackoverflow.com/a/64129298">original</a></p><p>You can now use top level await in <a href="https://nodejs.org/en/blog/release/v13.3.0/" rel="nofollow noreferrer">Node v13.3.0</a></p>
+<pre class="lang-js prettyprint-override"><code>import axios from &quot;axios&quot;;
+
+const { data } = await axios.get(&quot;https://api.namefake.com/&quot;);
+console.log(data);
+</code></pre>
+<p>run it with <code>--harmony-top-level-await</code> flag</p>
+<p><code>node --harmony-top-level-await index.js</code></p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by ChaseMoskal · 2021-02-04 · <a href="https://stackoverflow.com/a/66053441">original</a></p><p>i like this clever syntax to do async work from an entrypoint</p>
+<pre class="lang-js prettyprint-override"><code>void async function main() {
+  await doSomeWork()
+  await doMoreWork()
+}()
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 16 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

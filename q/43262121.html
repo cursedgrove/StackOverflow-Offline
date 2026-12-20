@@ -1,0 +1,145 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Trying to use fetch and pass in mode: no-cors</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Trying to use fetch and pass in mode: no-cors</h1>
+<p class="meta"><b>547 votes</b> · asked 2017-04-06 by dwww · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">cors</span><span class="tag">create-react-app</span><span class="tag">fetch-api</span> · <a href="https://stackoverflow.com/questions/43262121/trying-to-use-fetch-and-pass-in-mode-no-cors">original on Stack Overflow</a></p>
+<p>I can hit this endpoint, <code>http://catfacts-api.appspot.com/api/facts?number=99</code> via Postman and it returns <code>JSON</code></p>
+
+<p>Additionally I am using create-react-app and would like to avoid setting up any server config.</p>
+
+<p>In my client code I am trying to use <code>fetch</code> to do the same thing, but I get the error:</p>
+
+<blockquote>
+  <p>No 'Access-Control-Allow-Origin' header is present on the requested
+  resource. Origin '<a href="http://localhost:3000" rel="noreferrer">http://localhost:3000</a>' is therefore not allowed
+  access. If an opaque response serves your needs, set the request's
+  mode to 'no-cors' to fetch the resource with CORS disabled.</p>
+</blockquote>
+
+<p>So I am trying to pass in an object, to my Fetch which will disable CORS, like so:</p>
+
+<pre><code>fetch('http://catfacts-api.appspot.com/api/facts?number=99', { mode: 'no-cors'})
+  .then(blob =&gt; blob.json())
+  .then(data =&gt; {
+    console.table(data);
+    return data;
+  })
+  .catch(e =&gt; {
+    console.log(e);
+    return e;
+  });
+</code></pre>
+
+<p>Interestingly enough the error I get is actually a syntax error with this function. I am not sure my actual <code>fetch</code> is broken, because when I remove the { mode: 'no-cors' } object, and supply it with a different URL it works just fine.</p>
+
+<p>I have also tried to pass in the object <code>{ mode: 'opaque'}</code> , but this returns the original error from above.</p>
+
+<p>I belive all I need to do is disable CORS.. What am I missing?</p>
+
+<div class="ans"><p class="meta"><b>835 votes</b> · by sideshowbarker · 2017-04-06 · <a href="https://stackoverflow.com/a/43268098">original</a></p><p><code>mode: 'no-cors'</code> won’t magically make things work. In fact it makes things worse, because one effect it has is to tell browsers, <em>“Block my frontend JavaScript code from seeing contents of the response body and headers under all circumstances.”</em> Of course you never want that.</p>
+<p>What happens with cross-origin requests from frontend JavaScript is that browsers by default block frontend code from accessing resources cross-origin. If <code>Access-Control-Allow-Origin</code> is in a response, then browsers  relax that blocking and allow your code to access the response.</p>
+<p>But if a site sends no <code>Access-Control-Allow-Origin</code> in its responses, your frontend code can’t directly access responses from that site. In particular, you can’t fix it by specifying <code>mode: 'no-cors'</code> (in fact that’ll <em>ensure</em> your frontend code can’t access the response contents).</p>
+<p><strong>However, one thing that <em>will</em> work: if you send your request through <a href="https://github.com/Rob--W/cors-anywhere/" rel="noreferrer">a CORS proxy</a></strong>.</p>
+<p>You can also easily deploy your own proxy to Heroku in just 2-3 minutes, with 5 commands:</p>
+<pre><code>git clone https://github.com/Rob--W/cors-anywhere.git
+cd cors-anywhere/
+npm install
+heroku create
+git push heroku master
+</code></pre>
+<p>After running those commands, you’ll end up with your own CORS Anywhere server running at, for example, <code>https://cryptic-headland-94862.herokuapp.com/</code>.</p>
+<p>Prefix your request URL with your proxy URL; for example:</p>
+<pre><code>https://cryptic-headland-94862.herokuapp.com/https://example.com
+</code></pre>
+<p>Adding the proxy URL as a prefix causes the request to get made through your proxy, which:</p>
+<ol>
+<li>Forwards the request to <code>https://example.com</code>.</li>
+<li>Receives the response from <code>https://example.com</code>.</li>
+<li>Adds the <code>Access-Control-Allow-Origin</code> header to the response.</li>
+<li>Passes that response, with that added header, back to the requesting frontend code.</li>
+</ol>
+<p>The browser then allows the frontend code to access the response, because that response with the <code>Access-Control-Allow-Origin</code> response header is what the browser sees.</p>
+<p>This works even if the request is one that triggers browsers to do a CORS preflight <code>OPTIONS</code> request, because in that case, the proxy also sends back the <code>Access-Control-Allow-Headers</code> and <code>Access-Control-Allow-Methods</code> headers needed to make the preflight successful.</p>
+<hr />
+<blockquote>
+<p>I can hit this endpoint, <code>http://catfacts-api.appspot.com/api/facts?number=99</code> via Postman</p>
+</blockquote>
+<p><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Access_control_CORS" rel="noreferrer">https://developer.mozilla.org/en-US/docs/Web/HTTP/Access_control_CORS</a> explains why it is that even though you can access the response with Postman, browsers won’t let you access the response cross-origin from frontend JavaScript code running in a web app unless the response includes an <code>Access-Control-Allow-Origin</code> response header.</p>
+<p><a href="http://catfacts-api.appspot.com/api/facts?number=99" rel="noreferrer">http://catfacts-api.appspot.com/api/facts?number=99</a> has no <code>Access-Control-Allow-Origin</code> response header, so there’s no way your frontend code can access the response cross-origin.</p>
+<p>Your browser can get the response fine and you can see it in Postman and even in browser devtools—but that doesn’t mean browsers expose it to your code. They won’t, because it has no <code>Access-Control-Allow-Origin</code> response header. So you must instead use a proxy to get it.</p>
+<p>The proxy makes the request to that site, gets the response, adds the <code>Access-Control-Allow-Origin</code> response header and any other CORS headers needed, then passes that back to your requesting code. And that response with the <code>Access-Control-Allow-Origin</code> header added is what the browser sees, so the browser lets your frontend code actually access the response.</p>
+<hr />
+<blockquote>
+<p>So I am trying to pass in an object, to my Fetch which will disable CORS</p>
+</blockquote>
+<p>You don’t want to do that. To be clear, when you say you want to “disable CORS” it seems you actually mean you want to disable <a href="https://en.wikipedia.org/wiki/Same-origin_policy" rel="noreferrer">the same-origin policy</a>. CORS itself is actually a way to do that — CORS is a way to loosen the same-origin policy, not a way to restrict it.</p>
+<p>But anyway, it’s true you can—in your local environment—do suff like give a browser runtime flags to disable security and run insecurely, or you can install a browser extension locally to get around the same-origin policy, but all that does is change the situation just for you locally.</p>
+<p>No matter what you change locally, anybody else trying to use your app is still going to run into the same-origin policy, and there’s no way you can disable that for other users of your app.</p>
+<p><strong>You most likely never want to use <code>mode: 'no-cors'</code> in practice except in a few limited cases</strong>, and even then only if you know exactly what you’re doing and what the effects are. That’s because what setting <code>mode: 'no-cors'</code> actually says to the browser is, <em>“Block my frontend JavaScript code from looking into the contents of the response body and headers under all circumstances.”</em>  In most cases that’s obviously really not what you want.</p>
+<hr />
+<p>As far as the cases when you <em>would</em> want to consider using <code>mode: 'no-cors'</code>, see the answer at <em><a href="https://stackoverflow.com/questions/39109789/what-limitations-apply-to-opaque-responses/39109790#39109790">What limitations apply to opaque responses?</a></em> for the details. The gist of it is:</p>
+<ul>
+<li><p>In the limited case when you’re using JavaScript to put content from another origin into a <code>&lt;script&gt;</code>, <code>&lt;link rel=stylesheet&gt;</code>, <code>&lt;img&gt;</code>, <code>&lt;video&gt;</code>, <code>&lt;audio&gt;</code>, <code>&lt;object&gt;</code>, <code>&lt;embed&gt;</code>, or <code>&lt;iframe&gt;</code> element (which works because embedding of resources cross-origin is allowed for those)—but for some reason you don’t want to/can’t do that just by having the markup of the document use the resource URL as the <code>href</code> or <code>src</code> attribute for the element.</p>
+</li>
+<li><p>When the only thing you want to do with a resource is to cache it. As alluded to in <em><a href="https://stackoverflow.com/questions/39109789/what-limitations-apply-to-opaque-responses/39109790#39109790">What limitations apply to opaque responses?</a></em>, in practice the scenario that’s for is when you’re using Service Workers, in which case the API that’s relevant is the <a href="https://developer.mozilla.org/en-US/docs/Web/API/CacheStorage" rel="noreferrer">Cache Storage API</a>.</p>
+</li>
+</ul>
+<p><strong>But even in those limited cases, there are some important gotchas to be aware of;</strong> see the answer at <em><a href="https://stackoverflow.com/questions/39109789/what-limitations-apply-to-opaque-responses/39109790#39109790">What limitations apply to opaque responses?</a></em> for the details.</p>
+<hr />
+<blockquote>
+<p>I have also tried to pass in the object <code>{ mode: 'opaque'}</code></p>
+</blockquote>
+<p>There is no <code>'opaque'</code> request mode — <code>opaque</code> is instead just a property of the <em>response</em>, and browsers set that opaque property on responses from requests sent with <code>no-cors</code> mode.</p>
+<p>But incidentally the word <em>opaque</em> is a pretty explicit signal about the nature of the response you end up with: “opaque” means you can’t see into any of its details; it blocks you from seeing.</p>
+</div>
+<div class="ans"><p class="meta"><b>32 votes</b> · by VahidKK · 2021-11-11 · <a href="https://stackoverflow.com/a/69932331">original</a></p><p>If you are trying to address this issue temporarily on your localhost, you can use this Chrome extension :</p>
+<p><a href="https://chrome.google.com/webstore/detail/allow-cors-access-control/lhobafahddgcelffkeicbaginigeejlf" rel="noreferrer">Allow CORS  Access-Control-Allow-Origin</a></p>
+</div>
+<div class="ans"><p class="meta"><b>20 votes</b> · by Varnit Rohilla · 2020-08-23 · <a href="https://stackoverflow.com/a/63547498">original</a></p><p>If you are using Express as back-end you just have to install <code>cors</code> and import and use it in</p>
+<pre class="lang-js prettyprint-override"><code>app.use(cors());.
+</code></pre>
+<p>If it is not resolved then try switching ports.
+It will surely resolve after switching ports</p>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by dotNET · 2019-07-17 · <a href="https://stackoverflow.com/a/57083541">original</a></p><p>So if you're like me and developing a website on localhost where you're trying to fetch data from Laravel API and use it in your Vue front-end, and you see this problem, here is how I solved it:</p>
+
+<ol>
+<li>In your Laravel project, run command <code>php artisan make:middleware Cors</code>. This will create <code>app/Http/Middleware/Cors.php</code> for you.</li>
+<li><p>Add the following code inside the <code>handles</code> function in <code>Cors.php</code>:</p>
+
+<pre><code>return $next($request)
+    -&gt;header('Access-Control-Allow-Origin', '*')
+    -&gt;header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+</code></pre></li>
+<li><p>In <code>app/Http/kernel.php</code>, add the following entry in <code>$routeMiddleware</code> array:</p>
+
+<pre><code>‘cors’ =&gt; \App\Http\Middleware\Cors::class
+</code></pre>
+
+<p>(There would be other entries in the array like <code>auth</code>, <code>guest</code> etc. Also make sure you're doing this in <code>app/Http/kernel.php</code> because there is another <code>kernel.php</code> too in Laravel)</p></li>
+<li><p>Add this middleware on route registration for all the routes where you want to allow access, like this:</p>
+
+<pre><code>Route::group(['middleware' =&gt; 'cors'], function () {
+    Route::get('getData', 'v1\MyController@getData');
+    Route::get('getData2', 'v1\MyController@getData2');
+});
+</code></pre></li>
+<li>In Vue front-end, make sure you call this API in <code>mounted()</code> function and not in <code>data()</code>. Also make sure you use <code>http://</code> or <code>https://</code> with the URL in your <code>fetch()</code> call.</li>
+</ol>
+
+<p>Full credits to Pete Houston's <a href="https://medium.com/@petehouston/allow-cors-in-laravel-2b574c51d0c1" rel="noreferrer">blog article</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by Herman  Martinus · 2021-11-23 · <a href="https://stackoverflow.com/a/70078749">original</a></p><p>You can also set up a reverse proxy which adds the CORS headers using a self-hosted <a href="http://cors-anywhere.herokuapp.com" rel="noreferrer">CORS Anywhere</a> or <a href="https://justcors.com" rel="noreferrer">Just CORS</a> if you want a managed solution.</p>
+<pre><code>https://justcors.com/&lt;id&gt;/&lt;your-requested-resource&gt;
+http://cors-anywhere.com/&lt;your-requested-resource&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by volna · 2019-01-27 · <a href="https://stackoverflow.com/a/54390080">original</a></p><p>Very easy solution (2 min to config) is to use <a href="https://www.npmjs.com/package/local-ssl-proxy" rel="noreferrer">local-ssl-proxy</a> package from <code>npm</code></p>
+
+<p><strong>The usage is straight pretty forward:</strong>
+<br>1. Install the package:
+<code>npm install -g local-ssl-proxy</code><br>
+2. While running your <code>local-server</code> mask it with the <code>local-ssl-proxy --source 9001 --target 9000</code><br></p>
+
+<p><strong>P.S:</strong> Replace <code>--target 9000</code> with the <code>-- "number of your port"</code> and <code>--source 9001</code> with <code>--source "number of your port +1"</code> </p>
+</div>
+<p class="meta">Showing 6 of 13 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

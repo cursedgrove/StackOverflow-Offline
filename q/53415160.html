@@ -1,0 +1,386 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to make a force directed layout with no node-edge overlapping</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to make a force directed layout with no node-edge overlapping</h1>
+<p class="meta"><b>26 votes</b> · asked 2018-11-21 by cdarwin · <span class="tag">javascript</span><span class="tag">algorithm</span><span class="tag">graph</span><span class="tag">force-layout</span><span class="tag">graph-layout</span> · <a href="https://stackoverflow.com/questions/53415160/how-to-make-a-force-directed-layout-with-no-node-edge-overlapping">original on Stack Overflow</a></p>
+<p>I'm trying to make better a force directed layout algorithm (for a directed graph) 
+The base algorithm works, i.e. the isStable condition in the following code is met and the algorithm ends, but edges and nodes can overlap. So I want to add some dummy vertex in the middle of the edges (as in the following image) that should solve this problem, as the dummy vertex would make the edge repel other edges and nodes.</p>
+
+<p><a href="https://i.sstatic.net/TcNeC.png" rel="noreferrer"><img src="https://i.sstatic.net/TcNeC.png" alt="enter image description here"></a></p>
+
+<p>I added the addDummies method, which for each edge which is not a loop adds a node.
+I called the added nodes the midNodes.</p>
+
+<p>Then at each iteration (iterate method) I set the position of the midNodes to be at the middle of the edge.
+The rest is the old algorithm. </p>
+
+<p>I obtain a better layout with no edge overlapped, but the end condition is never met and, moreover, the drawing is not so good as the midNodes form a sort of "donut" around the central node as you can see from the image below (midNodes are inside the red circle)</p>
+
+<p><a href="https://i.sstatic.net/JQxDm.png" rel="noreferrer"><img src="https://i.sstatic.net/JQxDm.png" alt="enter image description here"></a></p>
+
+<p>I'm looking for a detailed description of an algorithm which uses dummy nodes on the edges or for any suggestion to make the algorithm terminate and have better drawings (I'd like the midNodes not to repel the other nodes towards the outer area)</p>
+
+<p>Should I add also new edges from the midNodes to the old nodes?</p>
+
+<p>A solution could be to change the isStable condition, but that number generally assures me the graph is correctly laid out, so I'd like not to touch it.</p>
+
+<p>Edit: I use the following code in this way </p>
+
+<pre><code>var layouter = new Graph.Layout.Spring();
+while !(layouter.isStable()) {
+    layouter.iterate(1);
+}
+</code></pre>
+
+<p>The following is an excerpt of the current code</p>
+
+<pre><code>Graph.Layout.Spring = function() {
+    this.maxRepulsiveForceDistance = 10;
+    this.maxRepulsiveForceDistanceQ = this.maxRepulsiveForceDistance * this.maxRepulsiveForceDistance;
+    this.k = 2.5;
+    this.k2 = this.k * this.k; 
+    this.c = 0.01;
+
+    this.maxVertexMovement = 0.2;
+
+    this.damping = 0.7;
+};
+Graph.Layout.Spring.prototype = {
+resetForUpdate : function() {
+    this.addDummies();
+    this.currentIteration = 0;
+    this.resetVelocities();
+},
+
+reset : function() {
+    this.pastIterations = 0;
+    this.currentIteration = 0;
+    this.layoutPrepare();
+    this.resetForUpdate();
+},
+
+
+isStable: function() {
+    var nARR= this.graph.nodeArray;
+    var i = nARR.length -1;
+    do {
+        var vel = nARR[i].velocity;
+        var vx = vel.x;
+        var vy = vel.y;
+        var v = vx*vx+vy*vy;
+        if (v &gt; 0.0002) {
+            return false;
+        }
+    } while (i--);
+
+    return true;
+},
+
+
+
+addDummies: function() {
+    for (e in this.graph.edges) {
+        var edge = this.graph.edges[e];
+        var s = edge.source;
+        var t = edge.target;
+        var id = s.id+"#"+t.id;
+        console.log("adding ", id);
+        if (!this.graph.nodes[id]) {
+            if (s.id != t.id) {
+                this.graph.addNode(id, "");
+                var node = this.graph.nodes[id];
+
+                node.dummy = true;
+                node.fx = 0;
+                node.fy = 0;
+
+                node.next1id = s.id;
+                node.next2id = t.id;
+
+                node.velocity = {
+                        x: 0,
+                        y: 0
+                };
+            }
+        }
+    }
+},
+
+
+layoutPrepare : function() {
+    for ( var i = 0; i &lt; this.graph.nodeArray.length; ++i) {
+        var node = this.graph.nodeArray[i];
+
+        var x = -1+Math.random()*2;
+        var y = -1+Math.random()*2;
+
+        node.layoutPosX = x;
+        node.layoutPosY = y;
+        node.fx = 0;
+        node.fy = 0;
+
+        node.velocity = {
+                x: 0,
+                y: 0
+        };
+    }
+
+},
+
+
+resetVelocities: function() {
+    for ( var i = 0; i &lt; this.graph.nodeArray.length; ++i) {
+        var node = this.graph.nodeArray[i];
+
+        node.velocity = {
+                x: 0,
+                y: 0
+        };
+    }
+
+},
+
+
+iterate: function(iterations) {
+    var SQRT        = Math.sqrt;
+    var RAND        = Math.random;
+    var maxRFQ      = this.maxRepulsiveForceDistanceQ;
+    var l_k2        = this.k2;
+
+
+    var it = iterations-1,
+        i, j, node1, node2;
+
+    var L_GRAPH     = this.graph;
+    var L_EDGES     = L_GRAPH.edges;
+    var nodeArray   = L_GRAPH.nodeArray;
+    var L_NLEN      = nodeArray.length;
+
+    /* 
+     * addition: update midnodes position
+     */
+    for (e in L_GRAPH.edges) {
+        var edge = L_GRAPH.edges[e];
+        var s = edge.source;
+        var t = edge.target;
+        if (s != t) {
+            var id = s.id+"#"+t.id;
+            var midNode = L_GRAPH.nodes[id];
+            if (midNode) {
+                var dx = s.layoutPosX - t.layoutPosX;
+                var dy = s.layoutPosY - t.layoutPosY;
+                midNode.layoutPosX = s.layoutPosX - dx/2;
+                midNode.layoutPosY = s.layoutPosY - dy/2;
+            }
+        }
+    }
+
+
+    /*
+     * repulsive
+     */
+    do {
+        for (i = 0; i &lt; L_NLEN; ++i) {
+            node1 = nodeArray[i];
+
+            for (j = i+1; j &lt; L_NLEN; ++j) {
+                node2 = nodeArray[j];
+
+                // per cappio
+                if (node1 === node2)
+                    continue;
+
+                var dx = node2.layoutPosX - node1.layoutPosX;
+                var dy = node2.layoutPosY - node1.layoutPosY;
+                var d2 = dx * dx + dy * dy;
+                if (d2 &lt; 0.001) {
+                    dx = 0.1 * RAND() + 0.1;
+                    dy = 0.1 * RAND() + 0.1;
+                    d2 = dx * dx + dy * dy;
+                }
+
+
+                if (d2 &lt; maxRFQ) {
+                    var d = SQRT(d2);
+                    var f = 2*(l_k2 / d2);
+
+                    var xx = f * dx / d;
+                    var yy = f * dy / d;
+
+                    node2.fx += xx;
+                    node2.fy += yy;
+                    node1.fx -= xx;
+                    node1.fy -= yy;
+                }
+
+
+            } // for j
+        } // for i
+
+
+
+        /*
+         * Attractive
+         */
+        i = (L_EDGES.length)-1;
+        if (i &gt;= 0) {
+            do {
+                var edge = L_EDGES[i];
+                var node1 = edge.source;
+                var node2 = edge.target;
+
+                // evita self-force, che cmq andrebbe a zero
+                if (node1 === node2)
+                    continue;
+
+                var dx = node2.layoutPosX - node1.layoutPosX;
+                var dy = node2.layoutPosY - node1.layoutPosY;
+                var d2 = dx * dx + dy * dy;
+                if (d2 &lt; 0.01) {
+                    dx = 0.1 * RAND() + 0.1;
+                    dy = 0.1 * RAND() + 0.1;
+                    d2 = dx * dx + dy * dy;
+                }
+
+                d = SQRT(d2);
+                var f = (l_k2-d2)/l_k2;
+
+                var n2d = node2.edges.length;
+                if (n2d &gt; 2) {
+                    n2d = 2;
+                } 
+                var n1d = node1.edges.length;
+                if (n1d &gt; 2) {
+                    n1d = 2;
+                } 
+
+                var xcomp = f * dx/d;
+                var ycomp = f * dy/d;
+
+                node2.fx += xcomp / n2d;
+                node2.fy += ycomp / n2d;
+                node1.fx -= xcomp / n1d;
+                node1.fy -= ycomp / n1d;    
+            } while (i--);
+        } // if i&gt;=0
+
+
+
+        /*
+         * Move by the given force
+         */
+        var max = this.maxVertexMovement;
+        var d = this.damping;
+        var c = this.c;
+        var i = L_NLEN-1;
+        do {
+            var node = nodeArray[i];
+
+            var xmove,
+                ymove;
+
+            var v = node.velocity;
+
+            v.x = v.x * d + node.fx * c; 
+            v.y = v.y * d + node.fy * c;
+
+            xmove = v.x;
+            ymove = v.y;
+
+            if (xmove &gt; max)
+                xmove = max;
+            else if (xmove &lt; -max)
+                xmove = -max;
+
+            if (ymove &gt; max)
+                ymove = max;
+            else if (ymove &lt; -max)
+                ymove = -max;
+
+            if (node.isNailed !== undefined) {
+                v.x = 0;
+                v.y = 0;
+            } else {
+                v.x = xmove;
+                v.y = ymove;
+
+                node.layoutPosX += xmove;
+                node.layoutPosY += ymove;
+            }
+
+
+            node.fx = 0;
+            node.fy = 0;
+        } while (i--);
+
+    } while (it--); 
+},
+</code></pre>
+
+<div class="ans"><p class="meta"><b>1 votes</b> · by Don M · 2020-01-06 · <a href="https://stackoverflow.com/a/59621509">original</a></p><p>I would check out <a href="https://visjs.org/" rel="nofollow noreferrer">vis.js</a>, I've implemented what you are trying to do with that library previously. They have a variety of physics engines that you can use.</p>
+
+<p>If you want to implement it yourself and are stuck, I would recommend digging through the visjs source code for inspiration.</p>
+
+<p>Here is a good example:
+<a href="https://visjs.github.io/vis-network/examples/network/other/configuration.html" rel="nofollow noreferrer">https://visjs.github.io/vis-network/examples/network/other/configuration.html</a></p>
+
+<p>Here are the "options" for that visualization.</p>
+
+<pre><code>physics: {
+enabled: { boolean: bool },
+barnesHut: {
+  gravitationalConstant: { number },
+  centralGravity: { number },
+  springLength: { number },
+  springConstant: { number },
+  damping: { number },
+  avoidOverlap: { number },
+  __type__: { object }
+},
+forceAtlas2Based: {
+  gravitationalConstant: { number },
+  centralGravity: { number },
+  springLength: { number },
+  springConstant: { number },
+  damping: { number },
+  avoidOverlap: { number },
+  __type__: { object }
+},
+repulsion: {
+  centralGravity: { number },
+  springLength: { number },
+  springConstant: { number },
+  nodeDistance: { number },
+  damping: { number },
+  __type__: { object }
+},
+hierarchicalRepulsion: {
+  centralGravity: { number },
+  springLength: { number },
+  springConstant: { number },
+  nodeDistance: { number },
+  damping: { number },
+  avoidOverlap: { number },
+  __type__: { object }
+},
+maxVelocity: { number },
+minVelocity: { number },    // px/s
+solver: { string: ['barnesHut', 'repulsion', 'hierarchicalRepulsion', 'forceAtlas2Based'] },
+stabilization: {
+  enabled: { boolean: bool },
+  iterations: { number },   // maximum number of iteration to stabilize
+  updateInterval: { number },
+  onlyDynamicEdges: { boolean: bool },
+  fit: { boolean: bool },
+  __type__: { object, boolean: bool }
+},
+timestep: { number },
+adaptiveTimestep: { boolean: bool },
+__type__: { object, boolean: bool }
+</code></pre>
+
+<p>}</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by middleman3 · 2022-02-16 · <a href="https://stackoverflow.com/a/71148226">original</a></p><p>What you’re looking for is edge-edge repulsion. I’m looking for that too, I’m not seeing it in any npm packages.</p>
+<p>Here’s a link to a paper that has some promising images of what it looks like on page 16 if you’re interested.
+<a href="https://www.researchgate.net/publication/4175452_A_new_force-directed_graph_drawing_method_based_on_edge-edge_repulsion" rel="nofollow noreferrer">https://www.researchgate.net/publication/4175452_A_new_force-directed_graph_drawing_method_based_on_edge-edge_repulsion</a></p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

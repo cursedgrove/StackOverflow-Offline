@@ -1,0 +1,97 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How can I check which tab opened a (popup) window?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/popups-and-modals.html">Popups and modals</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How can I check which tab opened a (popup) window?</h1>
+<p class="meta"><b>18 votes</b> · asked 2017-09-25 by Marco Bonelli · <span class="tag">javascript</span><span class="tag">google-chrome-extension</span> · <a href="https://stackoverflow.com/questions/46407042/how-can-i-check-which-tab-opened-a-popup-window">original on Stack Overflow</a></p>
+<h2>The problem</h2>
+
+<p>I've had this issue for months now, but the concept is pretty straightforward: I want to block some Malicious Site™ from programmatically opening tabs or popup windows.</p>
+
+<p>With the <a href="https://developer.chrome.com/extensions/tabs" rel="nofollow noreferrer"><code>chrome.tabs</code> API</a>, I can listen with <a href="https://developer.chrome.com/extensions/tabs#event-onCreated" rel="nofollow noreferrer"><code>onCreated</code></a> when a new tab is created, and <strong>I can easily check who (i.e. which tab) opened that particular tab accessing the <code>openerTabId</code> property of the <a href="https://developer.chrome.com/extensions/tabs#type-Tab" rel="nofollow noreferrer"><code>Tab</code></a> object</strong> passed to the callback function.</p>
+
+<p>Now, <strong>I would like to do the exact same thing when a new window is created</strong>: I would like to know which tab opened the window (if any, because it could have been opened by the user too), check its URL to see if it is the Malicious Site™, and act accordingly (i.e. block the popup). I tried doing it in the exact same way: request the array of tabs in the new window and check their <code>openerTabId</code> property, but unfortunately such property is not defined! I searched <a href="https://developer.chrome.com/extensions/windows" rel="nofollow noreferrer">the documentation</a> and Googled for hours, but sadly it <strong>looks like there's no simple way to check who opened a window.</strong></p>
+
+<h2>A very clumsy solution</h2>
+
+<p>Stated the above, the only way I was able to do something even remotely close to what I really want, is the following:</p>
+
+<ol>
+<li>Every time a new <em>window</em> is <em>created</em>, its ID is added to an array called <code>windowWatchlist</code>.</li>
+<li>Every time a <em>tab</em> is <em>updated</em> (NB: updated, not created), a script is injected inside it to check its <code>document.referrer</code>, which <em>should</em> contain the URL of the site which opened the tab: if the referrer URL contains the address of the Malicious Site™ I want to block popups from, the window is then closed and removed from the <code>windowWatchlist</code>.</li>
+<li>Every time a <em>window</em> is <em>closed</em>, if its ID is in the <code>windowWatchlist</code>, it gets removed from it.</li>
+</ol>
+
+<p>Here's the code (which runs in my <code>background.js</code> script):</p>
+
+<pre><code>// Called on chrome.windows.onCreated
+function watchPopupWindow(window) {
+    windowWatchlist.push(window.id);
+    console.log('Added window #' + window.id + ' to watchlist.');
+}
+
+// Called on chrome.windows.onRemoved
+function unwatchPopupWindow(windowID) {
+    var index = windowWatchlist.indexOf(windowID);
+
+    // If the windowID is in the watchlist:
+    if (index != -1) {
+        // Remove it:
+        windowWatchlist.splice(index, 1);
+        console.log('Removed window #' + windowID + ' from watchlist.');
+    }
+}
+
+// Called on chrome.tabs.onUpdated
+function blockPopupWindow(tabID, info, tab) {
+    // If this tab is in a window which is in the watchlist:
+    if (windowWatchlist.indexOf(tab.windowId) != -1 &amp;&amp; info.url &amp;&amp; info.url != 'about:blank') {
+        // Check the referrer of this tab:
+        chrome.tabs.executeScript(tabID, {code: 'document.referrer;'}, function(ref) {
+            // If the referrer is the malicious site to block:
+            if (ref &amp;&amp; ref[0] &amp;&amp; ref[0].indexOf("http://MALICIOUS-SITE.XXX") != -1) {
+                // Close the popup window:
+                chrome.windows.remove(tab.windowId, function() {
+                    console.log('Blocked popup window #' + tab.windowId + '.');
+
+                    if (chrome.runtime.lastError)
+                        console.error(chrome.runtime.lastError.message);
+                });;
+            }
+        });
+    }
+}
+
+var windowWatchlist = [];
+
+chrome.windows.onCreated.addListener(watchPopupWindow, {windowTypes: ['popup']});
+chrome.windows.onRemoved.addListener(unwatchPopupWindow, {windowTypes: ['popup']});
+chrome.tabs.onUpdated.addListener(blockPopupWindow);
+</code></pre>
+
+<p>Now, you may be wondering: <strong>why do you need all this mess only to check a referrer?</strong> Couldn't you just check the tabs contained in the window when the window is opened and check their referrer directly inside the callback of <code>chrome.window.onCreated</code>? That's a clever question, and the answer is simple: <strong>the problem is that I cannot check the referrer of the tabs right when they are created, because they almost always need some time to load</strong>, and the referrer isn't loaded until the page starts loading inside the tab. Therefore, I need to check when a tab is <em>updated</em>, see if its window is in my watchlist, and then check its referrer. This is why <code>chrome.tabs.onUpdated</code> is needed, since it fires its listeners whenever a tab changes state (e.g. <code>tab.status</code> changes from <code>"loading"</code> to <code>"complete"</code>).</p>
+
+<h2>Why this solution doesn't work</h2>
+
+<p>The reason why I call this solution "clumsy" and the reason why it doesn't really work should be already clear to anyone with some experience of JavaScript and web developing: <strong><code>document.referrer</code> isn't reliable at all</strong>, and is very often <code>undefined</code> or (in case of multiple redirects) not the right one. This makes my script fail about 90% of the times, because it is unable to determine whether the popup window was opened by the Malicious Site™ or not.</p>
+
+<p>Moreover, the Malicious Site™ often opens popups with URL <code>about:blank</code> or no URL at all, and only when they are loaded, injects data into them, making them basically impossible to detect, even with <code>chrome.tabs.onUpdated</code> which doesn't fire any listener in this situation.</p>
+
+<p>I could decide to block any popup with URL <code>about:blank</code> or <code>undefined</code>, and this is what I'm doing right now indeed, but is a pretty bad compromise, since that I end up closing popups opened by any site which uses this method, and not only the Malicious Site™ I want to block.</p>
+
+<h2>In conclusion</h2>
+
+<p>My question is simple, but I don't know about its solution: <strong>does anyone know any other <em>more reliable</em> method which could be used to detect which tab opened a new window?</strong> Nothing comes to my mind, maybe something could be possible using the <a href="https://developer.chrome.com/extensions/webRequest" rel="nofollow noreferrer"><code>chrome.webRequest</code> API</a>? I don't really know. For months I've been accepting the fact that a simple solution just wasn't possible, and helplessly waited for an update or something, but I never actually thought about asking here, because the problem looked above the competence of an average Chrome Extension programmer, but hopefully I was wrong.</p>
+
+<hr>
+
+<p><strong>UPDATE</strong>: The solution to inject a script inside the site and replace the <code>window.open</code> function with something else isn't viable: if an <code>&lt;iframe&gt;</code> is loaded without a <code>src</code> attribute, but with an already written DOM inside the <code>srcdoc</code> attribute, Chrome will not execute a content script inside it, even if the call to <code>chrome.tabs.executeScript</code> is made with <code>allFrames: true</code>, and even if the content script is declared inside the extension's manifest.</p>
+
+<div class="ans acc"><p class="meta"><b>3 votes</b> · ✔ accepted answer · by MRousse · 2018-06-04 · <a href="https://stackoverflow.com/a/50677126">original</a></p><p>I came across the same problem and found the <a href="https://developer.chrome.com/extensions/webNavigation#event-onCreatedNavigationTarget" rel="nofollow noreferrer"><code>webNavigation.onCreatedNavigationTarget</code></a> event that yields the source tab/frame id when a new window is opened.</p>
+
+<p>Solution found from this post: <a href="https://stackoverflow.com/a/8583044/6518606">Is it possible to determine a tab's opener within a Google Chrome extension?</a></p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Michael Hobbs · 2017-09-25 · <a href="https://stackoverflow.com/a/46407722">original</a></p><p>Since you are already doing code injection this is what I would do.</p>
+
+<p>Inject code to override <code>window.open</code> and have it <code>window.postMessage</code> to child window telling them who opened them. Also will need to inject code to listen to the effect of <code>window.addEventListener('message', messageHandler)</code> which will decided if they should <code>window.close()</code>.</p>
+
+<p>On second though I think I would just override <code>window.open</code> and not even open the child windows if you don't want to allow a give site to open windows.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

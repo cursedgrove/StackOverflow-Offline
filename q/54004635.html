@@ -1,0 +1,359 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to list all css variables names/values pairs from element</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/colors-fonts-and-dark-mode.html">Colors, fonts and dark mode</a> · <a href="../css.html">CSS</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to list all css variables names/values pairs from element</h1>
+<p class="meta"><b>11 votes</b> · asked 2019-01-02 by jcubic · <span class="tag">javascript</span><span class="tag">css</span><span class="tag">css-variables</span> · <a href="https://stackoverflow.com/questions/54004635/how-to-list-all-css-variables-names-values-pairs-from-element">original on Stack Overflow</a></p>
+<p>I have JS library and I have this issue: I'm creating temporary element for calculating size of character using monospace font. Right now I'm copying inlie style, but I need all styles from original including css variables. I don't want to clone the element, because there are elements, that are inside, that I don't need. Also element may have id set by the user, not sure how this will behave when there will be two elements with same id, so it would be better (I think) to just copy each style to new temporary element.</p>
+
+<p>I have code based on these:</p>
+
+<ul>
+<li><a href="36088655.html">Accessing a CSS custom property (aka CSS variable) through JavaScript</a></li>
+<li><a href="https://stackoverflow.com/questions/19784064/set-javascript-computed-style-from-one-element-to-another">Set javascript computed style from one element to another</a></li>
+</ul>
+
+<p>My code look like this:</p>
+
+<pre><code>function is_valid_style_property(key, value) {
+    //checking that the property is not int index ( happens on some browser
+    return typeof value === 'string' &amp;&amp; value.length &amp;&amp; value !== parseInt(value);
+}
+
+function copy_computed_style(from, to) {
+    var computed_style_object = false;
+    computed_style_object = from.currentStyle || document.defaultView.getComputedStyle(from, null);
+
+    if (!computed_style_object) {
+        return;
+    }
+    Object.keys(computed_style_object).forEach(function(key) {
+        var value = computed_style_object.getPropertyValue(key);
+        if (key.match(/^--/)) {
+            console.log({key, value}); // this is never executed
+        }
+        if (is_valid_style_property(key, value)) {
+            to.style.setProperty(key, value);
+        }
+    });
+}
+</code></pre>
+
+<p>the problem is that <code>getComputedStyle</code>, don't return css variables. Is there any other solution to get list of css variables applied to element?</p>
+
+<p>I need CSS variables because I have css that is applied to element that are inside of my temporary item, that is based on css variables. Is clone node the only way to copy CSS variables from one element to other?</p>
+
+<p><strong>EDIT</strong>:</p>
+
+<p>this is not duplicate because css variable can also be set inline not only in style sheet per class. And my element can have style added by very different css selectors that I can't possibly know.</p>
+
+<div class="ans acc"><p class="meta"><b>4 votes</b> · ✔ accepted answer · by Evanss · 2024-03-29 · <a href="https://stackoverflow.com/a/78242666">original</a></p><p>I found that this works in Firefox and Chrome (I've not tested in other browsers).</p>
+<pre><code>  const res: Record&lt;string, string&gt; = {};
+
+  if (&quot;computedStyleMap&quot; in elem) {
+    // Chrome
+    const styles = elem.computedStyleMap();
+    Array.from(styles).forEach(([prop, val]) =&gt; {
+      if (prop.startsWith(&quot;--&quot;)) {
+        res[prop] = val.toString();
+      }
+    });
+  } else {
+    // Firefox
+    const styles = getComputedStyle(elem);
+    for (let i = 0; i &lt; styles.length; i++) {
+      const propertyName = styles[i];
+      if (propertyName.startsWith(&quot;--&quot;)) {
+        const value = styles.getPropertyValue(propertyName);
+        res[propertyName] = value;
+      }
+    }
+  }
+
+  console.log({ res });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Temani Afif · 2019-01-02 · <a href="https://stackoverflow.com/a/54006176">original</a></p><p>Based on this answer <a href="https://stackoverflow.com/a/37958301/8620333">https://stackoverflow.com/a/37958301/8620333</a> I have created a code that rely on <code>getMatchedCSSRules</code> in order to retrieve all the CSS and then extract the CSS custom properties. Since Custom properties are inherited we need to gather the one defined within the element and the one defined on any parent element.</p>
+
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>if (typeof window.getMatchedCSSRules !== 'function') {
+    var ELEMENT_RE = /[\w-]+/g,
+            ID_RE = /#[\w-]+/g,
+            CLASS_RE = /\.[\w-]+/g,
+            ATTR_RE = /\[[^\]]+\]/g,
+            // :not() pseudo-class does not add to specificity, but its content does as if it was outside it
+            PSEUDO_CLASSES_RE = /\:(?!not)[\w-]+(\(.*\))?/g,
+            PSEUDO_ELEMENTS_RE = /\:\:?(after|before|first-letter|first-line|selection)/g;
+        // convert an array-like object to array
+        function toArray(list) {
+            return [].slice.call(list);
+        }
+
+        // handles extraction of `cssRules` as an `Array` from a stylesheet or something that behaves the same
+        function getSheetRules(stylesheet) {
+            var sheet_media = stylesheet.media &amp;&amp; stylesheet.media.mediaText;
+            // if this sheet is disabled skip it
+            if ( stylesheet.disabled ) return [];
+            // if this sheet's media is specified and doesn't match the viewport then skip it
+            if ( sheet_media &amp;&amp; sheet_media.length &amp;&amp; ! window.matchMedia(sheet_media).matches ) return [];
+            // get the style rules of this sheet
+            return toArray(stylesheet.cssRules);
+        }
+
+        function _find(string, re) {
+            var matches = string.match(re);
+            return matches ? matches.length : 0;
+        }
+
+        // calculates the specificity of a given `selector`
+        function calculateScore(selector) {
+            var score = [0,0,0],
+                parts = selector.split(' '),
+                part, match;
+            //TODO: clean the ':not' part since the last ELEMENT_RE will pick it up
+            while (part = parts.shift(), typeof part == 'string') {
+                // find all pseudo-elements
+                match = _find(part, PSEUDO_ELEMENTS_RE);
+                score[2] += match;
+                // and remove them
+                match &amp;&amp; (part = part.replace(PSEUDO_ELEMENTS_RE, ''));
+                // find all pseudo-classes
+                match = _find(part, PSEUDO_CLASSES_RE);
+                score[1] += match;
+                // and remove them
+                match &amp;&amp; (part = part.replace(PSEUDO_CLASSES_RE, ''));
+                // find all attributes
+                match = _find(part, ATTR_RE);
+                score[1] += match;
+                // and remove them
+                match &amp;&amp; (part = part.replace(ATTR_RE, ''));
+                // find all IDs
+                match = _find(part, ID_RE);
+                score[0] += match;
+                // and remove them
+                match &amp;&amp; (part = part.replace(ID_RE, ''));
+                // find all classes
+                match = _find(part, CLASS_RE);
+                score[1] += match;
+                // and remove them
+                match &amp;&amp; (part = part.replace(CLASS_RE, ''));
+                // find all elements
+                score[2] += _find(part, ELEMENT_RE);
+            }
+            return parseInt(score.join(''), 10);
+        }
+
+        // returns the heights possible specificity score an element can get from a give rule's selectorText
+        function getSpecificityScore(element, selector_text) {
+            var selectors = selector_text.split(','),
+                selector, score, result = 0;
+            while (selector = selectors.shift()) {
+                if (matchesSelector(element, selector)) {
+                    score = calculateScore(selector);
+                    result = score &gt; result ? score : result;
+                }
+            }
+            return result;
+        }
+
+        function sortBySpecificity(element, rules) {
+            // comparing function that sorts CSSStyleRules according to specificity of their `selectorText`
+            function compareSpecificity (a, b) {
+                return getSpecificityScore(element, b.selectorText) - getSpecificityScore(element, a.selectorText);
+            }
+
+            return rules.sort(compareSpecificity);
+        }
+
+        // Find correct matchesSelector impl
+        function matchesSelector(el, selector) {
+          var matcher = el.matchesSelector || el.mozMatchesSelector || 
+              el.webkitMatchesSelector || el.oMatchesSelector || el.msMatchesSelector;
+          return matcher.call(el, selector);
+        }
+
+        //TODO: not supporting 2nd argument for selecting pseudo elements
+        //TODO: not supporting 3rd argument for checking author style sheets only
+        window.getMatchedCSSRules = function (element /*, pseudo, author_only*/) {
+            var style_sheets, sheet, sheet_media,
+                rules, rule,
+                result = [];
+            // get stylesheets and convert to a regular Array
+            style_sheets = toArray(window.document.styleSheets);
+
+            // assuming the browser hands us stylesheets in order of appearance
+            // we iterate them from the beginning to follow proper cascade order
+            while (sheet = style_sheets.shift()) {
+                // get the style rules of this sheet
+                rules = getSheetRules(sheet);
+                // loop the rules in order of appearance
+                while (rule = rules.shift()) {
+                    // if this is an @import rule
+                    if (rule.styleSheet) {
+                        // insert the imported stylesheet's rules at the beginning of this stylesheet's rules
+                        rules = getSheetRules(rule.styleSheet).concat(rules);
+                        // and skip this rule
+                        continue;
+                    }
+                    // if there's no stylesheet attribute BUT there IS a media attribute it's a media rule
+                    else if (rule.media) {
+                        // insert the contained rules of this media rule to the beginning of this stylesheet's rules
+                        rules = getSheetRules(rule).concat(rules);
+                        // and skip it
+                        continue
+                    }
+
+                    // check if this element matches this rule's selector
+                    if (matchesSelector(element, rule.selectorText)) {
+                        // push the rule to the results set
+                        result.push(rule);
+                    }
+                }
+            }
+            // sort according to specificity
+            return sortBySpecificity(element, result);
+        };
+}
+
+var element = document.querySelector(".box");
+
+/*Get element style*/
+var obj = window.getMatchedCSSRules(element)[0];
+var all_css = obj.parentStyleSheet.cssRules;
+for(var i=0;i &lt; all_css.length;i++) {
+	var rules = all_css[i].cssText.substring(all_css[i].cssText.indexOf("{")+1,all_css[i].cssText.indexOf("}"));
+	rules = rules.split(";");
+	for(var j=0;j&lt;rules.length;j++) {
+		if(rules[j].trim().startsWith("--")) {
+			console.log(rules[j]);
+		}
+	}
+}
+/*get inline style*/
+var rules = element.getAttribute("style").trim().split(";");
+for(var j=0;j&lt;rules.length;j++) {
+	if(rules[j].trim().startsWith("--")) {
+		console.log(rules[j]);
+	}
+}</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>:root {
+  --b: 20px;
+}
+
+.box {
+  background: red;
+  height: 100px;
+  --c: blue;
+  border: 1px solid var(--c);
+}
+.element {
+  --e:30px;
+  padding:var(--e);
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div class="box element" style="color:blue;--d:10ch;border-radius:20px;"&gt;
+&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<p>Here is the relevant part of the code<sup><strong>1</strong></sup>:</p>
+
+<pre><code>var element = document.querySelector(".box");
+
+/*Get external styles*/
+var obj = window.getMatchedCSSRules(element)[0];
+var all_css = obj.parentStyleSheet.cssRules;
+for(var i=0;i &lt; all_css.length;i++) {
+    var rules = all_css[i].cssText.substring(all_css[i].cssText.indexOf("{")+1,all_css[i].cssText.indexOf("}"));
+    rules = rules.split(";");
+    for(var j=0;j&lt;rules.length;j++) {
+        if(rules[j].trim().startsWith("--")) {
+            console.log(rules[j]);
+        }
+    }
+}
+/*Get inline styles*/
+var rules = element.getAttribute("style").trim().split(";");
+for(var j=0;j&lt;rules.length;j++) {
+    if(rules[j].trim().startsWith("--")) {
+        console.log(rules[j]);
+    }
+}
+</code></pre>
+
+<p>As you can see, this will print the needed values. You can easily adjust the code to store the values in an array or an Object.</p>
+
+<p><sup>1: This code is not optimized as it may gather non needed CSS in some cases. Will keep editing it.</sup></p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Chris Barr · 2025-01-08 · <a href="https://stackoverflow.com/a/79340864">original</a></p><p>Building off of @Evanss answer, this works for me in both Chrome and Firefox</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const list = {};
+
+if ('computedStyleMap' in document.documentElement) {
+  // Chrome
+  const styles = document.documentElement.computedStyleMap();
+  styles.forEach((val, key) =&gt; {
+    if (key.startsWith('--')) list[key] = val.toString();
+  });
+} else {
+  // Firefox
+  const styles = getComputedStyle(document.documentElement);
+  for (let i = 0; i &lt; styles.length; i++) {
+    const propertyName = styles[i];
+    if (propertyName.startsWith('--')) {
+      const value = styles.getPropertyValue(propertyName);
+      list[propertyName] = value;
+    }
+  }
+}
+
+console.log(list)</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>:root{
+  --foo: #F00;
+  --bar: green;
+}</code></pre>
+</div>
+</div>
+</p>
+<p>TypeScript version:</p>
+<pre class="lang-none prettyprint-override"><code>const list: Record&lt;string, string&gt; = {};
+
+if ('computedStyleMap' in document.documentElement) {
+  // Chrome
+  const styles = document.documentElement.computedStyleMap();
+  styles.forEach((val, key) =&gt; {
+    if (key.startsWith('--')) list[key] = val.toString();
+  });
+} else {
+  // Firefox
+  const styles = getComputedStyle(document.documentElement);
+  for (let i = 0; i &lt; styles.length; i++) {
+    const propertyName = styles[i]!;
+    if (propertyName.startsWith('--')) {
+      const value = styles.getPropertyValue(propertyName);
+      list[propertyName] = value;
+    }
+  }
+}
+
+console.log(list)
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by vanDee · 2026-10-09 · <a href="https://stackoverflow.com/a/80008913">original</a></p><p>Came here with Google in 2026, didn't like the maintainability of the chrome check, did some research and found that <em>getComputedStyle</em> is (now) <a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/getComputedStyle#browser_compatibility" rel="nofollow noreferrer">supported by all major browsers</a>.</p>
+<pre><code>const getCssVariables = () =&gt; {
+    const styles = getComputedStyle(document.documentElement);
+    return Array.from( styles )
+        .filter( s =&gt; s.startsWith('--') )
+        .map( v =&gt; { return { [v] :styles.getPropertyValue(v) } } ) 
+    ;
+}
+</code></pre>
+<p>Outputs as an array of Objects (what I needed, but should be easy to modify).</p>
+<pre class="lang-js prettyprint-override"><code>[ 
+    { --variable1: 'value 1' },
+    { --variable2: 'value 2' },
+    { --variable3: 'value 3' }
+]
+</code></pre>
+<p>I hope this helps somebody in 2026+</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

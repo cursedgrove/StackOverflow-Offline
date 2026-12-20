@@ -1,0 +1,200 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Using Razor within JavaScript</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Using Razor within JavaScript</h1>
+<p class="meta"><b>472 votes</b> · asked 2011-01-04 by raklos · <span class="tag">javascript</span><span class="tag">asp.net-mvc</span><span class="tag">razor</span> · <a href="https://stackoverflow.com/questions/4599169/using-razor-within-javascript">original on Stack Overflow</a></p>
+<p>Is it possible or is there a workaround to use Razor syntax within JavaScript that is in a view (<code>cshtml</code>)?</p>
+
+<p>I am trying to add markers to a Google map... For example, I tried this, but I'm getting a ton of compilation errors:</p>
+
+<pre><code>&lt;script type="text/javascript"&gt;
+
+    // Some JavaScript code here to display map, etc.
+
+    // Now add markers
+    @foreach (var item in Model) {
+
+        var markerlatLng = new google.maps.LatLng(@(Model.Latitude), @(Model.Longitude));
+        var title = '@(Model.Title)';
+        var description = '@(Model.Description)';
+        var contentString = '&lt;h3&gt;' + title + '&lt;/h3&gt;' + '&lt;p&gt;' + description + '&lt;/p&gt;'
+
+        var infowindow = new google.maps.InfoWindow({
+            content: contentString
+        });
+
+        var marker = new google.maps.Marker({
+            position: latLng,
+            title: title,
+            map: map,
+            draggable: false
+        });
+
+        google.maps.event.addListener(marker, 'click', function () {
+            infowindow.open(map, marker);
+        });
+    }
+&lt;/script&gt;
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>680 votes</b> · ✔ accepted answer · by StriplingWarrior · 2011-01-04 · <a href="https://stackoverflow.com/a/4599403">original</a></p><p>Use the <code>&lt;text&gt;</code> pseudo-element, as described <a href="https://stackoverflow.com/questions/4045308/razor-syntax-and-javascript/4047382#4047382">here</a>, to force the Razor compiler back into content mode:</p>
+
+<pre><code>&lt;script type="text/javascript"&gt;
+
+    // Some JavaScript code here to display map, etc.
+
+
+    // Now add markers
+    @foreach (var item in Model) {
+        &lt;text&gt;
+            var markerlatLng = new google.maps.LatLng(@(Model.Latitude), @(Model.Longitude));
+            var title = '@(Model.Title)';
+            var description = '@(Model.Description)';
+            var contentString = '&lt;h3&gt;' + title + '&lt;/h3&gt;' + '&lt;p&gt;' + description + '&lt;/p&gt;'
+
+            var infowindow = new google.maps.InfoWindow({
+                content: contentString
+            });
+
+            var marker = new google.maps.Marker({
+                position: latLng,
+                title: title,
+                map: map,
+                draggable: false
+            });
+
+            google.maps.event.addListener(marker, 'click', function () {
+                infowindow.open(map, marker);
+            });
+        &lt;/text&gt;
+    }
+&lt;/script&gt;
+</code></pre>
+
+<p><strong>Update:</strong></p>
+
+<p><a href="http://weblogs.asp.net/scottgu/archive/2010/12/15/asp-net-mvc-3-razor-s-and-lt-text-gt-syntax.aspx" rel="noreferrer">Scott Guthrie recently posted</a> about <code>@:</code> syntax in Razor, which is slightly less clunky than the <code>&lt;text&gt;</code> tag if you just have one or two lines of JavaScript code to add. The following approach would probably be preferable, because it reduces the size of the generated HTML. (You could even move the addMarker function to a static, cached JavaScript file to further reduce the size):</p>
+
+<pre><code>&lt;script type="text/javascript"&gt;
+
+    // Some JavaScript code here to display map, etc.
+    ...
+    // Declare addMarker function
+    function addMarker(latitude, longitude, title, description, map)
+    {
+        var latLng = new google.maps.LatLng(latitude, longitude);
+        var contentString = '&lt;h3&gt;' + title + '&lt;/h3&gt;' + '&lt;p&gt;' + description + '&lt;/p&gt;';
+
+        var infowindow = new google.maps.InfoWindow({
+            content: contentString
+        });
+
+        var marker = new google.maps.Marker({
+            position: latLng,
+            title: title,
+            map: map,
+            draggable: false
+        });
+
+        google.maps.event.addListener(marker, 'click', function () {
+            infowindow.open(map, marker);
+        });
+    }
+
+    // Now add markers
+    @foreach (var item in Model) {
+        @:addMarker(@item.Latitude, @item.Longitude, '@item.Title', '@item.Description', map);
+    }
+&lt;/script&gt;
+</code></pre>
+
+<p><em>Updated the above code to make the call to <code>addMarker</code> more correct.</em></p>
+
+<p>To clarify, the <code>@:</code> forces Razor back into text mode, even though <code>addMarker</code> call looks a lot like C# code. Razor then picks up the <code>@item.Property</code> syntax to say that it should directly output the contents of those properties.</p>
+
+<h2>Update 2</h2>
+
+<p>It's worth noting that View code really isn't a good place to put JavaScript code. JavaScript code should be placed in a static <code>.js</code> file, and then it should get the data that it needs either from an Ajax call or by scanning <code>data-</code> attributes from the HTML. Besides making it possible to cache your JavaScript code, this also avoids issues with encoding, since Razor is designed to encode for HTML, but not JavaScript.</p>
+
+<h3>View Code</h3>
+
+<pre><code>@foreach(var item in Model)
+{
+    &lt;div data-marker="@Json.Encode(item)"&gt;&lt;/div&gt;
+}
+</code></pre>
+
+<h3>JavaScript code</h3>
+
+<pre><code>$('[data-marker]').each(function() {
+    var markerData = $(this).data('marker');
+    addMarker(markerData.Latitude, markerData.Longitude,
+              markerData.Description, markerData.Title);
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>40 votes</b> · by mpen · 2011-11-06 · <a href="https://stackoverflow.com/a/8031767">original</a></p><p>I just wrote this helper function. Put it in <code>App_Code/JS.cshtml</code>:</p>
+
+<pre><code>@using System.Web.Script.Serialization
+@helper Encode(object obj)
+{
+    @(new HtmlString(new JavaScriptSerializer().Serialize(obj)));
+}
+</code></pre>
+
+<p>Then in your example, you can do something like this:</p>
+
+<pre><code>var title = @JS.Encode(Model.Title);
+</code></pre>
+
+<p>Notice how I don't put quotes around it. If the title already contains quotes, it won't explode. Seems to handle dictionaries and anonymous objects nicely too!</p>
+</div>
+<div class="ans"><p class="meta"><b>24 votes</b> · by Adam Lassek · 2011-01-04 · <a href="https://stackoverflow.com/a/4599213">original</a></p><p>You're trying to jam a square peg in a round hole.</p>
+
+<p>Razor was intended as an HTML-generating template language. You may very well get it to generate JavaScript code, but it wasn't designed for that.</p>
+
+<p>For instance: What if <code>Model.Title</code> contains an apostrophe? That would break your JavaScript code, and Razor won't escape it correctly by default.</p>
+
+<p>It would probably be more appropriate to use a String generator in a helper function. There will likely be fewer unintended consequences of that approach.</p>
+</div>
+<div class="ans"><p class="meta"><b>20 votes</b> · by marcind · 2011-01-04 · <a href="https://stackoverflow.com/a/4599405">original</a></p><p>What specific errors are you seeing?</p>
+
+<p>Something like this could work better:</p>
+
+<pre><code>&lt;script type="text/javascript"&gt;
+
+//now add markers
+ @foreach (var item in Model) {
+    &lt;text&gt;
+      var markerlatLng = new google.maps.LatLng(@Model.Latitude, @Model.Longitude);
+      var title = '@(Model.Title)';
+      var description = '@(Model.Description)';
+      var contentString = '&lt;h3&gt;' + title + '&lt;/h3&gt;' + '&lt;p&gt;' + description + '&lt;/p&gt;'
+    &lt;/text&gt;
+}
+&lt;/script&gt;
+</code></pre>
+
+<p>Note that you need the magical <code>&lt;text&gt;</code> tag after the <code>foreach</code> to indicate that Razor should switch into markup mode.</p>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by SLaks · 2011-01-04 · <a href="https://stackoverflow.com/a/4599183">original</a></p><p>That will work fine, as long as it's in a CSHTML page and not an external JavaScript file.</p>
+
+<p>The Razor template engine doesn't care what it's outputting and does not differentiate between <code>&lt;script&gt;</code> or other tags.</p>
+
+<p>However, you need to encode your strings to prevent <a href="http://en.wikipedia.org/wiki/Cross-site_scripting" rel="noreferrer">XSS</a> attacks.</p>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by Fernando JS · 2012-03-12 · <a href="https://stackoverflow.com/a/9674204">original</a></p><p>I prefer "&lt;!--" "-->" like a "text>"</p>
+
+<pre><code>&lt;script type="text/javascript"&gt;
+//some javascript here     
+
+@foreach (var item in itens)
+{                 
+&lt;!--  
+   var title = @(item.name)
+    ...
+--&gt;
+
+&lt;/script&gt;
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 13 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

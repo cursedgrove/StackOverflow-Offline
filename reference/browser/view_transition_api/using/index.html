@@ -1,0 +1,513 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Using the View Transition API</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="view_transition_api/using"><main><h1>Using the View Transition API</h1><p>This article explains the theory behind how the <a href="../index.html">View Transition API</a> works, how to create view transitions and customize the transition animations, and how to manipulate active view transitions. This covers view transitions for both DOM state updates in a single-page app (SPA), and navigating between documents in a multi-page app (MPA).</p>
+<h2 id="the_view_transition_process">The view transition process</h2>
+<p>Let's walk through the process by which a view transition works:</p>
+<ol>
+<li>
+<p>A view transition is triggered. How this is done depends on the type of view transition:</p>
+<ul>
+<li>In the case of same-document transitions (SPAs), a view transition is triggered by passing the function that would trigger the view change DOM update as a callback to the <a href="../../document/startviewtransition/index.html"><code>document.startViewTransition()</code></a> method, or <a href="../../element/startviewtransition/index.html"><code>element.startViewTransition()</code></a> in the case of <a href="../using_element-scoped/index.html">element-scoped view transitions</a>.</li>
+<li>In the case of cross-document transitions (MPAs), a view transition is triggered by initiating navigation to a new document. Both the current and destination documents of the navigation need to be on the same origin, and opt-in to the view transition by including a <a href="../../../css/reference/at-rules/@view-transition/index.html"><code>@view-transition</code></a> at rule in their CSS with a <code>navigation</code> descriptor of <code>auto</code>.
+<blockquote>
+<p><strong>Note:</strong>
+An active view transition has an associated <a href="../../viewtransition/index.html"><code>ViewTransition</code></a> instance (for example, returned by <code>startViewTransition()</code> in the case of same-document (SPA) transitions). The <code>ViewTransition</code> object includes several promises, allowing you to run code in response to different parts of the view transition process being reached. See <a href="#controlling_view_transitions_with_javascript">Controlling view transitions with JavaScript</a> for more information.</p>
+</blockquote>
+</li>
+</ul>
+</li>
+<li>
+<p>On the current (old) view, the API captures static image <strong>snapshots</strong> of elements that have a non-<code>none</code> <a href="../../../css/reference/properties/view-transition-name/index.html"><code>view-transition-name</code></a> declared on them that are inside the view transition scope. By default, the scope is the entire document in the case of document-scoped view transitions, and the element <code>startViewTransition()</code> is called on and all its descendants in the case of element-scoped view transitions.</p>
+</li>
+<li>
+<p>The view change occurs:</p>
+<ul>
+<li>
+<p>In the case of same-document transitions (SPAs), the callback passed to <code>startViewTransition()</code> is invoked, which causes the DOM to change.</p>
+<p>When the callback has run successfully, the <a href="../../viewtransition/updatecallbackdone/index.html"><code>ViewTransition.updateCallbackDone</code></a> promise fulfills, allowing you to respond to the DOM updating.</p>
+</li>
+<li>
+<p>In the case of cross-document transitions (MPAs), the navigation occurs between the current and destination documents.</p>
+</li>
+</ul>
+</li>
+<li>
+<p>The API captures &quot;live&quot; snapshots (meaning, interactive DOM regions) from the new view.</p>
+<p>At this point, the view transition is about to run, and the <a href="../../viewtransition/ready/index.html"><code>ViewTransition.ready</code></a> promise fulfills, allowing you to respond by running a custom JavaScript animation instead of the default, for example.</p>
+</li>
+<li>
+<p>The old snapshots animate &quot;out&quot;, while the new snapshots animate &quot;in&quot;. By default, the old snapshots animate from <a href="../../../css/reference/properties/opacity/index.html"><code>opacity</code></a> 1 to 0, and the new snapshots animate from <code>opacity</code> 0 to 1, which creates a cross-fade.</p>
+</li>
+<li>
+<p>When the transition animations have reached their end states, the snapshots are destroyed, and the <a href="../../viewtransition/finished/index.html"><code>ViewTransition.finished</code></a> promise fulfills, allowing you to respond. If needed, you can delay a view transition from reaching its finished state until a specified <a href="../../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a> is resolved using the <a href="../../viewtransition/waituntil/index.html"><code>ViewTransition.waitUntil()</code></a> method.</p>
+</li>
+</ol>
+<blockquote>
+<p><strong>Note:</strong>
+If the document's <a href="../../page_visibility_api/index.html">page visibility state</a> is <code>hidden</code> (for example if the document is obscured by a window, the browser is minimized, or another browser tab is active) during a <a href="../../document/startviewtransition/index.html"><code>document.startViewTransition()</code></a> call, the view transition is skipped entirely.</p>
+</blockquote>
+<h3 id="an_aside_on_snapshots">An aside on snapshots</h3>
+<p>It is worth noting that when talking about view transitions, we commonly use the term <em>snapshot</em> to refer to a part of the scope that has a <code>view-transition-name</code> declared on it. These sections will be animated separately from other parts of the scope with different <code>view-transition-name</code> values set on them. While the process of animating a snapshot via a view transition actually involves two separate snapshots—one of the old and one of the new UI states—we use snapshot to refer to both for simplicity.</p>
+<p>The snapshot of the old UI state is a static image, so that the user can't interact with it as it animates &quot;out&quot;.</p>
+<p>The snapshot of the new UI state is an interactive DOM region, so that the user can start to interact with the new content as it animates &quot;in&quot;.</p>
+<h3 id="the_view_transition_pseudo-element_tree">The view transition pseudo-element tree</h3>
+<p>To handle creating the outbound and inbound transition animations, the API constructs a pseudo-element tree with the following structure:</p>
+<pre><code class="language-plain">root
+  ├─ ::view-transition
+  │  └─ ::view-transition-group(root)
+  │     └─ ::view-transition-image-pair(root)
+  │        ├─ ::view-transition-old(root)
+  │        └─ ::view-transition-new(root)
+  ├─ head
+  └─ body
+     └─ …
+</code></pre>
+<p>In the case of same-document transitions (SPAs), the pseudo-element tree is made available in the document. For document-scoped view transitions, the root element is the <code>&lt;html&gt;</code> element. For element-scoped view transitions, the root element is the element <code>startViewTransition()</code> was called on.</p>
+<p>In the case of cross-document transitions (MPAs), the pseudo-element tree is made available in the destination document only.</p>
+<p>The most interesting parts of the tree structure are as follows:</p>
+<ul>
+<li>
+<p><a href="../../../css/reference/selectors/_doublecolon_view-transition/index.html"><code>::view-transition</code></a> is the root of the view transitions overlay, which contains all view transition groups and sits above all other page content.</p>
+</li>
+<li>
+<p>A <a href="../../../css/reference/selectors/_doublecolon_view-transition-group/index.html"><code>::view-transition-group()</code></a> acts as a container for each view transition snapshot. The <code>root</code> argument specifies the default snapshot — the view transition animation will apply to the snapshot whose <code>view-transition-name</code> is <code>root</code>. By default, this is a snapshot of the <a href="../../../css/reference/selectors/_colon_root/index.html"><code>:root</code></a> element, because the default browser styles define this:</p>
+<pre><code class="language-css">:root {
+  view-transition-name: root;
+}
+</code></pre>
+<p>Be aware however that page authors can change this by unsetting the above, and setting <code>view-transition-name: root</code> on a different element.</p>
+</li>
+<li>
+<p><a href="../../../css/reference/selectors/_doublecolon_view-transition-old/index.html"><code>::view-transition-old()</code></a> targets the static snapshot of the old view, and <a href="../../../css/reference/selectors/_doublecolon_view-transition-new/index.html"><code>::view-transition-new()</code></a> targets the live snapshot of the new view. Both of these render as replaced content, in the same manner as an <a href="../../../html/reference/elements/img/index.html"><code>&lt;img&gt;</code></a> or <a href="../../../html/reference/elements/video/index.html"><code>&lt;video&gt;</code></a>, meaning that they can be styled with properties like <a href="../../../css/reference/properties/object-fit/index.html"><code>object-fit</code></a> and <a href="../../../css/reference/properties/object-position/index.html"><code>object-position</code></a>.</p>
+</li>
+</ul>
+<blockquote>
+<p><strong>Note:</strong>
+It is possible to target different DOM elements with different custom view transition animations by setting a different <a href="../../../css/reference/properties/view-transition-name/index.html"><code>view-transition-name</code></a> on each one. In such cases, a <code>::view-transition-group()</code> is created for each one. See <a href="#different_animations_for_different_elements">Different animations for different elements</a> for an example.</p>
+</blockquote>
+<blockquote>
+<p><strong>Note:</strong>
+As you'll see later, to customize the outbound and inbound animations you need to target the <a href="../../../css/reference/selectors/_doublecolon_view-transition-old/index.html"><code>::view-transition-old()</code></a> and <a href="../../../css/reference/selectors/_doublecolon_view-transition-new/index.html"><code>::view-transition-new()</code></a> pseudo-elements with your animations, respectively.</p>
+</blockquote>
+<h2 id="creating_a_basic_view_transition">Creating a basic view transition</h2>
+<p>This section illustrates how to create a basic view transition, in both the SPA and MPA case.</p>
+<h3 id="basic_spa_view_transition">Basic SPA view transition</h3>
+<p>An SPA may include functionality to fetch new content and update the DOM in response to an event of some kind, such as a navigation link being clicked or an update being pushed from the server.</p>
+<p>Our <a href="https://mdn.github.io/dom-examples/view-transitions/spa/">View Transitions SPA demo</a> is a basic image gallery. We have a series of <a href="../../../html/reference/elements/a/index.html"><code>&lt;a&gt;</code></a> elements that contain thumbnail <a href="../../../html/reference/elements/img/index.html"><code>&lt;img&gt;</code></a> elements, dynamically generated using JavaScript. We also have a <a href="../../../html/reference/elements/figure/index.html"><code>&lt;figure&gt;</code></a> element containing a <a href="../../../html/reference/elements/figcaption/index.html"><code>&lt;figcaption&gt;</code></a> and an <code>&lt;img&gt;</code>, which displays the full-size gallery images.</p>
+<p>When a thumbnail is clicked, the <code>displayNewImage()</code> function is run via <a href="../../document/startviewtransition/index.html"><code>Document.startViewTransition()</code></a>, which causes the full-size image and its associated caption to be displayed inside the <code>&lt;figure&gt;</code>. We've encapsulated this inside an <code>updateView()</code> function that only calls the View Transition API if the browser supports it:</p>
+<pre><code class="language-js">function updateView(event) {
+  // Handle the difference in whether the event is fired on the &lt;a&gt; or the &lt;img&gt;
+  const targetIdentifier = event.target.firstChild || event.target;
+
+  const displayNewImage = () =&gt; {
+    const mainSrc = `${targetIdentifier.src.split(&quot;_th.jpg&quot;)[0]}.jpg`;
+    galleryImg.src = mainSrc;
+    galleryCaption.textContent = targetIdentifier.alt;
+  };
+
+  // Fallback for browsers that don't support View Transitions:
+  if (!document.startViewTransition) {
+    displayNewImage();
+    return;
+  }
+
+  // With View Transitions:
+  const transition = document.startViewTransition(() =&gt; displayNewImage());
+}
+</code></pre>
+<p>This code is enough to handle the transition between displayed images. Supporting browsers will show the change from old to new images and captions as a smooth cross-fade (the default view transition). It will still work in non-supporting browsers but without the nice animation.</p>
+<h3 id="basic_mpa_view_transition">Basic MPA view transition</h3>
+<p>When creating a cross-document (MPA) view transition, the process is even simpler than for SPAs. No JavaScript is required, as the view update is triggered by a cross-document, same-origin navigation rather than a JavaScript-initiated DOM change. To enable a basic MPA view transition, you need to specify a <a href="../../../css/reference/at-rules/@view-transition/index.html"><code>@view-transition</code></a> at-rule in the CSS for both the current and destination documents to opt them in, like so:</p>
+<pre><code class="language-css">@view-transition {
+  navigation: auto;
+}
+</code></pre>
+<p>Our <a href="https://mdn.github.io/dom-examples/view-transitions/mpa/">View Transitions MPA demo</a> shows this at-rule in action, and additionally demonstrates how to <a href="#customizing_your_animations">customize the outbound and inbound animations</a> of the view transition.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Currently MPA view transitions can only be created between same-origin documents, but this restriction may be relaxed in future implementations.</p>
+</blockquote>
+<h2 id="customizing_your_animations">Customizing your animations</h2>
+<p>The View Transitions pseudo-elements have default <a href="../../../css/guides/animations/index.html">CSS Animations</a> applied (which are detailed in their <a href="../index.html#pseudo-elements">reference pages</a>).</p>
+<p>Most appearance transitions are given a default smooth cross-fade animation, as mentioned above. There are some exceptions:</p>
+<ul>
+<li><code>height</code> and <code>width</code> transitions have a smooth scaling animation applied.</li>
+<li><code>position</code> and <code>transform</code> transitions have a smooth movement animation applied.</li>
+</ul>
+<p>You can modify the default animations in any way you want using regular CSS — target the &quot;from&quot; animation with <a href="../../../css/reference/selectors/_doublecolon_view-transition-old/index.html"><code>::view-transition-old()</code></a>, and the &quot;to&quot; animation with <a href="../../../css/reference/selectors/_doublecolon_view-transition-new/index.html"><code>::view-transition-new()</code></a>.</p>
+<p>For example, to change the speed of both:</p>
+<pre><code class="language-css">::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.5s;
+}
+</code></pre>
+<p>It is recommended that you target the <code>::view-transition-group()</code> with such styles in cases where you want to apply them to <code>::view-transition-old()</code> and <code>::view-transition-new()</code>. Because of the pseudo-element hierarchy and default user-agent styling, the styles will be inherited by both. For example:</p>
+<pre><code class="language-css">::view-transition-group(root) {
+  animation-duration: 0.5s;
+}
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+This is also a good option for safeguarding your code — <code>::view-transition-group()</code> also animates and you could end up with different durations for the <code>group</code>/<code>image-pair</code> pseudo-elements versus the <code>old</code> and <code>new</code> pseudo-elements.</p>
+</blockquote>
+<p>In the case of cross-document (MPA) transitions, the pseudo-elements need to be included in the destination document only for the view transition to work. If you want to use the view transition in both directions, you'll need to include it in both.</p>
+<p>Our <a href="https://mdn.github.io/dom-examples/view-transitions/mpa/">View Transitions MPA demo</a> includes the above CSS, but takes the customization a step further, defining custom animations and applying them to the <code>::view-transition-old(root)</code> and <code>::view-transition-new(root)</code> pseudo-elements. The result is that the default cross-fade transition is swapped out for a &quot;swipe up&quot; transition when navigation occurs:</p>
+<pre><code class="language-css">/* Create a custom animation */
+
+@keyframes move-out {
+  from {
+    transform: translateY(0%);
+  }
+
+  to {
+    transform: translateY(-100%);
+  }
+}
+
+@keyframes move-in {
+  from {
+    transform: translateY(100%);
+  }
+
+  to {
+    transform: translateY(0%);
+  }
+}
+
+/* Apply the custom animation to the old and new page states */
+
+::view-transition-old(root) {
+  animation: 0.4s ease-in both move-out;
+}
+
+::view-transition-new(root) {
+  animation: 0.4s ease-in both move-in;
+}
+</code></pre>
+<h2 id="different_animations_for_different_elements">Different animations for different elements</h2>
+<p>By default, all of the different elements that change during the view update are transitioned using the same animation. If you want some elements to animate differently from the default <code>root</code> animation, you can separate them out using the <a href="../../../css/reference/properties/view-transition-name/index.html"><code>view-transition-name</code></a> property. For example, in our <a href="https://mdn.github.io/dom-examples/view-transitions/spa/">View Transitions SPA demo</a> the <a href="../../../html/reference/elements/figcaption/index.html"><code>&lt;figcaption&gt;</code></a> elements are given a <code>view-transition-name</code> of <code>figure-caption</code> to separate them from the rest of the page in terms of view transitions:</p>
+<pre><code class="language-css">figcaption {
+  view-transition-name: figure-caption;
+}
+</code></pre>
+<p>With this CSS applied, the generated pseudo-element tree will now look like this:</p>
+<pre><code class="language-plain">html
+  ├─ ::view-transition
+  |  ├─ ::view-transition-group(root)
+  │  │  └─ ::view-transition-image-pair(root)
+  │  │     ├─ ::view-transition-old(root)
+  │  │     └─ ::view-transition-new(root)
+  |  └─ ::view-transition-group(figure-caption)
+  │     └─ ::view-transition-image-pair(figure-caption)
+  │        ├─ ::view-transition-old(figure-caption)
+  │        └─ ::view-transition-new(figure-caption)
+  ├─ head
+  └─ body
+     └─ …
+</code></pre>
+<p>The existence of the second set of pseudo-elements allows separate view transition styling to be applied just to the <code>&lt;figcaption&gt;</code>. The different old and new view captures are handled separately from one another.</p>
+<p>The following code applies a custom animation just to the <code>&lt;figcaption&gt;</code>:</p>
+<pre><code class="language-css">@keyframes grow-x {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes shrink-x {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+::view-transition-group(figure-caption) {
+  height: auto;
+  right: 0;
+  left: auto;
+  transform-origin: right center;
+}
+
+::view-transition-old(figure-caption) {
+  animation: 0.25s linear both shrink-x;
+}
+
+::view-transition-new(figure-caption) {
+  animation: 0.25s 0.25s linear both grow-x;
+}
+</code></pre>
+<p>Here we've created a custom CSS animation and applied it to the <code>::view-transition-old(figure-caption)</code> and <code>::view-transition-new(figure-caption)</code> pseudo-elements. We've also added a number of other styles to both to keep them in the same place and stop the default styling from interfering with our custom animations.</p>
+<blockquote>
+<p><strong>Note:</strong>
+You can use <code>*</code> as the identifier in a pseudo-element to target all snapshot pseudo-elements, regardless of what name they have. For example:</p>
+<pre><code class="language-css">::view-transition-group(*) {
+  animation-duration: 2s;
+}
+</code></pre>
+</blockquote>
+<h3 id="valid_view-transition-name_values">Valid <code>view-transition-name</code> values</h3>
+<p>The <code>view-transition-name</code> property can take a unique <a href="../../../css/reference/values/custom-ident/index.html"><code>custom-ident</code></a> value, which can be any identifier that wouldn't be misinterpreted as a keyword. The value of <code>view-transition-name</code> for each rendered element must be unique. If two rendered elements have the same <code>view-transition-name</code> at the same time, <a href="../../viewtransition/ready/index.html"><code>ViewTransition.ready</code></a> will reject and the transition will be skipped.</p>
+<p>It can also take keyword values of:</p>
+<ul>
+<li><code>none</code>: Causes the element to not participate in a separate snapshot, unless it has a parent element with a <code>view-transition-name</code> set, in which case it will be snapshotted as part of that element.</li>
+<li><code>match-element</code>: Automatically sets unique <code>view-transition-name</code> values on all selected elements.</li>
+</ul>
+<h3 id="taking_advantage_of_the_default_animation_styles">Taking advantage of the default animation styles</h3>
+<p>Note that we also discovered another transition option that is simpler and produced a nicer result than the above. Our final <code>&lt;figcaption&gt;</code> view transition ended up looking like this:</p>
+<pre><code class="language-css">figcaption {
+  view-transition-name: figure-caption;
+}
+
+::view-transition-group(figure-caption) {
+  height: 100%;
+}
+</code></pre>
+<p>This works because, by default, <code>::view-transition-group()</code> transitions <code>width</code> and <code>height</code> between the old and new views with a smooth scale. We just needed to set a fixed <code>height</code> on both states to make it work.</p>
+<blockquote>
+<p><strong>Note:</strong>
+<a href="https://developer.chrome.com/docs/web-platform/view-transitions/">Smooth transitions with the View Transition API</a> contains several other customization examples.</p>
+</blockquote>
+<h2 id="controlling_view_transitions_with_javascript">Controlling view transitions with JavaScript</h2>
+<p>A view transition has an associated <a href="../../viewtransition/index.html"><code>ViewTransition</code></a> object instance, which contains several promise members allowing you to run JavaScript in response to different states of the transition being reached. For example, <a href="../../viewtransition/ready/index.html"><code>ViewTransition.ready</code></a> fulfills once the pseudo-element tree is created and the animation is about to start, whereas <a href="../../viewtransition/finished/index.html"><code>ViewTransition.finished</code></a> fulfills once the animation is finished, and the new page view is visible and interactive to the user.</p>
+<p>The <code>ViewTransition</code> can be accessed like so:</p>
+<ol>
+<li>Via the <a href="../../document/activeviewtransition/index.html"><code>Document.activeViewTransition</code></a>/<a href="../../element/startviewtransition/index.html"><code>Element.startViewTransition()</code></a> property. This provides a consistent way to access the active view transition in any context, without having to worry about saving it for easy access later on.</li>
+<li>In the case of same-document (SPA) transitions, the <a href="../../document/startviewtransition/index.html"><code>document.startViewTransition()</code></a> method returns the <code>ViewTransition</code> associated with the transition.</li>
+<li>In the case of cross-document (MPA) transitions:
+<ul>
+<li>A <a href="../../window/pageswap_event/index.html"><code>pageswap</code></a> event is fired when a document is about to be unloaded due to a navigation. Its event object (<a href="../../pageswapevent/index.html"><code>PageSwapEvent</code></a>) provides access to the <code>ViewTransition</code> via the <a href="../../pageswapevent/viewtransition/index.html"><code>PageSwapEvent.viewTransition</code></a> property, as well as a <a href="../../navigationactivation/index.html"><code>NavigationActivation</code></a> via <a href="../../pageswapevent/activation/index.html"><code>PageSwapEvent.activation</code></a> containing the navigation type and current and destination document history entries.
+<blockquote>
+<p><strong>Note:</strong>
+If the navigation has a cross-origin URL anywhere in the redirect chain, the <code>activation</code> property returns <code>null</code>.</p>
+</blockquote>
+</li>
+<li>A <a href="../../window/pagereveal_event/index.html"><code>pagereveal</code></a> event is fired when a document is first rendered, either when loading a fresh document from the network or activating a document (either from <a href="https://developer.mozilla.org/en-US/docs/Glossary/bfcache">back/forward cache</a> (bfcache) or <a href="https://developer.mozilla.org/en-US/docs/Glossary/Prerender">prerender</a>). Its event object (<a href="../../pagerevealevent/index.html"><code>PageRevealEvent</code></a>) provides access to the <code>ViewTransition</code> via the <a href="../../pagerevealevent/viewtransition/index.html"><code>PageRevealEvent.viewTransition</code></a> property.</li>
+</ul>
+</li>
+</ol>
+<p>Let's have a look at some example code to show how these features could be used.</p>
+<h3 id="a_javascript-powered_custom_same-document_spa_transition">A JavaScript-powered custom same-document (SPA) transition</h3>
+<p>The following JavaScript could be used to create a circular reveal view transition emanating from the position of the user's cursor on click, with animation provided by the <a href="../../web_animations_api/index.html"><code>Web Animations API</code></a>.</p>
+<pre><code class="language-js">// Store the last click event
+let lastClick;
+addEventListener(&quot;click&quot;, (event) =&gt; (lastClick = event));
+
+function spaNavigate(data) {
+  // Fallback for browsers that don't support this API:
+  if (!document.startViewTransition) {
+    updateTheDOMSomehow(data);
+    return;
+  }
+
+  // Get the click position, or fallback to the middle of the screen
+  const x = lastClick?.clientX ?? innerWidth / 2;
+  const y = lastClick?.clientY ?? innerHeight / 2;
+  // Get the distance to the furthest corner
+  const endRadius = Math.hypot(
+    Math.max(x, innerWidth - x),
+    Math.max(y, innerHeight - y),
+  );
+
+  // Create a transition:
+  const transition = document.startViewTransition(() =&gt; {
+    updateTheDOMSomehow(data);
+  });
+
+  // Wait for the pseudo-elements to be created:
+  transition.ready.then(() =&gt; {
+    // Animate the root's new view
+    document.documentElement.animate(
+      {
+        clipPath: [
+          `circle(0 at ${x}px ${y}px)`,
+          `circle(${endRadius}px at ${x}px ${y}px)`,
+        ],
+      },
+      {
+        duration: 500,
+        easing: &quot;ease-in&quot;,
+        // Specify which pseudo-element to animate
+        pseudoElement: &quot;::view-transition-new(root)&quot;,
+      },
+    );
+  });
+}
+</code></pre>
+<p>This animation also requires the following CSS, to turn off the default CSS animation and stop the old and new view states from blending in any way (the new state &quot;wipes&quot; right over the top of the old state, rather than transitioning in):</p>
+<pre><code class="language-css">::view-transition-image-pair(root) {
+  isolation: auto;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+  display: block;
+}
+</code></pre>
+<h3 id="a_javascript-powered_custom_cross-document_mpa_transition">A JavaScript-powered custom cross-document (MPA) transition</h3>
+<p>The <a href="https://view-transitions.chrome.dev/profiles/mpa/">List of Chrome DevRel team members</a> demo provides a basic set of team profile pages, and demonstrates how to use the <a href="../../window/pageswap_event/index.html"><code>pageswap</code></a> and <a href="../../window/pagereveal_event/index.html"><code>pagereveal</code></a> events to customize the outgoing and inbound animations of a cross-document view transition based on the &quot;from&quot; and &quot;to&quot; URLs.</p>
+<p>The <a href="../../window/pageswap_event/index.html"><code>pageswap</code></a> event listener looks as follows. This sets view transition names on the elements on the outbound page that link to the profile pages. When navigating from the home page to a profile page, custom animations are provided <em>only</em> for the linked element that is clicked in each case.</p>
+<pre><code class="language-js">window.addEventListener(&quot;pageswap&quot;, async (e) =&gt; {
+  // Only run this if an active view transition exists
+  if (e.viewTransition) {
+    const currentUrl = e.activation.from?.url
+      ? new URL(e.activation.from.url)
+      : null;
+    const targetUrl = new URL(e.activation.entry.url);
+
+    // Going from profile page to homepage
+    // ~&gt; The big img and title are the ones!
+    if (isProfilePage(currentUrl) &amp;&amp; isHomePage(targetUrl)) {
+      // Set view-transition-name values on the elements to animate
+      document.querySelector(`#detail main h1`).style.viewTransitionName =
+        &quot;name&quot;;
+      document.querySelector(`#detail main img`).style.viewTransitionName =
+        &quot;avatar&quot;;
+
+      // Remove view-transition-names after snapshots have been taken
+      // Stops naming conflicts resulting from the page state persisting in BFCache
+      await e.viewTransition.finished;
+      document.querySelector(`#detail main h1`).style.viewTransitionName =
+        &quot;none&quot;;
+      document.querySelector(`#detail main img`).style.viewTransitionName =
+        &quot;none&quot;;
+    }
+
+    // Going to profile page
+    // ~&gt; The clicked items are the ones!
+    if (isProfilePage(targetUrl)) {
+      const profile = extractProfileNameFromUrl(targetUrl);
+
+      // Set view-transition-name values on the elements to animate
+      document.querySelector(`#${profile} span`).style.viewTransitionName =
+        &quot;name&quot;;
+      document.querySelector(`#${profile} img`).style.viewTransitionName =
+        &quot;avatar&quot;;
+
+      // Remove view-transition-names after snapshots have been taken
+      // Stops naming conflicts resulting from the page state persisting in BFCache
+      await e.viewTransition.finished;
+      document.querySelector(`#${profile} span`).style.viewTransitionName =
+        &quot;none&quot;;
+      document.querySelector(`#${profile} img`).style.viewTransitionName =
+        &quot;none&quot;;
+    }
+  }
+});
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+We remove the <code>view-transition-name</code> values after snapshots have been taken in each case. If we left them set, they would persist in the page state saved in the <a href="https://developer.mozilla.org/en-US/docs/Glossary/bfcache">bfcache</a> upon navigation. If the back button was then pressed, the <code>pagereveal</code> event handler of the page being navigated back to would then attempt to set the same <code>view-transition-name</code> values on different elements. If multiple elements have the same <code>view-transition-name</code> set, the view transition is skipped.</p>
+</blockquote>
+<p>The <a href="../../window/pagereveal_event/index.html"><code>pagereveal</code></a> event listener looks as follows. This works in a similar way to the <code>pageswap</code> event listener, although bear in mind that here we are customizing the &quot;to&quot; animation, for page elements on the new page.</p>
+<pre><code class="language-js">window.addEventListener(&quot;pagereveal&quot;, async (e) =&gt; {
+  // If the &quot;from&quot; history entry does not exist, return
+  if (!navigation.activation.from) return;
+
+  // Only run this if an active view transition exists
+  if (e.viewTransition) {
+    const fromUrl = new URL(navigation.activation.from.url);
+    const currentUrl = new URL(navigation.activation.entry.url);
+
+    // Went from profile page to homepage
+    // ~&gt; Set VT names on the relevant list item
+    if (isProfilePage(fromUrl) &amp;&amp; isHomePage(currentUrl)) {
+      const profile = extractProfileNameFromUrl(fromUrl);
+
+      // Set view-transition-name values on the elements to animate
+      document.querySelector(`#${profile} span`).style.viewTransitionName =
+        &quot;name&quot;;
+      document.querySelector(`#${profile} img`).style.viewTransitionName =
+        &quot;avatar&quot;;
+
+      // Remove names after snapshots have been taken
+      // so that we're ready for the next navigation
+      await e.viewTransition.ready;
+      document.querySelector(`#${profile} span`).style.viewTransitionName =
+        &quot;none&quot;;
+      document.querySelector(`#${profile} img`).style.viewTransitionName =
+        &quot;none&quot;;
+    }
+
+    // Went to profile page
+    // ~&gt; Set VT names on the main title and image
+    if (isProfilePage(currentUrl)) {
+      // Set view-transition-name values on the elements to animate
+      document.querySelector(`#detail main h1`).style.viewTransitionName =
+        &quot;name&quot;;
+      document.querySelector(`#detail main img`).style.viewTransitionName =
+        &quot;avatar&quot;;
+
+      // Remove names after snapshots have been taken
+      // so that we're ready for the next navigation
+      await e.viewTransition.ready;
+      document.querySelector(`#detail main h1`).style.viewTransitionName =
+        &quot;none&quot;;
+      document.querySelector(`#detail main img`).style.viewTransitionName =
+        &quot;none&quot;;
+    }
+  }
+});
+</code></pre>
+<h2 id="stabilizing_page_state_to_make_cross-document_transitions_consistent">Stabilizing page state to make cross-document transitions consistent</h2>
+<p>Before running a cross-document transition, you ideally want to wait until the state of the page stabilizes, relying on <a href="https://developer.mozilla.org/en-US/docs/Glossary/Render_blocking">render blocking</a> to ensure that:</p>
+<ol>
+<li>Critical styles are loaded and applied.</li>
+<li>Critical scripts are loaded and run.</li>
+<li>The HTML visible for the user's initial view of the page has been parsed, so it renders consistently.</li>
+</ol>
+<p>Styles are render blocked by default unless they are added to the document dynamically, via script. Both scripts and dynamically-added styles can be render blocked using the <a href="../../../html/reference/elements/script/index.html#blocking"><code>blocking=&quot;render&quot;</code></a> attribute.</p>
+<p>To ensure that your initial HTML has been parsed and will always render consistently before the transition animation runs, you can use <a href="../../../html/reference/attributes/rel/index.html#expect"><code>&lt;link rel=&quot;expect&quot;&gt;</code></a>. In this element, you include the following attributes:</p>
+<ul>
+<li><code>rel=&quot;expect&quot;</code> to indicate that you want to use this <code>&lt;link&gt;</code> element to render block some HTML on the page.</li>
+<li><code>href=&quot;#element-id&quot;</code> to indicate the ID of the element you want to render block.</li>
+<li><code>blocking=&quot;render&quot;</code> to render block the specified HTML.</li>
+</ul>
+<blockquote>
+<p><strong>Note:</strong>
+In order to block rendering, <code>script</code>, <code>link</code>, and <code>style</code> elements with <code>blocking=&quot;render&quot;</code> must be in the <code>head</code> of the document.</p>
+</blockquote>
+<p>Let's explore what this looks like with an example HTML document:</p>
+<pre><code class="language-html">&lt;!doctype html&gt;
+&lt;html lang=&quot;en&quot;&gt;
+  &lt;head&gt;
+    &lt;!-- This will be render-blocking by default --&gt;
+    &lt;link rel=&quot;stylesheet&quot; href=&quot;style.css&quot; /&gt;
+
+    &lt;!-- Marking critical scripts as render blocking will
+         ensure they're run before the view transition is activated --&gt;
+    &lt;script async src=&quot;layout.js&quot; blocking=&quot;render&quot;&gt;&lt;/script&gt;
+
+    &lt;!-- Use rel=&quot;expect&quot; and blocking=&quot;render&quot; to ensure the
+         #lead-content element is visible and fully parsed before
+         activating the transition --&gt;
+    &lt;link rel=&quot;expect&quot; href=&quot;#lead-content&quot; blocking=&quot;render&quot; /&gt;
+  &lt;/head&gt;
+  &lt;body&gt;
+    &lt;h1&gt;Page title&lt;/h1&gt;
+    &lt;nav&gt;...&lt;/nav&gt;
+    &lt;div id=&quot;lead-content&quot;&gt;
+      &lt;section id=&quot;first-section&quot;&gt;The first section&lt;/section&gt;
+      &lt;section&gt;The second section&lt;/section&gt;
+    &lt;/div&gt;
+  &lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+<p>The result is that document rendering is blocked until the lead content <code>&lt;div&gt;</code> has been parsed, ensuring a consistent view transition.</p>
+<p>You can also specify a <a href="../../../html/reference/elements/link/index.html#media"><code>media</code></a> attribute on <code>&lt;link rel=&quot;expect&quot;&gt;</code> elements. For example, you might want to block rendering on a smaller amount of content when loading the page on a narrow-screen device, than on a wide-screen device. This makes sense — on a mobile, less content will be visible when the page first loads than in the case of a desktop.</p>
+<p>This could be achieved with the following HTML:</p>
+<pre><code class="language-html">&lt;link
+  rel=&quot;expect&quot;
+  href=&quot;#lead-content&quot;
+  blocking=&quot;render&quot;
+  media=&quot;screen and (width &gt; 640px)&quot; /&gt;
+&lt;link
+  rel=&quot;expect&quot;
+  href=&quot;#first-section&quot;
+  blocking=&quot;render&quot;
+  media=&quot;screen and (width &lt;= 640px)&quot; /&gt;
+</code></pre>
+<hr><p class="meta">“Using the View Transition API” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/View_Transition_API/Using/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/View_Transition_API/Using">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

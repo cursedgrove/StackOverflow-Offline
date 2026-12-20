@@ -1,0 +1,142 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Uploading base64 encoded Image to Amazon S3 via Node.js</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/images-and-galleries.html">Images and galleries</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Uploading base64 encoded Image to Amazon S3 via Node.js</h1>
+<p class="meta"><b>154 votes</b> · asked 2011-09-22 by Franz Enzenhofer · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">amazon-s3</span><span class="tag">coffeescript</span> · <a href="https://stackoverflow.com/questions/7511321/uploading-base64-encoded-image-to-amazon-s3-via-node-js">original on Stack Overflow</a></p>
+<p>Yesterday I did a deep night coding session and created a small node.js/JS (well actually CoffeeScript, but CoffeeScript is just JavaScript so lets say JS) app.</p>
+
+<p>what's the goal:</p>
+
+<ol>
+<li>client sends a canvas datauri (png) to server (via socket.io)</li>
+<li>server uploads image to amazon s3</li>
+</ol>
+
+<p>step 1 is done.</p>
+
+<p>the server now has a string a la </p>
+
+<pre><code>data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAADICAYAAACt...
+</code></pre>
+
+<p>my question is: <strong>what are my next steps to "stream"/upload this data to Amazon S3 and create an actual image there?</strong></p>
+
+<p>knox <a href="https://github.com/LearnBoost/knox" rel="noreferrer">https://github.com/LearnBoost/knox</a> seems like an awesome lib to PUT something to S3, <strong>but what I'm missing is the glue between the base64-encoded-image-string and actual upload action</strong>?</p>
+
+<p>Any ideas, pointers and feedback welcome.</p>
+
+<div class="ans acc"><p class="meta"><b>317 votes</b> · ✔ accepted answer · by Divyanshu Das · 2014-09-29 · <a href="https://stackoverflow.com/a/26111627">original</a></p><p>For people who are still struggling with this issue. Here is the approach I used with native aws-sdk <strong>:</strong></p>
+<pre><code>var AWS = require('aws-sdk');
+AWS.config.loadFromPath('./s3_config.json');
+var s3Bucket = new AWS.S3( { params: {Bucket: 'myBucket'} } );
+</code></pre>
+<p>Inside your router method (<code>ContentType</code> should be set to the content type of the image file):</p>
+<pre><code>  var buf = Buffer.from(req.body.imageBinary.replace(/^data:image\/\w+;base64,/, &quot;&quot;),'base64')
+  var data = {
+    Key: req.body.userId, 
+    Body: buf,
+    ContentEncoding: 'base64',
+    ContentType: 'image/jpeg'
+  };
+  s3Bucket.putObject(data, function(err, data){
+      if (err) { 
+        console.log(err);
+        console.log('Error uploading data: ', data); 
+      } else {
+        console.log('successfully uploaded the image!');
+      }
+  });
+</code></pre>
+<p>s3_config.json file <strong>:</strong></p>
+<pre><code>{
+  &quot;accessKeyId&quot;:&quot;xxxxxxxxxxxxxxxx&quot;,
+  &quot;secretAccessKey&quot;:&quot;xxxxxxxxxxxxxx&quot;,
+  &quot;region&quot;:&quot;us-east-1&quot;
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>27 votes</b> · by Harshal Yeole · 2019-11-04 · <a href="https://stackoverflow.com/a/58705029">original</a></p><p>Here's the code from one article I came across, posting below:</p>
+
+<pre><code>const imageUpload = async (base64) =&gt; {
+
+  const AWS = require('aws-sdk');
+
+  const { ACCESS_KEY_ID, SECRET_ACCESS_KEY, AWS_REGION, S3_BUCKET } = process.env;
+
+  AWS.config.setPromisesDependency(require('bluebird'));
+  AWS.config.update({ accessKeyId: ACCESS_KEY_ID, secretAccessKey: SECRET_ACCESS_KEY, region: AWS_REGION });
+
+  const s3 = new AWS.S3();
+
+  const base64Data = new Buffer.from(base64.replace(/^data:image\/\w+;base64,/, ""), 'base64');
+
+  const type = base64.split(';')[0].split('/')[1];
+
+  const userId = 1;
+
+  const params = {
+    Bucket: S3_BUCKET,
+    Key: `${userId}.${type}`, // type is not required
+    Body: base64Data,
+    ACL: 'public-read',
+    ContentEncoding: 'base64', // required
+    ContentType: `image/${type}` // required. Notice the back ticks
+  }
+
+  let location = '';
+  let key = '';
+  try {
+    const { Location, Key } = await s3.upload(params).promise();
+    location = Location;
+    key = Key;
+  } catch (error) {
+  }
+
+  console.log(location, key);
+
+  return location;
+
+}
+
+module.exports = imageUpload;
+</code></pre>
+
+<p>Read more: <a href="http://docs.aws.amazon.com/AWSJavaScriptSDK/latest/AWS/S3.html#upload-property" rel="noreferrer">http://docs.aws.amazon.com/AWSJavaScriptSDK/latest/AWS/S3.html#upload-property</a></p>
+
+<p>Credits: <a href="https://medium.com/@mayneweb/upload-a-base64-image-data-from-nodejs-to-aws-s3-bucket-6c1bd945420f" rel="noreferrer">https://medium.com/@mayneweb/upload-a-base64-image-data-from-nodejs-to-aws-s3-bucket-6c1bd945420f</a></p>
+</div>
+<div class="ans"><p class="meta"><b>20 votes</b> · by Franz Enzenhofer · 2011-09-25 · <a href="https://stackoverflow.com/a/7548264">original</a></p><p>ok, this one is the answer <a href="https://stackoverflow.com/questions/5867534/how-to-save-canvas-data-to-file/5971674#5971674">how to save canvas data to file</a></p>
+
+<p>basically it loos like this in my code</p>
+
+<pre><code>buf = new Buffer(data.dataurl.replace(/^data:image\/\w+;base64,/, ""),'base64')
+
+
+req = knoxClient.put('/images/'+filename, {
+             'Content-Length': buf.length,
+             'Content-Type':'image/png'
+  })
+
+req.on('response', (res) -&gt;
+  if res.statusCode is 200
+      console.log('saved to %s', req.url)
+      socket.emit('upload success', imgurl: req.url)
+  else
+      console.log('error %d', req.statusCode)
+  )
+
+req.end(buf)
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by Ms01 · 2019-06-13 · <a href="https://stackoverflow.com/a/56578194">original</a></p><p>The accepted answer works great but if someone needs to accept any file instead of just images this regexp works great:</p>
+
+<p><code>/^data:.+;base64,/</code></p>
+</div>
+<div class="ans"><p class="meta"><b>-1 votes</b> · by ObiTech Invents · 2022-08-09 · <a href="https://stackoverflow.com/a/73293870">original</a></p><p>For laravel developers this should work</p>
+<p>The <code>$uploadFile</code> is the base64 encoded string you want to upload to S3 server. While the <code>$fileName</code> should contain the file extension e.g: <code>filename.png</code>. make sure this correspond to <code>data:image/{filetype}</code> of the base64 encode.</p>
+<pre class="lang-php prettyprint-override"><code>
+/* upload the file  */
+$path = Storage::putFileAs($uploadfolder, $uploadFile, $fileName, &quot;s3&quot;);
+
+</code></pre>
+<p>make sure to set your .env file property before calling this method</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

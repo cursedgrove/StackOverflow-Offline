@@ -1,0 +1,233 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Generate a Hash from string in Javascript</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Generate a Hash from string in Javascript</h1>
+<p class="meta"><b>1006 votes</b> · asked 2011-09-30 by Freesnöw · <span class="tag">javascript</span><span class="tag">hash</span> · <a href="https://stackoverflow.com/questions/7616461/generate-a-hash-from-string-in-javascript">original on Stack Overflow</a></p>
+<p>I need to convert strings to some form of hash.  Is this possible in JavaScript?</p>
+
+<p>I'm not utilizing a server-side language so I can't do it that way.</p>
+
+<div class="ans acc"><p class="meta"><b>1094 votes</b> · ✔ accepted answer · by esmiralha · 2011-09-30 · <a href="https://stackoverflow.com/a/7616484">original</a></p><p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const generateHash = (string) =&gt; {
+  let hash = 0;
+  for (const char of string) {
+    hash = (hash &lt;&lt; 5) - hash + char.charCodeAt(0);
+    hash |= 0; // Constrain to 32bit integer
+  }
+  return hash;
+};
+
+console.log(generateHash('revenue'))</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>481 votes</b> · by bryc · 2018-09-04 · <a href="https://stackoverflow.com/a/52171480">original</a></p><p>Many of the answers here are the same <code>String.hashCode</code> hash function taken from Java. It dates back to 1981 from Gosling Emacs, is extremely weak, and makes zero sense performance-wise in modern JavaScript. In fact, implementations could be significantly faster by using ES6 <code>Math.imul</code>, but no one took notice. We can do much better than this, at essentially identical performance.</p>
+<p>Here's one I did—<strong>cyrb53</strong>, a simple but high quality 53-bit hash. It's quite fast, provides very good* hash distribution, and because it outputs 53 bits, has significantly lower collision rates compared to <em>any</em> 32-bit hash. Also, you can ignore SA's CC license as it's <a href="https://github.com/bryc/code/blob/master/jshash/experimental/cyrb53.js" rel="nofollow noreferrer">public domain on my GitHub</a>.</p>
+<pre class="lang-js prettyprint-override"><code>const cyrb53 = (str, seed = 0) =&gt; {
+    let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;
+    for(let i = 0, ch; i &lt; str.length; i++) {
+        ch = str.charCodeAt(i);
+        h1 = Math.imul(h1 ^ ch, 2654435761);
+        h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1  = Math.imul(h1 ^ (h1 &gt;&gt;&gt; 16), 2246822507);
+    h1 ^= Math.imul(h2 ^ (h2 &gt;&gt;&gt; 13), 3266489909);
+    h2  = Math.imul(h2 ^ (h2 &gt;&gt;&gt; 16), 2246822507);
+    h2 ^= Math.imul(h1 ^ (h1 &gt;&gt;&gt; 13), 3266489909);
+  
+    return 4294967296 * (2097151 &amp; h2) + (h1 &gt;&gt;&gt; 0);
+};
+
+console.log(`cyrb53('a') -&gt; ${cyrb53('a')}`)
+console.log(`cyrb53('b') -&gt; ${cyrb53('b')}`)
+console.log(`cyrb53('revenge') -&gt; ${cyrb53('revenge')}`)
+console.log(`cyrb53('revenue') -&gt; ${cyrb53('revenue')}`)
+console.log(`cyrb53('revenue', 1) -&gt; ${cyrb53('revenue', 1)}`)
+console.log(`cyrb53('revenue', 2) -&gt; ${cyrb53('revenue', 2)}`)
+console.log(`cyrb53('revenue', 3) -&gt; ${cyrb53('revenue', 3)}`)
+</code></pre>
+<p>*It is roughly similar to the well-known MurmurHash/xxHash algorithms. It uses a combination of multiplication and <a href="https://en.wikipedia.org/wiki/Xorshift" rel="nofollow noreferrer">Xorshift</a> to generate the hash, but not as thorough. As a result it's significantly simpler to implement, but may not pass all tests in SMHasher. This is not a cryptographic hash function, so don't use this for security purposes.</p>
+<p>Like any proper hash, it has a fairly acceptable &quot;avalanche&quot; effect, which basically means small changes in the input have big changes in the output, making the resulting hash appear more 'random':</p>
+<pre class="lang-bash prettyprint-override"><code>&quot;501c2ba782c97901&quot; = cyrb53(&quot;a&quot;)
+&quot;459eda5bc254d2bf&quot; = cyrb53(&quot;b&quot;)
+&quot;fbce64cc3b748385&quot; = cyrb53(&quot;revenge&quot;)
+&quot;fb1d85148d13f93a&quot; = cyrb53(&quot;revenue&quot;)
+</code></pre>
+<p>You can optionally supply a seed (unsigned integer, 32-bit max) for alternate streams of the same input:</p>
+<pre class="lang-bash prettyprint-override"><code>&quot;76fee5e6598ccd5c&quot; = cyrb53(&quot;revenue&quot;, 1)
+&quot;1f672e2831253862&quot; = cyrb53(&quot;revenue&quot;, 2)
+&quot;2b10de31708e6ab7&quot; = cyrb53(&quot;revenue&quot;, 3)
+</code></pre>
+<p>Technically, it is a 64-bit hash, that is, two uncorrelated 32-bit hashes computed in parallel, but JavaScript is limited to 53-bit integers. If convenient, the full 64-bit output can be used by altering the <em>return statement</em> with a hex string or array.</p>
+<pre class="lang-js prettyprint-override"><code>return [h2&gt;&gt;&gt;0, h1&gt;&gt;&gt;0];
+// or
+return (h2&gt;&gt;&gt;0).toString(16).padStart(8,0)+(h1&gt;&gt;&gt;0).toString(16).padStart(8,0);
+// or 
+return 4294967296n * BigInt(h2) + BigInt(h1);
+</code></pre>
+<p>Be aware that constructing hex strings drastically slows down batch processing. The array is much more efficient, but obviously requires two checks instead of one. I also included <code>BigInt</code>, which should be slightly faster than <code>String</code>, but still much slower than <code>Array</code> or <code>Number</code>.</p>
+<hr />
+<p>Just for fun, here's TinySimpleHash, the smallest hash I could come up with that's still 'decent'. It's a 32-bit hash in <strong>79 chars</strong> with better quality mixing than even <a href="https://en.wikipedia.org/wiki/Fowler%E2%80%93Noll%E2%80%93Vo_hash_function" rel="nofollow noreferrer">FNV</a> or <a href="http://www.cse.yorku.ca/~oz/hash.html" rel="nofollow noreferrer">DJB2</a>:</p>
+<pre><code>TSH=s=&gt;{let c,h=9;for(c of s)h=Math.imul(h^c.charCodeAt(),9**9);return h^h&gt;&gt;&gt;9}
+// oldver
+TSH=s=&gt;{for(var i=0,h=9;i&lt;s.length;)h=Math.imul(h^s.charCodeAt(i++),9**9);return h^h&gt;&gt;&gt;9}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>204 votes</b> · by lordvlad · 2013-03-29 · <a href="https://stackoverflow.com/a/15710692">original</a></p><p><strong>EDIT</strong></p>
+<p>based on my jsperf tests, the accepted answer is actually faster: <a href="http://jsperf.app/hashcodelordvlad" rel="nofollow noreferrer">http://jsperf.app/hashcodelordvlad</a></p>
+<p><strong>ORIGINAL</strong></p>
+<p>if anyone is interested, here is an improved ( faster ) version, which will fail on older browsers who lack the <code>reduce</code> array function.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>hashCode = function(s) {
+  return s.split("").reduce(function(a, b) {
+    a = ((a &lt;&lt; 5) - a) + b.charCodeAt(0);
+    return a &amp; a;
+  }, 0);
+}
+ 
+ // testing
+ console.log(hashCode("hello."));
+ console.log(hashCode("this is a text."));
+ console.log(hashCode("Despacito by Luis Fonsi"));</code></pre>
+</div>
+</div>
+</p>
+<p>one-liner arrow function version :</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>hashCode = s =&gt; s.split('').reduce((a,b)=&gt;{a=((a&lt;&lt;5)-a)+b.charCodeAt(0);return a&amp;a},0)
+
+ // testing
+ console.log(hashCode("hello."));
+ console.log(hashCode("this is a text."));
+ console.log(hashCode("Despacito by Luis Fonsi"));</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>143 votes</b> · by mar10 · 2014-03-15 · <a href="https://stackoverflow.com/a/22429679">original</a></p><blockquote>
+<p><strong>Note:</strong> Even with the best 32-bit hash, collisions <em>will</em> occur sooner or later.</p>
+<p>The hash collision probability can be calculated as
+<img src="https://chart.googleapis.com/chart?cht=tx&amp;chl=1%20-%20e%5E%7B%5Cfrac%7B-k%28k-1%29%7D%7B2N%7D%7D" alt="1 - e ^ (-k(k-1) / 2N" />,
+approximated as
+<img src="https://chart.googleapis.com/chart?cht=tx&amp;chl=%5Cfrac%7Bk%5E2%7D%7B2N%7D" alt="k^2 / 2N" />
+(<a href="https://preshing.com/20110504/hash-collision-probabilities/" rel="nofollow noreferrer">see here</a>).
+This may be higher than intuition suggests:<br />
+Assuming a 32-bit hash and k=10,000 items, a collision will occur with a probability of 1.2%.
+For 77,163 samples the probability becomes 50%!
+(<a href="http://davidjohnstone.net/pages/hash-collision-probability" rel="nofollow noreferrer">calculator</a>).<br />
+I suggest a workaround at the bottom.</p>
+</blockquote>
+<p>In an answer to this question
+<a href="https://softwareengineering.stackexchange.com/questions/49550/which-hashing-algorithm-is-best-for-uniqueness-and-speed">Which hashing algorithm is best for uniqueness and speed?</a>,
+Ian Boyd posted a good <a href="https://softwareengineering.stackexchange.com/a/145633">in depth analysis</a>.
+In short (as I interpret it), he comes to the conclusion that <a href="https://en.wikipedia.org/wiki/MurmurHash" rel="nofollow noreferrer">MurmurHash</a> is best, followed by <a href="https://en.wikipedia.org/wiki/Fowler%E2%80%93Noll%E2%80%93Vo_hash_function#FNV-1a_hash" rel="nofollow noreferrer">FNV-1a</a>.<br />
+Java’s <code>String.hashCode()</code> algorithm that esmiralha proposed seems to be a variant of <a href="http://www.cse.yorku.ca/%7Eoz/hash.html" rel="nofollow noreferrer">DJB2</a>.</p>
+<ul>
+<li><a href="https://en.wikipedia.org/wiki/Fowler%E2%80%93Noll%E2%80%93Vo_hash_function#FNV-1a_hash" rel="nofollow noreferrer">FNV-1a</a> has a a better distribution than DJB2, but is slower</li>
+<li><a href="http://www.cse.yorku.ca/%7Eoz/hash.html" rel="nofollow noreferrer">DJB2</a> is faster than FNV-1a, but tends to yield more collisions</li>
+<li><a href="https://en.wikipedia.org/wiki/MurmurHash#MurmurHash3" rel="nofollow noreferrer">MurmurHash3</a> is better and faster than DJB2 and FNV-1a (but the optimized implementation requires more lines of code than FNV and DJB2)</li>
+</ul>
+<p>Some benchmarks with large input strings here: <a href="http://jsperf.app/32-bit-hash" rel="nofollow noreferrer">http://jsperf.app/32-bit-hash</a><br />
+When <em>short</em> input strings are hashed, murmur's performance drops, relative to DJ2B and FNV-1a: <a href="http://jsperf.app/32-bit-hash/3" rel="nofollow noreferrer">http://jsperf.app/32-bit-hash/3</a></p>
+<p><strong>So in general I would recommend murmur3.</strong><br />
+See here for a JavaScript implementation:
+<a href="https://github.com/garycourt/murmurhash-js" rel="nofollow noreferrer">https://github.com/garycourt/murmurhash-js</a></p>
+<p>If input strings are short and performance is more important than distribution quality, use DJB2 (as proposed by the accepted answer by esmiralha).</p>
+<p>If quality and small code size are more important than speed, I use this implementation of FNV-1a (based on <a href="https://gist.github.com/vaiorabbit/5657561" rel="nofollow noreferrer">this code</a>).</p>
+<pre><code>/**
+ * Calculate a 32 bit FNV-1a hash
+ * Found here: https://gist.github.com/vaiorabbit/5657561
+ * Ref.: http://isthe.com/chongo/tech/comp/fnv/
+ *
+ * @param {string} str the input value
+ * @param {boolean} [asString=false] set to true to return the hash value as 
+ *     8-digit hex string instead of an integer
+ * @param {integer} [seed] optionally pass the hash of the previous chunk
+ * @returns {integer | string}
+ */
+function hashFnv32a(str, asString, seed) {
+    /*jshint bitwise:false */
+    var i, l,
+        hval = (seed === undefined) ? 0x811c9dc5 : seed;
+
+    for (i = 0, l = str.length; i &lt; l; i++) {
+        hval ^= str.charCodeAt(i);
+        hval += (hval &lt;&lt; 1) + (hval &lt;&lt; 4) + (hval &lt;&lt; 7) + (hval &lt;&lt; 8) + (hval &lt;&lt; 24);
+    }
+    if( asString ){
+        // Convert to 8 digit hex string
+        return (&quot;0000000&quot; + (hval &gt;&gt;&gt; 0).toString(16)).substr(-8);
+    }
+    return hval &gt;&gt;&gt; 0;
+}
+</code></pre>
+<p><strong>Improve Collision Probability</strong></p>
+<p><a href="https://security.stackexchange.com/a/210049/207588">As explained here</a>, we can extend the hash bit size using this trick:</p>
+<pre class="lang-js prettyprint-override"><code>function hash64(str) {
+    var h1 = hash32(str);  // returns 32 bit (as 8 byte hex string)
+    return h1 + hash32(h1 + str);  // 64 bit (as 16 byte hex string)
+}
+</code></pre>
+<p>Use it with care and don't expect too much though.</p>
+</div>
+<div class="ans"><p class="meta"><b>103 votes</b> · by Deekshith · 2016-01-17 · <a href="https://stackoverflow.com/a/34842797">original</a></p><p>Based on <a href="https://stackoverflow.com/a/7616484/3439460">accepted answer</a> in ES6. Smaller, maintainable and works in modern browsers.</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function hashCode(str) {
+  return str.split('').reduce((prevHash, currVal) =&gt;
+    (((prevHash &lt;&lt; 5) - prevHash) + currVal.charCodeAt(0))|0, 0);
+}
+
+// Test
+console.log("hashCode(\"Hello!\"): ", hashCode('Hello!'));</code></pre>
+</div>
+</div>
+</p>
+
+<p><strong>EDIT (2019-11-04)</strong>:</p>
+
+<p>one-liner arrow function version :</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const hashCode = s =&gt; s.split('').reduce((a,b) =&gt; (((a &lt;&lt; 5) - a) + b.charCodeAt(0))|0, 0)
+
+// test
+console.log(hashCode('Hello!'))</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>69 votes</b> · by Kaiido · 2017-04-12 · <a href="https://stackoverflow.com/a/43383990">original</a></p><p>I'm a bit surprised nobody has talked about the new <a href="https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto" rel="noreferrer">SubtleCrypto API</a> yet.</p>
+<p>To get an hash from a string, you can use the <a href="https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto/digest" rel="noreferrer"><code>subtle.digest</code></a> method :</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function getHash(str, algo = "SHA-256") {
+  let strBuf = new TextEncoder().encode(str);
+  return crypto.subtle.digest(algo, strBuf)
+    .then(hash =&gt; {
+      window.hash = hash;
+      // here hash is an arrayBuffer, 
+      // so we'll connvert it to its hex version
+      let result = '';
+      const view = new DataView(hash);
+      for (let i = 0; i &lt; hash.byteLength; i += 4) {
+        result += ('00000000' + view.getUint32(i).toString(16)).slice(-8);
+      }
+      return result;
+    });
+}
+
+getHash('hello world')
+  .then(hash =&gt; {
+    console.log(hash);
+  });</code></pre>
+</div>
+</div>
+</p>
+</div>
+<p class="meta">Showing 6 of 29 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

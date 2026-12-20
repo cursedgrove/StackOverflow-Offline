@@ -1,0 +1,105 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Using setZoom() after using fitBounds() with Google Maps API V3</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Using setZoom() after using fitBounds() with Google Maps API V3</h1>
+<p class="meta"><b>83 votes</b> · asked 2010-12-23 by Andrew De Andrade · <span class="tag">javascript</span><span class="tag">google-maps</span><span class="tag">google-maps-api-3</span><span class="tag">google-maps-markers</span> · <a href="https://stackoverflow.com/questions/4523023/using-setzoom-after-using-fitbounds-with-google-maps-api-v3">original on Stack Overflow</a></p>
+<p>I'm using fitBounds() to set the zoom level on my map too include all the markers currently displayed. However, when I have only one marker visible, the zoom level is 100% (... which zoom level 20 I think...). However, I don't want it to be that far zoomed in so the user can adjust the position of the marker without having to zoom out. </p>
+
+<p>I have the following code:</p>
+
+<pre><code>var marker = this.map.createMarker(view.latlng, this.markerNumber);
+this.map.bounds.extend(view.latlng);
+this.map.map.setCenter(this.map.bounds.getCenter());
+this.map.map.fitBounds(this.map.bounds);
+if (this.markerNumber === 1) {
+  this.map.map.setZoom(16);
+}
+this.markerNumber++;
+</code></pre>
+
+<p>where this.map.bounds was previously defined as:</p>
+
+<pre><code>this.map.bounds = new google.maps.LatLngBounds();
+</code></pre>
+
+<p>However, the problem I am having is that the line <code>this.map.map.setZoom(16);</code> doesn't work if I use <code>this.map.map.fitBounds(this.map.bounds);</code>, however, I know that line of code is correct because when I comment out the fitBound() line, the setZoom() magically starts functioning.</p>
+
+<p>Any ideas how I resolve this? I'm thinking of setting a maxZoom level as an alternative if I can't get this working.</p>
+
+<div class="ans acc"><p class="meta"><b>117 votes</b> · ✔ accepted answer · by Herman Schaaf · 2011-01-16 · <a href="https://stackoverflow.com/a/4709017">original</a></p><p>Alright, I've figured it out. Apparently, the fitbounds() happens asynchronously, so you have to wait for a <code>bounds_changed</code> event before setting zoom works.</p>
+
+<pre><code>map = this.map.map;
+
+map.fitBounds(this.map.bounds);
+zoomChangeBoundsListener = 
+    google.maps.event.addListenerOnce(map, 'bounds_changed', function(event) {
+        if (this.getZoom()){
+            this.setZoom(16);
+        }
+});
+setTimeout(function(){google.maps.event.removeListener(zoomChangeBoundsListener)}, 2000);
+</code></pre>
+
+<p><strong>Update</strong>: See @Nequin's answer using <code>addListenerOnce</code> for a better solution that doesn't require a timeout.</p>
+</div>
+<div class="ans"><p class="meta"><b>111 votes</b> · by Nequin · 2012-08-15 · <a href="https://stackoverflow.com/a/11976581">original</a></p><pre><code>google.maps.event.addListenerOnce(yourMap, 'bounds_changed', function(event) {
+  if (this.getZoom() &gt; 15) {
+    this.setZoom(15);
+  }
+});
+</code></pre>
+
+<p>This solution works better… instead of waiting on timeout to remove listener. Call this directly before using <code>fitBounds</code> (I believe calling after will work as well).</p>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by Emery Lapinski · 2013-10-03 · <a href="https://stackoverflow.com/a/19164261">original</a></p><p>I found the additional zoom to be a little jarring. If you set the maxZoom option before calling fitBounds (and then unset it in the callback) you can avoid it:</p>
+
+<pre><code>map.setOptions({
+    maxZoom: 10
+});
+
+map.setCenter(new google.maps.LatLng(-89, -179)); // make sure it changes so the idle listener gets called back
+
+map.fitBounds(bounds);
+
+var listener = google.maps.event.addListenerOnce(map, "idle", function()
+{
+    map.setOptions({
+        maxZoom: 999
+    });
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Vishwanath · 2010-12-24 · <a href="https://stackoverflow.com/a/4526967">original</a></p><p>I have simple and dirty solution.<br>
+Use If else ...  </p>
+
+<pre><code>var marker = this.map.createMarker(view.latlng, this.markerNumber);
+this.map.bounds.extend(view.latlng);
+this.map.map.setCenter(this.map.bounds.getCenter()); 
+if (this.markerNumber === 1) {
+  this.map.map.setZoom(16);
+} else {
+   this.map.map.fitBounds(this.map.bounds);
+}       
+this.markerNumber++;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Mirek Komárek · 2012-02-22 · <a href="https://stackoverflow.com/a/9392764">original</a></p><p>I just added one line to the function <code>addBounds(position)</code> and it fixed it, as the following shows:</p>
+
+<pre><code>    addBounds: function(position) {
+        this.get('bounds', new google.maps.LatLngBounds()).extend(this._latLng(position));
+        this.get('map').fitBounds(this.get('bounds'));
+        this.get('map').setZoom(16);//line added
+        return this;
+    },
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by horace · 2018-03-23 · <a href="https://stackoverflow.com/a/49456966">original</a></p><p>All the solutions with event listeners didn't work for me (this.getZoom() always is undefined in the callback and this.setZoom() has no effect).</p>
+
+<p>I came up with this solution which worked nicely:</p>
+
+<pre><code>function set_zoom() {
+    if(map.getZoom()) {map.setZoom(map.getZoom() - 1);}
+    else {setTimeout(set_zoom, 5);}
+}
+setTimeout(set_zoom, 5);
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

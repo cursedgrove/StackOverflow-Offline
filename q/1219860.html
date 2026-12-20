@@ -1,0 +1,182 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HTML-encoding lost when attribute read from input field</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/forms-and-buttons.html">Forms and buttons</a> · <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>HTML-encoding lost when attribute read from input field</h1>
+<p class="meta"><b>774 votes</b> · asked 2009-08-02 by AJM · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">html</span><span class="tag">escaping</span><span class="tag">html-escape-characters</span> · <a href="https://stackoverflow.com/questions/1219860/html-encoding-lost-when-attribute-read-from-input-field">original on Stack Overflow</a></p>
+<p>I’m using JavaScript to pull a value out from a hidden field and display it in a textbox. The value in the hidden field is encoded.</p>
+
+<p>For example,</p>
+
+<pre class="lang-html prettyprint-override"><code>&lt;input id='hiddenId' type='hidden' value='chalk &amp;amp; cheese' /&gt;
+</code></pre>
+
+<p>gets pulled into</p>
+
+<pre class="lang-html prettyprint-override"><code>&lt;input type='text' value='chalk &amp;amp; cheese' /&gt;
+</code></pre>
+
+<p>via some jQuery to get the value from the hidden field (it’s at this point that I lose the encoding):</p>
+
+<pre class="lang-js prettyprint-override"><code>$('#hiddenId').attr('value')
+</code></pre>
+
+<p>The problem is that when I read <code>chalk &amp;amp; cheese</code> from the hidden field, JavaScript seems to lose the encoding. I do not want the value to be <code>chalk &amp; cheese</code>. I want the literal <code>amp;</code> to be retained.</p>
+
+<p>Is there a JavaScript library or a jQuery method that will HTML-encode a string?</p>
+
+<div class="ans acc"><p class="meta"><b>1074 votes</b> · ✔ accepted answer · by Christian C. Salvadó · 2009-08-02 · <a href="https://stackoverflow.com/a/1219983">original</a></p><p><strong>EDIT:</strong> This answer was posted a long ago, and the <code>htmlDecode</code> function introduced a XSS vulnerability. It has been modified changing the temporary element from a <code>div</code> to a <code>textarea</code> reducing the XSS chance. But nowadays, I would encourage you to use the DOMParser API as suggested in <a href="https://stackoverflow.com/a/34064434/5445">other anwswer</a>.</p>
+
+<hr>
+
+<p>I use these functions:</p>
+
+<pre><code>function htmlEncode(value){
+  // Create a in-memory element, set its inner text (which is automatically encoded)
+  // Then grab the encoded contents back out. The element never exists on the DOM.
+  return $('&lt;textarea/&gt;').text(value).html();
+}
+
+function htmlDecode(value){
+  return $('&lt;textarea/&gt;').html(value).text();
+}
+</code></pre>
+
+<p>Basically a textarea element is created in memory, but it is never appended to the document.</p>
+
+<p>On the <code>htmlEncode</code> function I set the <code>innerText</code> of the element, and retrieve the encoded <code>innerHTML</code>; on the <code>htmlDecode</code> function I set the <code>innerHTML</code> value of the element and the <code>innerText</code> is retrieved.</p>
+
+<p>Check a running example <a href="http://jsbin.com/ejuru" rel="noreferrer">here</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>565 votes</b> · by Anentropic · 2011-08-19 · <a href="https://stackoverflow.com/a/7124052">original</a></p><p>The jQuery trick doesn't encode quote marks and in IE it will strip your whitespace.</p>
+
+<p>Based on the <strong>escape</strong> templatetag in Django, which I guess is heavily used/tested already, I made this function which does what's needed.</p>
+
+<p>It's arguably simpler (and possibly faster) than any of the workarounds for the whitespace-stripping issue - and it encodes quote marks, which is essential if you're going to use the result inside an attribute value for example.</p>
+
+<pre><code>function htmlEscape(str) {
+    return str
+        .replace(/&amp;/g, '&amp;amp;')
+        .replace(/"/g, '&amp;quot;')
+        .replace(/'/g, '&amp;#39;')
+        .replace(/&lt;/g, '&amp;lt;')
+        .replace(/&gt;/g, '&amp;gt;');
+}
+
+// I needed the opposite function today, so adding here too:
+function htmlUnescape(str){
+    return str
+        .replace(/&amp;quot;/g, '"')
+        .replace(/&amp;#39;/g, "'")
+        .replace(/&amp;lt;/g, '&lt;')
+        .replace(/&amp;gt;/g, '&gt;')
+        .replace(/&amp;amp;/g, '&amp;');
+}
+</code></pre>
+
+<p><strong>Update 2013-06-17:</strong><br>
+In the search for the fastest escaping I have found this implementation of a <code>replaceAll</code> method:<br>
+<a href="http://dumpsite.com/forum/index.php?topic=4.msg29#msg29" rel="noreferrer">http://dumpsite.com/forum/index.php?topic=4.msg29#msg29</a><br>
+(also referenced here: <a href="2116558.html">Fastest method to replace all instances of a character in a string</a>)<br>
+Some performance results here:<br>
+<a href="http://jsperf.com/htmlencoderegex/25" rel="noreferrer">http://jsperf.com/htmlencoderegex/25</a></p>
+
+<p>It gives identical result string to the builtin <code>replace</code> chains above. I'd be very happy if someone could explain why it's faster!?</p>
+
+<p><strong>Update 2015-03-04:</strong><br>
+I just noticed that AngularJS are using exactly the method above:<br>
+<a href="https://github.com/angular/angular.js/blob/v1.3.14/src/ngSanitize/sanitize.js#L435" rel="noreferrer">https://github.com/angular/angular.js/blob/v1.3.14/src/ngSanitize/sanitize.js#L435</a></p>
+
+<p>They add a couple of refinements - they appear to be handling an <a href="http://en.wikipedia.org/wiki/UTF-8#Invalid_code_points" rel="noreferrer">obscure Unicode issue</a> as well as converting all non-alphanumeric characters to entities. I was under the impression the latter was not necessary as long as you have an UTF8 charset specified for your document.</p>
+
+<p>I will note that (4 years later) Django still does not do either of these things, so I'm not sure how important they are:<br>
+<a href="https://github.com/django/django/blob/1.8b1/django/utils/html.py#L44" rel="noreferrer">https://github.com/django/django/blob/1.8b1/django/utils/html.py#L44</a></p>
+
+<p><strong>Update 2016-04-06:</strong><br>
+You may also wish to escape forward-slash <code>/</code>. This is not required for correct HTML encoding, however it is <a href="https://www.owasp.org/index.php/XSS_(Cross_Site_Scripting)_Prevention_Cheat_Sheet#RULE_.231_-_HTML_Escape_Before_Inserting_Untrusted_Data_into_HTML_Element_Content" rel="noreferrer">recommended by OWASP</a> as an anti-XSS safety measure. (thanks to @JNF for suggesting this in comments)</p>
+
+<pre><code>        .replace(/\//g, '&amp;#x2F;');
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>83 votes</b> · by ThinkingStiff · 2013-03-11 · <a href="https://stackoverflow.com/a/15348311">original</a></p><p>Here's a non-jQuery version that is considerably faster than both the jQuery <code>.html()</code> version and the <code>.replace()</code> version. This preserves all whitespace, but like the jQuery version, doesn't handle quotes.</p>
+
+<pre class="lang-js prettyprint-override"><code>function htmlEncode( html ) {
+    return document.createElement( 'a' ).appendChild( 
+        document.createTextNode( html ) ).parentNode.innerHTML;
+};
+</code></pre>
+
+<p><strong>Speed:</strong> <a href="http://jsperf.com/htmlencoderegex/17">http://jsperf.com/htmlencoderegex/17</a></p>
+
+<blockquote>
+  <p><img src="https://i.sstatic.net/NAner.png" alt="speed test"></p>
+</blockquote>
+
+<p><strong>Demo:</strong> <sub><sub><sub><a href="http://jsfiddle.net/ThinkingStiff/FSaU2/"><img src="https://i.sstatic.net/NI3c4.png" alt="jsFiddle"></a></sub></sub></sub></p>
+
+<h3>Output:</h3>
+
+<p><img src="https://i.sstatic.net/zE07Z.png" alt="output"></p>
+
+<h3>Script:</h3>
+
+<pre class="lang-js prettyprint-override"><code>function htmlEncode( html ) {
+    return document.createElement( 'a' ).appendChild( 
+        document.createTextNode( html ) ).parentNode.innerHTML;
+};
+
+function htmlDecode( html ) {
+    var a = document.createElement( 'a' ); a.innerHTML = html;
+    return a.textContent;
+};
+
+document.getElementById( 'text' ).value = htmlEncode( document.getElementById( 'hidden' ).value );
+
+//sanity check
+var html = '&lt;div&gt;   &amp;amp; hello&lt;/div&gt;';
+document.getElementById( 'same' ).textContent = 
+      'html === htmlDecode( htmlEncode( html ) ): ' 
+    + ( html === htmlDecode( htmlEncode( html ) ) );
+</code></pre>
+
+<h3>HTML:</h3>
+
+<pre class="lang-html prettyprint-override"><code>&lt;input id="hidden" type="hidden" value="chalk    &amp;amp; cheese" /&gt;
+&lt;input id="text" value="" /&gt;
+&lt;div id="same"&gt;&lt;/div&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>32 votes</b> · by boca · 2010-10-26 · <a href="https://stackoverflow.com/a/4025774">original</a></p><p>I know this is an old one, but I wanted to post a variation of <a href="https://stackoverflow.com/a/1219983/578288">the accepted answer</a> that will work in IE without removing lines:</p>
+
+<pre class="lang-js prettyprint-override"><code>function multiLineHtmlEncode(value) {
+    var lines = value.split(/\r\n|\r|\n/);
+    for (var i = 0; i &lt; lines.length; i++) {
+        lines[i] = htmlEncode(lines[i]);
+    }
+    return lines.join('\r\n');
+}
+
+function htmlEncode(value) {
+    return $('&lt;div/&gt;').text(value).html();
+} 
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>29 votes</b> · by TJ VanToll · 2014-01-10 · <a href="https://stackoverflow.com/a/21047597">original</a></p><p><a href="http://underscorejs.org/" rel="noreferrer">Underscore</a> provides <a href="http://underscorejs.org/#escape" rel="noreferrer"><code>_.escape()</code></a> and <a href="http://underscorejs.org/#unescape" rel="noreferrer"><code>_.unescape()</code></a> methods that do this.</p>
+
+<pre><code>&gt; _.unescape( "chalk &amp;amp; cheese" );
+  "chalk &amp; cheese"
+
+&gt; _.escape( "chalk &amp; cheese" );
+  "chalk &amp;amp; cheese"
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by tdog · 2013-10-12 · <a href="https://stackoverflow.com/a/19339260">original</a></p><p>For those who prefer plain javascript, here is the method I have used successfully:</p>
+
+<pre><code>function escapeHTML (str)
+{
+    var div = document.createElement('div');
+    var text = document.createTextNode(str);
+    div.appendChild(text);
+    return div.innerHTML;
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 26 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,192 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sending message to a specific connected users using webSocket?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>Sending message to a specific connected users using webSocket?</h1>
+<p class="meta"><b>108 votes</b> · asked 2013-04-29 by Royi Namir · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">node.js</span><span class="tag">websocket</span> · <a href="https://stackoverflow.com/questions/16280747/sending-message-to-a-specific-connected-users-using-websocket">original on Stack Overflow</a></p>
+<p>I wrote a code for broadcasting a message to <em>all</em> users:</p>
+<pre><code>// websocket and http servers
+var webSocketServer = require('websocket').server;
+
+...
+...
+var clients = [ ];
+
+var server = http.createServer(function(request, response) {
+    // Not important for us. We're writing WebSocket server, not HTTP server
+});
+server.listen(webSocketsServerPort, function() {
+  ...
+});
+
+var wsServer = new webSocketServer({
+    // WebSocket server is tied to a HTTP server. 
+    httpServer: server
+});
+
+// This callback function is called every time someone
+// tries to connect to the WebSocket server
+wsServer.on('request', function(request) {
+...
+var connection = request.accept(null, request.origin); 
+var index = clients.push(connection) - 1;
+...
+</code></pre>
+<p>Please notice:</p>
+<ul>
+<li>I don't have any user reference but only a connection .</li>
+<li>All users connection are stored in an <code>array</code>.</li>
+</ul>
+<p><strong>Goal</strong>: Let's say that the Node.js server wants to send a message to a specific client (John). How would the NodeJs server know which connection John has? The Node.js server doesn't even know John. all it sees is the connections.</p>
+<p>So, I believe that now, I shouldn't store users only by their connection, instead, I need to store an object, which will contain the <code>userId</code> and the <code>connection</code> object.</p>
+<p><strong>Idea:</strong></p>
+<ul>
+<li><p>When the page finishes loading (DOM ready) - establish a connection to the Node.js server.</p>
+</li>
+<li><p>When the Node.js server accept a connection - generate a unique string and send it to the client browser. Store the user connection and the unique string in an object. e.g. <code>{UserID:&quot;6&quot;, value: {connectionObject}}</code></p>
+</li>
+<li><p>At client side, when this message arrives - store it in a hidden field or cookie. (for future requests to the NodeJs server )</p>
+</li>
+</ul>
+<hr />
+<p>When the server wants to send a message to John:</p>
+<ul>
+<li><p>Find john's UserID in the dictionary and send a message by the corresponding connection.</p>
+</li>
+<li><p>please notice there is no asp.net server code invloced here (in the message mechanism). only NodeJs .*</p>
+</li>
+</ul>
+<p><strong>Question:</strong></p>
+<p>Is this the right way to go?</p>
+
+<div class="ans acc"><p class="meta"><b>104 votes</b> · ✔ accepted answer · by freakish · 2013-05-01 · <a href="https://stackoverflow.com/a/16320011">original</a></p><p>This is not only the right way to go, but the only way. Basically each connection needs a unique ID. Otherwise you won't be able to identify them, it's as simple as that.</p>
+
+<p>Now how you will represent it it's a different thing. Making an object with <code>id</code> and <code>connection</code> properties is a good way to do that ( I would definitely go for it ). You could also attach the <code>id</code> directly to connection object.</p>
+
+<p>Also remember that if you want communication between users, then you have to send target user's ID as well, i.e. when user A wants to send a message to user B, then obviously A has to know the ID of B.</p>
+</div>
+<div class="ans"><p class="meta"><b>58 votes</b> · by ma11hew28 · 2013-10-19 · <a href="https://stackoverflow.com/a/19469286">original</a></p><p>Here's a simple chat server private/direct messaging.</p>
+
+<p><code>package.json</code></p>
+
+<pre><code>{
+  "name": "chat-server",
+  "version": "0.0.1",
+  "description": "WebSocket chat server",
+  "dependencies": {
+    "ws": "0.4.x"
+  }
+}
+</code></pre>
+
+<p><code>server.js</code></p>
+
+<pre><code>var webSocketServer = new (require('ws')).Server({port: (process.env.PORT || 5000)}),
+    webSockets = {} // userID: webSocket
+
+// CONNECT /:userID
+// wscat -c ws://localhost:5000/1
+webSocketServer.on('connection', function (webSocket) {
+  var userID = parseInt(webSocket.upgradeReq.url.substr(1), 10)
+  webSockets[userID] = webSocket
+  console.log('connected: ' + userID + ' in ' + Object.getOwnPropertyNames(webSockets))
+
+  // Forward Message
+  //
+  // Receive               Example
+  // [toUserID, text]      [2, "Hello, World!"]
+  //
+  // Send                  Example
+  // [fromUserID, text]    [1, "Hello, World!"]
+  webSocket.on('message', function(message) {
+    console.log('received from ' + userID + ': ' + message)
+    var messageArray = JSON.parse(message)
+    var toUserWebSocket = webSockets[messageArray[0]]
+    if (toUserWebSocket) {
+      console.log('sent to ' + messageArray[0] + ': ' + JSON.stringify(messageArray))
+      messageArray[0] = userID
+      toUserWebSocket.send(JSON.stringify(messageArray))
+    }
+  })
+
+  webSocket.on('close', function () {
+    delete webSockets[userID]
+    console.log('deleted: ' + userID)
+  })
+})
+</code></pre>
+
+<h3>Instructions</h3>
+
+<p>To test it out, run <code>npm install</code> to install <a href="https://github.com/einaros/ws" rel="noreferrer"><code>ws</code></a>. Then, to start the chat server, run <code>node server.js</code> (or <code>npm start</code>) in one Terminal tab. Then, in another Terminal tab, run <code>wscat -c ws://localhost:5000/1</code>, where <code>1</code> is the connecting user's user ID. Then, in a third Terminal tab, run <code>wscat -c ws://localhost:5000/2</code>, and then, to send a message from user <code>2</code> to <code>1</code>, enter <code>["1", "Hello, World!"]</code>.</p>
+
+<h3>Shortcomings</h3>
+
+<p>This chat server is very simple.</p>
+
+<ul>
+<li><p>Persistence</p>
+
+<p>It doesn't store messages to a database, such as PostgreSQL. So, the user you're sending a message to must be connected to the server to receive it. Otherwise, the message is lost.</p></li>
+<li><p>Security</p>
+
+<p>It is insecure.</p>
+
+<ul>
+<li><p>If I know the server's URL and Alice's user ID, then I can impersonate Alice, ie, connect to the server as her, allowing me to receive her new incoming messages and send messages from her to any user whose user ID I also know. To make it more secure, modify the server to accept your access token (instead of your user ID) when connecting. Then, the server can get your user ID from your access token and authenticate you.</p></li>
+<li><p>I'm not sure if it supports a WebSocket Secure (<code>wss://</code>) connection since I've only tested it on <code>localhost</code>, and I'm not sure how to connect securely from <code>localhost</code>.</p></li>
+</ul></li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by Dylandy · 2019-10-04 · <a href="https://stackoverflow.com/a/58232571">original</a></p><p>For people using <code>ws</code> version 3 or above. If you want to use the answer provided by <a href="https://stackoverflow.com/users/242933/ma11hew28">@ma11hew28</a>, simply change this block as following.</p>
+<pre class="lang-js prettyprint-override"><code>webSocketServer.on('connection', function (webSocket) {
+  var userID = parseInt(webSocket.upgradeReq.url.substr(1), 10)
+</code></pre>
+<pre class="lang-js prettyprint-override"><code>webSocketServer.on('connection', function (webSocket, req) {
+  var userID = parseInt(req.url.substr(1), 10)
+</code></pre>
+<p><code>ws</code> package has moved <code>upgradeReq</code> to request object and you can check the following link for further detail.</p>
+<p>Reference: <a href="https://github.com/websockets/ws/issues/1114" rel="noreferrer">https://github.com/websockets/ws/issues/1114</a></p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by tashi · 2015-07-28 · <a href="https://stackoverflow.com/a/31672480">original</a></p><p>I would like to share what I have done. Hope it doesn't waste your time.</p>
+
+<p>I created database table holding field ID, IP, username, logintime and logouttime. When a user logs in logintime will be currect unixtimestamp unix. And when connection is started in websocket database checks for largest logintime. It will be come user logged in. </p>
+
+<p>And for when user logs out it will store currect logouttime. The user will become who left the app.</p>
+
+<p>Whenever there is new message, Websocket ID and IP are compared and related username will be displayed. Following are sample code...</p>
+
+<pre><code>// when a client connects
+function wsOnOpen($clientID) {
+      global $Server;
+      $ip = long2ip( $Server-&gt;wsClients[$clientID][6] );
+
+      require_once('config.php');
+      require_once CLASSES . 'class.db.php';
+      require_once CLASSES . 'class.log.php';
+
+      $db = new database();
+      $loga = new log($db);
+
+      //Getting the last login person time and username
+      $conditions = "WHERE which = 'login' ORDER BY id DESC LIMIT 0, 1";
+      $logs = $loga-&gt;get_logs($conditions);
+      foreach($logs as $rows) {
+
+              $destination = $rows["user"];
+              $idh = md5("$rows[user]".md5($rows["time"]));
+
+              if ( $clientID &gt; $rows["what"]) {
+                      $conditions = "ip = '$ip', clientID = '$clientID'  
+
+                      WHERE logintime = '$rows[time]'";
+                      $loga-&gt;update_log($conditions);
+             }
+      }
+      ...//rest of the things
+} 
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by wolf354 · 2019-06-12 · <a href="https://stackoverflow.com/a/56561362">original</a></p><p>interesting post (similar to what I am doing). 
+We are making an API (in C#) to connect dispensers with WebSockets, for each dispenser we create a ConcurrentDictionary that stores the WebSocket and the DispenserId making it easy for each Dispenser to create a WebSocket and use it afterwards without thread problems (invoking specific functions on the WebSocket like GetSettings or RequestTicket).
+The difference for you example is the use of ConcurrentDictionary instead of an array to isolate each element (never attempted to do such in javascript).
+Best regards,</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

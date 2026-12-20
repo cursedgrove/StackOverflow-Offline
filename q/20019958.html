@@ -1,0 +1,330 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chrome Extension how to send data from content script to popup.html</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/popups-and-modals.html">Popups and modals</a> · <a href="../html.html">HTML</a></p>
+<h1>Chrome Extension how to send data from content script to popup.html</h1>
+<p class="meta"><b>131 votes</b> · asked 2013-11-16 by Sumair Baloch · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">html</span><span class="tag">google-chrome</span><span class="tag">google-chrome-extension</span> · <a href="https://stackoverflow.com/questions/20019958/chrome-extension-how-to-send-data-from-content-script-to-popup-html">original on Stack Overflow</a></p>
+<p>I know this this has been asked in numerous posts but honestly I don't get them. I am new to JavaScript, Chrome Extensions and everything and I have this class assignment.
+So I need to make a plugin that would count DOM objects on any given page using Cross Domain Requests. 
+I've been able to achieve this so far using Chrome Extension API's. 
+Now the problem is I need to show the data on my popup.html page from the contentScript.js file. 
+I don't know how to do that I've tried reading the documentation but messaging in chrome I just can't understand what to do. </p>
+
+<p>following is the code so far. </p>
+
+<p>manifest.json</p>
+
+<pre><code>{
+"manifest_version":2,
+
+"name":"Dom Reader",
+"description":"Counts Dom Objects",
+"version":"1.0",
+
+"page_action": {
+    "default_icon":"icon.png",
+    "default_title":"Dom Reader",
+    "default_popup":"popup.html"
+},
+
+"background":{
+    "scripts":["eventPage.js"],
+    "persistent":false
+},
+
+"content_scripts":[
+    {
+        "matches":["http://pluralsight.com/training/Courses/*", "http://pluralsight.com/training/Authors/Details/*",                                          "https://www.youtube.com/user/*", "https://sites.google.com/site/*", "http://127.0.0.1:3667/popup.html"],
+        "js":["domReader_cs.js","jquery-1.10.2.js"]
+        //"css":["pluralsight_cs.css"]
+    }
+],
+
+"permissions":[
+    "tabs",
+    "http://pluralsight.com/*",
+    "http://youtube.com/*",
+    "https://sites.google.com/*",
+    "http://127.0.0.1:3667/*"
+]
+</code></pre>
+
+<p>popup.html</p>
+
+<pre><code>&lt;!doctype html&gt;
+&lt;html&gt;
+
+    &lt;title&gt; Dom Reader &lt;/title&gt;    
+    &lt;script src="jquery-1.10.2.js" type="text/javascript"&gt;&lt;/script&gt;
+    &lt;script src="popup.js" type="text/javascript"&gt;&lt;/script&gt;
+
+&lt;body&gt;
+    &lt;H1&gt; Dom Reader &lt;/H1&gt;
+    &lt;input type="submit" id="readDom" value="Read DOM Objects" /&gt;
+
+   &lt;div id="domInfo"&gt;
+
+    &lt;/div&gt;
+&lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+
+<p>eventPage.js</p>
+
+<pre><code>var value1,value2,value3;
+
+chrome.runtime.onMessage.addListener(function (request, sender, sendResponse) {
+if (request.action == "show") {
+    chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
+        chrome.pageAction.show(tabs[0].id);
+    });
+}
+
+value1 = request.tElements;
+});
+</code></pre>
+
+<p>popup.js</p>
+
+<pre><code>$(function (){
+$('#readDom').click(function(){
+chrome.tabs.query({active: true, currentWindow: true}, function (tabs){
+    chrome.tabs.sendMessage(tabs[0].id, {action: "readDom"});
+
+ });
+});
+});
+</code></pre>
+
+<p>contentScript</p>
+
+<pre><code>var totalElements;
+var inputFields;
+var buttonElement;
+
+chrome.runtime.onMessage.addListener(function (request, sender, sendResponse){
+if(request.action == "readDom"){
+
+    totalElements = $("*").length;
+    inputFields = $("input").length;
+    buttonElement = $("button").length;
+
+
+}
+})
+
+chrome.runtime.sendMessage({ 
+action: "show", 
+tElements: totalElements, 
+Ifields: inputFields, 
+bElements: buttonElement 
+
+});
+</code></pre>
+
+<p>Any help would be appreciated and please avoid any noobness I did :) </p>
+
+<div class="ans acc"><p class="meta"><b>217 votes</b> · ✔ accepted answer · by gkalpak · 2013-11-16 · <a href="https://stackoverflow.com/a/20023723">original</a></p><p>Although you are definitely in the right direction (and actually pretty close to the end), there are several (imo) bad practises in your code (e.g. injecting a whole library (jquery) for such a trivial task, declaring unnecessary permissions, making superflous calls to API methods etc).<br />
+I did not test your code myself, but from a quick overview I believe that correcting the following could result in a working solution (although not very close to optimal):</p>
+<ol>
+<li>In <strong>manifest.json</strong>: Change the order of the content scripts, putting jquery first. According to <strong><a href="http://developer.chrome.com/extensions/content_scripts.html" rel="noreferrer">the relevant docs</a></strong>:</li>
+</ol>
+<blockquote>
+<p>&quot;js&quot; [...] The list of JavaScript files to be injected into matching pages. These are injected <strong>in the order they appear</strong> in this array.</p>
+</blockquote>
+<p><sub>(emphasis mine)</sub></p>
+<ol start="2">
+<li>In <strong>contentscript.js</strong>: Move the <strong>chrome.runtime.sendMessage({...})</strong> block <strong>inside</strong> the <code>onMessage</code> listener callback.</li>
+</ol>
+<hr />
+<p>That said, here is my proposed approach:</p>
+<h3>Control flow:</h3>
+<ol>
+<li>A content script is injected into each page matching some criteria.</li>
+<li>Once injected, the content scripts send a message to the event page (a.k.a. non-persistent background page) and the event page attaches a page-action to the tab.</li>
+<li>As soon as the page-action popup is loaded, it sends a message to the content script, asking for the info it needs.</li>
+<li>The content script processes the request, and responds so the page-action popup can display the info.</li>
+</ol>
+<hr />
+<h3>Directory structure:</h3>
+<pre><code>          root-directory/
+           |__img
+               |__icon19.png
+               |__icon38.png
+           |__manifest.json
+           |__background.js
+           |__content.js
+           |__popup.js
+           |__popup.html
+</code></pre>
+<hr />
+<h3>manifest.json:</h3>
+<pre><code>{
+  &quot;manifest_version&quot;: 2,
+  &quot;name&quot;: &quot;Test Extension&quot;,
+  &quot;version&quot;: &quot;0.0&quot;,
+  &quot;offline_enabled&quot;: true,
+
+  &quot;background&quot;: {
+    &quot;persistent&quot;: false,
+    &quot;scripts&quot;: [&quot;background.js&quot;]
+  },
+
+  &quot;content_scripts&quot;: [{
+    &quot;matches&quot;: [&quot;*://*.stackoverflow.com/*&quot;],
+    &quot;js&quot;: [&quot;content.js&quot;],
+    &quot;run_at&quot;: &quot;document_idle&quot;,
+    &quot;all_frames&quot;: false
+  }],
+
+  &quot;page_action&quot;: {
+    &quot;default_title&quot;: &quot;Test Extension&quot;,
+    //&quot;default_icon&quot;: {
+    //  &quot;19&quot;: &quot;img/icon19.png&quot;,
+    //  &quot;38&quot;: &quot;img/icon38.png&quot;
+    //},
+    &quot;default_popup&quot;: &quot;popup.html&quot;
+  }
+
+  // No special permissions required...
+  //&quot;permissions&quot;: []
+}
+</code></pre>
+<hr />
+<h3>background.js:</h3>
+<pre><code>chrome.runtime.onMessage.addListener((msg, sender) =&gt; {
+  // First, validate the message's structure.
+  if ((msg.from === 'content') &amp;&amp; (msg.subject === 'showPageAction')) {
+    // Enable the page-action for the requesting tab.
+    chrome.pageAction.show(sender.tab.id);
+  }
+});
+</code></pre>
+<hr />
+<h3>content.js:</h3>
+<pre><code>// Inform the background page that 
+// this tab should have a page-action.
+chrome.runtime.sendMessage({
+  from: 'content',
+  subject: 'showPageAction',
+});
+
+// Listen for messages from the popup.
+chrome.runtime.onMessage.addListener((msg, sender, response) =&gt; {
+  // First, validate the message's structure.
+  if ((msg.from === 'popup') &amp;&amp; (msg.subject === 'DOMInfo')) {
+    // Collect the necessary data. 
+    // (For your specific requirements `document.querySelectorAll(...)`
+    //  should be equivalent to jquery's `$(...)`.)
+    var domInfo = {
+      total: document.querySelectorAll('*').length,
+      inputs: document.querySelectorAll('input').length,
+      buttons: document.querySelectorAll('button').length,
+    };
+
+    // Directly respond to the sender (popup), 
+    // through the specified callback.
+    response(domInfo);
+  }
+});
+</code></pre>
+<hr />
+<h3>popup.js:</h3>
+<pre><code>// Update the relevant fields with the new data.
+const setDOMInfo = info =&gt; {
+  document.getElementById('total').textContent = info.total;
+  document.getElementById('inputs').textContent = info.inputs;
+  document.getElementById('buttons').textContent = info.buttons;
+};
+
+// Once the DOM is ready...
+window.addEventListener('DOMContentLoaded', () =&gt; {
+  // ...query for the active tab...
+  chrome.tabs.query({
+    active: true,
+    currentWindow: true
+  }, tabs =&gt; {
+    // ...and send a request for the DOM info...
+    chrome.tabs.sendMessage(
+        tabs[0].id,
+        {from: 'popup', subject: 'DOMInfo'},
+        // ...also specifying a callback to be called 
+        //    from the receiving end (content script).
+        setDOMInfo);
+  });
+});
+</code></pre>
+<hr />
+<h3>popup.html:</h3>
+<pre><code>&lt;!DOCTYPE html&gt;
+&lt;html&gt;
+  &lt;head&gt;
+    &lt;script type=&quot;text/javascript&quot; src=&quot;popup.js&quot;&gt;&lt;/script&gt;
+  &lt;/head&gt;
+  &lt;body&gt;
+    &lt;h3 style=&quot;font-weight:bold; text-align:center;&quot;&gt;DOM Info&lt;/h3&gt;
+    &lt;table border=&quot;1&quot; cellpadding=&quot;3&quot; style=&quot;border-collapse:collapse;&quot;&gt;
+      &lt;tr&gt;
+        &lt;td nowrap&gt;Total number of elements:&lt;/td&gt;
+        &lt;td align=&quot;right&quot;&gt;&lt;span id=&quot;total&quot;&gt;N/A&lt;/span&gt;&lt;/td&gt;
+      &lt;/tr&gt;
+      &lt;tr&gt;
+        &lt;td nowrap&gt;Number of input elements:&lt;/td&gt;
+        &lt;td align=&quot;right&quot;&gt;&lt;span id=&quot;inputs&quot;&gt;N/A&lt;/span&gt;&lt;/td&gt;
+      &lt;/tr&gt;
+      &lt;tr&gt;
+        &lt;td nowrap&gt;Number of button elements:&lt;/td&gt;
+        &lt;td align=&quot;right&quot;&gt;&lt;span id=&quot;buttons&quot;&gt;N/A&lt;/span&gt;&lt;/td&gt;
+      &lt;/tr&gt;
+    &lt;/table&gt;
+  &lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by gthacoder · 2013-11-16 · <a href="https://stackoverflow.com/a/20021813">original</a></p><p>You can use <code>chrome.storage.local</code> for that. Add <code>storage</code> permission in <code>manifest.json</code>, and you can store any data in a hash table format in browser memory and access it anytime.</p>
+<p>First, pass data from the content script to the background page, save it, and then retrieve it in the popup script. Here's how to do it through your background page:</p>
+<p>In contentScript.js:</p>
+<pre class="lang-js prettyprint-override"><code>// contentScript.js
+chrome.runtime.sendMessage({
+  total_elements: totalElements // or whatever you want to send
+});
+</code></pre>
+<p>In your background page:</p>
+<pre class="lang-js prettyprint-override"><code>// background.js
+chrome.runtime.onMessage.addListener(
+    function(request, sender, sendResponse){
+       chrome.storage.local.set({ data: request.total_elements });
+    }
+);
+</code></pre>
+<p>Then you can access that variable in popup.js (remember to <code>await</code>):</p>
+<pre><code>// popup.js
+const totalElements = await chrome.storage.local.get('data');
+</code></pre>
+<p>Maybe you can access localStorage directly from the content script in modern browsers. Then you don't need to pass the data through your background page. Nice reading about localStorage: <a href="http://diveintohtml5.info/storage.html" rel="nofollow noreferrer">http://diveintohtml5.info/storage.html</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Shersha Fn · 2022-11-19 · <a href="https://stackoverflow.com/a/74500703">original</a></p><p>I will give you a simple solution</p>
+<p>The question is how to send message from <strong>content script to popup</strong> and not popup to content script</p>
+<p>In popup you have to send message from popup</p>
+<pre><code>document.addEventListener('DOMContentLoaded', function() {
+        chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
+            chrome.tabs.sendMessage(tabs[0].id, {type:&quot;msg_from_popup&quot;}, function(response){
+            alert(response)
+            });
+        });
+    })
+</code></pre>
+<p>In content script you have to add event listener but the catch is you have to <strong>return true</strong> this means you can use sendResponse asynchronously if you dont mention return true it will work synchronously you have to immediately return sendResponse message</p>
+<pre><code>chrome.runtime.onMessage.addListener(
+    function(request, sender, sendResponse) {
+     
+        if(request[&quot;type&quot;] == 'msg_from_popup'){
+            console.log(&quot;msg receive from popup&quot;);
+            
+        sendResponse(&quot;msg received and sending back reply&quot;);// this is how you send message to popup
+           
+        }
+        return true; // this make sure sendResponse will work asynchronously
+        
+    }
+);
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

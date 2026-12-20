@@ -1,0 +1,263 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Resolve promises one after another (i.e. in sequence)?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Resolve promises one after another (i.e. in sequence)?</h1>
+<p class="meta"><b>439 votes</b> · asked 2014-07-05 by XåpplI&#x27;-I0llwlg&#x27;I  - · <span class="tag">javascript</span><span class="tag">promise</span><span class="tag">q</span><span class="tag">sequential</span><span class="tag">serial-processing</span> · <a href="https://stackoverflow.com/questions/24586110/resolve-promises-one-after-another-i-e-in-sequence">original on Stack Overflow</a></p>
+<p>Consider the following code that reads an array of files in a serial/sequential manner. <code>readFiles</code> returns a promise, which is resolved only once all files have been read in sequence.</p>
+<pre><code>var readFile = function(file) {
+  ... // Returns a promise.
+};
+
+var readFiles = function(files) {
+  return new Promise((resolve, reject) =&gt; {
+    var readSequential = function(index) {
+      if (index &gt;= files.length) {
+        resolve();
+      } else {
+        readFile(files[index]).then(function() {
+          readSequential(index + 1);
+        }).catch(reject);
+      }
+    };
+
+    readSequential(0); // Start with the first file!
+  });
+};
+</code></pre>
+<p>The above code works, but I don't like having to do recursion for things to occur sequentially. Is there a simpler way that this code can be re-written so that I don't have to use my weird <code>readSequential</code> function?</p>
+<p>Originally I tried to use <code>Promise.all</code>, but that caused all of the <code>readFile</code> calls to happen concurrently, which is <em>not</em> what I want:</p>
+<pre><code>var readFiles = function(files) {
+  return Promise.all(files.map(function(file) {
+    return readFile(file);
+  }));
+};
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>509 votes</b> · ✔ accepted answer · by Benjamin Gruenbaum · 2014-07-05 · <a href="https://stackoverflow.com/a/24586168">original</a></p><p><strong>Update 2017</strong>: I would use an async function if the environment supports it:</p>
+
+<pre><code>async function readFiles(files) {
+  for(const file of files) {
+    await readFile(file);
+  }
+};
+</code></pre>
+
+<p>If you'd like, you can defer reading the files until you need them using an async generator (if your environment supports it):</p>
+
+<pre><code>async function* readFiles(files) {
+  for(const file of files) {
+    yield await readFile(file);
+  }
+};
+</code></pre>
+
+<hr>
+
+<p>Update: In second thought - I might use a for loop instead:</p>
+
+<pre><code>var readFiles = function(files) {
+  var p = Promise.resolve(); // Q() in q
+
+  files.forEach(file =&gt;
+      p = p.then(() =&gt; readFile(file)); 
+  );
+  return p;
+};
+</code></pre>
+
+<p>Or more compactly, with reduce:</p>
+
+<pre><code>var readFiles = function(files) {
+  return files.reduce((p, file) =&gt; {
+     return p.then(() =&gt; readFile(file));
+  }, Promise.resolve()); // initial
+};
+</code></pre>
+
+<p>In other promise libraries (like when and Bluebird) you have utility methods for this.</p>
+
+<p>For example, Bluebird would be:</p>
+
+<pre><code>var Promise = require("bluebird");
+var fs = Promise.promisifyAll(require("fs"));
+
+var readAll = Promise.resolve(files).map(fs.readFileAsync,{concurrency: 1 });
+// if the order matters, you can use Promise.each instead and omit concurrency param
+
+readAll.then(function(allFileContents){
+    // do stuff to read files.
+});
+</code></pre>
+
+<p>Although there is really no reason <em>not</em> to use async await today.</p>
+</div>
+<div class="ans"><p class="meta"><b>93 votes</b> · by joelnet · 2016-12-12 · <a href="https://stackoverflow.com/a/41115086">original</a></p><p>This question is old, but we live in a world of ES6 and functional JavaScript, so let's see how we can improve.</p>
+<p>Because promises execute immediately, we can't just create an array of promises, they would all fire off in parallel.</p>
+<p>Instead, we need to create an array of functions that returns a promise. Each function will then be executed sequentially, which then starts the promise inside.</p>
+<p>We can solve this a few ways, but my favorite way is to use <code>reduce</code>.</p>
+<p>It gets a little tricky using <code>reduce</code> in combination with promises, so I have broken down the one liner into some smaller digestible bites below.</p>
+<p>The essence of this function is to use <code>reduce</code> starting with an initial value of <code>Promise.resolve([])</code>, or a promise containing an empty array.</p>
+<p>This promise will then be passed into the <code>reduce</code> method as <code>promise</code>. This is the key to chaining each promise together sequentially. The next promise to execute is <code>func</code> and when the <code>then</code> fires, the results are concatenated and that promise is then returned, executing the <code>reduce</code> cycle with the next promise function.</p>
+<p>Once all promises have executed, the returned promise will contain an array of all the results of each promise.</p>
+<p>ES6 Example (one liner)</p>
+<pre><code>/*
+ * serial executes Promises sequentially.
+ * @param {funcs} An array of funcs that return promises.
+ * @example
+ * const urls = ['/url1', '/url2', '/url3']
+ * serial(urls.map(url =&gt; () =&gt; $.ajax(url)))
+ *     .then(console.log.bind(console))
+ */
+const serial = funcs =&gt;
+    funcs.reduce((promise, func) =&gt;
+        promise.then(result =&gt; func().then(Array.prototype.concat.bind(result))), Promise.resolve([]))
+</code></pre>
+<p>ES6 Example (broken down)</p>
+<pre><code>// broken down to for easier understanding
+
+const concat = list =&gt; Array.prototype.concat.bind(list)
+const promiseConcat = f =&gt; x =&gt; f().then(concat(x))
+const promiseReduce = (acc, x) =&gt; acc.then(promiseConcat(x))
+/*
+ * serial executes Promises sequentially.
+ * @param {funcs} An array of funcs that return promises.
+ * @example
+ * const urls = ['/url1', '/url2', '/url3']
+ * serial(urls.map(url =&gt; () =&gt; $.ajax(url)))
+ *     .then(console.log.bind(console))
+ */
+const serial = funcs =&gt; funcs.reduce(promiseReduce, Promise.resolve([]))
+</code></pre>
+<p>Usage:</p>
+<pre><code>// first take your work
+const urls = ['/url1', '/url2', '/url3', '/url4']
+
+// next convert each item to a function that returns a promise
+const funcs = urls.map(url =&gt; () =&gt; fetch(url))
+
+// execute them serially
+serial(funcs)
+    .then(console.log.bind(console))
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>90 votes</b> · by Andreas Åkre Solberg · 2015-06-26 · <a href="https://stackoverflow.com/a/31070150">original</a></p><p>Here is how I prefer to run tasks in series.
+</p>
+
+<pre><code>function runSerial() {
+    var that = this;
+    // task1 is a function that returns a promise (and immediately starts executing)
+    // task2 is a function that returns a promise (and immediately starts executing)
+    return Promise.resolve()
+        .then(function() {
+            return that.task1();
+        })
+        .then(function() {
+            return that.task2();
+        })
+        .then(function() {
+            console.log(" ---- done ----");
+        });
+}
+</code></pre>
+
+<hr>
+
+<blockquote>
+  <p>What about cases with more tasks? Like, 10?</p>
+</blockquote>
+
+<pre><code>function runSerial(tasks) {
+  var result = Promise.resolve();
+  tasks.forEach(task =&gt; {
+    result = result.then(() =&gt; task());
+  });
+  return result;
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>53 votes</b> · by Shridhar Gupta · 2016-04-16 · <a href="https://stackoverflow.com/a/36672042">original</a></p><p>To do this simply in ES6:</p>
+
+<pre class="lang-js prettyprint-override"><code>function(files) {
+  // Create a new empty promise (don't do that with real people ;)
+  var sequence = Promise.resolve();
+
+  // Loop over each file, and add on a promise to the
+  // end of the 'sequence' promise.
+  files.forEach(file =&gt; {
+
+    // Chain one computation onto the sequence
+    sequence = 
+      sequence
+        .then(() =&gt; performComputation(file))
+        .then(result =&gt; doSomething(result)); 
+        // Resolves for each file, one at a time.
+
+  })
+
+  // This will resolve after the entire chain is resolved
+  return sequence;
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>35 votes</b> · by Pooya · 2017-02-19 · <a href="https://stackoverflow.com/a/42324940">original</a></p><h3>Addition example</h3>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const addTwo = async () =&gt; 2;
+
+const addThree = async (inValue) =&gt; new Promise((resolve) =&gt; setTimeout(resolve(inValue + 3), 2000));
+
+const addFour = (inValue) =&gt; new Promise((res) =&gt; setTimeout(res(inValue + 4), 1000)); 
+
+const addFive = async (inValue) =&gt; inValue + 5;
+
+// Function which handles promises from above
+async function sequenceAddition() {
+  let sum = await [addTwo, addThree, addFour, addFive].reduce(
+    (promise, currPromise) =&gt; promise.then((val) =&gt; currPromise(val)),
+    Promise.resolve()
+  );
+  console.log('sum:', sum); // 2 + 3 + 4 + 5 =  14
+}
+
+// Run function. See console for result.
+sequenceAddition();</code></pre>
+</div>
+</div>
+</p>
+<h3>General syntax to use <code>reduce()</code></h3>
+<pre><code>function sequence(tasks, fn) {
+    return tasks.reduce((promise, task) =&gt; promise.then(() =&gt; fn(task)), Promise.resolve());
+}
+</code></pre>
+<p><strong>UPDATE</strong></p>
+<p><a href="https://github.com/pi0/items-promise" rel="nofollow noreferrer">items-promise</a> is a ready to use NPM package doing the same.</p>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by Salketer · 2016-07-13 · <a href="https://stackoverflow.com/a/38360200">original</a></p><p>I've had to run a lot of sequential tasks and used these answers to forge a function that would take care of handling any sequential task...</p>
+
+<pre><code>function one_by_one(objects_array, iterator, callback) {
+    var start_promise = objects_array.reduce(function (prom, object) {
+        return prom.then(function () {
+            return iterator(object);
+        });
+    }, Promise.resolve()); // initial
+    if(callback){
+        start_promise.then(callback);
+    }else{
+        return start_promise;
+    }
+}
+</code></pre>
+
+<p>The function takes 2 arguments + 1 optional. First argument is the array on which we will be working. The second argument is the task itself, a function that returns a promise, the next task will be started only when this promise resolves. The third argument is a callback to run when all tasks have been done. If no callback is passed, then the function returns the promise it created so we can handle the end.</p>
+
+<p>Here's an example of usage:</p>
+
+<pre><code>var filenames = ['1.jpg','2.jpg','3.jpg'];
+var resize_task = function(filename){
+    //return promise of async resizing with filename
+};
+one_by_one(filenames,resize_task );
+</code></pre>
+
+<p>Hope it saves someone some time...</p>
+</div>
+<p class="meta">Showing 6 of 37 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

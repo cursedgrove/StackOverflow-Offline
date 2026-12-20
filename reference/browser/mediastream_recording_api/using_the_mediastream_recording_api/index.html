@@ -1,0 +1,197 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Using the MediaStream Recording API</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="mediastream_recording_api/using_the_mediastream_recording_api"><main><h1>Using the MediaStream Recording API</h1><p>The <a href="../index.html">MediaStream Recording API</a> makes it easy to record audio and/or video streams. When used with <a href="../../mediadevices/getusermedia/index.html"><code>navigator.mediaDevices.getUserMedia()</code></a>, it provides an easy way to record from the user's input devices and instantly use the result in web apps.</p>
+<p>Both audio and video may be recorded, separately or together. This article aims to provide a basic guide on how to use the MediaRecorder interface, which provides this API.</p>
+<h2 id="a_sample_application_web_dictaphone">A sample application: Web Dictaphone</h2>
+<p><img src="web-dictaphone.png" alt="An image of the Web dictaphone sample app - a sine wave sound visualization, then record and stop buttons, then an audio jukebox of recorded tracks that can be played back." /></p>
+<p>To demonstrate basic usage of the MediaStream Recording API, we have built a web-based dictaphone. It allows you to record snippets of audio and then play them back. It even gives you a visualization of your device's sound input, using the Web Audio API. We'll concentrate on the recording and playback functionality for this article.</p>
+<p>You can see this <a href="https://mdn.github.io/dom-examples/media/web-dictaphone/">demo running live</a>, or <a href="https://github.com/mdn/dom-examples/tree/main/media/web-dictaphone">grab the source code</a> on GitHub.</p>
+<h2 id="css_goodies">CSS goodies</h2>
+<p>The HTML is pretty simple in this app, so we won't go through it here; there are a couple of slightly more interesting bits of CSS worth mentioning, however, so we'll discuss them below. If you are not interested in CSS and want to get straight to the JavaScript, skip to the <a href="#basic_app_setup">Basic app setup</a> section.</p>
+<h3 id="keeping_the_interface_constrained_to_the_viewport_regardless_of_device_height_with_calc">Keeping the interface constrained to the viewport, regardless of device height, with calc()</h3>
+<p>The <a href="../../../css/reference/values/calc/index.html"><code>calc()</code></a> function is one of those useful little utility features that's cropped up in CSS that doesn't look like much initially, but soon starts to make you think &quot;Wow, why didn't we have this before? Why was CSS2 layout so awkward?&quot; It allows you do a calculation to determine the computed value of a CSS unit, mixing different units in the process.</p>
+<p>For example, in Web Dictaphone we have three main UI areas, stacked vertically. We wanted to give the first two (the header and the controls) fixed heights:</p>
+<pre><code class="language-css">header {
+  height: 70px;
+}
+
+.main-controls {
+  padding-bottom: 0.7rem;
+  height: 170px;
+}
+</code></pre>
+<p>However, we wanted to make the third area (which contains the recorded samples you can play back) take up whatever space is left, regardless of the device height. Flexbox could be the answer here, but it's a bit overkill for such a simple layout. Instead, the problem was solved by making the third container's height equal to 100% of the parent height, minus the heights and padding of the other two:</p>
+<pre><code class="language-css">.sound-clips {
+  box-shadow: inset 0 3px 4px rgb(0 0 0 / 70%);
+  background-color: rgb(0 0 0 / 10%);
+  height: calc(100% - 240px - 0.7rem);
+  overflow: scroll;
+}
+</code></pre>
+<h3 id="checkbox_hack_for_showinghiding">Checkbox hack for showing/hiding</h3>
+<p>This is fairly well documented already, but we thought we'd give a mention to the checkbox hack, which abuses the fact that you can click on the <a href="../../../html/reference/elements/label/index.html"><code>&lt;label&gt;</code></a> of a checkbox to toggle it checked/unchecked. In Web Dictaphone this powers the Information screen, which is shown/hidden by clicking the question mark icon in the top right-hand corner. First of all, we style the <code>&lt;label&gt;</code> how we want it, making sure that it has enough z-index to always sit above the other elements and therefore be focusable/clickable:</p>
+<pre><code class="language-css">label {
+  font-family: &quot;Noto Color Emoji&quot;, emoji;
+  font-size: 3rem;
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  z-index: 5;
+  cursor: pointer;
+}
+</code></pre>
+<p>Then we hide the actual checkbox, because we don't want it cluttering up our UI:</p>
+<pre><code class="language-css">input[type=&quot;checkbox&quot;] {
+  position: absolute;
+  top: -100px;
+}
+</code></pre>
+<p>Next, we style the Information screen (wrapped in an <a href="../../../html/reference/elements/aside/index.html"><code>&lt;aside&gt;</code></a> element) how we want it, give it fixed position so that it doesn't appear in the layout flow and affect the main UI, transform it to the position we want it to sit in by default, and give it a transition for smooth showing/hiding:</p>
+<pre><code class="language-css">aside {
+  position: fixed;
+  top: 0;
+  left: 0;
+  text-shadow: 1px 1px 1px black;
+  width: 100%;
+  height: 100%;
+  transform: translateX(100%);
+  transition: 0.6s all;
+  background-color: #999999;
+  background-image: linear-gradient(
+    to top right,
+    transparent,
+    rgb(0 0 0 / 50%)
+  );
+}
+</code></pre>
+<p>Last, we write a rule to say that when the checkbox is checked (when we click/focus the label), the adjacent <code>&lt;aside&gt;</code> element will have its horizontal translation value changed and transition smoothly into view:</p>
+<pre><code class="language-css">input[type=&quot;checkbox&quot;]:checked ~ aside {
+  transform: translateX(0);
+}
+</code></pre>
+<h2 id="basic_app_setup">Basic app setup</h2>
+<p>To grab the media stream we want to capture, we use <code>getUserMedia()</code>. We then use the MediaStream Recording API to record the stream, and output each recorded snippet into the source of a generated <a href="../../../html/reference/elements/audio/index.html"><code>&lt;audio&gt;</code></a> element so it can be played back.</p>
+<p>We'll declare some variables for the record and stop buttons, and the <a href="../../../html/reference/elements/article/index.html"><code>&lt;article&gt;</code></a> that will contain the generated audio players:</p>
+<pre><code class="language-js">const record = document.querySelector(&quot;.record&quot;);
+const stop = document.querySelector(&quot;.stop&quot;);
+const soundClips = document.querySelector(&quot;.sound-clips&quot;);
+</code></pre>
+<p>Finally for this section, we set up the basic <code>getUserMedia</code> structure:</p>
+<pre><code class="language-js">if (navigator.mediaDevices &amp;&amp; navigator.mediaDevices.getUserMedia) {
+  console.log(&quot;getUserMedia supported.&quot;);
+  navigator.mediaDevices
+    .getUserMedia(
+      // constraints - only audio needed for this app
+      {
+        audio: true,
+      },
+    )
+
+    // Success callback
+    .then((stream) =&gt; {})
+
+    // Error callback
+    .catch((err) =&gt; {
+      console.error(`The following getUserMedia error occurred: ${err}`);
+    });
+} else {
+  console.log(&quot;getUserMedia not supported on your browser!&quot;);
+}
+</code></pre>
+<p>The whole thing is wrapped in a test that checks whether <code>getUserMedia</code> is supported before running anything else. Next, we call <code>getUserMedia()</code> and inside it define:</p>
+<ul>
+<li><strong>The constraints</strong>: Only audio is to be captured for our dictaphone.</li>
+<li><strong>The success callback</strong>: This code is run once the <code>getUserMedia</code> call has been completed successfully.</li>
+<li><strong>The error/failure callback</strong>: The code is run if the <code>getUserMedia</code> call fails for whatever reason.</li>
+</ul>
+<blockquote>
+<p><strong>Note:</strong>
+All of the code below is placed inside the <code>getUserMedia</code> success callback.</p>
+</blockquote>
+<h2 id="capturing_the_media_stream">Capturing the media stream</h2>
+<p>Once <code>getUserMedia</code> has created a media stream successfully, you create a new Media Recorder instance with the <code>MediaRecorder()</code> constructor and pass it the stream directly. This is your entry point into using the MediaStream Recording API — the stream is now ready to be captured into a <a href="../../blob/index.html"><code>Blob</code></a>, in the default encoding format of your browser.</p>
+<pre><code class="language-js">const mediaRecorder = new MediaRecorder(stream);
+</code></pre>
+<p>There are a series of methods available in the <a href="../../mediarecorder/index.html"><code>MediaRecorder</code></a> interface that allow you to control recording of the media stream; in Web Dictaphone we just make use of two, and listen to some events. First of all, <a href="../../mediarecorder/start/index.html"><code>MediaRecorder.start()</code></a> is used to start recording the stream once the record button is pressed:</p>
+<pre><code class="language-js">record.onclick = () =&gt; {
+  mediaRecorder.start();
+  console.log(mediaRecorder.state);
+  console.log(&quot;recorder started&quot;);
+  record.style.background = &quot;red&quot;;
+  record.style.color = &quot;black&quot;;
+};
+</code></pre>
+<p>When the <code>MediaRecorder</code> is recording, the <a href="../../mediarecorder/state/index.html"><code>MediaRecorder.state</code></a> property will return a value of &quot;recording&quot;.</p>
+<p>As recording progresses, we need to collect the audio data. We register an event handler to do this using <a href="../../mediarecorder/dataavailable_event/index.html"><code>ondataavailable</code></a>:</p>
+<pre><code class="language-js">let chunks = [];
+
+mediaRecorder.ondataavailable = (e) =&gt; {
+  chunks.push(e.data);
+};
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+The browser will fire <code>dataavailable</code> events as needed, but if you want to intervene you can also include a timeslice when invoking the <code>start()</code> method — for example <code>start(10000)</code> — to control this interval, or call <a href="../../mediarecorder/requestdata/index.html"><code>MediaRecorder.requestData()</code></a> to trigger an event when you need it.</p>
+</blockquote>
+<p>Lastly, we use the <a href="../../mediarecorder/stop/index.html"><code>MediaRecorder.stop()</code></a> method to stop the recording when the stop button is pressed, and finalize the <a href="../../blob/index.html"><code>Blob</code></a> ready for use somewhere else in our application.</p>
+<pre><code class="language-js">stop.onclick = () =&gt; {
+  mediaRecorder.stop();
+  console.log(mediaRecorder.state);
+  console.log(&quot;recorder stopped&quot;);
+  record.style.background = &quot;&quot;;
+  record.style.color = &quot;&quot;;
+};
+</code></pre>
+<p>Note that the recording may also stop naturally if the media stream ends (e.g., if you were grabbing a song track and the track ended, or the user stopped sharing their microphone).</p>
+<h2 id="grabbing_and_using_the_blob">Grabbing and using the blob</h2>
+<p>When recording has stopped, the <code>state</code> property returns a value of &quot;inactive&quot;, and a stop event is fired. We register an event handler for this using <a href="../../mediarecorder/stop_event/index.html"><code>onstop</code></a>, and finalize our blob there from all the chunks we have received:</p>
+<pre><code class="language-js">mediaRecorder.onstop = (e) =&gt; {
+  console.log(&quot;recorder stopped&quot;);
+
+  const clipName = prompt(&quot;Enter a name for your sound clip&quot;);
+
+  const clipContainer = document.createElement(&quot;article&quot;);
+  const clipLabel = document.createElement(&quot;p&quot;);
+  const audio = document.createElement(&quot;audio&quot;);
+  const deleteButton = document.createElement(&quot;button&quot;);
+
+  clipContainer.classList.add(&quot;clip&quot;);
+  audio.setAttribute(&quot;controls&quot;, &quot;&quot;);
+  deleteButton.textContent = &quot;Delete&quot;;
+  clipLabel.textContent = clipName;
+
+  clipContainer.appendChild(audio);
+  clipContainer.appendChild(clipLabel);
+  clipContainer.appendChild(deleteButton);
+  soundClips.appendChild(clipContainer);
+
+  const blob = new Blob(chunks, { type: &quot;audio/ogg; codecs=opus&quot; });
+  chunks = [];
+  const audioURL = window.URL.createObjectURL(blob);
+  audio.src = audioURL;
+
+  deleteButton.onclick = (e) =&gt; {
+    let evtTgt = e.target;
+    evtTgt.parentNode.parentNode.removeChild(evtTgt.parentNode);
+  };
+};
+</code></pre>
+<p>Let's go through the above code and look at what's happening.</p>
+<p>First, we display a prompt asking the user to name their clip.</p>
+<p>Next, we create an HTML structure like the following, inserting it into our clip container, which is an <a href="../../../html/reference/elements/article/index.html"><code>&lt;article&gt;</code></a> element.</p>
+<pre><code class="language-html">&lt;article class=&quot;clip&quot;&gt;
+  &lt;audio controls&gt;&lt;/audio&gt;
+  &lt;p&gt;your clip name&lt;/p&gt;
+  &lt;button&gt;Delete&lt;/button&gt;
+&lt;/article&gt;
+</code></pre>
+<p>After that, we create a combined <a href="../../blob/index.html"><code>Blob</code></a> out of the recorded audio chunks, and create an object URL pointing to it, using <code>window.URL.createObjectURL(blob)</code>. We then set the value of the <a href="../../../html/reference/elements/audio/index.html"><code>&lt;audio&gt;</code></a> element's <a href="../../../html/reference/elements/audio/index.html#src"><code>src</code></a> attribute to the object URL, so that when the play button is pressed on the audio player, it will play the <code>Blob</code>.</p>
+<p>Finally, we set an <code>onclick</code> handler on the delete button to be a function that deletes the whole clip HTML structure.</p>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://w3c.github.io/mediacapture-record/#mediarecorder-api">w3c.github.io/mediacapture-record/#mediarecorder-api</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>MediaRecorder</code></th><td class="yes">✔ Since 47</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 25</td><td class="yes">✔ Since 14.1</td><td class="yes">✔ Since 47</td><td class="yes">✔ Since 14</td></tr><tr><th><code>MediaRecorder()</code> constructor</th><td class="yes">✔ Since 47</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 25</td><td class="yes">✔ Since 14.1</td><td class="yes">✔ Since 47</td><td class="yes">✔ Since 14</td></tr><tr><th><code>audioBitrateMode</code></th><td class="yes">✔ Since 89</td><td class="yes">✔ Since 89</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 89</td><td class="no">✘ No</td></tr><tr><th><code>audioBitsPerSecond</code></th><td class="yes">✔ Since 49</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 71</td><td class="yes">✔ Since 14.1</td><td class="yes">✔ Since 49</td><td class="yes">✔ Since 14.5</td></tr><tr><th><code>dataavailable</code> event</th><td class="yes">✔ Since 49</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 25</td><td class="yes">✔ Since 14.1</td><td class="yes">✔ Since 49</td><td class="yes">✔ Since 14</td></tr><tr><th><code>error</code> event</th><td class="yes">✔ Since 49 (partly)</td><td class="yes">✔ Since 79 (partly)</td><td class="yes">✔ Since 25</td><td class="yes">✔ Since 14.1</td><td class="yes">✔ Since 49 (partly)</td><td class="yes">✔ Since 14</td></tr><tr><th><code>isTypeSupported()</code> static method</th><td class="yes">✔ Since 47</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 25</td><td class="yes">✔ Since 14.1</td><td class="yes">✔ Since 47</td><td class="yes">✔ Since 14</td></tr><tr><th><code>mimeType</code></th><td class="yes">✔ Since 49</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 25</td><td class="yes">✔ Since 14.1</td><td class="yes">✔ Since 49</td><td class="yes">✔ Since 14</td></tr><tr><th><code>pause</code></th><td class="yes">✔ Since 49</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 25</td><td class="yes">✔ Since 14.1</td><td class="yes">✔ Since 49</td><td class="yes">✔ Since 14.5</td></tr><tr><th><code>pause</code> event</th><td class="yes">✔ Since 49</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 65</td><td class="yes">✔ Since 14.1</td><td class="yes">✔ Since 49</td><td class="yes">✔ Since 14.5</td></tr><tr><th><code>requestData</code></th><td class="yes">✔ Since 49</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 25</td><td class="yes">✔ Since 14.1</td><td class="yes">✔ Since 49</td><td class="yes">✔ Since 14</td></tr><tr><th><code>resume</code></th><td class="yes">✔ Since 49</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 25</td><td class="yes">✔ Since 14.1</td><td class="yes">✔ Since 49</td><td class="yes">✔ Since 14.5</td></tr><tr><th><code>resume</code> event</th><td class="yes">✔ Since 49</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 65</td><td class="yes">✔ Since 14.1</td><td class="yes">✔ Since 49</td><td class="yes">✔ Since 14.5</td></tr><tr><th><code>start</code></th><td class="yes">✔ Since 47</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 25</td><td class="yes">✔ Since 14.1</td><td class="yes">✔ Since 47</td><td class="yes">✔ Since 14</td></tr><tr><th><code>start</code> event</th><td class="yes">✔ Since 49</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 25</td><td class="yes">✔ Since 14.1</td><td class="yes">✔ Since 49</td><td class="yes">✔ Since 14</td></tr><tr><th><code>state</code></th><td class="yes">✔ Since 49</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 25</td><td class="yes">✔ Since 14.1</td><td class="yes">✔ Since 49</td><td class="yes">✔ Since 14</td></tr><tr><th><code>stop</code></th><td class="yes">✔ Since 49</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 25</td><td class="yes">✔ Since 14.1</td><td class="yes">✔ Since 49</td><td class="yes">✔ Since 14</td></tr><tr><th><code>stop</code> event</th><td class="yes">✔ Since 49</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 25</td><td class="yes">✔ Since 14.1</td><td class="yes">✔ Since 49</td><td class="yes">✔ Since 14</td></tr><tr><th><code>stream</code></th><td class="yes">✔ Since 49</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 25</td><td class="yes">✔ Since 14.1</td><td class="yes">✔ Since 49</td><td class="yes">✔ Since 14</td></tr><tr><th><code>videoBitsPerSecond</code></th><td class="yes">✔ Since 49</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 71</td><td class="yes">✔ Since 14.1</td><td class="yes">✔ Since 49</td><td class="yes">✔ Since 14.5</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../../media_capture_and_streams_api/index.html">Media Capture and Streams API</a> landing page</li>
+<li><a href="../../mediadevices/getusermedia/index.html"><code>MediaDevices.getUserMedia()</code></a></li>
+</ul>
+<hr><p class="meta">“Using the MediaStream Recording API” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/MediaStream_Recording_API/Using_the_MediaStream_Recording_API/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/MediaStream_Recording_API/Using_the_MediaStream_Recording_API">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

@@ -1,0 +1,158 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>React-router URLs don&#x27;t work when refreshing or writing manually</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>React-router URLs don&#x27;t work when refreshing or writing manually</h1>
+<p class="meta"><b>1306 votes</b> · asked 2015-01-13 by DavidDev · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">url</span><span class="tag">react-router</span> · <a href="https://stackoverflow.com/questions/27928372/react-router-urls-dont-work-when-refreshing-or-writing-manually">original on Stack Overflow</a></p>
+<p>I'm using React-router and it works fine while I'm clicking on link buttons, but when I refresh my webpage it does not load what I want.</p>
+<p>For instance, I am in <code>localhost/joblist</code> and everything is fine because I arrived here pressing a link. But <em>if</em> I refresh the webpage I get:</p>
+<pre class="lang-none prettyprint-override"><code>Cannot GET /joblist
+</code></pre>
+<p>By default, it didn't work like this. Initially I had my URL as <code>localhost/#/</code> and <code>localhost/#/joblist</code> and they worked perfectly fine. But I don't like this kind of URL, so trying to erase that <code>#</code>, I wrote:</p>
+<pre><code>Router.run(routes, Router.HistoryLocation, function (Handler) {
+ React.render(&lt;Handler/&gt;, document.body);
+});
+</code></pre>
+<p>This problem does not happen with <code>localhost/</code>, this one always returns what I want.</p>
+<p>This app is single-page, so <code>/joblist</code> doesn't need to ask anything to any server.</p>
+<p>My entire router.</p>
+<pre><code>var routes = (
+    &lt;Route name=&quot;app&quot; path=&quot;/&quot; handler={App}&gt;
+        &lt;Route name=&quot;joblist&quot; path=&quot;/joblist&quot; handler={JobList}/&gt;
+        &lt;DefaultRoute handler={Dashboard}/&gt;
+        &lt;NotFoundRoute handler={NotFound}/&gt;
+    &lt;/Route&gt;
+);
+
+Router.run(routes, Router.HistoryLocation, function (Handler) {
+  React.render(&lt;Handler/&gt;, document.body);
+});
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>1859 votes</b> · ✔ accepted answer · by Stijn de Witt · 2016-04-14 · <a href="https://stackoverflow.com/a/36623117">original</a></p><h3>Server-side vs Client-side</h3>
+<p>The first big thing to understand about this is that there are now 2 places where the URL is interpreted, whereas there used to be only 1 in 'the old days'. In the past, when life was simple, some user sent a request for <code>http://example.com/about</code> to the server, which inspected the path part of the URL, determined the user was requesting the about page, and then sent back that page.</p>
+<p>With client-side routing, which is what React Router provides, things are less simple. At first, the client does not have any JavaScript code loaded yet. So the very first request will always be to the server. That will then return a page that contains the needed script tags to load React and React Router, etc. Only when those scripts have loaded does phase 2 start. In phase 2, when the user clicks on the 'About us' navigation link, for example, the URL is changed <em>locally only</em> to <code>http://example.com/about</code> (made possible by the <a href="https://developer.mozilla.org/en-US/docs/Web/API/History_API" rel="noreferrer">History API</a>), but <strong>no request to the server is made</strong>.  Instead, React Router does its thing on the client-side, determines which React view to render, and renders it. Assuming your about page does not need to make any <a href="https://en.wikipedia.org/wiki/Representational_state_transfer" rel="noreferrer">REST</a> calls, it's done already. You have transitioned from <em>Home</em> to <em>About Us</em> without any server request having fired.</p>
+<p>So basically when you click a link, some JavaScript runs that manipulates the URL in the address bar, <em>without causing a page refresh</em>, which in turn causes React Router to perform a page transition <strong>on the client-side</strong>.</p>
+<p>But now consider what happens if you copy-paste the URL in the address bar and e-mail it to a friend. Your friend has not loaded your website yet. In other words, she is still in <em>phase 1</em>. No React Router is running on her machine yet. So her browser will make a <strong>server request</strong> to <code>http://example.com/about</code>.</p>
+<p>And this is where your trouble starts. Until now, you could get away with just placing a static HTML at the webroot of your server. But that would give <em>404</em> errors for all other URLs <em>when requested from the server</em>. Those same URLs work fine <em>on the client-side</em>, because there React Router is doing the routing for you, but they fail <em>on the server-side</em> unless you make your server understand them.</p>
+<h3>Combining server- and client-side routing</h3>
+<p>If you want the <code>http://example.com/about</code> URL to work on both the server- and the client-side, you need to set up routes for it on both the server- and the client-side. It makes sense, right?</p>
+<p>And this is where your choices begin. Solutions range from bypassing the problem altogether, via a catch-all route that returns the bootstrap HTML, to the full-on isomorphic approach where both the server and the client run the same JavaScript code.</p>
+<h2>Bypassing the problem altogether: Hash History</h2>
+<p>With <a href="https://github.com/jintoppy/react-training/blob/master/basic/node_modules/react-router/docs/guides/Histories.md#hashhistory" rel="noreferrer">Hash History</a>, instead of <a href="https://github.com/jintoppy/react-training/blob/master/basic/node_modules/react-router/docs/guides/Histories.md#browserhistory" rel="noreferrer">Browser History</a>, your URL for the about page would look something like this:
+<code>http://example.com/#/about</code></p>
+<p>The part after the hash (<code>#</code>) symbol is not sent to the server. So the server only sees <code>http://example.com/</code> and sends the index page as expected. React Router will pick up the <code>#/about</code> part and show the correct page.</p>
+<p><strong>Downsides</strong>:</p>
+<ul>
+<li>'ugly' URLs</li>
+<li>Server-side rendering is not possible with this approach. As far as <a href="https://en.wikipedia.org/wiki/Search_engine_optimization" rel="noreferrer">search engine optimization</a> (SEO) is concerned, your website consists of a single page with hardly any content on it.</li>
+</ul>
+<h2>Catch-all</h2>
+<p>With this approach, you do use the Browser History, but just set up a catch-all on the server that sends <code>/*</code> to <code>index.html</code>, effectively giving you much the same situation as with Hash History. You do have clean URLs however and you could improve upon this scheme later without having to invalidate all your user's favorites.</p>
+<p><strong>Downsides</strong>:</p>
+<ul>
+<li>More complex to set up</li>
+<li>Still no good SEO</li>
+</ul>
+<h2>Hybrid</h2>
+<p>In the hybrid approach, you expand upon the catch-all scenario by adding specific scripts for specific routes. You could make some simple PHP scripts to return the most important pages of your site with content included, so Googlebot can at least see what's on your page.</p>
+<p><strong>Downsides</strong>:</p>
+<ul>
+<li>Even more complex to set up</li>
+<li>Only good SEO for those routes you give the special treatment</li>
+<li>Duplicating code for rendering content on server and client</li>
+</ul>
+<h2>Isomorphic</h2>
+<p>What if we use <a href="https://en.wikipedia.org/wiki/Node.js" rel="noreferrer">Node.js</a> as our server so we can run <em>the same</em> JavaScript code on both ends? Now, we have all our routes defined in a single react-router configuration and we don't need to duplicate our rendering code. This is 'the holy grail' so to speak. The server sends the exact same markup as we would end up with if the page transition had happened on the client. This solution is optimal in terms of SEO.</p>
+<p><strong>Downsides</strong>:</p>
+<ul>
+<li>Server <em>must</em> (be able to) run JavaScript. I've experimented with Java in conjunction with <a href="https://en.wikipedia.org/wiki/Nashorn_(JavaScript_engine)" rel="noreferrer">Nashorn</a>, but it's not working for me. In practice, it mostly means you must use a Node.js based server.</li>
+<li>Many tricky environmental issues (using <code>window</code> on server-side, etc.)</li>
+<li>Steep learning curve</li>
+</ul>
+<h3>Which should I use?</h3>
+<p>Choose the one that you can get away with. Personally, I think the catch-all is simple enough to set up, so that would be my minimum. This setup allows you to improve on things over time. If you are already using Node.js as your server platform, I'd definitely investigate doing an isomorphic app. Yes, it's tough at first, but once you get the hang of it it's actually a very elegant solution to the problem.</p>
+<p>So basically, for me, that would be the deciding factor. If my server runs on Node.js, I'd go isomorphic; otherwise, I would go for the Catch-all solution and just expand on it (Hybrid solution) as time progresses and SEO requirements demand it.</p>
+<p>If you'd like to learn more about isomorphic (also called 'universal') rendering with React, there are some good tutorials on the subject:</p>
+<ul>
+<li><a href="https://www.smashingmagazine.com/2015/04/react-to-the-future-with-isomorphic-apps/" rel="noreferrer">React to the future with isomorphic apps</a></li>
+<li><a href="https://reactjsnews.com/isomorphic-react-in-real-life" rel="noreferrer">The Pain and the Joy of creating isomorphic apps in ReactJS</a></li>
+<li><a href="https://strongloop.com/strongblog/node-js-react-isomorphic-javascript-why-it-matters/" rel="noreferrer">How to Implement Node + React Isomorphic JavaScript &amp; Why it Matters</a></li>
+</ul>
+<p>Also, to get you started, I recommend looking at some starter kits. Pick one that matches your choices for the technology stack (remember, React is just the V in <a href="https://en.wikipedia.org/wiki/Model%E2%80%93view%E2%80%93controller" rel="noreferrer">MVC</a>, you need more stuff to build a full app). Start with looking at the one published by Facebook itself:</p>
+<ul>
+<li><a href="https://github.com/facebookincubator/create-react-app" rel="noreferrer">Create React App</a></li>
+</ul>
+<p>Or pick one of the many by the community. There is a nice site now that tries to index all of them:</p>
+<ul>
+<li><a href="http://andrewhfarmer.com/starter-project/" rel="noreferrer">Pick your perfect React starter project</a></li>
+</ul>
+<p>I started with these:</p>
+<ul>
+<li><a href="https://github.com/RickWong/react-isomorphic-starterkit" rel="noreferrer">React Isomorphic Starterkit</a></li>
+<li><a href="https://github.com/erikras/react-redux-universal-hot-example" rel="noreferrer">React Redux Universal Hot Example</a></li>
+</ul>
+<p>Currently, I am using a homebrewed version of universal rendering that was inspired by the two starter kits above, but they are out of date now.</p>
+<p>Good luck with your quest!</p>
+</div>
+<div class="ans"><p class="meta"><b>265 votes</b> · by BrahimS · 2016-11-14 · <a href="https://stackoverflow.com/a/40591955">original</a></p><p>If you are using Apache as your web server, you can insert this into your <code>.htaccess</code> file:</p>
+<pre><code>&lt;IfModule mod_rewrite.c&gt;
+  RewriteEngine On
+  RewriteBase /
+  RewriteRule ^index\.html$ - [L]
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteCond %{REQUEST_FILENAME} !-l
+  RewriteRule . /index.html [L]
+&lt;/IfModule&gt;
+</code></pre>
+<p>I am using <code>react: &quot;^16.12.0&quot;</code> and <code>react-router: &quot;^5.1.2&quot;</code>
+This method is the Catch-all and is probably the easiest way to get you started.</p>
+</div>
+<div class="ans"><p class="meta"><b>205 votes</b> · by jmancherje · 2016-05-25 · <a href="https://stackoverflow.com/a/37449679">original</a></p><p>The answers here are all extremely helpful. Configuring my <a href="https://en.wikipedia.org/wiki/Webpack" rel="noreferrer">Webpack</a> server to expect the routes worked for me.</p>
+<pre><code>devServer: {
+   historyApiFallback: true,
+   contentBase: './',
+   hot: true
+},
+</code></pre>
+<p>The historyApiFallback is what fixed this issue for me. Now routing works correctly and I can refresh the page or type in the URL directly. There isn't any need to worry about workarounds on your Node.js server. This answer obviously only works if you're using Webpack.</p>
+<p>See <a href="https://stackoverflow.com/questions/36857147/react-router-2-0-browserhistory-doesnt-work-when-refreshing/37622953#37622953">my answer to <em>React-router 2.0 browserHistory doesn't work when refreshing</em></a> for a more detailed reason why this is necessary.</p>
+</div>
+<div class="ans"><p class="meta"><b>107 votes</b> · by user2875289 · 2017-04-18 · <a href="https://stackoverflow.com/a/43470639">original</a></p><p>For <strong>React Router V4</strong> users:</p>
+<p>If you try to solve this problem by the Hash History technique mentioned in other answers, note that</p>
+<pre><code>&lt;Router history={hashHistory} &gt;
+</code></pre>
+<p>does not work in V4. Please use <code>HashRouter</code> instead:</p>
+<pre><code>import { HashRouter } from 'react-router-dom'
+
+&lt;HashRouter&gt;
+  &lt;App/&gt;
+&lt;/HashRouter&gt;
+</code></pre>
+<p>Reference: <a href="https://reacttraining.com/react-router/web/api/HashRouter" rel="noreferrer">HashRouter</a></p>
+</div>
+<div class="ans"><p class="meta"><b>91 votes</b> · by Aidin · 2017-09-04 · <a href="https://stackoverflow.com/a/46035346">original</a></p><p>I used <a href="https://create-react-app.dev/docs/getting-started/" rel="noreferrer">Create React App</a> to make a website just now and had the same issue presented here.</p>
+<p>I use <code>BrowserRouting</code> from the <code>react-router-dom</code> package. I am running on a <a href="https://en.wikipedia.org/wiki/Nginx" rel="noreferrer">Nginx</a> server and adding the following to <code>/etc/nginx/yourconfig.conf</code> solved it for me:</p>
+<pre><code>location / {
+  if (!-e $request_filename){
+    rewrite ^(.*)$ /index.html break;
+  }
+}
+</code></pre>
+<p>Which corresponds to adding the following to the <code>.htaccess</code> in case you are running <a href="https://en.wikipedia.org/wiki/Apache_HTTP_Server" rel="noreferrer">Apache</a>:</p>
+<pre><code>Options -MultiViews
+RewriteEngine On
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^ index.html [QSA,L]
+</code></pre>
+<p>This also seems to be the solution suggested by Facebook themselves and can be found <a href="https://facebook.github.io/create-react-app/docs/deployment#serving-apps-with-client-side-routing" rel="noreferrer">here</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>57 votes</b> · by Efe Ariaroo · 2018-04-01 · <a href="https://stackoverflow.com/a/49599043">original</a></p><p>In your <em>index.html</em> file's <code>head</code>, add the following:</p>
+<pre class="lang-html prettyprint-override"><code>&lt;base href=&quot;/&quot;&gt;
+&lt;!-- This must come before the CSS and JavaScript code --&gt;
+</code></pre>
+<p>Then, when running with the <a href="https://en.wikipedia.org/wiki/Webpack" rel="noreferrer">Webpack</a> development server, use this command.</p>
+<pre><code>webpack-dev-server --mode development --hot --inline --content-base=dist --history-api-fallback
+</code></pre>
+<p><code>--history-api-fallback</code> is the important part</p>
+</div>
+<p class="meta">Showing 6 of 62 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

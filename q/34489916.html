@@ -1,0 +1,272 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to load external scripts dynamically in Angular?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to load external scripts dynamically in Angular?</h1>
+<p class="meta"><b>235 votes</b> · asked 2015-12-28 by CallMeLaNN · <span class="tag">javascript</span><span class="tag">angular</span><span class="tag">typescript</span><span class="tag">ecmascript-6</span> · <a href="https://stackoverflow.com/questions/34489916/how-to-load-external-scripts-dynamically-in-angular">original on Stack Overflow</a></p>
+<p>I have this module which componentize the external library together with additional logic without adding the <code>&lt;script&gt;</code> tag directly into the index.html:</p>
+
+<pre><code>import 'http://external.com/path/file.js'
+//import '../js/file.js'
+
+@Component({
+    selector: 'my-app',
+    template: `
+        &lt;script src="http://iknow.com/this/does/not/work/either/file.js"&gt;&lt;/script&gt;
+        &lt;div&gt;Template&lt;/div&gt;`
+})
+export class MyAppComponent {...}
+</code></pre>
+
+<p>I notice the <code>import</code> by ES6 spec is static and resolved during TypeScript transpiling rather than at runtime.</p>
+
+<p>Anyway to make it configurable so the file.js will be loading either from CDN or local folder?
+How to tell Angular 2 to load a script dynamically?</p>
+
+<div class="ans acc"><p class="meta"><b>73 votes</b> · ✔ accepted answer · by drew moore · 2015-12-28 · <a href="https://stackoverflow.com/a/34489991">original</a></p><p>If you're using system.js, you can use <code>System.import()</code> at runtime: </p>
+
+<pre><code>export class MyAppComponent {
+  constructor(){
+    System.import('path/to/your/module').then(refToLoadedModule =&gt; {
+      refToLoadedModule.someFunction();
+    }
+  );
+}
+</code></pre>
+
+<p>If you're using webpack, you can take full advantage of its robust code splitting support with <a href="https://webpack.js.org/guides/code-splitting/" rel="noreferrer"><code>require.ensure</code></a> : </p>
+
+<pre><code>export class MyAppComponent {
+  constructor() {
+     require.ensure(['path/to/your/module'], require =&gt; {
+        let yourModule = require('path/to/your/module');
+        yourModule.someFunction();
+     }); 
+  }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>212 votes</b> · by Rahul Kumar · 2017-03-13 · <a href="https://stackoverflow.com/a/42766146">original</a></p><p>You can use following technique to 
+dynamically load JS scripts and libraries on demand in your Angular project.</p>
+
+<p><strong>script.store.ts</strong> will contain the <strong>path</strong> of the script either locally or on a remote server and a <strong>name</strong> that will be used to load the script dynamically</p>
+
+<pre><code> interface Scripts {
+    name: string;
+    src: string;
+}  
+export const ScriptStore: Scripts[] = [
+    {name: 'filepicker', src: 'https://api.filestackapi.com/filestack.js'},
+    {name: 'rangeSlider', src: '../../../assets/js/ion.rangeSlider.min.js'}
+];
+</code></pre>
+
+<p><strong>script.service.ts</strong> is an injectable service that will handle the loading of script, copy <code>script.service.ts</code> as it is</p>
+
+<pre><code>import {Injectable} from "@angular/core";
+import {ScriptStore} from "./script.store";
+
+declare var document: any;
+
+@Injectable()
+export class ScriptService {
+
+private scripts: any = {};
+
+constructor() {
+    ScriptStore.forEach((script: any) =&gt; {
+        this.scripts[script.name] = {
+            loaded: false,
+            src: script.src
+        };
+    });
+}
+
+load(...scripts: string[]) {
+    var promises: any[] = [];
+    scripts.forEach((script) =&gt; promises.push(this.loadScript(script)));
+    return Promise.all(promises);
+}
+
+loadScript(name: string) {
+    return new Promise((resolve, reject) =&gt; {
+        //resolve if already loaded
+        if (this.scripts[name].loaded) {
+            resolve({script: name, loaded: true, status: 'Already Loaded'});
+        }
+        else {
+            //load script
+            let script = document.createElement('script');
+            script.type = 'text/javascript';
+            script.src = this.scripts[name].src;
+            if (script.readyState) {  //IE
+                script.onreadystatechange = () =&gt; {
+                    if (script.readyState === "loaded" || script.readyState === "complete") {
+                        script.onreadystatechange = null;
+                        this.scripts[name].loaded = true;
+                        resolve({script: name, loaded: true, status: 'Loaded'});
+                    }
+                };
+            } else {  //Others
+                script.onload = () =&gt; {
+                    this.scripts[name].loaded = true;
+                    resolve({script: name, loaded: true, status: 'Loaded'});
+                };
+            }
+            script.onerror = (error: any) =&gt; resolve({script: name, loaded: false, status: 'Loaded'});
+            document.getElementsByTagName('head')[0].appendChild(script);
+        }
+    });
+}
+
+}
+</code></pre>
+
+<p>Inject this <code>ScriptService</code> wherever you need it and load js libs like this </p>
+
+<pre><code>this.script.load('filepicker', 'rangeSlider').then(data =&gt; {
+    console.log('script loaded ', data);
+}).catch(error =&gt; console.log(error));
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>68 votes</b> · by ng-darren · 2016-07-19 · <a href="https://stackoverflow.com/a/38473334">original</a></p><p>This might work. This Code dynamically appends the <code>&lt;script&gt;</code> tag to the <code>head</code> of the html file on button clicked.</p>
+
+<pre><code>const url = 'http://iknow.com/this/does/not/work/either/file.js';
+
+export class MyAppComponent {
+    loadAPI: Promise&lt;any&gt;;
+
+    public buttonClicked() {
+        this.loadAPI = new Promise((resolve) =&gt; {
+            console.log('resolving promise...');
+            this.loadScript();
+        });
+    }
+
+    public loadScript() {
+        console.log('preparing to load...')
+        let node = document.createElement('script');
+        node.src = url;
+        node.type = 'text/javascript';
+        node.async = true;
+        node.charset = 'utf-8';
+        document.getElementsByTagName('head')[0].appendChild(node);
+    }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>36 votes</b> · by Vadim Gremyachev · 2018-10-27 · <a href="https://stackoverflow.com/a/53026833">original</a></p><p>Yet another option would be to utilize <a href="https://www.npmjs.com/package/scriptjs" rel="noreferrer"><code>scriptjs</code> package</a> for that matter which</p>
+
+<blockquote>
+  <p>allows you to load script resources on-demand from any URL</p>
+</blockquote>
+
+<p><strong>Example</strong></p>
+
+<p>Install the package: </p>
+
+<pre><code>npm i scriptjs
+</code></pre>
+
+<p>and <a href="https://www.npmjs.com/package/@types/scriptjs" rel="noreferrer">type definitions for <code>scriptjs</code></a>:</p>
+
+<pre><code>npm install --save @types/scriptjs
+</code></pre>
+
+<p>Then import <code>$script.get()</code> method:  </p>
+
+<pre><code>import { get } from 'scriptjs';
+</code></pre>
+
+<p>and finally load script resource, in our case Google Maps library:</p>
+
+<pre><code>export class AppComponent implements OnInit {
+  ngOnInit() {
+    get("https://maps.googleapis.com/maps/api/js?key=", () =&gt; {
+        //Google Maps library has been loaded...
+    });
+  }
+}
+</code></pre>
+
+<p><a href="https://codesandbox.io/s/k3587kn1yo" rel="noreferrer">Demo</a></p>
+</div>
+<div class="ans"><p class="meta"><b>33 votes</b> · by Joel · 2017-05-16 · <a href="https://stackoverflow.com/a/44016611">original</a></p><p>I have modified @rahul kumars answer, so that it uses Observables instead:</p>
+
+
+
+<pre class="lang-js prettyprint-override"><code>import { Injectable } from "@angular/core";
+import { Observable } from "rxjs/Observable";
+import { Observer } from "rxjs/Observer";
+
+@Injectable()
+export class ScriptLoaderService {
+    private scripts: ScriptModel[] = [];
+
+    public load(script: ScriptModel): Observable&lt;ScriptModel&gt; {
+        return new Observable&lt;ScriptModel&gt;((observer: Observer&lt;ScriptModel&gt;) =&gt; {
+            var existingScript = this.scripts.find(s =&gt; s.name == script.name);
+
+            // Complete if already loaded
+            if (existingScript &amp;&amp; existingScript.loaded) {
+                observer.next(existingScript);
+                observer.complete();
+            }
+            else {
+                // Add the script
+                this.scripts = [...this.scripts, script];
+
+                // Load the script
+                let scriptElement = document.createElement("script");
+                scriptElement.type = "text/javascript";
+                scriptElement.src = script.src;
+
+                scriptElement.onload = () =&gt; {
+                    script.loaded = true;
+                    observer.next(script);
+                    observer.complete();
+                };
+
+                scriptElement.onerror = (error: any) =&gt; {
+                    observer.error("Couldn't load script " + script.src);
+                };
+
+                document.getElementsByTagName('body')[0].appendChild(scriptElement);
+            }
+        });
+    }
+}
+
+export interface ScriptModel {
+    name: string,
+    src: string,
+    loaded: boolean
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>29 votes</b> · by Aswin Sanakan · 2018-04-23 · <a href="https://stackoverflow.com/a/49981918">original</a></p><p>You can load <strong>multiple scripts dynamically</strong> like this in your <code>component.ts</code> file:</p>
+
+<pre><code> loadScripts() {
+    const dynamicScripts = [
+     'https://platform.twitter.com/widgets.js',
+     '../../../assets/js/dummyjs.min.js'
+    ];
+    for (let i = 0; i &lt; dynamicScripts.length; i++) {
+      const node = document.createElement('script');
+      node.src = dynamicScripts[i];
+      node.type = 'text/javascript';
+      node.async = false;
+      node.charset = 'utf-8';
+      document.getElementsByTagName('head')[0].appendChild(node);
+    }
+  }
+</code></pre>
+
+<p>and call this method inside the constructor,</p>
+
+<pre><code>constructor() {
+    this.loadScripts();
+}
+</code></pre>
+
+<p>Note : For more scripts to be loaded dynamically, add them to <code>dynamicScripts</code> array.</p>
+</div>
+<p class="meta">Showing 6 of 23 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

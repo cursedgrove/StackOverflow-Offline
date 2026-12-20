@@ -1,0 +1,138 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Update Book form</title><link rel="stylesheet" href="../../../../../../style.css"></head><body data-root="../../../../../../" data-section="course" data-tree="course" data-path="extensions/server-side/express_nodejs/forms/update_book_form"><main><h1>Update Book form</h1><p>This final subarticle shows how to define a page to update <code>Book</code> objects. Form handling when updating a book is much like that for creating a book, except that you must populate the form in the <code>GET</code> route with values from the database.</p>
+<h2 id="controllerget_route">Controller—get route</h2>
+<p>Open <strong>controllers/bookController.js</strong>. Find the exported <code>bookUpdateGet()</code> controller method and replace it with the following code.</p>
+<pre><code class="language-js">// Display book update form on GET.
+export const bookUpdateGet = async (req, res, next) =&gt; {
+  // Get book, authors and genres for form.
+  const [book, allAuthors, allGenres] = await Promise.all([
+    Book.findById(req.params.id).populate(&quot;author&quot;).exec(),
+    Author.find().sort({ family_name: 1 }).exec(),
+    Genre.find().sort({ name: 1 }).exec(),
+  ]);
+
+  if (book === null) {
+    // No results.
+    const err = new Error(&quot;Book not found&quot;);
+    err.status = 404;
+    return next(err);
+  }
+
+  // Mark our selected genres as checked.
+  allGenres.forEach((genre) =&gt; {
+    if (book.genre.includes(genre._id)) genre.checked = &quot;true&quot;;
+  });
+
+  res.render(&quot;book_form&quot;, {
+    title: &quot;Update Book&quot;,
+    authors: allAuthors,
+    genres: allGenres,
+    book,
+  });
+};
+</code></pre>
+<p>The controller gets the id of the <code>Book</code> to be updated from the URL parameter (<code>req.params.id</code>).
+It <code>awaits</code> on the promise returned by <code>Promise.all()</code> to get the specified <code>Book</code> record (populating its genre and author fields) and all the <code>Author</code> and <code>Genre</code> records.</p>
+<p>When the operations complete the function checks whether any books were found, and if none were found sends an error &quot;Book not found&quot; to the error handling middleware.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Not finding any book results is <strong>not an error</strong> for a search, but it is for this application because we know there must be a matching book record! The code above tests for (<code>book===null</code>) in the callback, but it could equally well have daisy-chained the method <a href="https://mongoosejs.com/docs/api/query.html#Query.prototype.orFail()"><code>orFail()</code></a> to the query.</p>
+</blockquote>
+<p>We then mark the currently selected genres as checked and then render the <strong>book_form.pug</strong> view, passing variables for <code>title</code>, book, all <code>authors</code>, and all <code>genres</code>.</p>
+<h2 id="controllerpost_route">Controller—post route</h2>
+<p>Find the exported <code>bookUpdatePost()</code> controller method, and replace it with the following code.</p>
+<pre><code class="language-js">// Handle book update on POST.
+export const bookUpdatePost = [
+  // Convert the genre to an array.
+  (req, res, next) =&gt; {
+    if (!Array.isArray(req.body.genre)) {
+      req.body.genre =
+        typeof req.body.genre === &quot;undefined&quot; ? [] : [req.body.genre];
+    }
+    next();
+  },
+
+  // Validate and sanitize fields.
+  body(&quot;title&quot;, &quot;Title must not be empty.&quot;)
+    .trim()
+    .isLength({ min: 1 })
+    .escape(),
+  body(&quot;author&quot;, &quot;Author must not be empty.&quot;)
+    .trim()
+    .isLength({ min: 1 })
+    .escape(),
+  body(&quot;summary&quot;, &quot;Summary must not be empty.&quot;)
+    .trim()
+    .isLength({ min: 1 })
+    .escape(),
+  body(&quot;isbn&quot;, &quot;ISBN must not be empty&quot;).trim().isLength({ min: 1 }).escape(),
+  body(&quot;genre.*&quot;).escape(),
+
+  // Process request after validation and sanitization.
+  async (req, res, next) =&gt; {
+    // Extract the validation errors from a request.
+    const errors = validationResult(req);
+
+    // Create a Book object with escaped/trimmed data and old id.
+    const book = new Book({
+      title: req.body.title,
+      author: req.body.author,
+      summary: req.body.summary,
+      isbn: req.body.isbn,
+      genre: typeof req.body.genre === &quot;undefined&quot; ? [] : req.body.genre,
+      _id: req.params.id, // This is required, or a new ID will be assigned!
+    });
+
+    if (!errors.isEmpty()) {
+      // There are errors. Render form again with sanitized values/error messages.
+
+      // Get all authors and genres for form
+      const [allAuthors, allGenres] = await Promise.all([
+        Author.find().sort({ family_name: 1 }).exec(),
+        Genre.find().sort({ name: 1 }).exec(),
+      ]);
+
+      // Mark our selected genres as checked.
+      for (const genre of allGenres) {
+        if (book.genre.indexOf(genre._id) &gt; -1) {
+          genre.checked = &quot;true&quot;;
+        }
+      }
+      res.render(&quot;book_form&quot;, {
+        title: &quot;Update Book&quot;,
+        authors: allAuthors,
+        genres: allGenres,
+        book,
+        errors: errors.array(),
+      });
+      return;
+    }
+
+    // Data from form is valid. Update the record.
+    await Book.findByIdAndUpdate(req.params.id, book, {});
+    // Redirect to book detail page.
+    res.redirect(book.url);
+  },
+];
+</code></pre>
+<p>This is very similar to the post route used when creating a <code>Book</code>.
+First we validate and sanitize the book data from the form and use it to create a new <code>Book</code> object (setting its <code>_id</code> value to the id of the object to update). If there are errors when we validate the data then we re-render the form, additionally displaying the data entered by the user, the errors, and lists of genres and authors. If there are no errors then we call <code>Book.findByIdAndUpdate()</code> to update the <code>Book</code> document, and then redirect to its detail page.</p>
+<h2 id="view">View</h2>
+<p>There is no need to change the view for the form (<strong>views/book_form.pug</strong>) as the same template works for both creating and updating the book.</p>
+<h2 id="add_an_update_button">Add an update button</h2>
+<p>Open the <strong>book_detail.pug</strong> view and make sure there are links for both deleting and updating books at the bottom of the page, as shown below.</p>
+<pre><code class="language-pug">  hr
+  p
+    a(href=book.url+'/delete') Delete Book
+  p
+    a(href=book.url+'/update') Update Book
+</code></pre>
+<p>You should now be able to update books from the <em>Book detail</em> page.</p>
+<h2 id="what_does_it_look_like">What does it look like?</h2>
+<p>Run the application, open your browser to <code>http://localhost:3000/</code>, select the <em>All books</em> link, then select a particular book. Finally select the <em>Update Book</em> link.</p>
+<p>The form should look just like the <em>Create book</em> page, only with a title of 'Update book', and pre-populated with record values.</p>
+<p><img src="locallibary_express_book_update_noerrors.png" alt="The update book section of the Local library application. The left column has a vertical navigation bar. The right column has a form to update the book with a heading that reads 'Update book'. There are five input fields labeled Title, Author, Summary, ISBN, Genre. Genre is a checkbox option field. There is a button labeled 'Submit' at the end." /></p>
+<blockquote>
+<p><strong>Note:</strong>
+The other pages for updating objects can be implemented in much the same way. We've left that as a challenge.</p>
+</blockquote>
+<hr><p class="meta">“Update Book form” by <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/Express_Nodejs/forms/Update_Book_form/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/Express_Nodejs/forms/Update_Book_form">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../../../nav-course.js"></script><script src="../../../../../../site.js"></script></body></html>

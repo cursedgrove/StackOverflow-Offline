@@ -1,0 +1,110 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How can I download and save a file using the Fetch API? (Node.js)</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How can I download and save a file using the Fetch API? (Node.js)</h1>
+<p class="meta"><b>112 votes</b> · asked 2016-06-03 by Gloomy · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">xmlhttprequest</span><span class="tag">fetch-api</span> · <a href="https://stackoverflow.com/questions/37614649/how-can-i-download-and-save-a-file-using-the-fetch-api-node-js">original on Stack Overflow</a></p>
+<p>I have the url to a possibly large (100+ Mb) file, how do I save it in a local directory using fetch?</p>
+<p>I looked around but there don't seem to be a lot of resources/tutorials on how to do this.</p>
+
+<div class="ans"><p class="meta"><b>143 votes</b> · by code_wrangler · 2018-07-12 · <a href="https://stackoverflow.com/a/51302466">original</a></p><p><strong>Updated solution on Node 18:</strong></p>
+<pre><code>const fs = require(&quot;fs&quot;);
+const { mkdir } = require(&quot;fs/promises&quot;);
+const { Readable } = require('stream');
+const { finished } = require('stream/promises');
+const path = require(&quot;path&quot;);
+const downloadFile = (async (url, fileName) =&gt; {
+  const res = await fetch(url);
+  if (!fs.existsSync(&quot;downloads&quot;)) await mkdir(&quot;downloads&quot;); //Optional if you already have downloads directory
+  const destination = path.resolve(&quot;./downloads&quot;, fileName);
+  const fileStream = fs.createWriteStream(destination, { flags: 'wx' });
+  await finished(Readable.fromWeb(res.body).pipe(fileStream));
+});
+
+await downloadFile(&quot;&lt;url_to_fetch&gt;&quot;, &quot;&lt;fileName&gt;&quot;)
+</code></pre>
+<p><strong>Old Answer works till Node 16:</strong></p>
+<p>Using the Fetch API you could write a function that could download from a URL like this:</p>
+<p>You will need <code>node-fetch@2</code> run <code>npm i node-fetch@2</code></p>
+<pre><code>const fetch = require(&quot;node-fetch&quot;);
+const fs = require(&quot;fs&quot;);
+const downloadFile = (async (url, path) =&gt; {
+  const res = await fetch(url);
+  const fileStream = fs.createWriteStream(path);
+  await new Promise((resolve, reject) =&gt; {
+      res.body.pipe(fileStream);
+      res.body.on(&quot;error&quot;, reject);
+      fileStream.on(&quot;finish&quot;, resolve);
+    });
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>53 votes</b> · by antonok · 2022-12-07 · <a href="https://stackoverflow.com/a/74722818">original</a></p><p>Older answers here involve <code>node-fetch</code>, but since <code>Node.js v18.x</code> this can be done with no extra dependencies.</p>
+<p>The body of a fetch response is a <a href="https://streams.spec.whatwg.org/" rel="noreferrer">web stream</a>. It can be converted to a Node <code>fs</code> stream using <a href="https://nodejs.org/api/stream.html#streamreadablefromwebreadablestream-options" rel="noreferrer"><code>Readable.fromWeb</code></a>, which can then be piped into a write stream created by <code>fs.createWriteStream</code>. If desired, the resulting stream can then be turned into a <code>Promise</code> using the promise version of <a href="https://nodejs.org/api/stream.html#streamfinishedstream-options-callback" rel="noreferrer"><code>stream.finished</code></a>.</p>
+<pre class="lang-js prettyprint-override"><code>const fs = require('fs');
+const { Readable } = require('stream');
+const { finished } = require('stream/promises');
+
+const stream = fs.createWriteStream('output.txt');
+const { body } = await fetch('https://example.com');
+await finished(Readable.fromWeb(body).pipe(stream));
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>32 votes</b> · by Simon Bengtsson · 2023-10-01 · <a href="https://stackoverflow.com/a/77210219">original</a></p><p>This is now easy using modern NodeJS APIs. This will not read the entire file into memory at once so can be used with huge files and is great for performance.</p>
+<pre><code>import { writeFile } from 'node:fs/promises'
+import { Readable } from 'node:stream'
+
+const response = await fetch('https://example.com/example.mp4')
+await writeFile('example.mp4', Readable.fromWeb(response.body))
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>30 votes</b> · by Ahmed Fasih · 2018-12-26 · <a href="https://stackoverflow.com/a/53939575">original</a></p><p>If you want to avoid explicitly making a Promise like in the other very fine answer, and are ok with building a buffer of the entire 100+ MB file, then you could do something simpler:</p>
+<pre><code>const fetch = require('node-fetch');
+const {writeFile} = require('fs/promises');
+
+function downloadFile(url, outputPath) {
+  return fetch(url)
+      .then(x =&gt; x.arrayBuffer())
+      .then(x =&gt; writeFile(outputPath, Buffer.from(x)));
+}
+</code></pre>
+<p>But the other answer will be more memory-efficient since it's piping the received data stream directly into a file without accumulating all of it in a Buffer.</p>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by Ihor Sakailiuk · 2020-08-19 · <a href="https://stackoverflow.com/a/63491512">original</a></p><pre class="lang-js prettyprint-override"><code>const {createWriteStream} = require('fs');
+const {pipeline} = require('stream/promises');
+const fetch = require('node-fetch');
+
+const downloadFile = async (url, path) =&gt; pipeline(
+    (await fetch(url)).body,
+    createWriteStream(path)
+);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Pedro Américo · 2022-08-05 · <a href="https://stackoverflow.com/a/73255833">original</a></p><pre><code>import { existsSync } from &quot;fs&quot;;
+import { mkdir, writeFile } from &quot;fs/promises&quot;;
+import { join } from &quot;path&quot;;
+
+export const download = async (url: string, ...folders: string[]) =&gt; {
+    const fileName = url.split(&quot;/&quot;).pop();
+
+    const path = join(&quot;./downloads&quot;, ...folders);
+
+    if (!existsSync(path)) await mkdir(path);
+
+    const filePath = join(path, fileName);
+
+    const response = await fetch(url);
+
+    const blob = await response.blob();
+
+    // const bos = Buffer.from(await blob.arrayBuffer())
+    const bos = blob.stream();
+
+    await writeFile(filePath, bos);
+
+    return { path, fileName, filePath };
+};
+
+// call like that ↓
+await download(&quot;file-url&quot;, &quot;subfolder-1&quot;, &quot;subfolder-2&quot;, ...)
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 9 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

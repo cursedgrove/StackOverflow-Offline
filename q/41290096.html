@@ -1,0 +1,159 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>connecting to websocket make webworker un-responsive in Microsoft edge</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/phones-and-screen-sizes.html">Phones and screen sizes</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>connecting to websocket make webworker un-responsive in Microsoft edge</h1>
+<p class="meta"><b>12 votes</b> · asked 2016-12-22 by Neta Meta · <span class="tag">javascript</span><span class="tag">websocket</span><span class="tag">web-worker</span> · <a href="https://stackoverflow.com/questions/41290096/connecting-to-websocket-make-webworker-un-responsive-in-microsoft-edge">original on Stack Overflow</a></p>
+<p>So this is weird, when i try to <em>connect to websocket</em> (this is only a Microsoft edge issue) it makes so on every second page refresh <code>webworker</code> will not accept messages <code>onMessage</code> wont trigger at all:</p>
+
+<p>consider the following:</p>
+
+<p><strong>main.js</strong></p>
+
+<pre><code>    var worker = new Worker("webworker.js");
+    worker.postMessage({ type: 'INIT_SOCKET' });
+
+    worker.addEventListener('message',  (event) =&gt; {
+        let data = event.data;
+
+        if (typeof data === 'string') {
+            data = JSON.parse(data);
+        }
+
+        if (data.type === 'SOCKET_INITIALIZED') {
+            console.log('inititalized');
+        }
+    });
+</code></pre>
+
+<p><strong>webworker.js</strong></p>
+
+<pre><code>    var io = require('socket.io-client');
+
+    var socket;
+    onmessage = function(event) {
+        var data = event.data;
+
+        console.log('got a event');
+
+        if (typeof data === 'string') {
+            data = JSON.parse(data);
+        }
+
+        switch (data.type) {
+            case 'INIT_SOCKET':
+                try {
+                    socket = io('xxxx', { transports: [ 'websocket' ], secure: true }); // this line causes the error
+                    socket.on('connect', function () {
+                        postMessage({
+                            type: Consts.SOCKET_INITIALIZED
+                        });
+                    });
+                } catch(e) {
+                    console.log('some error ', e);
+                }
+
+            break;
+
+        };
+    };
+</code></pre>
+
+<div class="ans"><p class="meta"><b>1 votes</b> · by guest271314 · 2016-12-31 · <a href="https://stackoverflow.com/a/41413218">original</a></p><p><code>require</code> does not appear to be defined at <code>Worker</code> context. Use <a href="https://developer.mozilla.org/en-US/docs/Web/API/WorkerGlobalScope/importScripts" rel="nofollow noreferrer"><code>importScripts()</code></a> to import external scripts into <code>DedicatedWorkerGlobalScope</code>. For example</p>
+
+<pre><code>importScripts("socket.io.js"); 
+</code></pre>
+
+<p>Could not determine how to stop <code>io()</code> call from polling and getting error, probably due to <code>404</code> error</p>
+
+<blockquote>
+<pre><code>socket.io.js:7370 WebSocket connection to 
+'ws://echo.websocket.org/socket.io/?EIO=3&amp;transport=websocket' failed:
+Error during WebSocket handshake: Unexpected response code: 404
+</code></pre>
+</blockquote>
+
+<p>probably due to being unfamiliar, here, as to how <code>io()</code> is implemented. Though was able to define <code>Socket</code> object within <code>Worker</code> scope. </p>
+
+<p>Approach using <code>WebSocket</code> returns expected result</p>
+
+<pre><code>const worker = new Worker("webworker.js");
+
+worker.addEventListener('message', (event) =&gt; {
+  let data = event.data;
+
+  if (typeof data === 'string') {
+    console.log(data)
+  }
+
+  if (data.type === 'SOCKET_INITIALIZED') {
+    console.log('inititalized');
+  }
+});
+
+worker.postMessage({
+  type: 'INIT_SOCKET'
+});
+</code></pre>
+
+<p></p>
+
+<pre><code>importScripts("socket.io.js");
+
+let sock = io();
+
+console.log(sock); // to demonstrate `Socket` is defined
+
+sock.close(); // closing socket here to prevent `404` polling errors 
+
+self.socket = void 0;
+
+self.onmessage = function(event) {
+
+  var data = event.data;
+
+  console.log('got a event');
+
+  if (typeof data === 'string') {
+    data = JSON.parse(data);
+  }
+
+  switch (data.type) {
+    case 'INIT_SOCKET':
+      if (!self.socket) {
+        try {
+
+          self.socket = new WebSocket("ws://echo.websocket.org/");
+
+          self.socket.onopen = function(e) {
+            socket.send("WebSocket rocks");
+            console.log("self.socket event.type:", e.type);
+            self.postMessage({
+              type: 'SOCKET_INITIALIZED'
+            });
+          };
+
+          self.socket.onmessage = function(e) {
+            console.log(e.data);
+            self.socket.close()
+          };
+
+          self.socket.onerror = function(e) {
+            console.log("self.socket error", e);
+          };
+
+          self.socket.onclose = function(e) {
+            console.log("self.socket event.type", e.type);
+          };
+
+        } catch (e) {
+          console.log('some error ', e);
+        }
+
+        break;
+
+      };
+  }
+};
+</code></pre>
+
+<p>plnkr <a href="http://plnkr.co/edit/zVnLE6qG7Kf4yVSb0aJt?p=preview" rel="nofollow noreferrer">http://plnkr.co/edit/zVnLE6qG7Kf4yVSb0aJt?p=preview</a></p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,82 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Access Denied for localstorage in IE10</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Access Denied for localstorage in IE10</h1>
+<p class="meta"><b>52 votes</b> · asked 2012-10-27 by Clint Brown · <span class="tag">javascript</span><span class="tag">local-storage</span><span class="tag">access-denied</span><span class="tag">internet-explorer-10</span> · <a href="https://stackoverflow.com/questions/13102116/access-denied-for-localstorage-in-ie10">original on Stack Overflow</a></p>
+<p>Yesterday I installed Windows 8 and am now trying to understand why I am getting an "Access Denied" message when accessing localstorage. The page is being served on the same PC with the browser (http://localhost). My feeling is that one of the security settings in IE 10 is wrong, but I haven't figured out which one.</p>
+
+<p>The line of JavaScript code triggering the error is:</p>
+
+<pre><code>if(window.localStorage.getItem('phone') == null)
+</code></pre>
+
+<p>The code works fine in the latest version of Chrome.</p>
+
+<div class="ans"><p class="meta"><b>78 votes</b> · by Ryan Steele · 2013-12-30 · <a href="https://stackoverflow.com/a/20848924">original</a></p><p>Our users were having issues with web sites using the LocalStorage feature (including Twitter) on Windows 8 with IE 10. When accessing one of these sites with the F12 Developer Tools open, a <code>SCRIPT5: Access is denied</code> message appeared on the console.</p>
+
+<p>After working with Microsoft support, we identified the cause. It turned out to be a problem with the settings on the <code>C:\Users\username\Appdata\LocalLow</code> folder in their user profile.</p>
+
+<p>Each folder on your computer has an integrity setting. More information about the purpose of this setting is here: <a href="http://msdn.microsoft.com/en-us/library/bb625964.aspx">http://msdn.microsoft.com/en-us/library/bb625964.aspx</a></p>
+
+<p>The integrity setting on the <code>AppData\LocalLow</code> folder (and its subfolders) in each user's profile is supposed to be set to "Low" (hence the name). In our case, the integrity level was not set correctly on this folder. To rectify the problem, run the following command in a command prompt window:</p>
+
+<p><code>icacls %userprofile%\Appdata\LocalLow /t /setintegritylevel (OI)(CI)L</code></p>
+
+<p>(If there is more than one user account on the computer and the other users are having the same issue, the command needs to be run under each affected user's account.)</p>
+
+<p>As for how this setting got changed in the first place? In our case, it was caused by a problem in the customized Windows 8 image we deployed to our workstations. For others that are having the issue, my research has revealed that the use of a "system cleaner" utility may be to blame.</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Robin Walker · 2014-05-10 · <a href="https://stackoverflow.com/a/23583134">original</a></p><p>Doubtless there might be many causes of the same symptoms, but here is what fixed this issue for me.</p>
+
+<p>I had just one of many Windows 7 PCs with IE11 exhibiting the symptom of "Access Denied" on attempting any JavaScript involving <code>window.localStorage</code> from otherwise reputable and well-behaved web sites.  Use of Process Explorer revealed that the proximal cause was an ACCESS DENIED when taskhost.exe (acting on behalf of Internet Explorer) tried to open <code>DOMStore\container.dat</code> for Generic Read-Write.  In fact, it was worse than that: if I deleted <code>container.dat</code>, the same ACCESS DENIED occurred, even through the file did not exist any more.  And, if I deleted the (hidden) <code>DOMStore</code> folder, when taskhost.exe attempted to recreate it, that received ACCESS DENIED as well.</p>
+
+<p>After two days of chasing false leads, the final solution was this:</p>
+
+<p>The registry entry:</p>
+
+<pre><code>HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings\5.0\LowCache\Extensible Cache\DOMStore\CachePath
+</code></pre>
+
+<p>(do note the <code>LowCache</code> in that string) was incorrectly set to:</p>
+
+<pre><code>%USERPROFILE%\AppData\Local\Microsoft\Internet Explorer\DOMStore
+</code></pre>
+
+<p>when it should be:</p>
+
+<pre><code>%USERPROFILE%\AppData\LocalLow\Microsoft\Internet Explorer\DOMStore
+</code></pre>
+
+<p>with the consequence that low-integrity localStorage requests were being directed to medium-integrity regions of AppData disk storage, thus generating ACCESS DENIED errors, and killing the use of JavaScript <code>window.localStorage</code>.</p>
+
+<p>This registry entry must have been wrong for many years: perhaps a side-effect of enthusiastic take-up of buggy platform previews and so on.  This error survived a total removal and re-installation of IE11.</p>
+
+<p>There is a similar-looking registry entry for the medium-integrity cache:</p>
+
+<pre><code>HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings\5.0\Cache\Extensible Cache\DOMStore\CachePath
+</code></pre>
+
+<p>and that is correctly left as:</p>
+
+<pre><code>%USERPROFILE%\AppData\Local\Microsoft\Internet Explorer\DOMStore
+</code></pre>
+
+<p>and should not be changed.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by programstinator · 2012-11-28 · <a href="https://stackoverflow.com/a/13611927">original</a></p><p>Try enabling the Enhanced Protected Mode in the IE settings, under the Advanced tab, in the Security sub-list. This enables the Microsoft XSS filter. I had similar issues when logging into SE, and fetching google+ notifications, and my first workaround was starting IE with admin privileges. But I think the EP mode will do the trick in your case too. </p>
+
+<p>Related links: <a href="http://blogs.msdn.com/b/ieinternals/archive/2012/03/23/understanding-ie10-enhanced-protected-mode-network-security-addons-cookies-metro-desktop.aspx" rel="nofollow">Understanding Enhanced Protected Mode</a></p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Luis Cantero · 2013-01-24 · <a href="https://stackoverflow.com/a/14498713">original</a></p><p>Mark Russinovich always says: "when in doubt, use <a href="http://technet.microsoft.com/en-US/sysinternals/bb896645.aspx" rel="nofollow">Process Monitor</a>":</p>
+
+<p>localStorage data gets stored in XML files in the following folder:
+C:\Users\[USERNAME]\AppData\Local\Microsoft\Internet Explorer\DOMStore</p>
+
+<p>A profile of the file activity while reproducing the issue can tell you if the problem is caused by missing file access permissions or maybe even an anti-virus program.</p>
+
+<p>I can reproduce the error by adding the read-only attribute to "DOMStore\container.dat". You should check if all file/folder permissions and attributes are set correctly. On my machine, admins and my own account have full permission for the mentioned folder.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by VladMX · 2014-01-07 · <a href="https://stackoverflow.com/a/20989882">original</a></p><p>Go to Tools/Internet Options/Advanced and under 'Security' select 'Enable DOM Storage' checkbox. This should fix the problem</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by northben · 2014-10-20 · <a href="https://stackoverflow.com/a/26474802">original</a></p><p>I added the websites involved to the Trusted Sites section of IE and have not received the error again.</p>
+</div>
+<p class="meta">Showing 6 of 8 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

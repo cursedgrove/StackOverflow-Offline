@@ -1,0 +1,147 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Set localstorage items before page loads in puppeteer?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Set localstorage items before page loads in puppeteer?</h1>
+<p class="meta"><b>47 votes</b> · asked 2018-08-10 by christoffee · <span class="tag">javascript</span><span class="tag">local-storage</span><span class="tag">puppeteer</span> · <a href="https://stackoverflow.com/questions/51789038/set-localstorage-items-before-page-loads-in-puppeteer">original on Stack Overflow</a></p>
+<p>We have some routing logic that kicks you to the homepage if you dont have a JWT_TOKEN set... I want to set this before the page loads/before the js is invoked.</p>
+
+<p>how do i do this ?</p>
+
+<div class="ans"><p class="meta"><b>53 votes</b> · by Everettss · 2018-08-11 · <a href="https://stackoverflow.com/a/51800003">original</a></p>
+
+<p>You have to register <code>localStorage</code> item like this:</p>
+
+<pre class="lang-js prettyprint-override"><code>await page.evaluate(() =&gt; {
+  localStorage.setItem('token', 'example-token');
+});
+</code></pre>
+
+<p>You should do it after page <code>page.goto</code> - browser must have an url to register local storage item on it. After this, enter the same page once again, this time token should be here before the page is loaded. </p>
+
+<p>Here is a fully working example:</p>
+
+<pre class="lang-js prettyprint-override"><code>const puppeteer = require('puppeteer');
+const http = require('http');
+
+const html = `
+&lt;html&gt;
+  &lt;body&gt;
+    &lt;div id="element"&gt;&lt;/div&gt;
+
+    &lt;script&gt;
+      document.getElementById('element').innerHTML = 
+        localStorage.getItem('token') ? 'signed' : 'not signed';
+    &lt;/script&gt;
+  &lt;/body&gt;
+&lt;/html&gt;`;
+
+http
+  .createServer((req, res) =&gt; {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.write(html);
+    res.end();
+  })
+  .listen(8080);
+
+(async () =&gt; {
+  const browser = await puppeteer.launch();
+  const page = await browser.newPage();
+
+  await page.goto('http://localhost:8080/');
+
+  await page.evaluate(() =&gt; {
+    localStorage.setItem('token', 'example-token');
+  });
+
+  await page.goto('http://localhost:8080/');
+
+  const text = await page.evaluate(
+    () =&gt; document.querySelector('#element').textContent
+  );
+
+  console.log(text);
+  await browser.close();
+
+  process.exit(0);
+})();
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>25 votes</b> · by Igor Kurkov · 2021-03-08 · <a href="https://stackoverflow.com/a/66530593">original</a></p><p>in 2021 it work with following code:</p>
+<pre><code>// store in localstorage the token
+   await page.evaluateOnNewDocument (
+     token =&gt; {
+       localStorage.clear();
+       localStorage.setItem('token', token);
+     }, 'eyJh...9_8cw');
+   // open the url
+ await page.goto('http://localhost:3000/Admin', { waitUntil: 'load' });
+</code></pre>
+<p>The next line from the first comment does not work unfortunately</p>
+<pre><code>await page.evaluate(() =&gt; {
+  localStorage.setItem('token', 'example-token'); // not work, produce errors :(
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>24 votes</b> · by markdon · 2019-05-14 · <a href="https://stackoverflow.com/a/56141229">original</a></p><p>There's some discussion about this in <a href="https://github.com/GoogleChrome/puppeteer/issues/3692" rel="noreferrer">Puppeteer's GitHub issues</a>.</p>
+<p>You can load a page on the domain, set your localStorage, then go to the actual page you want to load with localStorage ready. You can also intercept the first url load to return instantly instead of actually load the page, potentially saving a lot of time.</p>
+<pre class="lang-js prettyprint-override"><code>const doSomePuppeteerThings = async () =&gt; {
+  const url = 'http://example.com/';
+  const browser = await puppeteer.launch();
+  const localStorage = { storageKey: 'storageValue' };
+  await setDomainLocalStorage(browser, url, localStorage);
+
+  const page = await browser.newPage();
+  // do your actual puppeteer things now
+};
+
+const setDomainLocalStorage = async (browser, url, values) =&gt; {
+  const page = await browser.newPage();
+  await page.setRequestInterception(true);
+  page.on('request', r =&gt; {
+    r.respond({
+      status: 200,
+      contentType: 'text/plain',
+      body: 'tweak me.',
+    });
+  });
+  await page.goto(url);
+  await page.evaluate(values =&gt; {
+    for (const key in values) {
+      localStorage.setItem(key, values[key]);
+    }
+  }, values);
+  await page.close();
+};
+</code></pre>
+
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by Rémi Gebski · 2020-03-06 · <a href="https://stackoverflow.com/a/60566260">original</a></p><p>Without requiring to double <code>goTo</code> this would work:</p>
+
+<pre class="lang-js prettyprint-override"><code>const browser = await puppeteer.launch();
+browser.on('targetchanged', async (target) =&gt; {
+  const targetPage = await target.page();
+  const client = await targetPage.target().createCDPSession();
+  await client.send('Runtime.evaluate', {
+    expression: `localStorage.setItem('hello', 'world')`,
+  });
+});
+// newPage, goTo, etc...
+</code></pre>
+
+<p>Adapted from the lighthouse doc for puppeteer that do something similar: <a href="https://github.com/GoogleChrome/lighthouse/blob/master/docs/puppeteer.md" rel="noreferrer">https://github.com/GoogleChrome/lighthouse/blob/master/docs/puppeteer.md</a></p>
+</div>
+<div class="ans"><p class="meta"><b>-5 votes</b> · by Andrew Kim · 2018-08-10 · <a href="https://stackoverflow.com/a/51789565">original</a></p><p>Try and additional script tag. Example:</p>
+
+<p>Say you have a <code>main.js</code> script that houses your routing logic.</p>
+
+<p>Then a <code>setJWT.js</code> script that houses your token logic. </p>
+
+<p>Then within your html that is loading these scripts order them in this way:</p>
+
+<pre><code>&lt;script src='setJWT.js'&gt;&lt;/script&gt;
+&lt;script src='main.js'&gt;&lt;/script&gt;
+</code></pre>
+
+<p>This would only be good for initial start of the page.</p>
+
+<p>Most routing libraries, however, usually have an event hook system that you can hook into before a route renders. I would store the <code>setJWT</code> logic somewhere in that callback.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

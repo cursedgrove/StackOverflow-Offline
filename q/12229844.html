@@ -1,0 +1,267 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Amazon S3 CORS (Cross-Origin Resource Sharing) and Firefox cross-domain font loading</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/colors-fonts-and-dark-mode.html">Colors, fonts and dark mode</a> · <a href="../css.html">CSS</a></p>
+<h1>Amazon S3 CORS (Cross-Origin Resource Sharing) and Firefox cross-domain font loading</h1>
+<p class="meta"><b>143 votes</b> · asked 2012-09-01 by VKen · <span class="tag">css</span><span class="tag">firefox</span><span class="tag">amazon-s3</span><span class="tag">font-face</span><span class="tag">cors</span> · <a href="https://stackoverflow.com/questions/12229844/amazon-s3-cors-cross-origin-resource-sharing-and-firefox-cross-domain-font-loa">original on Stack Overflow</a></p>
+<p>There has been a long standing issue with Firefox not loading font from different origin than the current webpage. Usually, the issue arise when the fonts are served on CDNs.</p>
+
+<p>Various solutions has been raised in other questions:</p>
+
+<p><a href="2856502.html">CSS @font-face not working with Firefox, but working with Chrome and IE</a></p>
+
+<p>With the introduction of Amazon S3 CORS, is there a solution using CORS to address the font loading issue in Firefox?</p>
+
+<p>edit: It would be great to see a sample of the S3 CORS configuration.</p>
+
+<p>edit2: I have found a working solution without actually understanding what it did. If anyone could provide more detailed explanations about the configs and the background magic that happens on Amazon's interpretation of the config, it will be greatly appreciated, as with nzifnab who put up a bounty for it.</p>
+
+<div class="ans acc"><p class="meta"><b>152 votes</b> · ✔ accepted answer · by VKen · 2012-09-08 · <a href="https://stackoverflow.com/a/12330829">original</a></p><p>Update September 10, 2014:</p>
+
+<p>You shouldn't need to do any of the query string hacks below anymore since Cloudfront properly supports CORS now. See <a href="http://aws.amazon.com/blogs/aws/enhanced-cloudfront-customization/" rel="noreferrer">http://aws.amazon.com/blogs/aws/enhanced-cloudfront-customization/</a> and this answer for more info: <a href="https://stackoverflow.com/a/25305915/308315">https://stackoverflow.com/a/25305915/308315</a></p>
+
+<hr>
+
+<p>OK, I finally got the fonts working using the config below with a little tweak from examples in the documentation.</p>
+
+<p>My fonts are hosted on S3, but fronted by cloudfront.</p>
+
+<p>I'm not sure why it works, my guess is probably that the <code>&lt;AllowedMethod&gt;</code> <code>GET</code> and <code>&lt;AllowedHeader&gt;</code> <code>Content-*</code> is needed.</p>
+
+<p>If anyone proficient with Amazon S3 CORS config can shed some lights on this, it'll be greatly appreciated.</p>
+
+<pre><code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;CORSConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"&gt;
+    &lt;CORSRule&gt;
+        &lt;AllowedOrigin&gt;https://mydomain.com&lt;/AllowedOrigin&gt;
+        &lt;AllowedMethod&gt;GET&lt;/AllowedMethod&gt;
+        &lt;MaxAgeSeconds&gt;3000&lt;/MaxAgeSeconds&gt;
+        &lt;AllowedHeader&gt;Content-*&lt;/AllowedHeader&gt;
+        &lt;AllowedHeader&gt;Host&lt;/AllowedHeader&gt;
+    &lt;/CORSRule&gt;
+    &lt;CORSRule&gt;
+        &lt;AllowedOrigin&gt;https://*.mydomain.com&lt;/AllowedOrigin&gt;
+        &lt;AllowedMethod&gt;GET&lt;/AllowedMethod&gt;
+        &lt;MaxAgeSeconds&gt;3000&lt;/MaxAgeSeconds&gt;
+        &lt;AllowedHeader&gt;Content-*&lt;/AllowedHeader&gt;
+        &lt;AllowedHeader&gt;Host&lt;/AllowedHeader&gt;
+    &lt;/CORSRule&gt;
+&lt;/CORSConfiguration&gt;
+</code></pre>
+
+<p>edit:</p>
+
+<p>Some developers are facing issues of Cloudfront caching the <code>Access-Control-Allow-Origin</code> header. This issue has been addressed by the AWS staff in the link (<a href="https://forums.aws.amazon.com/thread.jspa?threadID=114646" rel="noreferrer">https://forums.aws.amazon.com/thread.jspa?threadID=114646</a>) below, commented by @Jeff-Atwood.</p>
+
+<p>From the linked thread, it is advised, as a workaround, to use a <strong>Query String</strong> for differentiating between calls from different domains. I'll reproduce the shortened example here.</p>
+
+<p>Using <code>curl</code> to check response headers:</p>
+
+<p>Domain A: a.domain.com</p>
+
+<pre><code>curl -i -H "Origin: https://a.domain.com" http://hashhashhash.cloudfront.net/font.woff?https_a.domain.com
+</code></pre>
+
+<p>Response headers from Domain A:</p>
+
+<pre><code>Access-Control-Allow-Origin: https://a.domain.com
+Access-Control-Allow-Methods: GET
+Access-Control-Max-Age: 3000
+Access-Control-Allow-Credentials: true
+X-Cache: Miss from Cloudfront
+</code></pre>
+
+<p>Domain B: b.domain.com</p>
+
+<pre><code>curl -i -H "Origin: http://b.domain.com" http://hashhashhash.cloudfront.net/font.woff?http_b.domain.com
+</code></pre>
+
+<p>Response headers from Domain B:</p>
+
+<pre><code>Access-Control-Allow-Origin: http://b.domain.com
+Access-Control-Allow-Methods: GET
+Access-Control-Max-Age: 3000
+Access-Control-Allow-Credentials: true
+X-Cache: Miss from Cloudfront
+</code></pre>
+
+<p>You will notice the <code>Access-Control-Allow-Origin</code> has returned different values, which got past the Cloudfront caching.</p>
+</div>
+<div class="ans"><p class="meta"><b>104 votes</b> · by Eamonn Gahan · 2014-08-14 · <a href="https://stackoverflow.com/a/25305915">original</a></p><p>After some tweaking I seem to have got this to work without the query string hack. More info here: <a href="http://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/RequestAndResponseBehaviorS3Origin.html#RequestS3-cors" rel="noreferrer">http://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/RequestAndResponseBehaviorS3Origin.html#RequestS3-cors</a></p>
+
+<p>I'm going to go through my entire setup so that it's easy to see what I've done, hopefully this helps others.</p>
+
+<p>Background Information:
+I'm using a Rails app that has the asset_sync gem to put assets onto S3. This includes fonts.</p>
+
+<p>Within S3 console, I clicked on my bucket, properties and 'edit cors configuration', here: <img src="https://i.sstatic.net/PGuNA.png" alt="CORS config button"></p>
+
+<p>Inside the textarea I have something like:</p>
+
+<pre><code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;CORSConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"&gt;
+    &lt;CORSRule&gt;
+        &lt;AllowedOrigin&gt;https://*.example.com&lt;/AllowedOrigin&gt;
+        &lt;AllowedMethod&gt;GET&lt;/AllowedMethod&gt;
+        &lt;MaxAgeSeconds&gt;3000&lt;/MaxAgeSeconds&gt;
+        &lt;AllowedHeader&gt;*&lt;/AllowedHeader&gt;
+    &lt;/CORSRule&gt;
+&lt;/CORSConfiguration&gt;
+</code></pre>
+
+<p>Then within Cloudfront panel (<a href="https://console.aws.amazon.com/cloudfront/home" rel="noreferrer">https://console.aws.amazon.com/cloudfront/home</a>) I created a distribution, added an Origin that pointed to my S3 bucket 
+<img src="https://i.sstatic.net/kTqYh.png" alt="adding an origin"></p>
+
+<p>Then added a behavior for a default path to point to the S3 based origin I setup. What I also did was click on Whitelist headers and added <code>Origin</code>:
+<img src="https://i.sstatic.net/JV9qe.png" alt="adding a behavior and whitelist headers"></p>
+
+<p>What happens now is the following, which I believe is right:</p>
+
+<p>1) Check that S3 headers are being set correctly</p>
+
+<pre><code>curl -i -H "Origin: https://example.com" https://s3.amazonaws.com/xxxxxxxxx/assets/fonts/my-cool-font.ttf
+HTTP/1.1 200 OK
+x-amz-id-2: Ay63Qb5uR98ag47SRJ91+YALtc4onRu1JUJgMTU98Es/pzQ3ckmuWhzzbTgDTCt+
+x-amz-request-id: F1FFE275C0FBE500
+Date: Thu, 14 Aug 2014 09:39:40 GMT
+Access-Control-Allow-Origin: https://example.com
+Access-Control-Allow-Methods: GET
+Access-Control-Max-Age: 3000
+Access-Control-Allow-Credentials: true
+Vary: Origin, Access-Control-Request-Headers, Access-Control-Request-Method
+Cache-Control: public, must-revalidate, proxy-revalidate, max-age=180
+Last-Modified: Mon, 09 Dec 2013 14:29:04 GMT
+ETag: "98918ee7f339c7534c34b9f5a448c3e2"
+Accept-Ranges: bytes
+Content-Type: application/x-font-ttf
+Content-Length: 12156
+Server: AmazonS3
+</code></pre>
+
+<p>2) Check Cloudfront works with the headers</p>
+
+<pre><code>curl -i -H "Origin: https://example.com" https://xxxxx.cloudfront.net/assets/fonts/my-cool-font.ttf
+HTTP/1.1 200 OK
+Content-Type: application/x-font-ttf
+Content-Length: 12156
+Connection: keep-alive
+Date: Thu, 14 Aug 2014 09:35:26 GMT
+Access-Control-Allow-Origin: https://example.com
+Access-Control-Allow-Methods: GET
+Access-Control-Max-Age: 3000
+Access-Control-Allow-Credentials: true
+Cache-Control: public, must-revalidate, proxy-revalidate, max-age=180
+Last-Modified: Mon, 09 Dec 2013 14:29:04 GMT
+ETag: "98918ee7f339c7534c34b9f5a448c3e2"
+Accept-Ranges: bytes
+Server: AmazonS3
+Vary: Origin
+X-Cache: Miss from cloudfront
+Via: 1.1 77bdacfea247b6cbe84dffa61da5a554.cloudfront.net (CloudFront)
+X-Amz-Cf-Id: cmCxaUcFf3bT48zpPw0Q-vDDza0nZoWm9-_3qY5pJBhj64iTpkgMlg==
+</code></pre>
+
+<p>(Note the above was a miss from cloudfront because these files are cached for 180 seconds, but the same was working on hits)</p>
+
+<p>3) Hit cloudfront with a different origin (but one that is allowed on CORS for the S3 bucket) - the <code>Access-Control-Allow-Origin</code> is not cached! yay!</p>
+
+<pre><code>curl -i -H "Origin: https://www2.example.com" https://xxxxx.cloudfront.net/assets/fonts/my-cool-font.ttf
+HTTP/1.1 200 OK
+Content-Type: application/x-font-ttf
+Content-Length: 12156
+Connection: keep-alive
+Date: Thu, 14 Aug 2014 10:02:33 GMT
+Access-Control-Allow-Origin: https://www2.example.com
+Access-Control-Allow-Methods: GET
+Access-Control-Max-Age: 3000
+Access-Control-Allow-Credentials: true
+Cache-Control: public, must-revalidate, proxy-revalidate, max-age=180
+Last-Modified: Mon, 09 Dec 2013 14:29:04 GMT
+ETag: "98918ee7f339c7534c34b9f5a448c3e2"
+Accept-Ranges: bytes
+Server: AmazonS3
+Vary: Origin
+X-Cache: Miss from cloudfront
+Via: 1.1 ba7014bad8e9bf2ed075d09443dcc4f1.cloudfront.net (CloudFront)
+X-Amz-Cf-Id: vy-UccJ094cjdbdT0tcKuil22XYwWdIECdBZ_5hqoTjr0tNH80NQPg==
+</code></pre>
+
+<p>Note above that the domain has successfully changed without a query string hack.</p>
+
+<p>When I change the Origin header, there seems to always be a <code>X-Cache: Miss from cloudfront</code> on the first request then afterwards I get the expected <code>X-Cache: Hit from cloudfront</code></p>
+
+<p>P.S. It is worth noting that when doing curl -I (capital I) will NOT show the Access-Control-Allow-Origin headers as it only a HEAD, I do -i to make it a GET and scroll up.</p>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by luigi7up · 2014-09-14 · <a href="https://stackoverflow.com/a/25832427">original</a></p><p>My fonts were served correctly until the last push to Heroku... I don't know why, but the wildcard in the CORS allowed origin stopped working. I added <strong>all of my prepro and pro</strong> domains to the CORS policy in the bucket setting so now it looks like this:</p>
+
+<pre><code>&lt;CORSConfiguration&gt;
+    &lt;CORSRule&gt;
+        &lt;AllowedOrigin&gt;http://prepro.examle.com&lt;/AllowedOrigin&gt;
+        &lt;AllowedOrigin&gt;https://prepro.examle.com&lt;/AllowedOrigin&gt;
+        &lt;AllowedOrigin&gt;http://examle.com&lt;/AllowedOrigin&gt;
+        &lt;AllowedOrigin&gt;https://examle.com&lt;/AllowedOrigin&gt;
+        &lt;AllowedMethod&gt;GET&lt;/AllowedMethod&gt;
+        &lt;MaxAgeSeconds&gt;3000&lt;/MaxAgeSeconds&gt;
+        &lt;AllowedHeader&gt;Authorization&lt;/AllowedHeader&gt;
+    &lt;/CORSRule&gt;
+
+&lt;/CORSConfiguration&gt;
+</code></pre>
+
+<p>UPDATE: add your <code>http://localhost:PORT</code> too</p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by educoutinho · 2018-03-01 · <a href="https://stackoverflow.com/a/49050212">original</a></p><p>In Amazon S3 <strong>CORS configuration</strong> (S3 Bucket / Permissions / CORS) if you use this:</p>
+
+<pre><code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;CORSConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"&gt;
+&lt;CORSRule&gt;
+    &lt;AllowedOrigin&gt;*&lt;/AllowedOrigin&gt;
+    &lt;AllowedMethod&gt;GET&lt;/AllowedMethod&gt;
+    &lt;MaxAgeSeconds&gt;3000&lt;/MaxAgeSeconds&gt;
+    &lt;AllowedHeader&gt;*&lt;/AllowedHeader&gt;
+&lt;/CORSRule&gt;
+</code></pre>
+
+<p>CORS works well for Javascript and CSS files, but <strong>It does not work for Font files</strong>.</p>
+
+<p>You have to specify the domain to allow CORS using the pattern expressed in the @VKen answer: <a href="https://stackoverflow.com/a/25305915/618464">https://stackoverflow.com/a/25305915/618464</a></p>
+
+<p><strong>So, use this</strong>:</p>
+
+<pre><code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;CORSConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"&gt;
+&lt;CORSRule&gt;
+    &lt;AllowedOrigin&gt;*&lt;/AllowedOrigin&gt;
+    &lt;AllowedMethod&gt;GET&lt;/AllowedMethod&gt;
+    &lt;MaxAgeSeconds&gt;3000&lt;/MaxAgeSeconds&gt;
+    &lt;AllowedHeader&gt;*&lt;/AllowedHeader&gt;
+&lt;/CORSRule&gt;
+&lt;CORSRule&gt;
+    &lt;AllowedOrigin&gt;https://*.mydomain.com&lt;/AllowedOrigin&gt;
+    &lt;AllowedMethod&gt;GET&lt;/AllowedMethod&gt;
+    &lt;MaxAgeSeconds&gt;3000&lt;/MaxAgeSeconds&gt;
+    &lt;AllowedHeader&gt;*&lt;/AllowedHeader&gt;
+&lt;/CORSRule&gt;
+&lt;/CORSConfiguration&gt;
+</code></pre>
+
+<p>Remember to replace "mydomain.com" for your domain.</p>
+
+<p>After this, <strong>invalidate the CloudFront cache</strong> (CloudFront / Invalidations / Create Invalidation) and It will work.</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by nzifnab · 2012-09-24 · <a href="https://stackoverflow.com/a/12571049">original</a></p><p>Well, the documentation states that you can stick the configuration as "the cors subresource in your bucket."  I took this to mean I would create a file called "cors" at the root of my bucket with the configuration, but this would not work.  In the end I had to login to the Amazon S3 administration area and add the configuration within the <code>properties</code> dialog of my bucket.</p>
+
+<p>S3 could use some better documentation...</p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Gaurav Toshniwal · 2014-05-20 · <a href="https://stackoverflow.com/a/23773618">original</a></p><p>In my case, I hadn't defined XML namespace and version in CORS configuration. Defining those worked.</p>
+
+<p>Changed</p>
+
+<pre><code>&lt;CORSConfiguration&gt;
+</code></pre>
+
+<p>to</p>
+
+<pre><code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;CORSConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"&gt;
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 14 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

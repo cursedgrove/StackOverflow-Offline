@@ -1,0 +1,285 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Advice, help needed with ExtJS 4: grid: cell editing: auto edit feature</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Advice, help needed with ExtJS 4: grid: cell editing: auto edit feature</h1>
+<p class="meta"><b>16 votes</b> · asked 2011-08-11 by vins · <span class="tag">javascript</span><span class="tag">extjs</span><span class="tag">extjs4</span> · <a href="https://stackoverflow.com/questions/7026744/advice-help-needed-with-extjs-4-grid-cell-editing-auto-edit-feature">original on Stack Overflow</a></p>
+<p>I searched ExtJS related questions and didn't found any reference, but if I missed it sorry in advance to making duplicate question.</p>
+
+<p>I would like to ask some assistance on how to make ExtJS 4 grid: cell editing: auto edit feature – what I mean is, I want to enter in cell editing mode when I press a key (for example, by pressing “123” in highlighted cell, text is replaced (if there is any) with “123”). At the moment entering cell editing mode can be done by pressing ENTER or clicking with mouse.</p>
+
+<p>As base I am using Sencha provided example: <a href="http://dev.sencha.com/deploy/ext-4.0.2a/examples/grid/cell-editing.html" rel="noreferrer">http://dev.sencha.com/deploy/ext-4.0.2a/examples/grid/cell-editing.html</a></p>
+
+<p>Any tips, pointers would be appreciative.</p>
+
+<p>Thanks in advance! :)</p>
+
+<p>Actually I did solve my problem partially. Found a way to make cell editable on key press, put selectOnFocus config param for text selecting in cell, now I need insert first char (that initiated editing mode) in cell.</p>
+
+<p>It can be not the most beautiful solution, but it work for me :)
+Here is full code up till now.</p>
+
+<pre><code>var tStore = Ext.create('Ext.data.Store', {
+    storeId:'simpsonsStore',
+    fields:['name', 'email', 'phone'],
+    data:{'items':[
+        {"name":"Lisa", "email":"lisa@simpsons.com", "phone":"555-111-1224"},
+        {"name":"Bart", "email":"bart@simpsons.com", "phone":"555--222-1234"},
+        {"name":"Homer", "email":"home@simpsons.com", "phone":"555-222-1244"},
+        {"name":"Marge", "email":"marge@simpsons.com", "phone":"555-222-1254"}
+    ]},
+    proxy: {
+        type: 'memory',
+        reader: {
+            type: 'json',
+            root: 'items'
+        }
+    }
+});
+
+var tCellEdit = Ext.create('Ext.grid.plugin.CellEditing', {
+    clicksToEdit: 1
+});
+
+var tGrid = Ext.create('Ext.grid.Panel', {
+    title: 'Simpsons',
+    store: tStore,
+    columns: [
+        {header: 'Name',  dataIndex: 'name', field: 'textfield'},
+        {header: 'Email', dataIndex: 'email', flex:1,
+            editor: {
+                xtype:'textfield',
+                allowBlank:false,
+                selectOnFocus: true
+            }
+        },
+        {header: 'Phone', dataIndex: 'phone'}
+    ],
+    selType: 'cellmodel',
+    plugins: [tCellEdit],
+    listeners: {
+        keypress: {
+            element: 'el',
+            fn: function(iEvent, iElement) {
+                iCode = iEvent.getKey();
+                if (iCode != undefined &amp;&amp; iCode != iEvent.LEFT &amp;&amp; iCode != iEvent.RIGHT &amp;&amp; iCode != iEvent.UP &amp;&amp; iCode != iEvent.DOWN &amp;&amp; iCode != iEvent.ENTER &amp;&amp; iCode != iEvent.ESC) {
+                    var iView = tGrid.getView();
+                    var position = iView.selModel.position;
+
+                    tCellEdit.startEditByPosition(position);
+                }
+            }
+        }
+    },
+    height: 200,
+    width: 400,
+    renderTo: Ext.getBody()
+});
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>9 votes</b> · ✔ accepted answer · by vins · 2011-09-12 · <a href="https://stackoverflow.com/a/7384727">original</a></p><p>Sorry for long delay, but lets just say I was on vacation, sitting at the sea and sipping Mojitos… thinking about life, potatoes and what I really need for upcoming project grid wise. I came to conclusion about these points:</p>
+
+<ol>
+<li>Because in my grid people will be writing numbers. I need to focus on entering edit mode by pressing numbers in current cell.</li>
+<li>I need pressed numeric key not only activate edit mode, but insert it as new value (so by pressing 1 on keyboard, cell is entering edit mode and putting 1 as new value)</li>
+<li>I need to let ESC and ENTER magic work as usual.</li>
+</ol>
+
+<p>Overall I made some overrides to Ext.core.Element (to fix strange bug that appears using IE9 and Firefox 6.0.2 on Windows 7. For more details, please see comments in code.), Ext.grid.plugin.Editing (to enter edit mode by pressing numeric keys) and Ext.Editor (to set new value).</p>
+
+<p>TODO: when in edit mode, pressing ENTER not only complete editing, but move one cell down if there is one (similar to Excel)</p>
+
+<p>PS. Sorry for my English… not really my native language, but hopefully it’s more or less understandable. Also, thanks for input and comments! ;)</p>
+
+<pre><code>/**
+* Fix for bug with cursor position in editor grid textfield
+*
+* Bug description: after loading an editor grid which contains a textfield, the cursor / caret is positioned at the
+* beginning of text field the first time the editor is activated. Subsequent activations position the caret at the end
+* of the text field.
+* In my case this behavior is not observed in Opera 11.51 (Windows 7) and IE8, Firefox 6.0.2 (Windows XP), but observed in IE9 and Firefox 6.0.2 (Windows 7)
+*
+* Current fix helps with IE9 problem, but Firefox 6.0.2 (Windows 7) still putting the cursor / caret at the beginning of text field.
+*
+* Forum post for ExtJS v3 about same problem and where the fix was found: http://www.sencha.com/forum/showthread.php?88046-OPEN-3.1-Caret-Cursor-Position-in-Editor-Grid-Textfield
+*/
+Ext.core.Element.prototype.focus = function(defer, /* private */dom) {
+    var me = this,
+        dom = dom || me.dom;
+    try {
+        if (Number(defer)) {
+            Ext.defer(me.focus, defer, null, [null, dom]);
+        } else {
+            dom.focus();
+            // start override
+            dom.value = dom.value;
+            dom.focus();
+            if (dom.sof) {
+                dom.select();
+            }
+            // end override
+        }
+    } catch (e) { }
+    return me;
+};
+/**
+* END OF ALL FIXES
+*/
+
+var tStore = Ext.create('Ext.data.Store', {
+    storeId:'simpsonsStore',
+    fields:['name', 'email', 'phone'],
+    data:{'items':[
+        {"name":"Lisa", "email":"lisa@simpsons.com", "phone":"555-111-1224"},
+        {"name":"Bart", "email":"bart@simpsons.com", "phone":"555--222-1234"},
+        {"name":"Homer", "email":"home@simpsons.com", "phone":"555-222-1244"},
+        {"name":"Marge", "email":"marge@simpsons.com", "phone":"555-222-1254"}
+    ]},
+    proxy: {
+        type: 'memory',
+        reader: {
+            type: 'json',
+            root: 'items'
+        }
+    }
+});
+
+Ext.onReady(function() {
+
+    var newValue = '';
+
+    /**
+     *  Rewriting class Ext.grid.pluging.Editing to make cell go into edit mode by pressing numeric keys.
+     *
+     * changed: requirements: Ext.util.KeyNav -&gt; Ext.util.KeyMap
+     * changed: accordingly made changes to use Ext.util.KeyMap in initEditTriggers function
+     * added: new function onNumberKey for replacing original value with new one and entering cell in edit mode
+     *
+     * tested only for Cell selection model, too lazy for Row selection model testing :P
+     */
+    Ext.override(Ext.grid.plugin.Editing, {
+
+        requires: [
+            'Ext.grid.column.Column',
+            'Ext.util.KeyMap'
+        ],
+
+        initEditTriggers: function() {
+            var me = this,
+                view = me.view,
+                clickEvent = me.clicksToEdit === 1 ? 'click' : 'dblclick';
+
+            // Start editing
+            me.mon(view, 'cell' + clickEvent, me.startEditByClick, me);
+            view.on('render', function() {
+                me.keyNav = Ext.create('Ext.util.KeyMap', view.el, [
+                    {
+                        key: [48, 49, 50, 51, 52, 53, 54, 55, 56, 57],  // 0123456789
+                        fn: me.onNumberKey,
+                        scope: me
+                    }, {
+                        key: 13,    // ENTER
+                        fn: me.onEnterKey,
+                        scope: me
+                    }, {
+                        key: 27,    // ESC
+                        fn: me.onEscKey,
+                        scope: me
+                    }
+                ]);
+            }, me, { single: true });
+        },
+
+        onNumberKey: function(e) {
+            var me = this,
+                grid = me.grid,
+                selModel = grid.getSelectionModel(),
+                record,
+                columnHeader = grid.headerCt.getHeaderAtIndex(0);
+
+            // Calculate editing start position from SelectionModel
+            // CellSelectionModel
+            if (selModel.getCurrentPosition) {
+                pos = selModel.getCurrentPosition();
+                record = grid.store.getAt(pos.row);
+                columnHeader = grid.headerCt.getHeaderAtIndex(pos.column);
+            }
+            // RowSelectionModel
+            else {
+                record = selModel.getLastSelected();
+            }
+
+            // if current cell have editor, then save numeric key in global variable
+            ed = me.getEditor(record, columnHeader);
+            if (ed) {
+                newValue = String.fromCharCode(e);
+            }
+
+            // start cell edit mode
+            me.startEdit(record, columnHeader);
+        }
+});
+
+    Ext.override(Ext.Editor, {
+        startEdit : function(el, value) {
+            var me = this,
+                field = me.field;
+
+            me.completeEdit();
+            me.boundEl = Ext.get(el);
+            value = Ext.isDefined(value) ? value : me.boundEl.dom.innerHTML;
+
+            if (!me.rendered) {
+                me.render(me.parentEl || document.body);
+            }
+
+            if (me.fireEvent('beforestartedit', me, me.boundEl, value) !== false) {
+                me.startValue = value;
+                me.show();
+                field.reset();
+                field.setValue((newValue != '' ? newValue : value));
+                me.realign(true);
+                field.focus(false, 10);
+                if (field.autoSize) {
+                    field.autoSize();
+                }
+                me.editing = true;
+
+                // reset global newValue
+                newValue = '';
+            }
+        }
+    });
+    /**
+     *  END OF ALL OVERRIDES (thank god!) :)
+     */
+
+
+    var tCellEdit = Ext.create('Ext.grid.plugin.CellEditing', {
+        clicksToEdit: 1
+    });
+
+    var tGrid = Ext.create('Ext.grid.Panel', {
+        title: 'Simpsons',
+        store: tStore,
+        columns: [
+            {header: 'Name',  dataIndex: 'name',
+                editor: {
+                    xtype: 'textfield',
+                    maskRe: /[\d]/
+                }
+            },
+            {header: 'Email', dataIndex: 'email', flex:1,
+                editor: {
+                    xtype:'textfield'
+                }
+            },
+            {header: 'Phone', dataIndex: 'phone'}
+        ],
+        selType: 'cellmodel',
+        plugins: [tCellEdit],
+        height: 200,
+        width: 400,
+        renderTo: 'testgrid'
+    });
+});
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

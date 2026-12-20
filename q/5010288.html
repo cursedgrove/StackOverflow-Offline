@@ -1,0 +1,183 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to make a function wait until a callback has been called using node.js</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to make a function wait until a callback has been called using node.js</h1>
+<p class="meta"><b>330 votes</b> · asked 2011-02-15 by Chris · <span class="tag">javascript</span><span class="tag">multithreading</span><span class="tag">callback</span><span class="tag">node.js</span> · <a href="https://stackoverflow.com/questions/5010288/how-to-make-a-function-wait-until-a-callback-has-been-called-using-node-js">original on Stack Overflow</a></p>
+<p>I have a simplified function that looks like this:</p>
+
+<pre><code>function(query) {
+  myApi.exec('SomeCommand', function(response) {
+    return response;
+  });
+}
+</code></pre>
+
+<p>Basically i want it to call <code>myApi.exec</code>, and return the response that is given in the callback lambda. However, the above code doesn't work and simply returns immediately.</p>
+
+<p>Just for a very hackish attempt, i tried the below which didn't work, but at least you get the idea what i'm trying to achieve:</p>
+
+<pre><code>function(query) {
+  var r;
+  myApi.exec('SomeCommand', function(response) {
+    r = response;
+  });
+  while (!r) {}
+  return r;
+}
+</code></pre>
+
+<p>Basically, what's a good 'node.js/event driven' way of going about this? I want my function to wait until the callback gets called, then return the value that was passed to it.</p>
+
+<div class="ans acc"><p class="meta"><b>306 votes</b> · ✔ accepted answer · by Jakob · 2011-02-15 · <a href="https://stackoverflow.com/a/5010339">original</a></p><p>The "good node.js /event driven" way of doing this is to <strong>not wait</strong>.</p>
+
+<p>Like almost everything else when working with event driven systems like node, your function should accept a callback parameter that will be invoked when then computation is complete. The caller should not wait for the value to be "returned" in the normal sense, but rather send the routine that will handle the resulting value:</p>
+
+<pre><code>function(query, callback) {
+  myApi.exec('SomeCommand', function(response) {
+    // other stuff here...
+    // bla bla..
+    callback(response); // this will "return" your value to the original caller
+  });
+}
+</code></pre>
+
+<p>So you dont use it like this:</p>
+
+<pre><code>var returnValue = myFunction(query);
+</code></pre>
+
+<p>But like this:</p>
+
+<pre><code>myFunction(query, function(returnValue) {
+  // use the return value here instead of like a regular (non-evented) return value
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>136 votes</b> · by Timo · 2018-07-03 · <a href="https://stackoverflow.com/a/51163205">original</a></p><p>One way to achieve this is to wrap the API call into a promise and then use <code>await</code> to wait for the result.</p>
+<pre><code>// Let's say this is the API function with two callbacks,
+// one for success and the other for error.
+function apiFunction(query, successCallback, errorCallback) {
+    if (query == &quot;bad query&quot;) {
+        errorCallback(&quot;problem with the query&quot;);
+    }
+    successCallback(&quot;Your query was &lt;&quot; + query + &quot;&gt;&quot;);
+}
+
+// Next function wraps the above API call into a Promise
+// and handles the callbacks with resolve and reject.
+function apiFunctionWrapper(query) {
+    return new Promise((resolve, reject) =&gt; {
+        apiFunction(query,(successResponse) =&gt; {
+            resolve(successResponse);
+        }, (errorResponse) =&gt; {
+            reject(errorResponse);
+        });
+    });
+}
+
+// Now you can use await to get the result from the wrapped api function
+// and you can use standard try-catch to handle the errors.
+async function businessLogic() {
+    try {
+        const result = await apiFunctionWrapper(&quot;query all users&quot;);
+        console.log(result);
+        
+        // the next line will fail
+        const result2 = await apiFunctionWrapper(&quot;bad query&quot;);
+    } catch(error) {
+        console.error(&quot;ERROR:&quot; + error);
+    }
+}
+
+// Call the main function.
+businessLogic();
+</code></pre>
+<p>Output:</p>
+<pre><code>Your query was &lt;query all users&gt;
+ERROR:problem with the query
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>25 votes</b> · by Lucio M. Tato · 2013-12-06 · <a href="https://stackoverflow.com/a/20426297">original</a></p><p>check this:
+<a href="https://github.com/luciotato/waitfor-ES6" rel="noreferrer">https://github.com/luciotato/waitfor-ES6</a></p>
+
+<p>your code with wait.for: (requires generators, --harmony flag)</p>
+
+<pre><code>function* (query) {
+  var r = yield wait.for( myApi.exec, 'SomeCommand');
+  return r;
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by vishal patel · 2015-04-17 · <a href="https://stackoverflow.com/a/29692673">original</a></p><p>If you don't want to use call back then you can Use "Q" module.</p>
+
+<p>For example: </p>
+
+<pre><code>function getdb() {
+    var deferred = Q.defer();
+    MongoClient.connect(databaseUrl, function(err, db) {
+        if (err) {
+            console.log("Problem connecting database");
+            deferred.reject(new Error(err));
+        } else {
+            var collection = db.collection("url");
+            deferred.resolve(collection);
+        }
+    });
+    return deferred.promise;
+}
+
+
+getdb().then(function(collection) {
+   // This function will be called afte getdb() will be executed. 
+
+}).fail(function(err){
+    // If Error accrued. 
+
+});
+</code></pre>
+
+<p>For more information refer this: <a href="https://github.com/kriskowal/q" rel="noreferrer">https://github.com/kriskowal/q</a></p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by Maciej Kravchyk · 2020-12-19 · <a href="https://stackoverflow.com/a/65368748">original</a></p><p>It's 2020 and chances are the API has already a promise-based version that works with await. However, some interfaces, especially event emitters will require this workaround:</p>
+<pre><code>// doesn't wait
+let value;
+someEventEmitter.once((e) =&gt; { value = e.value; });
+</code></pre>
+<pre><code>// waits
+let value = await new Promise((resolve) =&gt; {
+  someEventEmitter.once('event', (e) =&gt; { resolve(e.value); });
+});
+</code></pre>
+<p>In this particular case it would be:</p>
+<pre><code>let response = await new Promise((resolve) =&gt; {
+  myAPI.exec('SomeCommand', (response) =&gt; { resolve(response); });
+});
+</code></pre>
+<p>Await has been in new Node.js releases for the past 3 years (since v7.6).</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Albert · 2014-03-27 · <a href="https://stackoverflow.com/a/22680950">original</a></p><p><em>Note: This answer should probably not be used in production code. It's a hack and you should know about the implications.</em></p>
+
+<p>There is the <a href="https://github.com/creationix/uvrun" rel="nofollow">uvrun</a> module (updated for newer Nodejs versions <a href="https://github.com/albertz/uvrun" rel="nofollow">here</a>) where you can execute a single loop round of the libuv main event loop (which is the Nodejs main loop).</p>
+
+<p>Your code would look like this:</p>
+
+<pre><code>function(query) {
+  var r;
+  myApi.exec('SomeCommand', function(response) {
+    r = response;
+  });
+  var uvrun = require("uvrun");
+  while (!r)
+    uvrun.runOnce();
+  return r;
+}
+</code></pre>
+
+<p>(You might alternative use <code>uvrun.runNoWait()</code>. That could avoid some problems with blocking, but takes 100% CPU.)</p>
+
+<p>Note that this approach kind of invalidates the whole purpose of Nodejs, i.e. to have everything async and non-blocking. Also, it could increase your callstack depth a lot, so you might end up with stack overflows. If you run such function recursively, you definitely will run into troubles.</p>
+
+<p>See the other answers about how to redesign your code to do it "right".</p>
+
+<p>This solution here is probably only useful when you do testing and esp. want to have synced and serial code.</p>
+</div>
+<p class="meta">Showing 6 of 10 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

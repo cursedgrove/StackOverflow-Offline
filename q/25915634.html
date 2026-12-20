@@ -1,0 +1,174 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Difference between microtask and macrotask within an event loop context</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Difference between microtask and macrotask within an event loop context</h1>
+<p class="meta"><b>287 votes</b> · asked 2014-09-18 by NicBright · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">promise</span><span class="tag">event-loop</span> · <a href="https://stackoverflow.com/questions/25915634/difference-between-microtask-and-macrotask-within-an-event-loop-context">original on Stack Overflow</a></p>
+<p>I've just finished reading the Promises/A+ specification and stumbled upon the terms microtask and macrotask: see <a href="http://promisesaplus.com/#notes">http://promisesaplus.com/#notes</a></p>
+
+<p>I've never heard of these terms before, and now I'm curious what the difference could be?</p>
+
+<p>I've already tried to find some information on the web, but all I've found is this post from the w3.org Archives (which does not explain the difference to me): <a href="http://lists.w3.org/Archives/Public/public-nextweb/2013Jul/0018.html">http://lists.w3.org/Archives/Public/public-nextweb/2013Jul/0018.html</a></p>
+
+<p>Additionally, I've found an npm module called "macrotask": <a href="https://www.npmjs.org/package/macrotask">https://www.npmjs.org/package/macrotask</a>
+Again, it is not clarified what the difference exactly is.</p>
+
+<p>All I know is, that it has something to do with the event loop, as described in <a href="https://html.spec.whatwg.org/multipage/webappapis.html#task-queue">https://html.spec.whatwg.org/multipage/webappapis.html#task-queue</a>
+and <a href="https://html.spec.whatwg.org/multipage/webappapis.html#perform-a-microtask-checkpoint">https://html.spec.whatwg.org/multipage/webappapis.html#perform-a-microtask-checkpoint</a></p>
+
+<p>I know I should theoretically be able to extract the differences myself, given this WHATWG specification. But I'm sure that others could benefit as well from a short explanation given by an expert.</p>
+
+<div class="ans acc"><p class="meta"><b>396 votes</b> · ✔ accepted answer · by NicBright · 2014-09-19 · <a href="https://stackoverflow.com/a/25933985">original</a></p><p>One go-around of the event loop will have <strong>exactly one</strong> task being processed from the <strong>macrotask queue</strong> (this queue is simply called the <em>task queue</em> in the <a href="https://html.spec.whatwg.org/multipage/webappapis.html#task-queue" rel="noreferrer">WHATWG specification</a>). 
+After this macrotask has finished, all available <strong>microtasks</strong> will be processed, namely within the same go-around cycle. While these microtasks are processed, they can queue even more microtasks, which will all be run one by one, until the microtask queue is exhausted.</p>
+
+<h2>What are the practical consequences of this?</h2>
+
+<p>If a <strong>microtask</strong> recursively queues other microtasks, it might take a long time until the next macrotask is processed. This means, you could end up with a blocked UI, or some finished I/O idling in your application.  </p>
+
+<p>However, at least concerning Node.js's process.nextTick function (which queues <strong>microtasks</strong>), there is an inbuilt protection against such blocking by means of process.maxTickDepth. This value is set to a default of 1000, cutting down further processing of <strong>microtasks</strong> after this limit is reached which allows the next <strong>macrotask</strong> to be processed)</p>
+
+<h2>So when to use what?</h2>
+
+<p>Basically, use <strong>microtasks</strong> when you need to do stuff asynchronously in a synchronous way (i.e. when you would say <em>perform this (micro-)task in the most immediate future</em>).
+Otherwise, stick to <strong>macrotasks</strong>.</p>
+
+<h2>Examples</h2>
+
+<p><strong>macrotasks:</strong> <a href="https://developer.mozilla.org/docs/Web/API/WindowTimers/setTimeout" rel="noreferrer">setTimeout</a>, <a href="https://developer.mozilla.org/docs/Web/API/WindowTimers/setInterval" rel="noreferrer">setInterval</a>, <a href="https://developer.mozilla.org/docs/Web/API/Window/setImmediate" rel="noreferrer">setImmediate</a>, <a href="https://developer.mozilla.org/docs/Web/API/window/requestAnimationFrame" rel="noreferrer">requestAnimationFrame</a>, <a href="https://developer.mozilla.org/docs/Mozilla/Projects/NSPR/Reference/I_O_Functions" rel="noreferrer">I/O</a>, UI rendering<br>
+<strong>microtasks:</strong> <a href="https://nodejs.org/uk/docs/guides/event-loop-timers-and-nexttick/" rel="noreferrer">process.nextTick</a>, <a href="https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Promise" rel="noreferrer">Promises</a>, <a href="https://developer.mozilla.org/docs/Web/API/WindowOrWorkerGlobalScope/queueMicrotask" rel="noreferrer">queueMicrotask</a>, <a href="https://developer.mozilla.org/docs/Web/API/MutationObserver" rel="noreferrer">MutationObserver</a></p>
+</div>
+<div class="ans"><p class="meta"><b>165 votes</b> · by wengeezhang · 2015-06-18 · <a href="https://stackoverflow.com/a/30910084">original</a></p><h2>Basic concepts in <a href="https://html.spec.whatwg.org/multipage/webappapis.html#task-queue">spec</a>:</h2>
+
+<ul>
+<li>An event loop has one or more task queues.(task queue is macrotask queue)</li>
+<li>Each event loop has a microtask queue.</li>
+<li>task queue = macrotask queue != microtask queue</li>
+<li>a task may be pushed into macrotask queue,or microtask queue</li>
+<li>when a task is pushed into a queue(micro/macro),we mean preparing work is finished,so the task can be executed now.</li>
+</ul>
+
+<h2>And the event loop process model is as follows:</h2>
+
+<p>when <a href="https://vimeo.com/96425312">call stack</a> is empty,do the steps-</p>
+
+<ol>
+<li>select the oldest task(task A) in task queues</li>
+<li>if task A is null(means task queues is empty),jump to step 6</li>
+<li>set "currently running task" to "task A"</li>
+<li>run "task A"(means run the callback function)</li>
+<li>set "currently running task" to null,remove "task A"</li>
+<li>perform microtask queue
+
+<ul>
+<li>(a).select the oldest task(task x) in microtask queue</li>
+<li>(b).if task x is null(means microtask queues is empty),jump to step (g)</li>
+<li>(c).set "currently running task" to "task x"</li>
+<li>(d).run "task x"</li>
+<li>(e).set "currently running task" to null,remove "task x"</li>
+<li>(f).select next oldest task in microtask queue,jump to step(b)</li>
+<li>(g).finish microtask queue;</li>
+</ul></li>
+<li>jump to step 1.</li>
+</ol>
+
+<h2>a simplified process model is as follows:</h2>
+
+<ol>
+<li>run the oldest task in macrotask queue,then remove it.</li>
+<li>run all available tasks in microtask queue,then remove them.</li>
+<li>next round:run next task in macrotask queue(jump step 2)</li>
+</ol>
+
+<h2>something to remember:</h2>
+
+<ol>
+<li>when a task (in macrotask queue) is running,new events may be registered.So new tasks may be created.Below are two new created tasks:
+
+<ul>
+<li>promiseA.then()'s callback is a task
+
+<ul>
+<li>promiseA is resolved/rejected: &nbsp;the task will be pushed into microtask queue in current round of event loop.</li>
+<li>promiseA is pending: &nbsp;the task will be pushed into microtask queue in the future round of event loop(may be next round)</li>
+</ul></li>
+<li>setTimeout(callback,n)'s callback is a task,and will be pushed into macrotask queue,even n is 0;</li>
+</ul></li>
+<li>task in microtask queue will be run in the current round,while task in macrotask queue has to wait for next round of event loop.</li>
+<li>we all know callback of "click","scroll","ajax","setTimeout"... are tasks,however we should also remember js codes as a whole in script tag is a task(a macrotask) too.</li>
+</ol>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by Yilmaz · 2022-01-27 · <a href="https://stackoverflow.com/a/70883212">original</a></p><p>Macro tasks include keyboard events, mouse events, timer events (setTimeout) , network events, Html parsing, changing Urletc. A macro task represents some discrete and independent work. micro task queue has higher priority so macro task will wait for all the micro tasks are executed first.</p>
+<p>Microtasks, are smaller tasks that update the application state and should be executed before the browser continues with other assignments such as
+re-rendering the UI. Microtasks include promise callbacks and DOM mutation changes. Microtasks enable us to execute certain actions before the UI is re-rendered, thereby avoiding unnecessary UI rendering that might show an inconsistent application state.</p>
+<p>Separation of  macro and microtask enables the
+event loop to prioritize types of tasks; for example, giving priority to performance-sensitive tasks.</p>
+<p>In a single loop iteration, one macro task at most is processed
+(others are left waiting in the queue), whereas all microtasks are processed.</p>
+<blockquote>
+<ul>
+<li><p>Both task queues are placed outside the event loop, to indicate that the act of adding tasks to their matching queues happens outside the
+event loop. Otherwise, any events that occur while JavaScript code is
+being executed would be ignored. The acts of detecting and adding
+tasks are done separately from the event loop.</p>
+</li>
+<li><p>Both types of tasks are executed one at a time. When a task starts executing, it’s executed to its completion. Only the browser can stop
+the execution of a task; for example, if the task takes up too much
+time or memory.</p>
+</li>
+<li><p>All microtasks should be executed before the next rendering because their goal is to update the application state before rendering occurs.</p>
+</li>
+</ul>
+<p>The browser usually tries to render the page 60 times per second,
+It's accepted that 60 frames per second are the rate at which
+animations will appear smooth. if we want to achieve smooth-running
+applications, a single task, and all microtasks generated by that task
+should ideally complete within 16 ms. If a task gets executed for more
+than a couple of seconds, the browser shows an “Unresponsive script”
+message.</p>
+</blockquote>
+<p><a href="https://johnresig.com/" rel="nofollow noreferrer">reference John Resig-secrets of JS Ninja</a></p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by Ran Turner · 2022-12-06 · <a href="https://stackoverflow.com/a/74700864">original</a></p><p>I created an event loop pseudocode following the 4 concepts:</p>
+<ol>
+<li><p><strong>setTimeout, setInterval, setImmediate, requestAnimationFrame, I/O, UI rendering</strong> are part of the macrotask queue. One macrotask item will be processed first.</p>
+</li>
+<li><p><strong>process.nextTick, Promises, Object.observe, MutationObserver</strong> are part of the microtasks queue. The event loop will process all of the items in that queue including ones that were processed during the current iteration.</p>
+</li>
+<li><p>There is another queue called animation queue which holds animation changes task items which will be processed next. All tasks which exists in this queue will be processed (not including new one which were added during the current iteration). It will be called if it is time for rendering</p>
+</li>
+<li><p>The rendering pipeline will try to render 60 times a second (every 16 ms)</p>
+<pre><code> while (true){
+    // 1. Get one macrotask (oldest) task item
+    task = macroTaskQueue.pop(); 
+    execute(task);
+
+   // 2. Go and execute microtasks while they have items in their queue (including those which were added during this iteration)
+    while (microtaskQueue.hasTasks()){
+        const microTask = microtaskQueue.pop();
+        execute(microTask);
+    }
+
+    // 3. If 16ms have elapsed since last time this condition was true
+    if (isPaintTime()){
+    // 4. Go and execute animationTasks while they have items in their queue (not including those which were added during this iteration) 
+        const animationTasks = animationQueue.getTasks();
+        for (task in animationTasks){
+            execute(task);
+        }
+
+        repaint(); // render the page changes (via the render pipeline)
+    }
+}
+</code></pre>
+</li>
+</ol>
+<p>I wrote about it more in-depth in <a href="https://medium.com/@turnerran87/demystifying-the-browser-event-loop-a-deep-dive-bdc3c7b082db" rel="noreferrer">medium</a></p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Juan Carlos Gallegos · 2023-08-31 · <a href="https://stackoverflow.com/a/77018559">original</a></p><p>Your question is answered directly in the <strong>Tasks vs. microtasks</strong> section of MDN's <a href="https://developer.mozilla.org/en-US/docs/Web/API/HTML_DOM_API/Microtask_guide/In_depth" rel="nofollow noreferrer">In depth: Microtasks and the JavaScript runtime environment</a>:</p>
+<blockquote>
+<p>The difference between the task queue and the microtask queue is simple but very important:</p>
+<ul>
+<li>When executing tasks from the task queue, the runtime executes each task that is in the queue at the moment a new iteration of the event loop begins. Tasks added to the queue after the iteration begins will not run until the next iteration.</li>
+<li>Each time a task exits, and the execution context stack is empty, each microtask in the microtask queue is executed, one after another. The difference is that execution of microtasks continues until the queue is empty—even if new ones are scheduled in the interim. In other words, microtasks can enqueue new microtasks and those new microtasks will execute before the next task begins to run, and before the end of the current event loop iteration.</li>
+</ul>
+</blockquote>
+<p>The &quot;execution context&quot; relates to user1660210's <a href="https://stackoverflow.com/a/60210808/4504485">answer above</a>.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

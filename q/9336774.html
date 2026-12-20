@@ -1,0 +1,86 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Do Shared Web Workers persist across a single page reload, link navigation</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/navbars-and-menus.html">Navbars and menus</a> · <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Do Shared Web Workers persist across a single page reload, link navigation</h1>
+<p class="meta"><b>30 votes</b> · asked 2012-02-17 by kanaka · <span class="tag">javascript</span><span class="tag">multithreading</span><span class="tag">html</span><span class="tag">websocket</span><span class="tag">web-worker</span> · <a href="https://stackoverflow.com/questions/9336774/do-shared-web-workers-persist-across-a-single-page-reload-link-navigation">original on Stack Overflow</a></p>
+<p><a href="http://www.whatwg.org/specs/web-apps/current-work/#shared-workers-introduction">Shared Web Workers</a> are designed to allow multiple pages from the same site (origin) to share a single Web Worker.</p>
+
+<p>However, it's not clear to me from the spec (or other tutorials and information on Shared Workers) whether the Shared Worker will persist if you have only one window/tab from the site and you navigate to another page on the same site.</p>
+
+<p>This would be most useful in the case of a WebSocket connection from the Shared Worker that stays connected as the site is navigated. For example, imagine a stock ticker or chat area that would persist (without having to reconnect the WebSocket) even while the site is navigated.</p>
+
+<div class="ans acc"><p class="meta"><b>29 votes</b> · ✔ accepted answer · by kanaka · 2012-08-10 · <a href="https://stackoverflow.com/a/11906338">original</a></p><p>I have done some testing to find out the answer to this in practice.</p>
+
+<p>Firefox does not yet support creating WebSocket connections from Web Workers: <a href="https://bugzilla.mozilla.org/show_bug.cgi?id=504553" rel="noreferrer">https://bugzilla.mozilla.org/show_bug.cgi?id=504553</a> So Firefox is not relevant until that bug is resolved.</p>
+
+<p>IE 10 doesn't have <a href="http://caniuse.com/#feat=sharedworkers" rel="noreferrer">support for Shared Web Workers</a> so it's not relevant either. So that leaves Chrome.</p>
+
+<p>Here is an example to test shared web workers.</p>
+
+<p>First the HTML:</p>
+
+<pre><code>&lt;!DOCTYPE html&gt;
+&lt;html&gt;
+&lt;body&gt;
+    &lt;a href="shared.html"&gt;reload page&lt;/a&gt;
+    &lt;script&gt;
+        var worker = new SharedWorker("shared.js");
+        worker.port.addEventListener("message", function(e) {
+            console.log("Got message: " + e.data);
+        }, false);
+        worker.port.start();
+        worker.port.postMessage("start");
+    &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+
+<p>Then the implementation of the shared worker itself in <code>shared.js</code>:</p>
+
+<pre><code>var connections = 0;
+
+self.addEventListener("connect", function(e) {
+    var port = e.ports[0];
+    connections ++;
+    port.addEventListener("message", function(e) {
+        if (e.data === "start") {
+            var ws = new WebSocket("ws://localhost:6080");
+            port.postMessage("started connection: " + connections);
+        }
+    }, false);
+    port.start();
+}, false);
+</code></pre>
+
+<p>Test results in Chrome 20 (<strong>the answer</strong>):</p>
+
+<p>When the page is loaded simultaneously in two separate tabs, the connection count grows each time one of the pages is reloaded or the self-referential link is clicked.</p>
+
+<p>If only a single instance of the page is loaded then the connection count never changes when the page is reloaded or the link is clicked.</p>
+
+<p>So, in Chrome 20: <strong>Shared Web Workers do not persist across page reloads and link navigation clicks</strong>.</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by robertc · 2012-02-17 · <a href="https://stackoverflow.com/a/9337749">original</a></p><p>It seems like this is basically the same problem as <a href="https://stackoverflow.com/questions/8875310/what-happens-to-an-html5-web-worker-thread-when-the-tab-is-closed-while-its-run">the question 'What happens to an HTML5 web worker thread when the tab is closed while it's running?'</a>.  I think the key part of the spec is <a href="http://www.whatwg.org/specs/web-apps/current-work/multipage/workers.html#kill-a-worker" rel="nofollow noreferrer">this statement</a>:</p>
+
+<blockquote>
+  <p>User agents may invoke the "kill a worker" processing model on a
+  worker at any time, e.g. in response to user requests, in response to
+  CPU quota management, or when a worker stops being an active needed
+  worker if the worker continues executing even after its closing flag
+  was set to true.</p>
+</blockquote>
+
+<p>An '<a href="http://www.whatwg.org/specs/web-apps/current-work/multipage/workers.html#active-needed-worker" rel="nofollow noreferrer">active needed worker</a>' is defined as follows:</p>
+
+<blockquote>
+  <p>A worker is said to be an active needed worker if any of the Document
+  objects in the worker's Documents are fully active.</p>
+</blockquote>
+
+<p>So, as I understand it, if all the windows referencing a worker are closed then the browser is required by the spec to terminate the worker, but not immediately.  Depending on it persisting will therefore be unreliable even if it appears to work occasionally.</p>
+
+<p>In your example my approach would be to load the whole site by Ajax - you're not going to be able to run the Web Workers if your users have JS disabled anyhow, then use the <a href="http://www.whatwg.org/specs/web-apps/current-work/multipage/history.html#the-history-interface" rel="nofollow noreferrer">History API</a> to make the user's page address correspond to the actual page (maintaining search engine and non-JS compatibility).</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by Jeremy · 2013-03-27 · <a href="https://stackoverflow.com/a/15673017">original</a></p><p>I have had success with a somewhat roundabout technique whereby when I want to go to the next page but maintain the SharedWorker, I open up a (hopefully unobtrusive) popup window that creates the same worker, wait for it to become active and send a message to the original port/window, which then navigates to the new page and then, when that page loads, closes the popup. This strategy maintains at least one active connection at all times, so the worker never decides to shut down.</p>
+
+<p>This technique seems to be fairly robust so far. Although seeing the popup is somewhat annoying, it's a reasonable compromise for some use cases.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

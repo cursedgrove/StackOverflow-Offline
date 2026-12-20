@@ -1,0 +1,656 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Use HTML5 to resize an image before upload</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/images-and-galleries.html">Images and galleries</a> · <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Use HTML5 to resize an image before upload</h1>
+<p class="meta"><b>177 votes</b> · asked 2014-05-29 by ferics2 · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">canvas</span> · <a href="https://stackoverflow.com/questions/23945494/use-html5-to-resize-an-image-before-upload">original on Stack Overflow</a></p>
+<p>I have found a few different posts and even questions on stackoverflow answering this question. I am basically implementing this same thing as <a href="10333971.html">this post</a>.</p>
+
+<p>So here is my issue. When I upload the photo, I also need to submit the rest of the form. Here is my html:</p>
+
+<pre><code>&lt;form id="uploadImageForm" enctype="multipart/form-data"&gt;
+  &lt;input name="imagefile[]" type="file" id="takePictureField" accept="image/*" onchange="uploadPhotos(\'#{imageUploadUrl}\')" /&gt;
+  &lt;input id="name" value="#{name}" /&gt;
+  ... a few more inputs ... 
+&lt;/form&gt;
+</code></pre>
+
+<p>Previously, I did not need to resize the image, so my javascript looked like this:</p>
+
+<pre><code>window.uploadPhotos = function(url){
+    var data = new FormData($("form[id*='uploadImageForm']")[0]);
+
+    $.ajax({
+        url: url,
+        data: data,
+        cache: false,
+        contentType: false,
+        processData: false,
+        type: 'POST',
+        success: function(data){
+            ... handle error...
+            }
+        }
+    });
+};
+</code></pre>
+
+<p>This all worked great... now that I need to resize the images... how can I replace the image in the form so that the resized one is posted and not the uploaded image?</p>
+
+<pre><code>window.uploadPhotos = function(url){
+
+    var resizedImage;
+
+    // Read in file
+    var file = event.target.files[0];
+
+    // Ensure it's an image
+    if(file.type.match(/image.*/)) {
+        console.log('An image has been loaded');
+
+        // Load the image
+        var reader = new FileReader();
+        reader.onload = function (readerEvent) {
+            var image = new Image();
+            image.onload = function (imageEvent) {
+
+                // Resize the image
+                var canvas = document.createElement('canvas'),
+                    max_size = 1200,
+                    width = image.width,
+                    height = image.height;
+                if (width &gt; height) {
+                    if (width &gt; max_size) {
+                        height *= max_size / width;
+                        width = max_size;
+                    }
+                } else {
+                    if (height &gt; max_size) {
+                        width *= max_size / height;
+                        height = max_size;
+                    }
+                }
+                canvas.width = width;
+                canvas.height = height;
+                canvas.getContext('2d').drawImage(image, 0, 0, width, height);
+                resizedImage = canvas.toDataURL('image/jpeg');
+            }
+            image.src = readerEvent.target.result;
+        }
+        reader.readAsDataURL(file);
+    }
+
+
+   // TODO: Need some logic here to switch out which photo is being posted...
+
+    var data = new FormData($("form[id*='uploadImageForm']")[0]);
+
+    $.ajax({
+        url: url,
+        data: data,
+        cache: false,
+        contentType: false,
+        processData: false,
+        type: 'POST',
+        success: function(data){
+            ... handle error...
+            }
+        }
+    });
+};
+</code></pre>
+
+<p>I've thought about moving the file input out of the form and having a hidden input in the form that I set the value of to the value of the resized image... But I'm wondering if I can just replace the image that is already in the form.</p>
+
+<div class="ans acc"><p class="meta"><b>237 votes</b> · ✔ accepted answer · by ferics2 · 2014-06-03 · <a href="https://stackoverflow.com/a/24015367">original</a></p><p>Here is what I ended up doing and it worked great.</p>
+<p>First I moved the file input outside of the form so that it is not submitted:</p>
+<pre><code>&lt;input name=&quot;imagefile[]&quot; type=&quot;file&quot; id=&quot;takePictureField&quot; accept=&quot;image/*&quot; onchange=&quot;uploadPhotos(\'#{imageUploadUrl}\')&quot; /&gt;
+&lt;form id=&quot;uploadImageForm&quot; enctype=&quot;multipart/form-data&quot;&gt;
+    &lt;input id=&quot;name&quot; value=&quot;#{name}&quot; /&gt;
+    ... a few more inputs ... 
+&lt;/form&gt;
+</code></pre>
+<p>Then I changed the <code>uploadPhotos</code> function to handle only the resizing:</p>
+<pre><code>window.uploadPhotos = function(url){
+    // Read in file
+    var file = event.target.files[0];
+
+    // Ensure it's an image
+    if(file.type.match(/image.*/)) {
+        console.log('An image has been loaded');
+
+        // Load the image
+        var reader = new FileReader();
+        reader.onload = function (readerEvent) {
+            var image = new Image();
+            image.onload = function (imageEvent) {
+
+                // Resize the image
+                var canvas = document.createElement('canvas'),
+                    max_size = 544,// TODO : pull max size from a site config
+                    width = image.width,
+                    height = image.height;
+                if (width &gt; height) {
+                    if (width &gt; max_size) {
+                        height *= max_size / width;
+                        width = max_size;
+                    }
+                } else {
+                    if (height &gt; max_size) {
+                        width *= max_size / height;
+                        height = max_size;
+                    }
+                }
+                canvas.width = width;
+                canvas.height = height;
+                canvas.getContext('2d').drawImage(image, 0, 0, width, height);
+                var dataUrl = canvas.toDataURL('image/jpeg');
+                var resizedImage = dataURLToBlob(dataUrl);
+                $.event.trigger({
+                    type: &quot;imageResized&quot;,
+                    blob: resizedImage,
+                    url: dataUrl
+                });
+            }
+            image.src = readerEvent.target.result;
+        }
+        reader.readAsDataURL(file);
+    }
+};
+</code></pre>
+<p>As you can see I'm using <code>canvas.toDataURL('image/jpeg');</code> to change the resized image into a dataUrl and then I call the function <code>dataURLToBlob(dataUrl);</code> to turn the <code>dataUrl</code> into a <code>blob</code> that I can then append to the form. When the blob is created, I trigger a custom event. Here is the function to create the blob:</p>
+<pre><code>/* Utility function to convert a canvas to a BLOB */
+var dataURLToBlob = function(dataURL) {
+    var BASE64_MARKER = ';base64,';
+    if (dataURL.indexOf(BASE64_MARKER) == -1) {
+        var parts = dataURL.split(',');
+        var contentType = parts[0].split(':')[1];
+        var raw = parts[1];
+
+        return new Blob([raw], {type: contentType});
+    }
+
+    var parts = dataURL.split(BASE64_MARKER);
+    var contentType = parts[0].split(':')[1];
+    var raw = window.atob(parts[1]);
+    var rawLength = raw.length;
+
+    var uInt8Array = new Uint8Array(rawLength);
+
+    for (var i = 0; i &lt; rawLength; ++i) {
+        uInt8Array[i] = raw.charCodeAt(i);
+    }
+
+    return new Blob([uInt8Array], {type: contentType});
+}
+/* End Utility function to convert a canvas to a BLOB      */
+</code></pre>
+<p>Finally, here is my event handler that takes the blob from the custom event, appends the form and then submits it.</p>
+<pre><code>/* Handle image resized events */
+$(document).on(&quot;imageResized&quot;, function (event) {
+    var data = new FormData($(&quot;form[id*='uploadImageForm']&quot;)[0]);
+    if (event.blob &amp;&amp; event.url) {
+        data.append('image_data', event.blob);
+
+        $.ajax({
+            url: event.url,
+            data: data,
+            cache: false,
+            contentType: false,
+            processData: false,
+            type: 'POST',
+            success: function(data){
+               //handle errors...
+            }
+        });
+    }
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>94 votes</b> · by Santiago Hernández · 2016-08-30 · <a href="https://stackoverflow.com/a/39235724">original</a></p><p>if any interested I've made a typescript version:</p>
+
+<pre><code>interface IResizeImageOptions {
+  maxSize: number;
+  file: File;
+}
+const resizeImage = (settings: IResizeImageOptions) =&gt; {
+  const file = settings.file;
+  const maxSize = settings.maxSize;
+  const reader = new FileReader();
+  const image = new Image();
+  const canvas = document.createElement('canvas');
+  const dataURItoBlob = (dataURI: string) =&gt; {
+    const bytes = dataURI.split(',')[0].indexOf('base64') &gt;= 0 ?
+        atob(dataURI.split(',')[1]) :
+        unescape(dataURI.split(',')[1]);
+    const mime = dataURI.split(',')[0].split(':')[1].split(';')[0];
+    const max = bytes.length;
+    const ia = new Uint8Array(max);
+    for (var i = 0; i &lt; max; i++) ia[i] = bytes.charCodeAt(i);
+    return new Blob([ia], {type:mime});
+  };
+  const resize = () =&gt; {
+    let width = image.width;
+    let height = image.height;
+
+    if (width &gt; height) {
+        if (width &gt; maxSize) {
+            height *= maxSize / width;
+            width = maxSize;
+        }
+    } else {
+        if (height &gt; maxSize) {
+            width *= maxSize / height;
+            height = maxSize;
+        }
+    }
+
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext('2d').drawImage(image, 0, 0, width, height);
+    let dataUrl = canvas.toDataURL('image/jpeg');
+    return dataURItoBlob(dataUrl);
+  };
+
+  return new Promise((ok, no) =&gt; {
+      if (!file.type.match(/image.*/)) {
+        no(new Error("Not an image"));
+        return;
+      }
+
+      reader.onload = (readerEvent: any) =&gt; {
+        image.onload = () =&gt; ok(resize());
+        image.src = readerEvent.target.result;
+      };
+      reader.readAsDataURL(file);
+  })    
+};
+</code></pre>
+
+<p>and here's the javascript result:</p>
+
+<pre><code>var resizeImage = function (settings) {
+    var file = settings.file;
+    var maxSize = settings.maxSize;
+    var reader = new FileReader();
+    var image = new Image();
+    var canvas = document.createElement('canvas');
+    var dataURItoBlob = function (dataURI) {
+        var bytes = dataURI.split(',')[0].indexOf('base64') &gt;= 0 ?
+            atob(dataURI.split(',')[1]) :
+            unescape(dataURI.split(',')[1]);
+        var mime = dataURI.split(',')[0].split(':')[1].split(';')[0];
+        var max = bytes.length;
+        var ia = new Uint8Array(max);
+        for (var i = 0; i &lt; max; i++)
+            ia[i] = bytes.charCodeAt(i);
+        return new Blob([ia], { type: mime });
+    };
+    var resize = function () {
+        var width = image.width;
+        var height = image.height;
+        if (width &gt; height) {
+            if (width &gt; maxSize) {
+                height *= maxSize / width;
+                width = maxSize;
+            }
+        } else {
+            if (height &gt; maxSize) {
+                width *= maxSize / height;
+                height = maxSize;
+            }
+        }
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext('2d').drawImage(image, 0, 0, width, height);
+        var dataUrl = canvas.toDataURL('image/jpeg');
+        return dataURItoBlob(dataUrl);
+    };
+    return new Promise(function (ok, no) {
+        if (!file.type.match(/image.*/)) {
+            no(new Error("Not an image"));
+            return;
+        }
+        reader.onload = function (readerEvent) {
+            image.onload = function () { return ok(resize()); };
+            image.src = readerEvent.target.result;
+        };
+        reader.readAsDataURL(file);
+    });
+};
+</code></pre>
+
+<p>usage is like:</p>
+
+<pre><code>resizeImage({
+    file: $image.files[0],
+    maxSize: 500
+}).then(function (resizedImage) {
+    console.log("upload resized image")
+}).catch(function (err) {
+    console.error(err);
+});
+</code></pre>
+
+<p>or (<code>async</code>/<code>await</code>):</p>
+
+<pre><code>const config = {
+    file: $image.files[0],
+    maxSize: 500
+};
+const resizedImage = await resizeImage(config)
+console.log("upload resized image")
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by whaley · 2022-12-16 · <a href="https://stackoverflow.com/a/74827975">original</a></p><p>In 2022 we have some new APIs available to us. This is the solution I came up with. We don't have to mess with FileReader API or image onload callback.</p>
+<p>The following code accepts a file object or a Blob object and outputs a blob of a cropped, centered, resized image, and also converts it to webp.</p>
+<pre class="lang-js prettyprint-override"><code>
+export default async (file, size) =&gt; {
+  size ??= 256
+
+  const canvas = document.createElement('canvas')
+  const ctx = canvas.getContext('2d')
+
+  canvas.width = size
+  canvas.height = size
+
+  const bitmap = await createImageBitmap(file)
+  const { width, height } = bitmap
+
+  const ratio = Math.max(size / width, size / height)
+
+  const x = (size - (width * ratio)) / 2
+  const y = (size - (height * ratio)) / 2
+
+  ctx.drawImage(bitmap, 0, 0, width, height, x, y, width * ratio, height * ratio)
+
+  return new Promise(resolve =&gt; {
+    canvas.toBlob(blob =&gt; {
+      resolve(blob)
+    }, 'image/webp', 1)
+  })
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by Sagi Medina · 2018-07-08 · <a href="https://stackoverflow.com/a/51232408">original</a></p><p>If some of you, like me, encounter orientation problems I have combined the solutions here with a exif orientation fix</p>
+<p><a href="https://gist.github.com/SagiMedina/f00a57de4e211456225d3114fd10b0d0" rel="nofollow noreferrer">https://gist.github.com/SagiMedina/f00a57de4e211456225d3114fd10b0d0</a></p>
+<pre class="lang-js prettyprint-override"><code>import EXIF from 'exif-js';
+
+const hasBlobConstructor = typeof (Blob) !== 'undefined' &amp;&amp; (function checkBlobConstructor() {
+    try {
+        return Boolean(new Blob());
+    } catch (error) {
+        return false;
+    }
+}());
+
+const hasArrayBufferViewSupport = hasBlobConstructor &amp;&amp; typeof (Uint8Array) !== 'undefined' &amp;&amp; (function checkArrayBufferView() {
+    try {
+        return new Blob([new Uint8Array(100)]).size === 100;
+    } catch (error) {
+        return false;
+    }
+}());
+
+const hasToBlobSupport = (typeof HTMLCanvasElement !== 'undefined' ? HTMLCanvasElement.prototype.toBlob : false);
+
+const hasBlobSupport = (hasToBlobSupport || (typeof Uint8Array !== 'undefined' &amp;&amp; typeof ArrayBuffer !== 'undefined' &amp;&amp; typeof atob !== 'undefined'));
+
+const hasReaderSupport = (typeof FileReader !== 'undefined' || typeof URL !== 'undefined');
+
+const hasCanvasSupport = (typeof HTMLCanvasElement !== 'undefined');
+
+export default class ImageTools {
+
+    constructor() {
+        this.browserSupport = this.isSupportedByBrowser();
+    }
+
+    isSupportedByBrowser = () =&gt; (hasCanvasSupport &amp;&amp; hasBlobSupport &amp;&amp; hasReaderSupport);
+
+    resize = (file, maxDimensions) =&gt; new Promise((resolve) =&gt; {
+
+        if (!this.browserSupport || !file.type.match(/image.*/)) return resolve(file);  // early exit - not supported
+
+        if (file.type.match(/image\/gif/)) return resolve(file); // early exit - could be an animated gif
+
+        const image = document.createElement('img');
+
+        image.onload = () =&gt; {
+            let width  = image.width;
+            let height = image.height;
+
+            if (width &gt;= height &amp;&amp; width &gt; maxDimensions.width) {
+                height *= maxDimensions.width / width;
+                width = maxDimensions.width;
+            } else if (height &gt; maxDimensions.height) {
+                width *= maxDimensions.height / height;
+                height = maxDimensions.height;
+            } else return resolve(file); // early exit; no need to resize
+
+            EXIF.getData(image, () =&gt; {
+                const orientation = EXIF.getTag(image, 'Orientation');
+                const imageCanvas = this.drawImageToCanvas(image, orientation, 0, 0, width, height, 'contain');
+                if (hasToBlobSupport) imageCanvas.toBlob(blob =&gt; resolve(blob), file.type);
+                else resolve(this.toBlob(imageCanvas, file.type));
+            });
+        };
+
+        this.loadImage(image, file);
+
+        return true;
+    });
+
+    crop = (file, dimensions) =&gt; new Promise((resolve) =&gt; {
+
+        if (!this.browserSupport || !file.type.match(/image.*/)) return resolve(file); // early exit - not supported
+
+        if (file.type.match(/image\/gif/)) return resolve(file); // early exit - could be an animated gif
+
+        const image = document.createElement('img');
+
+        image.onload = () =&gt; {
+
+            if (dimensions.width &gt; image.width &amp;&amp; dimensions.height &gt; image.height) return resolve(file); // early exit - no need to resize
+
+            const width = Math.min(dimensions.width, image.width);
+            const height = Math.min(dimensions.height, image.height);
+
+            if (image.width &gt; dimensions.width * 2 || image.height &gt; dimensions.height * 2) {
+                return this.resize(file, { width: dimensions.width * 2, height: dimensions.height * 2 }).then((zoomedOutImage) =&gt; {
+                    this.crop(zoomedOutImage, { width, height }).then(resolve);
+                });
+            }
+
+            EXIF.getData(image, () =&gt; {
+                const orientation = EXIF.getTag(image, 'Orientation');
+                const imageCanvas = this.drawImageToCanvas(image, orientation, 0, 0, width, height, 'crop');
+                if (hasToBlobSupport) imageCanvas.toBlob(blob =&gt; resolve(blob), file.type);
+                else resolve(this.toBlob(imageCanvas, file.type));
+            });
+        };
+
+        this.loadImage(image, file);
+
+        return true;
+    });
+
+    drawImageToCanvas = (img, orientation = 1, x = 0, y = 0, width = img.width, height = img.height, method = 'contain') =&gt; {
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+
+        canvas.width = width;
+        canvas.height = height;
+
+        ctx.save();
+        switch (Number(orientation)) {
+            // explained here: https://i.stack.imgur.com/6cJTP.gif
+            case 1:
+                break;
+
+            case 2:
+                ctx.translate(width, 0);
+                ctx.scale(-1, 1);
+                break;
+
+            case 3:
+                ctx.translate(width, height);
+                ctx.rotate((180 / 180) * Math.PI); // 180/180 is 1? No shit, but how else will you know its need 180 rotation?
+                break;
+
+            case 4:
+                ctx.translate(0, height);
+                ctx.scale(1, -1);
+                break;
+
+            case 5:
+                canvas.width = height;
+                canvas.height = width;
+                ctx.rotate((90 / 180) * Math.PI);
+                ctx.scale(1, -1);
+                break;
+
+            case 6:
+                canvas.width = height;
+                canvas.height = width;
+                ctx.rotate((90 / 180) * Math.PI);
+                ctx.translate(0, -height);
+                break;
+
+            case 7:
+                canvas.width = height;
+                canvas.height = width;
+                ctx.rotate((270 / 180) * Math.PI);
+                ctx.translate(-width, height);
+                ctx.scale(1, -1);
+                break;
+
+            case 8:
+                canvas.width = height;
+                canvas.height = width;
+                ctx.translate(0, width);
+                ctx.rotate((270 / 180) * Math.PI);
+                break;
+
+            default:
+                break;
+        }
+
+        if (method === 'crop') ctx.drawImage(img, (img.width / 2) - (width / 2), (img.height / 2) - (height / 2), width, height, 0, 0, width, height);
+        else ctx.drawImage(img, x, y, width, height);
+        ctx.restore();
+
+        return canvas;
+    };
+
+    toBlob = (canvas, type) =&gt; {
+        const dataURI = canvas.toDataURL(type);
+        const dataURIParts = dataURI.split(',');
+        let byteString;
+        if (dataURIParts[0].indexOf('base64') &gt;= 0) {
+            byteString = atob(dataURIParts[1]);
+        } else {
+            byteString = decodeURIComponent(dataURIParts[1]);
+        }
+        const arrayBuffer = new ArrayBuffer(byteString.length);
+        const intArray = new Uint8Array(arrayBuffer);
+
+        for (let i = 0; i &lt; byteString.length; i += 1) {
+            intArray[i] = byteString.charCodeAt(i);
+        }
+
+        const mimeString = dataURIParts[0].split(':')[1].split(';')[0];
+        let blob = null;
+
+        if (hasBlobConstructor) {
+            blob = new Blob([hasArrayBufferViewSupport ? intArray : arrayBuffer], { type: mimeString });
+        } else {
+            const bb = new BlobBuilder();
+            bb.append(arrayBuffer);
+            blob = bb.getBlob(mimeString);
+        }
+
+        return blob;
+    };
+
+    loadImage = (image, file) =&gt; {
+        if (typeof (URL) === 'undefined') {
+            const reader = new FileReader();
+            reader.onload = (event) =&gt; {
+                image.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+        } else {
+            image.src = URL.createObjectURL(file);
+        }
+    };
+
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Krzysztof Krzeszewski · 2022-06-23 · <a href="https://stackoverflow.com/a/72728396">original</a></p><p>I have made my own version without actually using the file reader. Instead I use <code>createObjectUrl</code> which is supported by majority of modern browsers.</p>
+<pre><code>/**
+ * Function scaling an image from a file input to specified dimensions
+ * If the specified dimensions are not proportional to image dimensions the output image will be cropped at center
+ *
+ * @param file {File} Input file of a form
+ * @param dimensions {{width: number, height: number}} Dimenstions of the output image
+ * @returns {Promise&lt;Blob | null&gt;} Promise resolving to a scale image or a null if provided an invalid file type
+ */
+export async function scaleImageBeforeUpload(file: File, dimensions: {width: number, height: number}): Promise&lt;Blob | null&gt; {
+    // ensure the file is an image
+    if (!file.type.match(/image.*/)) return null;
+
+    const image = new Image();
+    image.src = URL.createObjectURL(file);
+
+    await new Promise&lt;Event&gt;((res) =&gt; image.onload = res);
+    const canvas = document.createElement(&quot;canvas&quot;);
+    const context = canvas.getContext(&quot;2d&quot;, {alpha: true});
+
+    canvas.width = dimensions.width;
+    canvas.height = dimensions.height;
+
+    if (image.height &lt;= image.width) {
+        const scaleProportions = canvas.height / image.height;
+        const scaledWidth = scaleProportions * image.width;
+        context.drawImage(image, (canvas.width - scaledWidth)/2, 0, scaledWidth, canvas.height);
+    }
+    else {
+        const scaleProportions = canvas.width / image.width;
+        const scaledHeight = scaleProportions * image.height;
+        context.drawImage(image, 0, (canvas.height - scaledHeight)/2, canvas.width, scaledHeight);
+    }
+
+    return new Promise((res) =&gt; canvas.toBlob(res));
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by kaioker2 · 2023-07-27 · <a href="https://stackoverflow.com/a/76784016">original</a></p><p>worlds most inefficient way to resize an image to fit within a maximum file size</p>
+<pre><code>    function processImage(base64) {
+        return new Promise(function(resolve, reject) {
+            var img = new Image();
+            img.onload = function() {
+                var canvas = document.createElement('canvas');
+                var ctx = canvas.getContext('2d');
+                var width = img.width;
+                var height = img.height;
+                var resizedBase64 = null;
+                while (resizedBase64 == null) {
+                    console.log(&quot;width: &quot; + width + &quot; height: &quot; + height);
+                    canvas.width = width;
+                    canvas.height = height;
+                    ctx.drawImage(img, 0, 0, width, height);
+                    if (canvas.toDataURL('image/png').length &gt; maxFileSize) {
+                        width = width * 0.9;
+                        height = height * 0.9;
+                    } else {
+                        resizedBase64 = canvas.toDataURL('image/png')
+                    }
+                }
+                console.log(&quot;width: &quot; + width + &quot; height: &quot; + height);
+                resolve(resizedBase64);
+            };
+            img.src = base64;
+        });
+    }
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

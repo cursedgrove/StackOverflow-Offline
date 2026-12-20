@@ -1,0 +1,246 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Proper SCSS Asset Structure in Rails</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../css.html">CSS</a></p>
+<h1>Proper SCSS Asset Structure in Rails</h1>
+<p class="meta"><b>89 votes</b> · asked 2012-02-03 by David Savage · <span class="tag">css</span><span class="tag">ruby-on-rails</span><span class="tag">asset-pipeline</span><span class="tag">sass</span> · <a href="https://stackoverflow.com/questions/9138946/proper-scss-asset-structure-in-rails">original on Stack Overflow</a></p>
+<p>So, I have an <code>app/assets/stylesheets/</code> directory structure that looks something like this:</p>
+
+<pre><code>   |-dialogs
+   |-mixins
+   |---buttons
+   |---gradients
+   |---vendor_support
+   |---widgets
+   |-pages
+   |-structure
+   |-ui_elements
+</code></pre>
+
+<p>In each directory, there are multiple sass partials (usually *.css.scss, but one or two *.css.scss.erb).</p>
+
+<p>I might be assuming a lot, but rails SHOULD automatically compile all the files in those directories because of <code>*= require_tree .</code> in application.css, right?</p>
+
+<p>I recently have tried restructuring these files by removing all color variables and placing them in a file in the root <code>app/assets/stylesheets</code> folder (_colors.css.scss). I then created a file in the root <code>app/assets/stylesheets</code> folder called master.css.scss which looks like this:</p>
+
+<pre><code>// Color Palette 
+@import "colors";
+
+// Mixins
+@import "mixins/buttons/standard_button";
+@import "mixins/gradients/table_header_fade";
+@import "mixins/vendor_support/rounded_corners";
+@import "mixins/vendor_support/rounded_corners_top";
+@import "mixins/vendor_support/box_shadow";
+@import "mixins/vendor_support/opacity";
+</code></pre>
+
+<p>I don't really understand how rails handles the order of asset compilation, but it's obviously not in my favor. It appears none of the files realize they have any variables or mixins being imported, and so it throws errors and I can't compile. </p>
+
+<pre><code>Undefined variable: "$dialog_divider_color".
+  (in /home/blah/app/assets/stylesheets/dialogs/dialog.css.scss.erb)
+
+Undefined mixin 'rounded_corners'.
+  (in /home/blah/app/assets/stylesheets/widgets.css.scss)
+</code></pre>
+
+<p>The variable <code>$dialog_divider_color</code> is clearly defined in _colors.css.scss, and <code>_master.css.scss</code> is importing colors and all my mixins. But apparently rails didn't get that memo.</p>
+
+<p>Is there some way I can fix these errors, or will I need to resort to putting all my variable definitions back into each individual file, as well as all the mixin imports?</p>
+
+<p>Unfortunately, <a href="https://stackoverflow.com/questions/8887824/persisting-scss-variables-in-rails-asset-pipeline">this guy</a> doesn't seem to think it's possible, but I'm hoping he's wrong. Any thoughts are greatly appreciated.</p>
+
+<div class="ans acc"><p class="meta"><b>128 votes</b> · ✔ accepted answer · by Ben · 2012-02-12 · <a href="https://stackoverflow.com/a/9247493">original</a></p><p>The problem with CSS is, you do not want to automatically add all files.
+The order of which your sheets are loaded and processed by the browser is essential. So you will always end up explicitly importing all your css. </p>
+
+<p>As an example, lets say you have a <a href="https://github.com/necolas/normalize.css" rel="noreferrer">normalize.css</a> sheet, to get a default look instead of all the horrible different browser implementations. This should be the first file the browser loads. If you just randomly include this sheet somewhere in your css imports, it will then not only override the browser default styles, but also any styles defined in all css files that were loaded before it. This goes the same for variables and mixins.</p>
+
+<p>After seeing a presentation by <a href="http://roytomeij.com/" rel="noreferrer">Roy Tomeij</a> at Euruko2012 I decided for the following approach if you have a lot of CSS to manage. </p>
+
+<p>I generally use this approach:</p>
+
+<ol>
+<li>Rename all existing .css files to .scss</li>
+<li>Remove all contents from application.scss</li>
+</ol>
+
+<p>Start adding @import directives to <code>application.scss</code>. </p>
+
+<p>If you are using twitters bootstrap and a few css sheets of your own, you have to import bootstrap first, because it has a sheet to reset styles.
+So you add <code>@import "bootstrap/bootstrap.scss";</code> to your <code>application.scss</code>. </p>
+
+<p>The bootstrap.scss file looks like:</p>
+
+<pre><code>// CSS Reset
+@import "reset.scss";
+
+// Core
+@import "variables.scss";
+@import "mixins.scss";
+
+// Grid system and page structure
+@import "scaffolding.scss";
+
+// Styled patterns and elements
+@import "type.scss";
+@import "forms.scss";
+@import "tables.scss";
+@import "patterns.scss";
+</code></pre>
+
+<p>And your <code>application.scss</code> file look like:</p>
+
+<pre><code>@import "bootstrap/bootstrap.scss";
+</code></pre>
+
+<p>Because of the order of the imports, you can now use the variables, loaded with <code>@import "variables.scss";</code> in any other <code>.scss</code> file imported after it. So they can be used in <code>type.scss</code> in the bootstrap folder but also in <code>my_model.css.scss</code>.</p>
+
+<p>After this create a folder named <code>partials</code> or <code>modules</code>. This will be the place of most of the other files. You can just add the import to the <code>application.scss</code> file so it will look like: </p>
+
+<pre><code>@import "bootstrap/bootstrap.scss";
+@import "partials/*";
+</code></pre>
+
+<p>Now if you make a bit of css to style an article on your homepage. Just create <code>partials/_article.scss</code> and it will be added to the compiled <code>application.css</code>. Because of the import order you can also use any bootstrap mixins and variables in your own scss files.</p>
+
+<p>The only drawback of this method I found so far is, sometimes you have to force a recompile of the partial/*.scss files because rails wont always do it for you. </p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by emrass · 2012-02-08 · <a href="https://stackoverflow.com/a/9191001">original</a></p><p>Create the following folder structure:</p>
+
+<pre><code>+ assets
+|
+--+ base
+| |
+| --+ mixins (with subfolders as noted in your question)
+|
+--+ styles
+  |
+  --+ ...
+</code></pre>
+
+<p>In folder <code>base</code> create a file "globals.css.scss". In this file, declare all your imports:</p>
+
+<pre><code>@import 'base/colors';
+@import 'base/mixins/...';
+@import 'base/mixins/...';
+</code></pre>
+
+<p>In you application.css.scss, you should then have:</p>
+
+<pre><code>*= require_self
+*= depends_on ./base/globals.css.scss
+*= require_tree ./styles
+</code></pre>
+
+<p>And as the last step (this is important), declare <code>@import 'base/globals'</code> in every style file where you want to use variables or mixins. You might consider this overhead, but I actually like the idea that you have to declare the dependencies of your styles in every file. Of course, it is important that you only import mixins and variables in the globals.css.scss as they do not add style definitions. Otherwise the style definitions would be included multiple times in your precompiled file ...</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Doug Lee · 2013-11-10 · <a href="https://stackoverflow.com/a/19897583">original</a></p><p>to use variables and such across files, you need to use the @import directive. files are imported in order specified.</p>
+
+<p>then, use application.css to require the file that declares the imports. this is the way to achieve the control you want.</p>
+
+<p>finally, in your layout.erb file, you can specify which "master" css file to use</p>
+
+<p>example will be more helpful:</p>
+
+<p>let's say you have two modules in your app that need different sets of css: "application" and "admin"</p>
+
+<h2>the files</h2>
+
+<pre><code>|-app/
+|-- assets/
+|--- stylesheets/
+|     // the "master" files that will be called by the layout
+|---- application.css
+|---- application_admin.css
+|
+|     // the files that contain styles
+|---- config.scss
+|---- styles.scss
+|---- admin_styles.scss
+|
+|     // the files that define the imports
+|---- app_imports.scss
+|---- admin_imports.scss
+|
+|
+|-- views/
+|--- layouts/
+|---- admin.html.haml
+|---- application.html.haml
+</code></pre>
+
+<h2>here's what the files look like inside:</h2>
+
+<pre><code>-------- THE STYLES
+
+-- config.scss
+// declare variables and mixins
+$font-size: 20px;
+
+--  app_imports.scss
+// using imports lets you use variables from `config` in `styles`
+@import 'config'
+@import 'styles'
+
+-- admin_imports.scss
+// for admin module, we import an additional stylesheet
+@import 'config'
+@import 'styles'
+@import 'admin_styles'
+
+-- application.css
+// in the master application file, we require the imports
+*= require app_imports
+*= require some_other_stylesheet_like_a_plugin
+*= require_self
+
+-- application_admin.css
+// in the master admin file, we require the admin imports
+*= require admin_imports
+*= require some_other_stylesheet_like_a_plugin
+*= require_self
+
+
+-------- THE LAYOUTS
+
+-- application.html.haml
+// in the application layout, we call the master css file
+= stylesheet_link_tag "application", media: "all"
+
+--  admin.html.haml
+// in the admin layout, we call the admin master css file
+= stylesheet_link_tag "application_admin", media: "all"
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Coren · 2012-02-08 · <a href="https://stackoverflow.com/a/9189699">original</a></p><p>According to <a href="https://stackoverflow.com/questions/6269420/sass-global-variables-not-being-passed-to-partials">this question</a>, you can <strong>ONLY</strong> use <code>application.css.sass</code> in order to define import and share variables between your templates. </p>
+
+<p>=> It seems to be only a matter of name.</p>
+
+<p>An other way can be to <a href="http://rwilcox.tumblr.com/post/9038701675/sass-variables-and-the-rails-3-1-asset-pipeline" rel="nofollow noreferrer">include everything and disable this pipeline</a>. </p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Bernát · 2013-03-13 · <a href="https://stackoverflow.com/a/15380087">original</a></p><p>I had a very similar problem. What helped me was to put in the underscore to the @import statement when importing the partial. So</p>
+
+<pre><code>@import "_base";
+</code></pre>
+
+<p>instead of</p>
+
+<pre><code>@import "base";
+</code></pre>
+
+<p>It might be a strange bug...</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Dorian · 2021-06-11 · <a href="https://stackoverflow.com/a/67946278">original</a></p><p>My solution was to have an <code>application.css.scss</code> with all the imports:</p>
+<pre><code>@import &quot;./inputs&quot;;
+@import &quot;./buttons&quot;;
+@import &quot;./rails&quot;;
+@import &quot;./base&quot;;
+@import &quot;./checked-border&quot;;
+@import &quot;./tailwind-extended&quot;;
+@import &quot;./helpers&quot;;
+@import &quot;./custom&quot;;
+@import &quot;./overrides&quot;;
+</code></pre>
+<p>And then add:</p>
+<pre><code>@import &quot;./constants&quot;;
+</code></pre>
+<p>to the files that use the constants</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

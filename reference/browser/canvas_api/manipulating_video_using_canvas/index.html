@@ -1,0 +1,125 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Manipulating video using canvas</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="canvas_api/manipulating_video_using_canvas"><main><h1>Manipulating video using canvas</h1><p>By combining the capabilities of the <a href="../../../html/reference/elements/video/index.html"><code>video</code></a> element with a <a href="../../../html/reference/elements/canvas/index.html"><code>canvas</code></a>, you can manipulate video data in real time to incorporate a variety of visual effects to the video being displayed. This tutorial demonstrates how to perform chroma-keying (also known as the &quot;green screen effect&quot;) using JavaScript code.</p>
+<p><a href="https://mdn.github.io/dom-examples/canvas/chroma-keying/index.html">Open the live example (needs internet)</a></p>
+<h2 id="the_document_content">The document content</h2>
+<p>The HTML document used to render this content is shown below.</p>
+<pre><code class="language-html">&lt;!doctype html&gt;
+&lt;html lang=&quot;en-US&quot;&gt;
+  &lt;head&gt;
+    &lt;meta charset=&quot;UTF-8&quot; /&gt;
+    &lt;title&gt;Video test page&lt;/title&gt;
+    &lt;style&gt;
+      body {
+        background: black;
+        color: #cccccc;
+      }
+      #c2 {
+        background-image: url(&quot;media/foo.png&quot;);
+        background-repeat: no-repeat;
+      }
+      div {
+        float: left;
+        border: 1px solid #444444;
+        padding: 10px;
+        margin: 10px;
+        background: #3b3b3b;
+      }
+    &lt;/style&gt;
+  &lt;/head&gt;
+
+  &lt;body&gt;
+    &lt;div&gt;
+      &lt;video
+        id=&quot;video&quot;
+        src=&quot;media/video.mp4&quot;
+        controls
+        crossorigin=&quot;anonymous&quot;&gt;&lt;/video&gt;
+    &lt;/div&gt;
+    &lt;div&gt;
+      &lt;canvas id=&quot;c1&quot; width=&quot;160&quot; height=&quot;96&quot;&gt;&lt;/canvas&gt;
+      &lt;canvas id=&quot;c2&quot; width=&quot;160&quot; height=&quot;96&quot;&gt;&lt;/canvas&gt;
+    &lt;/div&gt;
+    &lt;script src=&quot;processor.js&quot;&gt;&lt;/script&gt;
+  &lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+<p>The key bits to take away from this are:</p>
+<ol>
+<li>This document establishes two <a href="../../../html/reference/elements/canvas/index.html"><code>canvas</code></a> elements, with the IDs <code>c1</code> and <code>c2</code>. Canvas <code>c1</code> is used to display the current frame of the original video, while <code>c2</code> is used to display the video after performing the chroma-keying effect; <code>c2</code> is preloaded with the still image that will be used to replace the green background in the video.</li>
+<li>The JavaScript code is imported from a script named <code>processor.js</code>.</li>
+</ol>
+<h2 id="the_javascript_code">The JavaScript code</h2>
+<p>The JavaScript code in <code>processor.js</code> consists of three methods.</p>
+<h3 id="initializing_the_chroma-key_player">Initializing the chroma-key player</h3>
+<p>The <code>doLoad()</code> method is called when the HTML document initially loads. This method's job is to prepare the variables needed by the chroma-key processing code, and to set up an event listener so we can detect when the user starts playing the video.</p>
+<pre><code class="language-js">const processor = {};
+
+processor.doLoad = function doLoad() {
+  const video = document.getElementById(&quot;video&quot;);
+  this.video = video;
+
+  this.c1 = document.getElementById(&quot;c1&quot;);
+  this.ctx1 = this.c1.getContext(&quot;2d&quot;);
+
+  this.c2 = document.getElementById(&quot;c2&quot;);
+  this.ctx2 = this.c2.getContext(&quot;2d&quot;);
+
+  video.addEventListener(&quot;play&quot;, () =&gt; {
+    this.width = video.videoWidth / 2;
+    this.height = video.videoHeight / 2;
+    this.timerCallback();
+  });
+};
+</code></pre>
+<p>This code grabs references to the elements in the HTML document that are of particular interest, namely the <code>video</code> element and the two <code>canvas</code> elements. It also fetches references to the graphics contexts for each of the two canvases. These will be used when we're actually doing the chroma-keying effect.</p>
+<p>Then <code>addEventListener()</code> is called to begin watching the <code>video</code> element so that we obtain notification when the user presses the play button on the video. In response to the user beginning playback, this code fetches the width and height of the video, halving each (we will be halving the size of the video when we perform the chroma-keying effect), then calls the <code>timerCallback()</code> method to start watching the video and computing the visual effect.</p>
+<h3 id="the_timer_callback">The timer callback</h3>
+<p>The timer callback is called initially when the video starts playing (when the &quot;play&quot; event occurs), then takes responsibility for establishing itself to be called periodically in order to launch the keying effect for each frame.</p>
+<pre><code class="language-js">processor.timerCallback = function timerCallback() {
+  if (this.video.paused || this.video.ended) {
+    return;
+  }
+  this.computeFrame();
+  setTimeout(() =&gt; {
+    this.timerCallback();
+  }, 0);
+};
+</code></pre>
+<p>The first thing the callback does is check to see if the video is even playing; if it's not, the callback returns immediately without doing anything.</p>
+<p>Then it calls the <code>computeFrame()</code> method, which performs the chroma-keying effect on the current video frame.</p>
+<p>The last thing the callback does is call <code>setTimeout()</code> to schedule itself to be called again as soon as possible. In the real world, you would probably schedule this to be done based on knowledge of the video's frame rate.</p>
+<h3 id="manipulating_the_video_frame_data">Manipulating the video frame data</h3>
+<p>The <code>computeFrame()</code> method, shown below, is responsible for actually fetching a frame of data and performing the chroma-keying effect.</p>
+<pre><code class="language-js">processor.computeFrame = function () {
+  this.ctx1.drawImage(this.video, 0, 0, this.width, this.height);
+  const frame = this.ctx1.getImageData(0, 0, this.width, this.height);
+  const data = frame.data;
+
+  for (let i = 0; i &lt; data.length; i += 4) {
+    const red = data[i + 0];
+    const green = data[i + 1];
+    const blue = data[i + 2];
+    if (green &gt; 100 &amp;&amp; red &gt; 100 &amp;&amp; blue &lt; 43) {
+      data[i + 3] = 0;
+    }
+  }
+  this.ctx2.putImageData(frame, 0, 0);
+};
+</code></pre>
+<p>When this routine is called, the video element is displaying the most recent frame of video data, which looks like this:</p>
+<p><img src="video.png" alt="A single frame of the video element. There is a person wearing a black t-shirt. The background-color is yellow." /></p>
+<p>That frame of video is copied into the graphics context <code>ctx1</code> of the first canvas, specifying as the height and width the values we previously saved to draw the frame at half size. Note that you can pass the video element into the context's <code>drawImage()</code> method to draw the current video frame into the context. The result is:</p>
+<p><img src="sourcectx.png" alt="A single frame of the video element. There is a person wearing a black t-shirt. The background-color is yellow. This is a smaller version of the picture above." /></p>
+<p>Calling the <code>getImageData()</code> method on the first context fetches a copy of the raw graphics data for the current frame of video. This provides raw 32-bit pixel image data we can then manipulate. We then compute the number of pixels in the image by dividing the total size of the frame's image data by four.</p>
+<p>The <code>for</code> loop scans through the frame's pixels, pulling out the red, green, and blue values for each pixel, and compares the values against predetermined numbers that are used to detect the green screen that will be replaced with the still background image imported from <code>foo.png</code>.</p>
+<p>Every pixel in the frame's image data that is found that is within the parameters that are considered to be part of the green screen has its alpha value replaced with a zero, indicating that the pixel is entirely transparent. As a result, the final image has the entire green screen area 100% transparent, so that when it's drawn into the destination context using <code>ctx2.putImageData</code>, the result is an overlay onto the static backdrop.</p>
+<p>The resulting image looks like this:</p>
+<p><img src="output.png" alt="A single frame of the video element shows the same person wearing a black t-shirt as in the photos above. The background is different: it is the Firefox logo." /></p>
+<p>This is done repeatedly as the video plays, so that frame after frame is processed and displayed with the chroma-key effect.</p>
+<p><a href="https://github.com/mdn/dom-examples/tree/main/canvas/chroma-keying">View the full source for this example</a>.</p>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/Media">Web media technologies</a></li>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats">Guide to media types and formats on the web</a></li>
+<li><a href="../../../../course/core/structuring_content/html_video_and_audio/index.html">Learning area: HTML video and audio</a></li>
+</ul>
+<hr><p class="meta">“Manipulating video using canvas” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API/Manipulating_video_using_canvas/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API/Manipulating_video_using_canvas">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

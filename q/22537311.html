@@ -1,0 +1,507 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AngularJS ui-router login authentication</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>AngularJS ui-router login authentication</h1>
+<p class="meta"><b>378 votes</b> · asked 2014-03-20 by Ahmed Hashem · <span class="tag">javascript</span><span class="tag">angularjs</span><span class="tag">angular-ui-router</span> · <a href="https://stackoverflow.com/questions/22537311/angularjs-ui-router-login-authentication">original on Stack Overflow</a></p>
+<p>I am new to AngularJS, and I am a little confused of how I can use angular-"ui-router" in the following scenario:</p>
+
+<p>I am building a web application which consists of two sections. The first section is the homepage with its login and signup views, and the second section is the dashboard (after successful login).</p>
+
+<p>I have created an <code>index.html</code> for the home section with its angular app and <code>ui-router</code> config to handle <code>/login</code> and <code>/signup</code> views,
+and there is another file <code>dashboard.html</code> for the dashboard section with its app and <code>ui-router</code> config to handle many sub views.</p>
+
+<p>Now I finished the dashboard section and don't know how to combine the two sections with their different angular apps. How could I tell the home app to redirect to the dashboard app?</p>
+
+<div class="ans acc"><p class="meta"><b>609 votes</b> · ✔ accepted answer · by moribvndvs · 2014-03-20 · <a href="https://stackoverflow.com/a/22540482">original</a></p><p>I'm in the process of making a nicer demo as well as cleaning up some of these services into a usable module, but here's what I've come up with. This is a complex process to work around some caveats, so hang in there. You'll need to break this down into several pieces.</p>
+
+<p><a href="http://plnkr.co/edit/UkHDqFD8P7tTEqSaCOcc?p=preview" rel="noreferrer">Take a look at this plunk</a>.</p>
+
+<p>First, you need a service to store the user's identity. I call this <code>principal</code>. It can be checked to see if the user is logged in, and upon request, it can resolve an object that represents the essential information about the user's identity. This can be whatever you need, but the essentials would be a display name, a username, possibly an email, and the roles a user belongs to (if this applies to your app). Principal also has methods to do role checks.</p>
+
+<pre><code>.factory('principal', ['$q', '$http', '$timeout',
+  function($q, $http, $timeout) {
+    var _identity = undefined,
+      _authenticated = false;
+
+    return {
+      isIdentityResolved: function() {
+        return angular.isDefined(_identity);
+      },
+      isAuthenticated: function() {
+        return _authenticated;
+      },
+      isInRole: function(role) {
+        if (!_authenticated || !_identity.roles) return false;
+
+        return _identity.roles.indexOf(role) != -1;
+      },
+      isInAnyRole: function(roles) {
+        if (!_authenticated || !_identity.roles) return false;
+
+        for (var i = 0; i &lt; roles.length; i++) {
+          if (this.isInRole(roles[i])) return true;
+        }
+
+        return false;
+      },
+      authenticate: function(identity) {
+        _identity = identity;
+        _authenticated = identity != null;
+      },
+      identity: function(force) {
+        var deferred = $q.defer();
+
+        if (force === true) _identity = undefined;
+
+        // check and see if we have retrieved the 
+        // identity data from the server. if we have, 
+        // reuse it by immediately resolving
+        if (angular.isDefined(_identity)) {
+          deferred.resolve(_identity);
+
+          return deferred.promise;
+        }
+
+        // otherwise, retrieve the identity data from the
+        // server, update the identity object, and then 
+        // resolve.
+        //           $http.get('/svc/account/identity', 
+        //                     { ignoreErrors: true })
+        //                .success(function(data) {
+        //                    _identity = data;
+        //                    _authenticated = true;
+        //                    deferred.resolve(_identity);
+        //                })
+        //                .error(function () {
+        //                    _identity = null;
+        //                    _authenticated = false;
+        //                    deferred.resolve(_identity);
+        //                });
+
+        // for the sake of the demo, fake the lookup
+        // by using a timeout to create a valid
+        // fake identity. in reality,  you'll want 
+        // something more like the $http request
+        // commented out above. in this example, we fake 
+        // looking up to find the user is
+        // not logged in
+        var self = this;
+        $timeout(function() {
+          self.authenticate(null);
+          deferred.resolve(_identity);
+        }, 1000);
+
+        return deferred.promise;
+      }
+    };
+  }
+])
+</code></pre>
+
+<p>Second, you need a service that checks the state the user wants to go to, makes sure they're logged in (if necessary; not necessary for signin, password reset, etc.), and then does a role check (if your app needs this). If they are not authenticated, send them to the sign-in page. If they are authenticated, but fail a role check, send them to an access denied page. I call this service <code>authorization</code>.</p>
+
+<pre><code>.factory('authorization', ['$rootScope', '$state', 'principal',
+  function($rootScope, $state, principal) {
+    return {
+      authorize: function() {
+        return principal.identity()
+          .then(function() {
+            var isAuthenticated = principal.isAuthenticated();
+
+            if ($rootScope.toState.data.roles
+                &amp;&amp; $rootScope.toState
+                             .data.roles.length &gt; 0 
+                &amp;&amp; !principal.isInAnyRole(
+                   $rootScope.toState.data.roles))
+            {
+              if (isAuthenticated) {
+                  // user is signed in but not
+                  // authorized for desired state
+                  $state.go('accessdenied');
+              } else {
+                // user is not authenticated. Stow
+                // the state they wanted before you
+                // send them to the sign-in state, so
+                // you can return them when you're done
+                $rootScope.returnToState
+                    = $rootScope.toState;
+                $rootScope.returnToStateParams
+                    = $rootScope.toStateParams;
+
+                // now, send them to the signin state
+                // so they can log in
+                $state.go('signin');
+              }
+            }
+          });
+      }
+    };
+  }
+])
+</code></pre>
+
+<p>Now all you need to do is listen in on <code>ui-router</code>'s <a href="https://github.com/angular-ui/ui-router/wiki" rel="noreferrer"><code>$stateChangeStart</code></a>. This gives you a chance to examine the current state, the state they want to go to, and insert your authorization check. If it fails, you can cancel the route transition, or change to a different route.</p>
+
+<pre><code>.run(['$rootScope', '$state', '$stateParams', 
+      'authorization', 'principal',
+    function($rootScope, $state, $stateParams, 
+             authorization, principal)
+{
+      $rootScope.$on('$stateChangeStart', 
+          function(event, toState, toStateParams)
+      {
+        // track the state the user wants to go to; 
+        // authorization service needs this
+        $rootScope.toState = toState;
+        $rootScope.toStateParams = toStateParams;
+        // if the principal is resolved, do an 
+        // authorization check immediately. otherwise,
+        // it'll be done when the state it resolved.
+        if (principal.isIdentityResolved()) 
+            authorization.authorize();
+      });
+    }
+  ]);
+</code></pre>
+
+<p>The tricky part about tracking a user's identity is looking it up if you've already authenticated (say, you're visiting the page after a previous session, and saved an auth token in a cookie, or maybe you hard refreshed a page, or dropped onto a URL from a link). Because of the way <code>ui-router</code> works, you need to do your identity resolve once, before your auth checks. You can do this using the <code>resolve</code> option in your state config. I have one parent state for the site that all states inherit from, which forces the principal to be resolved before anything else happens. </p>
+
+<pre><code>$stateProvider.state('site', {
+  'abstract': true,
+  resolve: {
+    authorize: ['authorization',
+      function(authorization) {
+        return authorization.authorize();
+      }
+    ]
+  },
+  template: '&lt;div ui-view /&gt;'
+})
+</code></pre>
+
+<p>There's another problem here... <code>resolve</code> only gets called once. Once your promise for identity lookup completes, it won't run the resolve delegate again. So we have to do your auth checks in two places: once pursuant to your identity promise resolving in <code>resolve</code>, which covers the first time your app loads, and once in <code>$stateChangeStart</code> if the resolution has been done, which covers any time you navigate around states.</p>
+
+<p>OK, so what have we done so far?</p>
+
+<ol>
+<li>We check to see when the app loads if the user is logged in.</li>
+<li>We track info about the logged in user.</li>
+<li>We redirect them to sign in state for states that require the user to be logged in.</li>
+<li>We redirect them to an access denied state if they do not have authorization to access it.</li>
+<li>We have a mechanism to redirect users back to the original state they requested, if we needed them to log in.</li>
+<li>We can sign a user out (needs to be wired up in concert with any client or server code that manages your auth ticket).</li>
+<li>We <em>don't</em> need to send users back to the sign-in page every time they reload their browser or drop on a link.</li>
+</ol>
+
+<p>Where do we go from here? Well, you can organize your states into regions that require sign in. You can require authenticated/authorized users by adding <code>data</code> with <code>roles</code> to these states (or a parent of them, if you want to use inheritance). Here, we restrict a resource to Admins:</p>
+
+<pre><code>.state('restricted', {
+    parent: 'site',
+    url: '/restricted',
+    data: {
+      roles: ['Admin']
+    },
+    views: {
+      'content@': {
+        templateUrl: 'restricted.html'
+      }
+    }
+  })
+</code></pre>
+
+<p>Now you can control state-by-state what users can access a route. Any other concerns? Maybe varying only part of a view based on whether or not they are logged in? No problem. Use the <code>principal.isAuthenticated()</code> or even <code>principal.isInRole()</code> with any of the numerous ways you can conditionally display a template or an element.</p>
+
+<p>First, inject <code>principal</code> into a controller or whatever, and stick it to the scope so you can use it easily in your view:</p>
+
+<pre><code>.scope('HomeCtrl', ['$scope', 'principal', 
+    function($scope, principal)
+{
+  $scope.principal = principal;
+});
+</code></pre>
+
+<p>Show or hide an element:</p>
+
+<pre><code>&lt;div ng-show="principal.isAuthenticated()"&gt;
+   I'm logged in
+&lt;/div&gt;
+&lt;div ng-hide="principal.isAuthenticated()"&gt;
+  I'm not logged in
+&lt;/div&gt;
+</code></pre>
+
+<p>Etc., so on, so forth. Anyways, in your example app, you would have a state for home page that would let unauthenticated users drop by. They could have links to the sign-in or sign-up states, or have those forms built into that page. Whatever suits you.</p>
+
+<p>The dashboard pages could all inherit from a state that requires the users to be logged in and, say, be a <code>User</code> role member. All the authorization stuff we've discussed would flow from there.</p>
+</div>
+<div class="ans"><p class="meta"><b>120 votes</b> · by M.K. Safi · 2015-02-01 · <a href="https://stackoverflow.com/a/28267504">original</a></p><p>The solutions posted so far are needlessly complicated, in my opinion. There's a simpler way. The <a href="http://angular-ui.github.io/ui-router/site/#/api/ui.router.router.$urlRouter#methods_sync" rel="noreferrer">documentation of <code>ui-router</code></a> says listen to <code>$locationChangeSuccess</code> and use <code>$urlRouter.sync()</code> to check a state transition, halt it, or resume it. But even that actually doesn't work. </p>
+
+<p>However, here are two simple alternatives. Pick one:</p>
+
+<h1>Solution 1: listening on <code>$locationChangeSuccess</code></h1>
+
+<p>You can listen to <code>$locationChangeSuccess</code> and you can perform some logic, even asynchronous logic there. Based on that logic, you can let the function return undefined, which will cause the state transition to continue as normal, or you can do <code>$state.go('logInPage')</code>, if the user needs to be authenticated. Here's an example:</p>
+
+<pre><code>angular.module('App', ['ui.router'])
+
+// In the run phase of your Angular application  
+.run(function($rootScope, user, $state) {
+
+  // Listen to '$locationChangeSuccess', not '$stateChangeStart'
+  $rootScope.$on('$locationChangeSuccess', function() {
+    user
+      .logIn()
+      .catch(function() {
+        // log-in promise failed. Redirect to log-in page.
+        $state.go('logInPage')
+      })
+  })
+})
+</code></pre>
+
+<p>Keep in mind that this doesn't actually prevent the target state from loading, but it does redirect to the log-in page if the user is unauthorized. That's okay since real protection is on the server, anyway.</p>
+
+<h1>Solution 2: using state <code>resolve</code></h1>
+
+<p>In this solution, you use <a href="https://github.com/angular-ui/ui-router/wiki#resolve" rel="noreferrer"><code>ui-router</code> resolve feature</a>. </p>
+
+<p>You basically reject the promise in <code>resolve</code> if the user is not authenticated and then redirect them to the log-in page.</p>
+
+<p>Here's how it goes:</p>
+
+<pre><code>angular.module('App', ['ui.router'])
+
+.config(
+  function($stateProvider) {
+    $stateProvider
+      .state('logInPage', {
+        url: '/logInPage',
+        templateUrl: 'sections/logInPage.html',
+        controller: 'logInPageCtrl',
+      })
+      .state('myProtectedContent', {
+        url: '/myProtectedContent',
+        templateUrl: 'sections/myProtectedContent.html',
+        controller: 'myProtectedContentCtrl',
+        resolve: { authenticate: authenticate }
+      })
+      .state('alsoProtectedContent', {
+        url: '/alsoProtectedContent',
+        templateUrl: 'sections/alsoProtectedContent.html',
+        controller: 'alsoProtectedContentCtrl',
+        resolve: { authenticate: authenticate }
+      })
+
+    function authenticate($q, user, $state, $timeout) {
+      if (user.isAuthenticated()) {
+        // Resolve the promise successfully
+        return $q.when()
+      } else {
+        // The next bit of code is asynchronously tricky.
+
+        $timeout(function() {
+          // This code runs after the authentication promise has been rejected.
+          // Go to the log-in page
+          $state.go('logInPage')
+        })
+
+        // Reject the authentication promise to prevent the state from loading
+        return $q.reject()
+      }
+    }
+  }
+)
+</code></pre>
+
+<p>Unlike the first solution, this solution actually prevents the target state from loading.</p>
+</div>
+<div class="ans"><p class="meta"><b>42 votes</b> · by sebest · 2015-07-28 · <a href="https://stackoverflow.com/a/31688242">original</a></p><p>The easiest solution is to use <code>$stateChangeStart</code> and <code>event.preventDefault()</code> to cancel the state change when the user is not authenticated and redirect him to the <strong>auth</strong> state that is the login page.</p>
+
+<pre><code>angular
+  .module('myApp', [
+    'ui.router',
+  ])
+    .run(['$rootScope', 'User', '$state',
+    function ($rootScope, User, $state) {
+      $rootScope.$on('$stateChangeStart', function (event, toState, toParams, fromState, fromParams) {
+        if (toState.name !== 'auth' &amp;&amp; !User.authenticaded()) {
+          event.preventDefault();
+          $state.go('auth');
+        }
+      });
+    }]
+  );
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by Jscti · 2014-03-20 · <a href="https://stackoverflow.com/a/22538364">original</a></p><p>I think you need a <code>service</code> that handle the authentication process (and its storage).</p>
+
+<p>In this service you'll need some basic methods :</p>
+
+<ul>
+<li><code>isAuthenticated()</code></li>
+<li><code>login()</code></li>
+<li><code>logout()</code></li>
+<li>etc ...</li>
+</ul>
+
+<p>This service should be injected in your controllers of each module :</p>
+
+<ul>
+<li>In your dashboard section, use this service to check if user is authenticated (<code>service.isAuthenticated()</code> method) . if not, redirect to /login</li>
+<li>In your login section, just use the form data to authenticate the user through your <code>service.login()</code> method</li>
+</ul>
+
+<p>A good and robust example for this behavior is the project <a href="https://github.com/angular-app/angular-app" rel="noreferrer">angular-app</a> and specifically its <a href="https://github.com/angular-app/angular-app/tree/master/client/src/common/security" rel="noreferrer">security module</a> which is based over the awesome <a href="https://github.com/witoldsz/angular-http-auth" rel="noreferrer">HTTP Auth Interceptor Module</a></p>
+
+<p>Hope this helps</p>
+</div>
+<div class="ans"><p class="meta"><b>20 votes</b> · by Rafael Vidaurre · 2014-09-02 · <a href="https://stackoverflow.com/a/25636872">original</a></p><p>I Created this module to help make this process piece of cake</p>
+
+<p>You can do things like:</p>
+
+<pre><code>$routeProvider
+  .state('secret',
+    {
+      ...
+      permissions: {
+        only: ['admin', 'god']
+      }
+    });
+</code></pre>
+
+<p>Or also</p>
+
+<pre><code>$routeProvider
+  .state('userpanel',
+    {
+      ...
+      permissions: {
+        except: ['not-logged-in']
+      }
+    });
+</code></pre>
+
+<p>It's brand new but worth checking out!</p>
+
+<p><a href="https://github.com/Narzerus/angular-permission">https://github.com/Narzerus/angular-permission</a></p>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by Sergio Fernandez · 2016-09-21 · <a href="https://stackoverflow.com/a/39617555">original</a></p><p>I wanted to share another solution working with the ui router 1.0.0.X </p>
+
+<p>As you may know, stateChangeStart and stateChangeSuccess are now deprecated. <a href="https://github.com/angular-ui/ui-router/issues/2655" rel="noreferrer">https://github.com/angular-ui/ui-router/issues/2655</a></p>
+
+<p>Instead you should use $transitions <a href="http://angular-ui.github.io/ui-router/1.0.0-alpha.1/interfaces/transition.ihookregistry.html" rel="noreferrer">http://angular-ui.github.io/ui-router/1.0.0-alpha.1/interfaces/transition.ihookregistry.html</a></p>
+
+<p>This is how I achieved it:</p>
+
+<p>First I have and <strong>AuthService</strong> with some useful functions</p>
+
+<pre><code>angular.module('myApp')
+
+        .factory('AuthService',
+                ['$http', '$cookies', '$rootScope',
+                    function ($http, $cookies, $rootScope) {
+                        var service = {};
+
+                        // Authenticates throug a rest service
+                        service.authenticate = function (username, password, callback) {
+
+                            $http.post('api/login', {username: username, password: password})
+                                    .success(function (response) {
+                                        callback(response);
+                                    });
+                        };
+
+                        // Creates a cookie and set the Authorization header
+                        service.setCredentials = function (response) {
+                            $rootScope.globals = response.token;
+
+                            $http.defaults.headers.common['Authorization'] = 'Bearer ' + response.token;
+                            $cookies.put('globals', $rootScope.globals);
+                        };
+
+                        // Checks if it's authenticated
+                        service.isAuthenticated = function() {
+                            return !($cookies.get('globals') === undefined);
+                        };
+
+                        // Clear credentials when logout
+                        service.clearCredentials = function () {
+                            $rootScope.globals = undefined;
+                            $cookies.remove('globals');
+                            $http.defaults.headers.common.Authorization = 'Bearer ';
+                        };
+
+                        return service;
+                    }]);
+</code></pre>
+
+<p>Then I have this configuration:</p>
+
+<pre><code>angular.module('myApp', [
+    'ui.router',
+    'ngCookies'
+])
+        .config(['$stateProvider', '$urlRouterProvider',
+            function ($stateProvider, $urlRouterProvider) {
+                $urlRouterProvider.otherwise('/resumen');
+                $stateProvider
+                        .state("dashboard", {
+                            url: "/dashboard",
+                            templateUrl: "partials/dashboard.html",
+                            controller: "dashCtrl",
+                            data: {
+                                authRequired: true
+                            }
+                        })
+                        .state("login", {
+                            url: "/login",
+                            templateUrl: "partials/login.html",
+                            controller: "loginController"
+                        })
+            }])
+
+        .run(['$rootScope', '$transitions', '$state', '$cookies', '$http', 'AuthService',
+            function ($rootScope, $transitions, $state, $cookies, $http, AuthService) {
+
+                // keep user logged in after page refresh
+                $rootScope.globals = $cookies.get('globals') || {};
+                $http.defaults.headers.common['Authorization'] = 'Bearer ' + $rootScope.globals;
+
+                $transitions.onStart({
+                    to: function (state) {
+                        return state.data != null &amp;&amp; state.data.authRequired === true;
+                    }
+                }, function () {
+                    if (!AuthService.isAuthenticated()) {
+                        return $state.target("login");
+                    }
+                });
+            }]);
+</code></pre>
+
+<p>You can see that I use </p>
+
+<pre><code>data: {
+   authRequired: true
+}
+</code></pre>
+
+<p>to mark the state only accessible if is authenticated.</p>
+
+<p>then, on the <strong>.run</strong> I use the transitions to check the autheticated state</p>
+
+<pre><code>$transitions.onStart({
+    to: function (state) {
+        return state.data != null &amp;&amp; state.data.authRequired === true;
+    }
+}, function () {
+    if (!AuthService.isAuthenticated()) {
+        return $state.target("login");
+    }
+});
+</code></pre>
+
+<p>I build this example using some code found on the $transitions documentation. I'm pretty new with the ui router but it works.</p>
+
+<p>Hope it can helps anyone.</p>
+</div>
+<p class="meta">Showing 6 of 10 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,151 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Serving gzipped CSS and JavaScript from Amazon CloudFront via S3</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../css.html">CSS</a></p>
+<h1>Serving gzipped CSS and JavaScript from Amazon CloudFront via S3</h1>
+<p class="meta"><b>198 votes</b> · asked 2011-03-26 by Donald Jenkins · <span class="tag">javascript</span><span class="tag">css</span><span class="tag">amazon-s3</span><span class="tag">gzip</span><span class="tag">amazon-cloudfront</span> · <a href="https://stackoverflow.com/questions/5442011/serving-gzipped-css-and-javascript-from-amazon-cloudfront-via-s3">original on Stack Overflow</a></p>
+<p>I've been looking for ways of making my site load faster and one way that I'd like to explore is making greater use of Cloudfront.</p>
+
+<p>Because Cloudfront was originally not designed as a custom-origin CDN and because it didn't support gzipping, I have so far been using it to host all my images, which are referenced by their Cloudfront cname in my site code, and optimized with far-futures headers.</p>
+
+<p>CSS and javascript files, on the other hand, are hosted on my own server, because until now I was under the impression that they couldn't be served gzipped from Cloudfront, and that the gain from gzipping (about 75 per cent) outweighs that from using a CDN (about 50 per cent): Amazon S3 (and thus Cloudfront) did not support serving gzipped content in a standard manner by using the HTTP Accept-Encoding header that is sent by browsers to indicate their support for gzip compression, and so they were not able to Gzip and serve components on the fly.</p>
+
+<p>Thus I was under the impression, until now, that one had to choose between two alternatives:</p>
+
+<ol>
+<li><p>move all assets to the Amazon CloudFront and forget about GZipping;</p></li>
+<li><p>keep components self-hosted and configure our server to detect incoming requests and perform on-the-fly GZipping as appropriate, which is what I chose to do so far.</p></li>
+</ol>
+
+<p>There <em>were</em> workarounds to solve this issue, but essentially these <strong>didn't work</strong>. [<a href="http://www.alfajango.com/blog/how-to-combine-gzip-plus-cdn-for-fastest-page-loads/" rel="noreferrer">link</a>].</p>
+
+<p>Now, it seems Amazon Cloudfront supports custom origin, and that <strong>it is now possible to use the standard HTTP Accept-Encoding method for serving gzipped content if you are using a Custom Origin</strong>  [<a href="http://www.nomitor.com/blog/2010/11/10/gzip-support-for-amazon-web-services-cloudfront/" rel="noreferrer">link</a>].</p>
+
+<p>I haven't so far been able to implement the new feature on my server.  The blog post I linked to above, which is the only one I found detailing the change, seems to imply that you can only enable gzipping (bar workarounds, which I don't want to use), if you opt for custom origin, which I'd rather not: I find it simpler to host the coresponding fileds on my Cloudfront server, and link to them from there. Despite carefully reading the documentation, I don't know:</p>
+
+<ul>
+<li><p>whether the new feature means the files should be hosted on my own domain server <em>via</em> custom origin, and if so, what code setup will achieve this;</p></li>
+<li><p>how to configure the css and javascript headers to make sure they are served gzipped from Cloudfront.</p></li>
+</ul>
+
+<div class="ans acc"><p class="meta"><b>207 votes</b> · ✔ accepted answer · by Skyler Johnson · 2011-03-26 · <a href="https://stackoverflow.com/a/5447158">original</a></p><p><strong>UPDATE:</strong>  Amazon now supports gzip compression, so this is no longer needed.  <a href="https://aws.amazon.com/blogs/aws/new-gzip-compression-support-for-amazon-cloudfront/" rel="noreferrer">Amazon Announcement</a></p>
+
+<p>Original answer:</p>
+
+<p>The answer is to gzip the CSS and JavaScript files. Yes, you read that right.</p>
+
+<pre><code>gzip -9 production.min.css
+</code></pre>
+
+<p>This will produce <code>production.min.css.gz</code>. Remove the <code>.gz</code>, upload to S3 (or whatever origin server you're using) and explicitly set the <code>Content-Encoding</code> header for the file to <code>gzip</code>.</p>
+
+<p>It's not on-the-fly gzipping, but you could very easily wrap it up into your build/deployment scripts. The advantages are:</p>
+
+<ol>
+<li>It requires no CPU for Apache to gzip the content when the file is requested.</li>
+<li>The files are gzipped at the highest compression level (assuming <code>gzip -9</code>).</li>
+<li>You're serving the file from a CDN.</li>
+</ol>
+
+<p>Assuming that your CSS/JavaScript files are (a) minified and (b) large enough to justify the CPU required to decompress on the user's machine, you can get significant performance gains here.</p>
+
+<p>Just remember: If you make a change to a file that is cached in CloudFront, make sure you invalidate the cache after making this type of change.</p>
+</div>
+<div class="ans"><p class="meta"><b>15 votes</b> · by Sean · 2011-03-31 · <a href="https://stackoverflow.com/a/5502390">original</a></p><p>My answer is a take off on this: <a href="http://blog.kenweiner.com/2009/08/serving-gzipped-javascript-files-from.html" rel="nofollow noreferrer">http://blog.kenweiner.com/2009/08/serving-gzipped-javascript-files-from.html</a></p>
+
+<p>Building off skyler's answer you can upload a gzip and non-gzip version of the css and js.  Be careful naming and test in Safari. Because safari won't handle <code>.css.gz</code> or <code>.js.gz</code> files.</p>
+
+<p><code>site.js</code> and <code>site.js.jgz</code> and
+<code>site.css</code> and <code>site.gz.css</code>      (you'll need to set the <code>content-encoding</code> header to the correct MIME type to get these to serve right)</p>
+
+<p>Then in your page  put.  </p>
+
+<pre><code>&lt;script type="text/javascript"&gt;var sr_gzipEnabled = false;&lt;/script&gt; 
+&lt;script type="text/javascript" src="http://d2ft4b0ve1aur1.cloudfront.net/js-050/sr.gzipcheck.js.jgz"&gt;&lt;/script&gt; 
+
+&lt;noscript&gt; 
+  &lt;link type="text/css" rel="stylesheet" href="http://d2ft4b0ve1aur1.cloudfront.net/css-050/sr-br-min.css"&gt;
+&lt;/noscript&gt; 
+&lt;script type="text/javascript"&gt; 
+(function () {
+    var sr_css_file = 'http://d2ft4b0ve1aur1.cloudfront.net/css-050/sr-br-min.css';
+    if (sr_gzipEnabled) {
+      sr_css_file = 'http://d2ft4b0ve1aur1.cloudfront.net/css-050/sr-br-min.css.gz';
+    }
+
+    var head = document.getElementsByTagName("head")[0];
+    if (head) {
+        var scriptStyles = document.createElement("link");
+        scriptStyles.rel = "stylesheet";
+        scriptStyles.type = "text/css";
+        scriptStyles.href = sr_css_file;
+        head.appendChild(scriptStyles);
+        //alert('adding css to header:'+sr_css_file);
+     }
+}());
+&lt;/script&gt; 
+</code></pre>
+
+<p>gzipcheck.js.jgz is just <code>sr_gzipEnabled = true;</code>  This tests to make sure the browser can handle the gzipped code and provide a backup if they can't.</p>
+
+<p>Then do something similar in the footer assuming all of your js is in one file and can go in the footer.</p>
+
+<pre><code>&lt;div id="sr_js"&gt;&lt;/div&gt; 
+&lt;script type="text/javascript"&gt; 
+(function () {
+    var sr_js_file = 'http://d2ft4b0ve1aur1.cloudfront.net/js-050/sr-br-min.js';
+    if (sr_gzipEnabled) {
+       sr_js_file = 'http://d2ft4b0ve1aur1.cloudfront.net/js-050/sr-br-min.js.jgz';
+    }
+    var sr_script_tag = document.getElementById("sr_js");         
+    if (sr_script_tag) {
+    var scriptStyles = document.createElement("script");
+    scriptStyles.type = "text/javascript";
+    scriptStyles.src = sr_js_file;
+    sr_script_tag.appendChild(scriptStyles);
+    //alert('adding js to footer:'+sr_js_file);
+    }
+}());
+&lt;/script&gt; 
+</code></pre>
+
+<p><strong>UPDATE:</strong>  Amazon now supports gzip compression.  Announcement, so this is no longer needed.  <a href="https://aws.amazon.com/blogs/aws/new-gzip-compression-support-for-amazon-cloudfront/" rel="nofollow noreferrer">Amazon Announcement</a></p>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by Danack · 2013-02-06 · <a href="https://stackoverflow.com/a/14726263">original</a></p><p>Cloudfront supports gzipping. </p>
+
+<p>Cloudfront connects to your server via HTTP 1.0. By default some webservers, including nginx, dosn't serve gzipped content to HTTP 1.0 connections, but you can tell it to do by adding:</p>
+
+<pre><code>gzip_http_version 1.0
+</code></pre>
+
+<p>to your nginx config. The equivalent config could be set for whichever web server you're using.</p>
+
+<p>This does have a side effect of making keep-alive connections not work for HTTP 1.0 connections, but as the benefits of compression are huge, it's definitely worth the trade off.</p>
+
+<p>Taken from <a href="http://www.cdnplanet.com/blog/gzip-nginx-cloudfront/" rel="noreferrer">http://www.cdnplanet.com/blog/gzip-nginx-cloudfront/</a></p>
+
+<p><strong>Edit</strong></p>
+
+<p>Serving content that is gzipped on the fly through Amazon cloud front is dangerous and probably shouldn't be done. Basically if your webserver is gzipping the content, it will not set a Content-Length and instead send the data as chunked.</p>
+
+<p>If the connection between Cloudfront and your server is interrupted and prematurely severed, Cloudfront still caches the partial result and serves that as the cached version until it expires.</p>
+
+<p>The accepted answer of gzipping it first on disk and then serving the gzipped version is a better idea as Nginx will be able to set the Content-Length header, and so Cloudfront will discard truncated versions.</p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Chris · 2015-12-18 · <a href="https://stackoverflow.com/a/34355884">original</a></p><p>Yesterday amazon announced new feature, you can now enable gzip on your distribution. </p>
+
+<p>It works with s3 without added .gz files yourself, I tried the new feature today and it works great. (need to invalidate you're current objects though)</p>
+
+<p><a href="https://aws.amazon.com/blogs/aws/new-gzip-compression-support-for-amazon-cloudfront/?sc_channel=sm&amp;sc_campaign=launches&amp;sc_publisher=tw_go&amp;sc_content=gzip&amp;sc_country=global&amp;sc_geo=global&amp;sc_category=cloudfront&amp;adbsc=social_launches_20151217_56478536&amp;adbid=677615225768566785&amp;adbpl=tw&amp;adbpr=66780587" rel="noreferrer">More info</a></p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by pingles · 2012-08-18 · <a href="https://stackoverflow.com/a/12019234">original</a></p><p>We've made a few optimisations for uSwitch.com recently to compress some of the static assets on our site. Although we setup a whole nginx proxy to do this, I've also put together a little Heroku app that proxies between CloudFront and S3 to compress content: <a href="http://dfl8.co" rel="noreferrer">http://dfl8.co</a></p>
+
+<p>Given publicly accessible S3 objects can be accessed using a simple URL structure, <a href="http://dfl8.co" rel="noreferrer">http://dfl8.co</a> just uses the same structure. I.e. the following URLs are equivalent:</p>
+
+<pre><code>http://pingles-example.s3.amazonaws.com/sample.css
+http://pingles-example.dfl8.co/sample.css
+http://d1a4f3qx63eykc.cloudfront.net/sample.css
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Rafi · 2017-07-06 · <a href="https://stackoverflow.com/a/44942673">original</a></p><p>You can configure CloudFront to automatically compress files of certain types and serve the compressed files.</p>
+
+<p>See AWS <a href="http://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/ServingCompressedFiles.html" rel="nofollow noreferrer">Developer Guide</a></p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

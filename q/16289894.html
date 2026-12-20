@@ -1,0 +1,69 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Is JSON Hijacking still an issue in modern browsers?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Is JSON Hijacking still an issue in modern browsers?</h1>
+<p class="meta"><b>169 votes</b> · asked 2013-04-29 by Rocketman · <span class="tag">javascript</span><span class="tag">json</span><span class="tag">security</span><span class="tag">browser</span><span class="tag">tornado</span> · <a href="https://stackoverflow.com/questions/16289894/is-json-hijacking-still-an-issue-in-modern-browsers">original on Stack Overflow</a></p>
+<p>I am using Backbone.js and the Tornado web server.  The standard behavior for receiving collection data in Backbone is to send as a JSON Array.</p>
+
+<p>On the other hand, Tornado's standard behavior is to not allow JSON Array's due to the following vulnerability:</p>
+
+<p><a href="http://haacked.com/archive/2008/11/20/anatomy-of-a-subtle-json-vulnerability.aspx" rel="noreferrer">http://haacked.com/archive/2008/11/20/anatomy-of-a-subtle-json-vulnerability.aspx</a></p>
+
+<p>A related one is:
+<a href="http://haacked.com/archive/2009/06/25/json-hijacking.aspx" rel="noreferrer">http://haacked.com/archive/2009/06/25/json-hijacking.aspx</a></p>
+
+<p>It feels more natural for me to not have to wrap up my JSON in an object when it really is a list of objects.</p>
+
+<p>I was unable to reproduce these attacks in modern browsers (i.e. current Chrome, Firefox, Safari, and IE9).  At the same time I was unable to confirm anywhere that modern browsers had addressed these issues.</p>
+
+<p>To ensure that I am mislead neither by any possible poor programming-skills nor poor googling-skills:</p>
+
+<p><strong>Are these JSON Hijacking attacks still an issue today in modern browsers?</strong></p>
+
+<p>(Note:  Sorry for the possible duplicate to: <a href="https://stackoverflow.com/questions/8587567/is-it-possible-to-do-json-hijacking-on-modern-browser">Is it possible to do &#39;JSON hijacking&#39; on modern browser?</a>  but since the accepted answer does not seem to answer the question - I thought it was time to ask it again and get some clearer explanations.)</p>
+
+<div class="ans acc"><p class="meta"><b>132 votes</b> · ✔ accepted answer · by user69173 · 2013-06-01 · <a href="https://stackoverflow.com/a/16880162">original</a></p><p>No, it is no longer possible to capture values passed to the <code>[]</code> or <code>{}</code> constructors in Firefox 21, Chrome 27, or IE 10. Here's a little test page, based on the main attacks described in <a href="http://www.thespanner.co.uk/2011/05/30/json-hijacking/" rel="noreferrer">http://www.thespanner.co.uk/2011/05/30/json-hijacking/</a>:</p>
+
+<p>(<a href="http://jsfiddle.net/ph3Uv/2/" rel="noreferrer">http://jsfiddle.net/ph3Uv/2/</a>)</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var capture = function() {
+    var ta = document.querySelector('textarea')
+	ta.innerHTML = '';
+	ta.appendChild(document.createTextNode("Captured: "+JSON.stringify(arguments)));
+	return arguments;
+}
+var original = Array;
+
+var toggle = document.body.querySelector('input[type="checkbox"]');
+var toggleCapture = function() {
+    var isOn = toggle.checked;
+    window.Array = isOn ? capture : original;
+    if (isOn) {
+        Object.defineProperty(Object.prototype, 'foo', {set: capture});    
+    } else {
+        delete Object.prototype.foo;
+    }
+};
+toggle.addEventListener('click', toggleCapture);
+toggleCapture();
+
+[].forEach.call(document.body.querySelectorAll('input[type="button"]'), function(el) {
+    el.addEventListener('click', function() {
+        document.querySelector('textarea').innerHTML = 'Safe.';
+        eval(this.value);
+    });
+});</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div&gt;&lt;label&gt;&lt;input type="checkbox" checked="checked"&gt; Capture&lt;/label&gt;&lt;/div&gt;
+&lt;div&gt;&lt;input type="button" value="[1, 2]" /&gt; &lt;input type="button" value="Array(1, 2);" /&gt; &lt;input type="button" value="{foo: 'bar'}" /&gt; &lt;input type="button" value="({}).foo = 'bar';" /&gt;&lt;/div&gt;
+&lt;div&gt;&lt;textarea&gt;&lt;/textarea&gt;&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<p>It overrides <code>window.Array</code> and adds a setter to <code>Object.prototype.foo</code> and tests initializing arrays and objects via the short and long forms.</p>
+
+<p>The <a href="http://www.ecmascript.org/es4/spec/incompatibilities.pdf" rel="noreferrer">ES4 spec</a>, in section 1.5, "requires the global, standard bindings of Object and Array to be used to construct new objects for object and array initializers" and notes in Implementation Precedent that "Internet Explorer 6, Opera 9.20, and Safari 3 do not respect either local or global rebindings of Object and Array, but use the original Object and Array constructors." This is retained in <a href="http://ecma-international.org/ecma-262/5.1/#sec-11.1.4" rel="noreferrer">ES5, section 11.1.4</a>.</p>
+
+<p><a href="https://mail.mozilla.org/pipermail/es-discuss/2010-December/012494.html" rel="noreferrer">Allen Wirfs-Brock explained</a> that ES5 also specifies that object initialization should not trigger setters, as it uses DefineOwnProperty. <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Working_with_Objects?redirectlocale=en-US&amp;redirectslug=JavaScript/Guide/Working_with_Objects#Defining_getters_and_setters" rel="noreferrer">MDN: Working with Objects</a> notes that "Starting in JavaScript 1.8.1, setters are no longer called when setting properties in object and array initializers." This was addressed in <a href="http://code.google.com/p/v8/issues/detail?id=1015" rel="noreferrer">V8 issue 1015</a>.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

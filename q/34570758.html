@@ -1,0 +1,641 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Why do we need middleware for async flow in Redux?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Why do we need middleware for async flow in Redux?</h1>
+<p class="meta"><b>912 votes</b> · asked 2016-01-02 by Stas Bichenko · <span class="tag">javascript</span><span class="tag">asynchronous</span><span class="tag">reactjs</span><span class="tag">redux</span><span class="tag">redux-thunk</span> · <a href="https://stackoverflow.com/questions/34570758/why-do-we-need-middleware-for-async-flow-in-redux">original on Stack Overflow</a></p>
+<p>According to the docs, <a href="http://redux.js.org/docs/advanced/AsyncFlow.html" rel="noreferrer">"Without middleware, Redux store only supports synchronous data flow"</a>. I don't understand why this is the case. Why can't the container component call the async API, and then <code>dispatch</code> the actions? </p>
+
+<p>For example, imagine a simple UI: a field and a button. When user pushes the button, the field gets populated with data from a remote server.</p>
+
+<p><a href="https://i.sstatic.net/GBI59.png" rel="noreferrer"><img src="https://i.sstatic.net/GBI59.png" alt="A field and a button"></a></p>
+
+<pre><code>import * as React from 'react';
+import * as Redux from 'redux';
+import { Provider, connect } from 'react-redux';
+
+const ActionTypes = {
+    STARTED_UPDATING: 'STARTED_UPDATING',
+    UPDATED: 'UPDATED'
+};
+
+class AsyncApi {
+    static getFieldValue() {
+        const promise = new Promise((resolve) =&gt; {
+            setTimeout(() =&gt; {
+                resolve(Math.floor(Math.random() * 100));
+            }, 1000);
+        });
+        return promise;
+    }
+}
+
+class App extends React.Component {
+    render() {
+        return (
+            &lt;div&gt;
+                &lt;input value={this.props.field}/&gt;
+                &lt;button disabled={this.props.isWaiting} onClick={this.props.update}&gt;Fetch&lt;/button&gt;
+                {this.props.isWaiting &amp;&amp; &lt;div&gt;Waiting...&lt;/div&gt;}
+            &lt;/div&gt;
+        );
+    }
+}
+App.propTypes = {
+    dispatch: React.PropTypes.func,
+    field: React.PropTypes.any,
+    isWaiting: React.PropTypes.bool
+};
+
+const reducer = (state = { field: 'No data', isWaiting: false }, action) =&gt; {
+    switch (action.type) {
+        case ActionTypes.STARTED_UPDATING:
+            return { ...state, isWaiting: true };
+        case ActionTypes.UPDATED:
+            return { ...state, isWaiting: false, field: action.payload };
+        default:
+            return state;
+    }
+};
+const store = Redux.createStore(reducer);
+const ConnectedApp = connect(
+    (state) =&gt; {
+        return { ...state };
+    },
+    (dispatch) =&gt; {
+        return {
+            update: () =&gt; {
+                dispatch({
+                    type: ActionTypes.STARTED_UPDATING
+                });
+                AsyncApi.getFieldValue()
+                    .then(result =&gt; dispatch({
+                        type: ActionTypes.UPDATED,
+                        payload: result
+                    }));
+            }
+        };
+    })(App);
+export default class extends React.Component {
+    render() {
+        return &lt;Provider store={store}&gt;&lt;ConnectedApp/&gt;&lt;/Provider&gt;;
+    }
+}
+</code></pre>
+
+<p>When the exported component is rendered, I can click the button and the input is updated correctly. </p>
+
+<p>Note the <code>update</code> function in the <code>connect</code> call. It dispatches an action that tells the App that it is updating, and then performs an async call. After the call finishes, the provided value is dispatched as a payload of another action.</p>
+
+<p>What is wrong with this approach? Why would I want to use Redux Thunk or Redux Promise, as the documentation suggests?</p>
+
+<p><strong>EDIT:</strong> I searched the Redux repo for clues, and found that Action Creators were required to be pure functions in the past. For example, <a href="https://github.com/reactjs/redux/issues/533" rel="noreferrer">here's a user trying to provide a better explanation for async data flow:</a></p>
+
+<blockquote>
+  <p>The action creator itself is still a pure function, but the thunk function it returns doesn't need to be, and it can do our async calls</p>
+</blockquote>
+
+<p><a href="https://github.com/reactjs/redux/issues/1088" rel="noreferrer">Action creators are no longer required to be pure.</a> So, thunk/promise middleware was definitely required in the past, but it seems that this is no longer the case?</p>
+
+<div class="ans acc"><p class="meta"><b>911 votes</b> · ✔ accepted answer · by Dan Abramov · 2016-01-04 · <a href="https://stackoverflow.com/a/34599594">original</a></p><blockquote>
+  <p>What is wrong with this approach? Why would I want to use Redux Thunk or Redux Promise, as the documentation suggests?</p>
+</blockquote>
+
+<p>There is nothing wrong with this approach. It’s just inconvenient in a large application because you’ll have different components performing the same actions, you might want to debounce some actions, or keep some local state like auto-incrementing IDs close to action creators, etc. So it is just easier from the maintenance point of view to extract action creators into separate functions.</p>
+
+<p><strong>You can read <a href="35411423.html">my answer to “How to dispatch a Redux action with a timeout”</a> for a more detailed walkthrough.</strong></p>
+
+<p>Middleware like Redux Thunk or Redux Promise just gives you “syntax sugar” for dispatching thunks or promises, but you don’t <em>have to</em> use it.</p>
+
+<p>So, without any middleware, your action creator might look like</p>
+
+<pre><code>// action creator
+function loadData(dispatch, userId) { // needs to dispatch, so it is first argument
+  return fetch(`http://data.com/${userId}`)
+    .then(res =&gt; res.json())
+    .then(
+      data =&gt; dispatch({ type: 'LOAD_DATA_SUCCESS', data }),
+      err =&gt; dispatch({ type: 'LOAD_DATA_FAILURE', err })
+    );
+}
+
+// component
+componentWillMount() {
+  loadData(this.props.dispatch, this.props.userId); // don't forget to pass dispatch
+}
+</code></pre>
+
+<p>But with Thunk Middleware you can write it like this:</p>
+
+<pre><code>// action creator
+function loadData(userId) {
+  return dispatch =&gt; fetch(`http://data.com/${userId}`) // Redux Thunk handles these
+    .then(res =&gt; res.json())
+    .then(
+      data =&gt; dispatch({ type: 'LOAD_DATA_SUCCESS', data }),
+      err =&gt; dispatch({ type: 'LOAD_DATA_FAILURE', err })
+    );
+}
+
+// component
+componentWillMount() {
+  this.props.dispatch(loadData(this.props.userId)); // dispatch like you usually do
+}
+</code></pre>
+
+<p>So there is no huge difference. One thing I like about the latter approach is that the component doesn’t care that the action creator is async. It just calls <code>dispatch</code> normally, it can also use <code>mapDispatchToProps</code> to bind such action creator with a short syntax, etc. The components don’t know how action creators are implemented, and you can switch between different async approaches (Redux Thunk, Redux Promise, Redux Saga) without changing the components. On the other hand, with the former, explicit approach, your components know <em>exactly</em> that a specific call is async, and needs <code>dispatch</code> to be passed by some convention (for example, as a sync parameter).</p>
+
+<p>Also think about how this code will change. Say we want to have a second data loading function, and to combine them in a single action creator.</p>
+
+<p>With the first approach we need to be mindful of what kind of action creator we are calling:</p>
+
+<pre><code>// action creators
+function loadSomeData(dispatch, userId) {
+  return fetch(`http://data.com/${userId}`)
+    .then(res =&gt; res.json())
+    .then(
+      data =&gt; dispatch({ type: 'LOAD_SOME_DATA_SUCCESS', data }),
+      err =&gt; dispatch({ type: 'LOAD_SOME_DATA_FAILURE', err })
+    );
+}
+function loadOtherData(dispatch, userId) {
+  return fetch(`http://data.com/${userId}`)
+    .then(res =&gt; res.json())
+    .then(
+      data =&gt; dispatch({ type: 'LOAD_OTHER_DATA_SUCCESS', data }),
+      err =&gt; dispatch({ type: 'LOAD_OTHER_DATA_FAILURE', err })
+    );
+}
+function loadAllData(dispatch, userId) {
+  return Promise.all(
+    loadSomeData(dispatch, userId), // pass dispatch first: it's async
+    loadOtherData(dispatch, userId) // pass dispatch first: it's async
+  );
+}
+
+
+// component
+componentWillMount() {
+  loadAllData(this.props.dispatch, this.props.userId); // pass dispatch first
+}
+</code></pre>
+
+<p>With Redux Thunk action creators can <code>dispatch</code> the result of other action creators and not even think whether those are synchronous or asynchronous:</p>
+
+<pre><code>// action creators
+function loadSomeData(userId) {
+  return dispatch =&gt; fetch(`http://data.com/${userId}`)
+    .then(res =&gt; res.json())
+    .then(
+      data =&gt; dispatch({ type: 'LOAD_SOME_DATA_SUCCESS', data }),
+      err =&gt; dispatch({ type: 'LOAD_SOME_DATA_FAILURE', err })
+    );
+}
+function loadOtherData(userId) {
+  return dispatch =&gt; fetch(`http://data.com/${userId}`)
+    .then(res =&gt; res.json())
+    .then(
+      data =&gt; dispatch({ type: 'LOAD_OTHER_DATA_SUCCESS', data }),
+      err =&gt; dispatch({ type: 'LOAD_OTHER_DATA_FAILURE', err })
+    );
+}
+function loadAllData(userId) {
+  return dispatch =&gt; Promise.all(
+    dispatch(loadSomeData(userId)), // just dispatch normally!
+    dispatch(loadOtherData(userId)) // just dispatch normally!
+  );
+}
+
+
+// component
+componentWillMount() {
+  this.props.dispatch(loadAllData(this.props.userId)); // just dispatch normally!
+}
+</code></pre>
+
+<p>With this approach, if you later want your action creators to look into current Redux state, you can just use the second <code>getState</code> argument passed to the thunks without modifying the calling code at all:</p>
+
+<pre><code>function loadSomeData(userId) {
+  // Thanks to Redux Thunk I can use getState() here without changing callers
+  return (dispatch, getState) =&gt; {
+    if (getState().data[userId].isLoaded) {
+      return Promise.resolve();
+    }
+
+    fetch(`http://data.com/${userId}`)
+      .then(res =&gt; res.json())
+      .then(
+        data =&gt; dispatch({ type: 'LOAD_SOME_DATA_SUCCESS', data }),
+        err =&gt; dispatch({ type: 'LOAD_SOME_DATA_FAILURE', err })
+      );
+  }
+}
+</code></pre>
+
+<p>If you need to change it to be synchronous, you can also do this without changing any calling code:</p>
+
+<pre><code>// I can change it to be a regular action creator without touching callers
+function loadSomeData(userId) {
+  return {
+    type: 'LOAD_SOME_DATA_SUCCESS',
+    data: localStorage.getItem('my-data')
+  }
+}
+</code></pre>
+
+<p>So the benefit of using middleware like Redux Thunk or Redux Promise is that components aren’t aware of how action creators are implemented, and whether they care about Redux state, whether they are synchronous or asynchronous, and whether or not they call other action creators. The downside is a little bit of indirection, but we believe it’s worth it in real applications.</p>
+
+<p>Finally, Redux Thunk and friends is just one possible approach to asynchronous requests in Redux apps. Another interesting approach is <a href="https://github.com/yelouafi/redux-saga" rel="noreferrer">Redux Saga</a> which lets you define long-running daemons (“sagas”) that take actions as they come, and transform or perform requests before outputting actions. This moves the logic from action creators into sagas. You might want to check it out, and later pick what suits you the most.</p>
+
+<blockquote>
+  <p>I searched the Redux repo for clues, and found that Action Creators were required to be pure functions in the past. </p>
+</blockquote>
+
+<p>This is incorrect. The docs said this, but the docs were wrong.<br>
+Action creators were never required to be pure functions.<br>
+We fixed the docs to reflect that.</p>
+</div>
+<div class="ans"><p class="meta"><b>495 votes</b> · by Sebastien Lorber · 2016-01-05 · <a href="https://stackoverflow.com/a/34623840">original</a></p>
+
+<h1>You don't.</h1>
+
+<h1>But... you should use redux-saga :)</h1>
+
+<p>Dan Abramov's answer is right about <code>redux-thunk</code> but I will talk a bit more about <a href="https://github.com/yelouafi/redux-saga" rel="noreferrer">redux-saga</a> that is quite similar but more powerful.</p>
+
+<h1>Imperative VS declarative</h1>
+
+<ul>
+<li><strong>DOM</strong>: jQuery is imperative / React is declarative</li>
+<li><strong>Monads</strong>: IO is imperative / Free is declarative</li>
+<li><strong>Redux effects</strong>: <code>redux-thunk</code> is imperative / <code>redux-saga</code> is declarative</li>
+</ul>
+
+<p>When you have a thunk in your hands, like an IO monad or a promise, you can't easily know what it will do once you execute. The only way to test a thunk is to execute it, and mock the dispatcher (or the whole outside world if it interacts with more stuff...).</p>
+
+<p>If you are using mocks, then you are not doing functional programming. </p>
+
+<blockquote>
+  <p>Seen through the lens of side-effects, mocks are a flag that your code is impure, and in the functional programmer's eye, proof that something is wrong. Instead of downloading a library to help us check the iceberg is intact, we should be sailing around it.
+  A hardcore TDD/Java guy once asked me how you do mocking in Clojure. The answer is, we usually don't. We usually see it as a sign we need to refactor our code.</p>
+</blockquote>
+
+<p><a href="http://blog.jenkster.com/2015/12/which-programming-languages-are-functional.html" rel="noreferrer">Source</a></p>
+
+<p>The sagas (as they got implemented in <code>redux-saga</code>) are declarative and like the Free monad or React components, they are much easier to test without any mock.</p>
+
+<p>See also this <a href="http://degoes.net/articles/modern-fp" rel="noreferrer">article</a>:</p>
+
+<blockquote>
+  <p>in modern FP, we shouldn’t write programs — we should write descriptions of programs, which we can then introspect, transform, and interpret at will.</p>
+</blockquote>
+
+<p>(Actually, Redux-saga is like a hybrid: the flow is imperative but the effects are declarative)</p>
+
+<h1>Confusion: actions/events/commands...</h1>
+
+<p>There is a lot of confusion in the frontend world on how some backend concepts like CQRS / EventSourcing and Flux / Redux may be related, mostly because in Flux we use the term "action" which can sometimes represent both imperative code (<code>LOAD_USER</code>) and events (<code>USER_LOADED</code>). I believe that like event-sourcing, you should only dispatch events.</p>
+
+<h1>Using sagas in practice</h1>
+
+<p>Imagine an app with a link to a user profile. The idiomatic way to handle this with each middleware would be:</p>
+
+<h2><code>redux-thunk</code></h2>
+
+<pre class="lang-js prettyprint-override"><code>&lt;div onClick={e =&gt; dispatch(actions.loadUserProfile(123)}&gt;Robert&lt;/div&gt;
+
+function loadUserProfile(userId) {
+  return dispatch =&gt; fetch(`http://data.com/${userId}`)
+    .then(res =&gt; res.json())
+    .then(
+      data =&gt; dispatch({ type: 'USER_PROFILE_LOADED', data }),
+      err =&gt; dispatch({ type: 'USER_PROFILE_LOAD_FAILED', err })
+    );
+}
+</code></pre>
+
+<h2><code>redux-saga</code></h2>
+
+<pre class="lang-js prettyprint-override"><code>&lt;div onClick={e =&gt; dispatch({ type: 'USER_NAME_CLICKED', payload: 123 })}&gt;Robert&lt;/div&gt;
+
+
+function* loadUserProfileOnNameClick() {
+  yield* takeLatest("USER_NAME_CLICKED", fetchUser);
+}
+
+function* fetchUser(action) {
+  try {
+    const userProfile = yield fetch(`http://data.com/${action.payload.userId }`)
+    yield put({ type: 'USER_PROFILE_LOADED', userProfile })
+  } 
+  catch(err) {
+    yield put({ type: 'USER_PROFILE_LOAD_FAILED', err })
+  }
+}
+</code></pre>
+
+<p>This saga translates to:</p>
+
+<blockquote>
+  <p>every time a username gets clicked, fetch the user profile and then dispatch an event with the loaded profile. </p>
+</blockquote>
+
+<p>As you can see, there are some advantages of <code>redux-saga</code>.</p>
+
+<p>The usage of <code>takeLatest</code> permits to express that you are only interested to get the data of the last username clicked (handle concurrency problems in case the user click very fast on a lot of usernames). This kind of stuff is hard with thunks. You could have used <code>takeEvery</code> if you don't want this behavior.</p>
+
+<p>You keep action creators pure. Note it's still useful to keep actionCreators (in sagas <code>put</code> and components <code>dispatch</code>), as it might help you to add action validation (assertions/flow/typescript) in the future.</p>
+
+<p>Your code becomes much more testable as the effects are declarative</p>
+
+<p>You don't need anymore to trigger rpc-like calls like <code>actions.loadUser()</code>. Your UI just needs to dispatch what HAS HAPPENED. We only fire <strong>events</strong> (always in the past tense!) and not actions anymore. This means that you can create decoupled <a href="https://github.com/erikras/ducks-modular-redux" rel="noreferrer">"ducks"</a> or <a href="http://martinfowler.com/bliki/BoundedContext.html" rel="noreferrer">Bounded Contexts</a> and that the saga can act as the coupling point between these modular components.</p>
+
+<p>This means that your views are more easy to manage because they don't need anymore to contain that translation layer between what has happened and what should happen as an effect </p>
+
+<p>For example imagine an infinite scroll view. <code>CONTAINER_SCROLLED</code> can lead to <code>NEXT_PAGE_LOADED</code>, but is it really the responsibility of the scrollable container to decide whether or not we should load another page? Then he has to be aware of more complicated stuff like whether or not the last page was loaded successfully or if there is already a page that tries to load, or if there is no more items left to load? I don't think so: for maximum reusability the scrollable container should just describe that it has been scrolled. The loading of a page is a "business effect" of that scroll</p>
+
+<p>Some might argue that generators can inherently hide state outside of redux store with local variables, but if you start to orchestrate complex things inside thunks by starting timers etc you would have the same problem anyway. And there's a <code>select</code> effect that now permits to get some state from your Redux store.</p>
+
+<p>Sagas can be time-traveled and also enables complex flow logging and dev-tools that are currently being worked on. Here is some simple async flow logging that is already implemented:</p>
+
+<p><a href="https://i.sstatic.net/F9Jsh.png" rel="noreferrer"><img src="https://i.sstatic.net/F9Jsh.png" alt="saga flow logging"></a></p>
+
+<h1>Decoupling</h1>
+
+<p>Sagas are not only replacing redux thunks. They come from backend / distributed systems / event-sourcing.</p>
+
+<p>It is a very common misconception that sagas are just here to replace your redux thunks with better testability. Actually this is just an implementation detail of redux-saga. Using declarative effects is better than thunks for testability, but the saga pattern can be implemented on top of imperative or declarative code.</p>
+
+<p>In the first place, the saga  is a piece of software that permits to coordinate long running transactions (eventual consistency), and transactions across different bounded contexts (domain driven design jargon).</p>
+
+<p>To simplify this for frontend world, imagine there is widget1 and widget2. When some button on widget1 is clicked, then it should have an effect on widget2. Instead of coupling the 2 widgets together (ie widget1 dispatch an action that targets widget2), widget1 only dispatch that its button was clicked. Then the saga listen for this button click and then update widget2 by dispaching a new event that widget2 is aware of.</p>
+
+<p>This adds a level of indirection that is unnecessary for simple apps, but make it more easy to scale complex applications. You can now publish widget1 and widget2 to different npm repositories so that they never have to know about each others, without having them to share a global registry of actions. The 2 widgets are now bounded contexts that can live separately. They do not need each others to be consistent and can be reused in other apps as well. The saga is the coupling point between the two widgets that coordinate them in a meaningful way for your business.</p>
+
+<p>Some nice articles on how to structure your Redux app, on which you can use Redux-saga for decoupling reasons:</p>
+
+<ul>
+<li><a href="http://jaysoo.ca/2016/02/28/organizing-redux-application/" rel="noreferrer">http://jaysoo.ca/2016/02/28/organizing-redux-application/</a></li>
+<li><a href="http://marmelab.com/blog/2015/12/17/react-directory-structure.html" rel="noreferrer">http://marmelab.com/blog/2015/12/17/react-directory-structure.html</a></li>
+<li><a href="https://github.com/slorber/scalable-frontend-with-elm-or-redux" rel="noreferrer">https://github.com/slorber/scalable-frontend-with-elm-or-redux</a></li>
+</ul>
+
+<h1>A concrete usecase: notification system</h1>
+
+<p>I want my components to be able to trigger the display of in-app notifications. But I don't want my components to be highly coupled to the notification system that has its own business rules (max 3 notifications displayed at the same time,  notification queueing, 4 seconds display-time etc...).</p>
+
+<p>I don't want my JSX components to decide when a notification will show/hide. I just give it the ability to request a notification, and leave the complex rules inside the saga. This kind of stuff is quite hard to implement with thunks or promises.</p>
+
+<p><a href="https://i.sstatic.net/XQ8lx.png" rel="noreferrer"><img src="https://i.sstatic.net/XQ8lx.png" alt="notifications"></a></p>
+
+<p>I've described <a href="https://stackoverflow.com/a/38574266/82609">here</a> how this can be done with saga</p>
+
+<h1>Why is it called a Saga?</h1>
+
+<p>The term saga comes from the backend world. I initially introduced Yassine (the author of Redux-saga) to that term in a <a href="https://github.com/paldepind/functional-frontend-architecture/issues/20#issuecomment-158694062" rel="noreferrer">long discussion</a>.</p>
+
+<p>Initially, that term was introduced with a <a href="http://www.cs.cornell.edu/andru/cs711/2002fa/reading/sagas.pdf" rel="noreferrer">paper</a>, the saga pattern was supposed to be used to handle eventual consistency in distributed transactions, but its usage has been extended to a broader definition by backend developers so that it now also covers the "process manager" pattern (somehow the original saga pattern is a specialized form of process manager).</p>
+
+<p>Today, the term "saga" is confusing as it can describe 2 different things. As it is used in redux-saga, it does not describe a way to handle distributed transactions but rather a way to coordinate actions in your app. <code>redux-saga</code> could also have been called <code>redux-process-manager</code>. </p>
+
+<p>See also:</p>
+
+<ul>
+<li><a href="http://survivejs.com/blog/redux-saga-interview/" rel="noreferrer">Interview of Yassine about Redux-saga history</a></li>
+<li><a href="http://kellabyte.com/2012/05/30/clarifying-the-saga-pattern/" rel="noreferrer">Kella Byte: Claryfing the Saga pattern</a></li>
+<li><a href="https://msdn.microsoft.com/en-us/library/jj591569.aspx" rel="noreferrer">Microsoft CQRS Journey: A Saga on Sagas</a></li>
+<li><a href="https://medium.com/@yelouafi/agree-for-the-saga-confusion-3fb2fc375322#.dxe1prl4y" rel="noreferrer">Medium response of Yassine</a></li>
+</ul>
+
+<h1>Alternatives</h1>
+
+<p>If you don't like the idea of using generators but you are interested by the saga pattern and its decoupling properties, you can also achieve the same with <a href="https://github.com/redux-observable/redux-observable" rel="noreferrer">redux-observable</a> which uses the name <code>epic</code> to describe the exact same pattern, but with RxJS. If you're already familiar with Rx, you'll feel right at home.</p>
+
+<pre class="lang-js prettyprint-override"><code>const loadUserProfileOnNameClickEpic = action$ =&gt;
+  action$.ofType('USER_NAME_CLICKED')
+    .switchMap(action =&gt;
+      Observable.ajax(`http://data.com/${action.payload.userId}`)
+        .map(userProfile =&gt; ({
+          type: 'USER_PROFILE_LOADED',
+          userProfile
+        }))
+        .catch(err =&gt; Observable.of({
+          type: 'USER_PROFILE_LOAD_FAILED',
+          err
+        }))
+    );
+</code></pre>
+
+<h1>Some redux-saga useful resources</h1>
+
+<ul>
+<li><a href="34930735.html">Redux-saga vs Redux-thunk with async/await</a></li>
+<li><a href="http://jaysoo.ca/2016/01/03/managing-processes-in-redux-using-sagas" rel="noreferrer">Managing processes in Redux Saga</a></li>
+<li><a href="https://riad.blog/2015/12/28/redux-nowadays-from-actions-creators-to-sagas/" rel="noreferrer">From actionsCreators to Sagas</a></li>
+<li><a href="http://codepen.io/CrocoDillon/pen/pgaRwb?editors=0010" rel="noreferrer">Snake game implemented with Redux-saga</a></li>
+</ul>
+
+<h1>2017 advises</h1>
+
+<ul>
+<li>Don't overuse Redux-saga just for the sake of using it. Testable API calls only are not worth it.</li>
+<li>Don't remove thunks from your project for most simple cases.</li>
+<li>Don't hesitate to dispatch thunks in <code>yield put(someActionThunk)</code> if it makes sense.</li>
+</ul>
+
+<p>If you are frightened of using Redux-saga (or Redux-observable) but just need the decoupling pattern, check <a href="https://github.com/slorber/redux-dispatch-subscribe" rel="noreferrer">redux-dispatch-subscribe</a>: it permits to listen to dispatches and trigger new dispatches in listener.</p>
+
+<pre class="lang-js prettyprint-override"><code>const unsubscribe = store.addDispatchListener(action =&gt; {
+  if (action.type === 'ping') {
+    store.dispatch({ type: 'pong' });
+  }
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>43 votes</b> · by acjay · 2016-01-03 · <a href="https://stackoverflow.com/a/34584313">original</a></p><p><strong>The short answer</strong>: seems like a totally reasonable approach to the asynchrony problem to me. With a couple caveats.</p>
+
+<p>I had a very similar line of thought when working on a new project we just started at my job. I was a big fan of vanilla Redux's elegant system for updating the store and rerendering components in a way that stays out of the guts of a React component tree. It seemed weird to me to hook into that elegant <code>dispatch</code> mechanism to handle asynchrony.</p>
+
+<p>I ended up going with a really similar approach to what you have there in a library I factored out of our project, which we called <a href="https://github.com/artsy/react-redux-controller" rel="noreferrer">react-redux-controller</a>.</p>
+
+<p>I ended up not going with the exact approach you have above for a couple reasons:</p>
+
+<ol>
+<li>The way you have it written, those dispatching functions don't have access to the store. You can somewhat get around that by having your UI components pass in all of the info the dispatching function needs. But I'd argue that this couples those UI components to the dispatching logic unnecessarily. And more problematically, there's no obvious way for the dispatching function to access updated state in async continuations.</li>
+<li>The dispatching functions have access to <code>dispatch</code> itself via lexical scope. This limits the options for refactoring once that <code>connect</code> statement gets out of hand -- and it's looking pretty unwieldy with just that one <code>update</code> method. So you need some system for letting you compose those dispatcher functions if you break them up into separate modules.</li>
+</ol>
+
+<p>Take together, you have to rig up some system to allow <code>dispatch</code> and the store to be injected into your dispatching functions, along with the parameters of the event. I know of three reasonable approaches to this dependency injection:</p>
+
+<ul>
+<li><a href="https://github.com/gaearon/redux-thunk" rel="noreferrer">redux-thunk</a> does this in a functional way, by passing them into your thunks (making them not exactly thunks at all, by dome definitions). I haven't worked with the other <code>dispatch</code> middleware approaches, but I assume they're basically the same.</li>
+<li>react-redux-controller does this with a coroutine. As a bonus, it also gives you access to the "selectors", which are the functions you may have passed in as the first argument to <code>connect</code>, rather than having to work directly with the raw, normalized store.</li>
+<li>You could also do it the object-oriented way by injecting them into the <code>this</code> context, through a variety of possible mechanisms.</li>
+</ul>
+
+<p><strong>Update</strong></p>
+
+<p>It occurs to me that part of this conundrum is a limitation of <a href="https://github.com/rackt/react-redux" rel="noreferrer">react-redux</a>. The first argument to <a href="https://github.com/rackt/react-redux/blob/master/docs/api.md#connectmapstatetoprops-mapdispatchtoprops-mergeprops-options" rel="noreferrer"><code>connect</code></a> gets a state snapshot, but not dispatch. The second argument gets dispatch but not the state. Neither argument gets a thunk that closes over the current state, for being able to see updated state at the time of a continuation/callback.</p>
+</div>
+<div class="ans"><p class="meta"><b>35 votes</b> · by XML · 2017-03-05 · <a href="https://stackoverflow.com/a/42616747">original</a></p><p>Abramov's goal - and everyone's ideally - is simply to <em>encapsulate complexity (and async calls) in the place where it's most appropriate and reusable</em>.</p>
+<p>Where's the best place to do that in the standard Redux dataflow? How about:</p>
+<ul>
+<li><strong>Reducers</strong>? No way. They should be pure functions with no side-effects. Updating the store is serious, complicated business. Don't contaminate it.</li>
+<li><strong>Dumb View Components?</strong> Definitely No. They have one concern: presentation and user-interaction, and should be as simple as possible.</li>
+<li><strong>Container Components?</strong> Possible, but sub-optimal. It makes sense in that the container is a place where we encapsulate some view related complexity and interact with the store, but:
+<ul>
+<li>Containers do need to be more complex than dumb components, but it's still a single responsibility: providing bindings between view and state/store. Your async logic is a whole separate concern from that.</li>
+<li>By placing it in a container, you'd be locking your async logic into a single context, coupled to one or more views/routes. Bad idea. Ideally it's all reusable, and totally decoupled from the views.</li>
+<li>(Like all rules, there could be an exception if you have stateful binding logic that happens to be reusable across multiple contexts, or if you can somehow generalize all of your state into something like an integrated GraphQL schema. OK, fine, that could be cool. But... most of the time the bindings seem to end up pretty context/view specific.)</li>
+</ul>
+</li>
+<li><strong>Some other Service Module?</strong> Bad idea: you'd need to inject access to the store, which is a maintainability/testability nightmare. Better to go with the grain of Redux and access the store only using the APIs/models provided.</li>
+<li><strong>Actions and the Middlewares that interpret them?</strong> Why not?! For starters, it's the only major option we have left. :-) More logically, the action system is  decoupled execution logic that you can use from anywhere. It's got access to the store and can dispatch more actions. It has a single responsibility which is to organize the flow of control and data around the application, and most async fits right into that.
+<ul>
+<li>What about the Action Creators? Why not just do async in there, instead of in the actions themselves, and in Middleware?
+<ul>
+<li>First and most important, the creators don't have access to the store, as middleware does. That means you can't dispatch new contingent actions, can't read from the store to compose your async, etc.</li>
+<li>So, keep complexity in a place that's complex of necessity, and keep everything else simple. The creators can then be simple, relatively pure functions that are easy to test.</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by Michelle Tilley · 2016-01-03 · <a href="https://stackoverflow.com/a/34585694">original</a></p>
+
+<p>To answer the question that is asked in the beginning:</p>
+
+<blockquote>
+  <p>Why can't the container component call the async API, and then dispatch the actions?</p>
+</blockquote>
+
+<p>Keep in mind that those docs are for Redux, not Redux plus React. Redux stores <em>hooked up to React components</em> can do exactly what you say, but a Plain Jane Redux store with no middleware doesn't accept arguments to <code>dispatch</code> except plain ol' objects.</p>
+
+<p>Without middleware you could of course still do</p>
+
+<pre class="lang-js prettyprint-override"><code>const store = createStore(reducer);
+MyAPI.doThing().then(resp =&gt; store.dispatch(...));
+</code></pre>
+
+<p>But it's a similar case where the asynchrony is wrapped <em>around</em> Redux rather than handled <em>by</em> Redux. So, middleware allows for asynchrony by modifying what can be passed directly to <code>dispatch</code>.</p>
+
+<hr>
+
+<p>That said, the spirit of your suggestion is, I think, valid. There are certainly other ways you could handle asynchrony in a Redux + React application.</p>
+
+<p>One benefit of using middleware is that you can continue to use action creators as normal without worrying about exactly how they're hooked up. For example, using <code>redux-thunk</code>, the code you wrote would look a lot like</p>
+
+<pre class="lang-js prettyprint-override"><code>function updateThing() {
+  return dispatch =&gt; {
+    dispatch({
+      type: ActionTypes.STARTED_UPDATING
+    });
+    AsyncApi.getFieldValue()
+      .then(result =&gt; dispatch({
+        type: ActionTypes.UPDATED,
+        payload: result
+      }));
+  }
+}
+
+const ConnectedApp = connect(
+  (state) =&gt; { ...state },
+  { update: updateThing }
+)(App);
+</code></pre>
+
+<p>which doesn't look all that different from the original — it's just shuffled a bit — and <code>connect</code> doesn't know that <code>updateThing</code> is (or needs to be) asynchronous.</p>
+
+<p>If you also wanted to support <a href="https://github.com/acdlite/redux-promise" rel="noreferrer">promises</a>, <a href="https://github.com/acdlite/redux-rx" rel="noreferrer">observables</a>, <a href="https://github.com/yelouafi/redux-saga" rel="noreferrer">sagas</a>, or <a href="https://github.com/rackt/redux/blob/b35c1c95432e793df92609938ae79be96788e09e/examples/real-world/middleware/api.js#L76-L123" rel="noreferrer">crazy custom</a> and <a href="https://github.com/rackt/redux/blob/b35c1c95432e793df92609938ae79be96788e09e/examples/real-world/actions/index.js#L9-L17" rel="noreferrer">highly declarative</a> action creators, then Redux can do it just by changing what you pass to <code>dispatch</code> (aka, what you return from action creators). No mucking with the React components (or <code>connect</code> calls) necessary.</p>
+</div>
+<div class="ans"><p class="meta"><b>15 votes</b> · by Alireza · 2017-11-18 · <a href="https://stackoverflow.com/a/47366009">original</a></p><p><strong>OK,</strong> let's start to see how middleware working first, that quite answer the question, this is the source code a<strong>pplyMiddleWare</strong> function in Redux:</p>
+
+<pre><code>function applyMiddleware() {
+  for (var _len = arguments.length, middlewares = Array(_len), _key = 0; _key &lt; _len; _key++) {
+    middlewares[_key] = arguments[_key];
+  }
+
+  return function (createStore) {
+    return function (reducer, preloadedState, enhancer) {
+      var store = createStore(reducer, preloadedState, enhancer);
+      var _dispatch = store.dispatch;
+      var chain = [];
+
+      var middlewareAPI = {
+        getState: store.getState,
+        dispatch: function dispatch(action) {
+          return _dispatch(action);
+        }
+      };
+      chain = middlewares.map(function (middleware) {
+        return middleware(middlewareAPI);
+      });
+      _dispatch = compose.apply(undefined, chain)(store.dispatch);
+
+      return _extends({}, store, {
+        dispatch: _dispatch
+      });
+    };
+  };
+}
+</code></pre>
+
+<p>Look at this part, see how our <strong>dispatch</strong> become a <strong>function</strong>.</p>
+
+<pre><code>  ...
+  getState: store.getState,
+  dispatch: function dispatch(action) {
+  return _dispatch(action);
+}
+</code></pre>
+
+<blockquote>
+  <ul>
+  <li>Note that each middleware will be given the <code>dispatch</code> and <code>getState</code> functions as named arguments.</li>
+  </ul>
+</blockquote>
+
+<p>OK, this is how <strong>Redux-thunk</strong> as one of the most used middlewares for Redux introduce itself:</p>
+
+<blockquote>
+  <p>Redux Thunk middleware allows you to write action creators that return
+  a function instead of an action. The thunk can be used to delay the
+  dispatch of an action, or to dispatch only if a certain condition is
+  met. The inner function receives the store methods dispatch and
+  getState as parameters.</p>
+</blockquote>
+
+<p>So as you see, it will return a function instead an action, means you can wait and call it anytime you want as it's a function...</p>
+
+<p>So what the heck is thunk? That's how it's introduced in Wikipedia:</p>
+
+<blockquote>
+  <p>In computer programming, a thunk is a subroutine used to inject an
+  additional calculation into another subroutine. Thunks are primarily
+  used to delay a calculation until it is needed, or to insert
+  operations at the beginning or end of the other subroutine. They have
+  a variety of other applications to compiler code generation and in
+  modular programming.</p>
+  
+  <p>The term originated as a jocular derivative of "think".</p>
+  
+  <p>A thunk is a function that wraps an expression to delay its
+  evaluation.</p>
+</blockquote>
+
+<pre><code>//calculation of 1 + 2 is immediate 
+//x === 3 
+let x = 1 + 2;
+
+//calculation of 1 + 2 is delayed 
+//foo can be called later to perform the calculation 
+//foo is a thunk! 
+let foo = () =&gt; 1 + 2;
+</code></pre>
+
+<p>So see how easy the concept is and how it can help you manage your async actions...</p>
+
+<p>That's something you can live without it, but remember in programming there are always better, neater and proper ways to do things...</p>
+
+<p><a href="https://i.sstatic.net/0bYwv.png" rel="noreferrer"><img src="https://i.sstatic.net/0bYwv.png" alt="Apply middleware Redux"></a></p>
+</div>
+<p class="meta">Showing 6 of 13 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

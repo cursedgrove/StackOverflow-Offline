@@ -1,0 +1,317 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Change JavaScript alert dialog title in iOS</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/popups-and-modals.html">Popups and modals</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Change JavaScript alert dialog title in iOS</h1>
+<p class="meta"><b>36 votes</b> · asked 2012-05-21 by VK.Dev · <span class="tag">javascript</span><span class="tag">ios</span><span class="tag">uiwebview</span> · <a href="https://stackoverflow.com/questions/10681381/change-javascript-alert-dialog-title-in-ios">original on Stack Overflow</a></p>
+<p>Is it possible to change the JavaScript alert title in a <code>UIWebview</code> in iPhone?</p>
+
+<div class="ans acc"><p class="meta"><b>58 votes</b> · ✔ accepted answer · by twk · 2013-01-28 · <a href="https://stackoverflow.com/a/14565029">original</a></p><p>Basically you cannot change the title, but recently I have found a way to show an alert dialog with no title.</p>
+
+<pre><code>var iframe = document.createElement("IFRAME");
+iframe.setAttribute("src", 'data:text/plain,');
+document.documentElement.appendChild(iframe);
+window.frames[0].window.alert('hello');
+iframe.parentNode.removeChild(iframe);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>15 votes</b> · by TomSwift · 2013-05-28 · <a href="https://stackoverflow.com/a/16804010">original</a></p><p>I present three separate solutions to this problem.  The best solution for production code is the one described by @Martin H.  My only addition to this is a concrete example showing how to implement it.</p>
+
+<p>My other solutions depend on undocumented behaviors of UIWebView, but don't require any changes to the content/JS.</p>
+
+<p><strong>Solution 1</strong>:  Here is a concrete example demonstrating the technique put forth by @Martin H.  This is likely the best solution as it does not rely on <code>UIWebView</code> / <code>UIAlertView</code> undocumented behaviors.</p>
+
+<pre><code>@interface TSViewController () &lt;UIWebViewDelegate&gt;
+@end
+
+@implementation TSViewController
+
+- (UIWebView*) webView
+{
+    return (UIWebView*) self.view;
+}
+
+- (void) loadView
+{
+    UIWebView* wv = [[UIWebView alloc] initWithFrame: CGRectMake(0, 0, 320, 480)];
+    wv.delegate = self;
+    wv.scalesPageToFit = YES;
+
+    self.view = wv;
+}
+
+- (void) viewDidLoad
+{
+    [super viewDidLoad];
+
+    [self.webView loadRequest: [NSURLRequest requestWithURL: [NSURL URLWithString: @"http://www.craigslist.org"]]];
+}
+
+- (void) webViewDidFinishLoad: (UIWebView *) webView
+{
+    // inject some js to re-map window.alert()
+    // ideally just do this in the html/js itself if you have control of that.
+    NSString* js = @"window.alert = function(message) { window.location = \"http://action/alert?message=\" + message; }";
+    [webView stringByEvaluatingJavaScriptFromString: js];
+
+    // trigger an alert.  for demonstration only:
+    [webView stringByEvaluatingJavaScriptFromString: @"alert('hello, world');" ];
+}
+
+
+- (BOOL) webView:(UIWebView *)webView shouldStartLoadWithRequest:(NSURLRequest *)request navigationType:(UIWebViewNavigationType)navigationType
+{
+    NSURL* url = request.URL;
+
+    // look for our custom action to come through:
+    if ( [url.host isEqualToString: @"action"] &amp;&amp; [url.path isEqualToString: @"/alert"] )
+    {
+        // parse out the message
+        NSString* message = [[[[url query] componentsSeparatedByString: @"="] lastObject] stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+
+        // show our alert
+        UIAlertView* av = [[UIAlertView alloc] initWithTitle: @"My Custom Title"
+                                                     message: message
+                                                    delegate: nil
+                                           cancelButtonTitle: @"OK"
+                                           otherButtonTitles: nil];
+
+        [av show];
+
+        return NO;
+    }
+    return YES;
+}
+</code></pre>
+
+<p><strong>Solution 2:  First, let me say that I would never personally use the following solution in production code.</strong>  The best way to achieve this functionality is to do what @Martin H suggests in his answer, or possibly what @twk suggests if an empty title is actually what is desired.  If you don't have control over the web content itself, perhaps you could inject @Martin H's code after the content has been loaded.</p>
+
+<p>That said, this is otherwise achievable if we make some assumptions.  First, that the Javascript <code>alert()</code> method indeed maps to a real <code>UIAlertView</code>.  (In fact it does!)  Second, that we can come up with some mechanism to discern an <code>alert()</code>-sourced <code>UIAlertView</code> from other application-sourced <code>UIAlertViews</code>. (We can!)</p>
+
+<p>My approach is to swizzle the <code>UIAlertView</code>.  I know - <a href="https://stackoverflow.com/questions/5339276/what-are-the-dangers-of-method-swizzling-in-objective-c">swizzling sucks and has all sorts of drawbacks</a>.  I don't swizzle in production apps if I can help it.  But for this science project, we're going to swizzle the <code>UIAlertView setDelegate:</code> method.  </p>
+
+<p>What I found is that 1) the <code>UIWebView</code> will construct an <code>UIAlertView</code> to display the javascript alert, and 2) the <code>UIAlertView</code> title is set before the UIAlertView <code>delegate</code> is set.  By swizzling <code>UIAlertView setDelegate:</code> with my own method I can accomplish two things: 1) I can determine that the <code>UIAlertView</code> is being commissioned on behalf of a <code>UIWebView</code> (just inspect the delegate...) and 2) I have opportunity to re-set the title before the alertview is shown.</p>
+
+<p>You might ask <em>"Why not just swizzle <code>UIAlertview -show</code> method?"</em>  That would be great, but in my experimenting I found that the UIWebView never invoked <code>show</code>.  It must be calling some other internal method, and I didn't investigate further.</p>
+
+<p>My solution implements a category on UIAlertView, which adds a couple of class methods.  Basically you register a UIWebView with these methods, and provide a replacement title to be used.  Alternatively you can provide a callback block that returns a title when invoked.</p>
+
+<p>I used the iOS6 <code>NSMapTable</code> class to keep a set of UIWebView-to-Title mappings, where the UIWebView is a weak key.  This way I don't ever have to unregister my <code>UIWebView</code> and everything gets cleaned up nicely.  <strong>Thus, this current implementation is iOS6-only.</strong></p>
+
+<p>Here's the code, shown in-use in a basic view controller:</p>
+
+<pre><code>#import &lt;objc/runtime.h&gt;
+
+typedef NSString*(^TSAlertTitleBlock)(UIWebView* webView, NSString* defaultTitle );
+
+@interface UIAlertView (TS)
+@end
+
+@implementation UIAlertView (TS)
+
+NSMapTable* g_webViewMapTable;
+
++ (void) registerWebView: (UIWebView*) webView alertTitleStringOrBlock: (id) stringOrBlock
+{
+    static dispatch_once_t onceToken;
+    dispatch_once(&amp;onceToken, ^{
+
+        g_webViewMapTable = [NSMapTable weakToStrongObjectsMapTable];
+
+        // $wizzle
+        Method originalMethod = class_getInstanceMethod(self, @selector(setDelegate:));
+        Method overrideMethod = class_getInstanceMethod(self, @selector(setDelegate_ts:));
+        method_exchangeImplementations(originalMethod, overrideMethod);
+    });
+
+    [g_webViewMapTable setObject: [stringOrBlock copy] forKey: webView];
+}
+
++ (void) registerWebView: (UIWebView*) webView alertTitle: (NSString*) title
+{
+    [self registerWebView: webView alertTitleStringOrBlock: title];
+}
+
++ (void) registerWebView: (UIWebView*) webView alertTitleBlock: (TSAlertTitleBlock) alertTitleBlock
+{
+    [self registerWebView: webView alertTitleStringOrBlock: alertTitleBlock];
+}
+
+- (void) setDelegate_ts: (id) delegate
+{
+    // call the original implementation
+    [self setDelegate_ts: delegate];
+
+    // oooh - is a UIWebView asking for this UIAlertView????
+    if ( [delegate isKindOfClass: [UIWebView class]] )
+    {
+        // see if we've registered a title/title-block
+        for ( UIWebView* wv in g_webViewMapTable.keyEnumerator )
+        {
+            if ( wv != delegate)
+                continue;
+
+            id stringOrBlock = [g_webViewMapTable objectForKey: wv];
+
+            if ( [stringOrBlock isKindOfClass: NSClassFromString( @"NSBlock" )] )
+            {
+                stringOrBlock = ((TSAlertTitleBlock)stringOrBlock)( wv, self.title );
+            }
+
+            NSParameterAssert( [stringOrBlock isKindOfClass: [NSString class]] );
+
+            [self setTitle: stringOrBlock];
+            break;
+        }
+    }
+}
+
+@end
+
+@interface TSViewController () &lt;UIWebViewDelegate&gt;
+@end
+
+@implementation TSViewController
+
+- (UIWebView*) webView
+{
+    return (UIWebView*) self.view;
+}
+
+- (void) loadView
+{
+    UIWebView* wv = [[UIWebView alloc] initWithFrame: CGRectMake(0, 0, 320, 480)];
+    wv.delegate = self;
+    wv.scalesPageToFit = YES;
+
+    self.view = wv;
+}
+
+- (void) viewDidLoad
+{
+    [super viewDidLoad];
+
+    // method 1: bind a title to a webview:
+    [UIAlertView registerWebView: self.webView alertTitle: nil];
+
+    /*
+    // method 2: return a title each time it's needed:
+    [UIAlertView registerWebView: self.webView
+                 alertTitleBlock: ^NSString *(UIWebView *webView, NSString* defaultTitle) {
+
+                     return @"Custom Title";
+    }];
+     */
+
+    [self.webView loadRequest: [NSURLRequest requestWithURL: [NSURL URLWithString: @"http://www.craigslist.org"]]];
+}
+
+- (void) webViewDidFinishLoad: (UIWebView *) webView
+{
+    // trigger an alert
+    [webView stringByEvaluatingJavaScriptFromString: @"alert('hello, world');" ];
+}
+
+@end
+</code></pre>
+
+<p><strong>Solution 3</strong>:  Upon reflection, here's a simpler technique than I initially described in Solution 2.  It still depends on the undocumented fact that the javascript alert is implemented using a UIAlertView that has its delegate set to the sourcing UIWebView.   For this solution, simply subclass UIWebView and implement your own delegate method for UIAlertView willPresentAlertView:, and when it is called, reset the title to whatever you wish.</p>
+
+<pre><code>@interface TSWebView : UIWebView
+@end
+
+@implementation TSWebView
+
+- (void) willPresentAlertView:(UIAlertView *)alertView
+{
+    if ( [self.superclass instancesRespondToSelector: @selector( willPresentAlertView:) ])
+    {
+        [super performSelector: @selector( willPresentAlertView:) withObject: alertView];
+    }
+
+    alertView.title = @"My Custom Title";
+}
+
+@end
+
+@interface TSViewController () &lt;UIWebViewDelegate&gt;
+@end
+
+@implementation TSViewController
+
+- (UIWebView*) webView
+{
+    return (UIWebView*) self.view;
+}
+
+- (void) loadView
+{
+    UIWebView* wv = [[TSWebView alloc] initWithFrame: CGRectMake(0, 0, 320, 480)];
+    wv.delegate = self;
+    wv.scalesPageToFit = YES;
+
+    self.view = wv;
+}
+
+- (void) viewDidLoad
+{
+    [super viewDidLoad];
+
+    [self.webView loadRequest: [NSURLRequest requestWithURL: [NSURL URLWithString: @"http://www.craigslist.org"]]];
+}
+
+- (void) webViewDidFinishLoad: (UIWebView *) webView
+{
+    // trigger an alert
+    [webView stringByEvaluatingJavaScriptFromString: @"alert('hello, world');" ];
+}
+
+@end
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Piepants · 2012-05-24 · <a href="https://stackoverflow.com/a/10739445">original</a></p><p>No you can't do this in a Javascript alert.</p>
+
+<p>But if the Javascript is yours then instead of calling the alert you could instead call a function that calls Objective C and invoke an iOS native alert.</p>
+
+<p>If the Javascript isn't yours then using UIWebView you can inject some Javascript to override the default behaviour and change it to call an iOS native alert i.e. something like this</p>
+
+<pre><code>window.alert = function(message) {
+  window.location = "myScheme://" + message"
+};
+</code></pre>
+
+<p>Then look for myScheme and extract message in UIWebView's shouldStartLoadWithRequest</p>
+
+<p>Here's the standard method for invoking Objective-C from Javascript</p>
+
+<p><a href="https://stackoverflow.com/questions/1662473/how-to-call-objective-c-from-javascript">How to call Objective-C from Javascript?</a></p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Myrne Stol · 2013-05-25 · <a href="https://stackoverflow.com/a/16752177">original</a></p><p>For what it's worth, Phonegap/Cordova offers a <a href="http://docs.phonegap.com/en/edge/cordova_notification_notification.md.html#notification.alert" rel="nofollow">navigator.notification.alert</a> function. It allows specifying a custom title.</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by ShervinJam · 2016-03-01 · <a href="https://stackoverflow.com/a/35732015">original</a></p><p>Just make a class for your UIWebView and make willPresentAlertView (alertView: UIAlertView) function in it. After that set <code>alertView.title = "your fav title"</code> and it is done.</p>
+
+<pre><code>    import UIKit
+
+class webviewClass: UIWebView {
+
+func willPresentAlertView(alertView: UIAlertView) {
+
+
+    alertView.title = "my custum title"
+}
+
+}
+</code></pre>
+
+<p>After that when ever an alert or confirm and... shown, your custom title will shown.</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by socca1157 · 2014-02-24 · <a href="https://stackoverflow.com/a/22005934">original</a></p><p>Going off of what @twk wrote, I simply overwrite the alert function. Works great on ios7.</p>
+
+<pre><code>function alert(words){
+var iframe = document.createElement("IFRAME");
+iframe.setAttribute("src", 'data:text/plain,');
+document.documentElement.appendChild(iframe);
+window.frames[0].window.alert(words);
+iframe.parentNode.removeChild(iframe);
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 7 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

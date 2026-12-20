@@ -1,0 +1,244 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Accessing Redux state in an action creator?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Accessing Redux state in an action creator?</h1>
+<p class="meta"><b>369 votes</b> · asked 2016-02-27 by ffxsam · <span class="tag">javascript</span><span class="tag">redux</span> · <a href="https://stackoverflow.com/questions/35667249/accessing-redux-state-in-an-action-creator">original on Stack Overflow</a></p>
+<p>Say I have the following:</p>
+
+<pre><code>export const SOME_ACTION = 'SOME_ACTION';
+export function someAction() {
+  return {
+    type: SOME_ACTION,
+  }
+}
+</code></pre>
+
+<p>And in that action creator, I want to access the global store state (all reducers). Is it better to do this:</p>
+
+<pre><code>import store from '../store';
+
+export const SOME_ACTION = 'SOME_ACTION';
+export function someAction() {
+  return {
+    type: SOME_ACTION,
+    items: store.getState().otherReducer.items,
+  }
+}
+</code></pre>
+
+<p>or this:</p>
+
+<pre><code>export const SOME_ACTION = 'SOME_ACTION';
+export function someAction() {
+  return (dispatch, getState) =&gt; {
+    const {items} = getState().otherReducer;
+
+    dispatch(anotherAction(items));
+  }
+}
+</code></pre>
+
+<div class="ans"><p class="meta"><b>627 votes</b> · by Dan Abramov · 2016-02-27 · <a href="https://stackoverflow.com/a/35674575">original</a></p><p>There are differing opinions on whether accessing state in action creators is a good idea:</p>
+
+<ul>
+<li>Redux creator Dan Abramov feels that it should be limited: "The few use cases where I think it’s acceptable is for checking cached data before you make a request, or for checking whether you are authenticated (in other words, doing a conditional dispatch). I think that passing <strong>data</strong> such as <code>state.something.items</code> in an action creator is definitely an anti-pattern and is discouraged because it obscured the change history: if there is a bug and <code>items</code> are incorrect, it is hard to trace <em>where</em> those incorrect values come from because they are already part of the action, rather than directly computed by a reducer in response to an action. So do this with care."</li>
+<li>Current Redux maintainer Mark Erikson says <strong>it's fine and even encouraged to use <code>getState</code> in thunks - that's why it exists</strong>.  He discusses the pros and cons of accessing state in action creators in his blog post <a href="http://blog.isquaredsoftware.com/2017/01/idiomatic-redux-thoughts-on-thunks-sagas-abstraction-and-reusability/" rel="noreferrer">Idiomatic Redux: Thoughts on Thunks, Sagas, Abstraction, and Reusability</a>.</li>
+</ul>
+
+<p>If you find that you need this, both approaches you suggested are fine. The first approach does not require any middleware:</p>
+
+<pre><code>import store from '../store';
+
+export const SOME_ACTION = 'SOME_ACTION';
+export function someAction() {
+  return {
+    type: SOME_ACTION,
+    items: store.getState().otherReducer.items,
+  }
+}
+</code></pre>
+
+<p>However you can see that it relies on <code>store</code> being a singleton exported from some module. <strong>We don’t recommend that</strong> because it makes it much harder to <a href="https://redux.js.org/recipes/server-rendering" rel="noreferrer">add server rendering to your app</a> because in most cases <strong>on the server you’ll want to have a separate store per request</strong>. So while technically this approach works, we don’t recommend exporting a store from a module.</p>
+
+<p>This is why we recommend the second approach:</p>
+
+<pre><code>export const SOME_ACTION = 'SOME_ACTION';
+export function someAction() {
+  return (dispatch, getState) =&gt; {
+    const {items} = getState().otherReducer;
+
+    dispatch(anotherAction(items));
+  }
+}
+</code></pre>
+
+<p>It would require you to use Redux Thunk middleware but it works fine both on the client and on the server. You can read more about Redux Thunk and <em>why</em> it’s necessary in this case <a href="35411423.html">here</a>.</p>
+
+<p>Ideally, your actions should not be “fat” and should contain as little information as possible, but you should feel free to do what works best for you in your own application.  The Redux FAQ has information on <a href="https://redux.js.org/faq/code-structure#how-should-i-split-my-logic-between-reducers-and-action-creators-where-should-my-business-logic-go" rel="noreferrer">splitting logic between action creators and reducers</a> and <a href="https://redux.js.org/faq/reducers#how-do-i-share-state-between-two-reducers-do-i-have-to-use-combinereducers" rel="noreferrer">times when it may be useful to use <code>getState</code> in an action creator</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>48 votes</b> · by Nour Sammour · 2016-02-27 · <a href="https://stackoverflow.com/a/35668113">original</a></p><p>When your scenario is simple you can use</p>
+
+<pre><code>import store from '../store';
+
+export const SOME_ACTION = 'SOME_ACTION';
+export function someAction() {
+  return {
+    type: SOME_ACTION,
+    items: store.getState().otherReducer.items,
+  }
+}
+</code></pre>
+
+<p>But sometimes your <code>action creator</code> need to trigger multi actions</p>
+
+<p>for example async request so you need 
+<code>REQUEST_LOAD</code> <code>REQUEST_LOAD_SUCCESS</code> <code>REQUEST_LOAD_FAIL</code> actions</p>
+
+<pre><code>export const [REQUEST_LOAD, REQUEST_LOAD_SUCCESS, REQUEST_LOAD_FAIL] = [`REQUEST_LOAD`
+    `REQUEST_LOAD_SUCCESS`
+    `REQUEST_LOAD_FAIL`
+]
+export function someAction() {
+    return (dispatch, getState) =&gt; {
+        const {
+            items
+        } = getState().otherReducer;
+        dispatch({
+            type: REQUEST_LOAD,
+            loading: true
+        });
+        $.ajax('url', {
+            success: (data) =&gt; {
+                dispatch({
+                    type: REQUEST_LOAD_SUCCESS,
+                    loading: false,
+                    data: data
+                });
+            },
+            error: (error) =&gt; {
+                dispatch({
+                    type: REQUEST_LOAD_FAIL,
+                    loading: false,
+                    error: error
+                });
+            }
+        })
+    }
+}
+</code></pre>
+
+<p><em>Note:</em> you need <a href="https://github.com/gaearon/redux-thunk" rel="noreferrer">redux-thunk</a> to return function in action creator</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Jason Allshorn · 2018-10-04 · <a href="https://stackoverflow.com/a/52655032">original</a></p><p>I agree with @Bloomca. Passing the value needed from the store into the dispatch function as an argument seems simpler than exporting the store. I made an example here: </p>
+
+<pre><code>import React from "react";
+import {connect} from "react-redux";
+import * as actions from '../actions';
+
+class App extends React.Component {
+
+  handleClick(){
+    const data = this.props.someStateObject.data;
+    this.props.someDispatchFunction(data);
+  }
+
+  render(){
+    return (
+      &lt;div&gt;       
+      &lt;div onClick={ this.handleClick.bind(this)}&gt;Click Me!&lt;/div&gt;      
+      &lt;/div&gt;
+    );
+  }
+}
+
+
+const mapStateToProps = (state) =&gt; {
+  return { someStateObject: state.someStateObject };
+};
+
+const mapDispatchToProps = (dispatch) =&gt; {
+  return {
+    someDispatchFunction:(data) =&gt; { dispatch(actions.someDispatchFunction(data))},
+
+  };
+}
+
+
+export default connect(mapStateToProps, mapDispatchToProps)(App);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Bloomca · 2017-06-04 · <a href="https://stackoverflow.com/a/44355676">original</a></p><p>I would like to point out that it is not that bad to read from the store -- it might be just much more convenient to decide what should be done based on the store, than to pass everything to the component and then as a parameter of a function. I agree with Dan completely, that it is much better not to use store as a singletone, unless you are 100% sure that you will use only for client-side rendering (otherwise hard to trace bugs might appear).</p>
+
+<p><a href="https://github.com/Bloomca/redux-tiles" rel="nofollow noreferrer">I have created a library</a> recently to deal with verbosity of redux, and I think it is a good idea to put everything in the middleware, so you have everyhing as a dependency injection.</p>
+
+<p>So, your example will look like that:</p>
+
+<pre><code>import { createSyncTile } from 'redux-tiles';
+
+const someTile = createSyncTile({
+  type: ['some', 'tile'],
+  fn: ({ params, selectors, getState }) =&gt; {
+    return {
+      data: params.data,
+      items: selectors.another.tile(getState())
+    };
+  },
+});
+</code></pre>
+
+<p>However, as you can see, we don't really modify data here, so there is a good chance that we can just use this selector in other place to combine it somewhere else.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Andrei Cioara · 2019-03-31 · <a href="https://stackoverflow.com/a/55442735">original</a></p><p>Presenting an alternative way of solving this. This may be better or worse than Dan's solution, depending on your application.</p>
+
+<p>You can get the state from the reducers into the actions by splitting the action in 2 separate functions: first ask for the data, second act on the data. You can do that by using <a href="https://github.com/redux-loop/redux-loop" rel="nofollow noreferrer"><code>redux-loop</code></a>.</p>
+
+<p>First 'kindly ask for the data'</p>
+
+<pre><code>export const SOME_ACTION = 'SOME_ACTION';
+export function someAction() {
+    return {
+        type: SOME_ACTION,
+    }
+}
+</code></pre>
+
+<p>In the reducer, intercept the ask and provide the data to the second stage action by using <code>redux-loop</code>.</p>
+
+<pre><code>import { loop, Cmd } from 'redux-loop';
+const initialState = { data: '' }
+export default (state=initialState, action) =&gt; {
+    switch(action.type) {
+        case SOME_ACTION: {
+            return loop(state, Cmd.action(anotherAction(state.data))
+        }
+    }
+}
+</code></pre>
+
+<p>With the data in hand, do whatever you initially wanted</p>
+
+<pre><code>export const ANOTHER_ACTION = 'ANOTHER_ACTION';
+export function anotherAction(data) {
+    return {
+        type: ANOTHER_ACTION,
+        payload: data,
+    }
+}
+</code></pre>
+
+<p>Hope this helps someone.</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by SqueeDee · 2019-08-19 · <a href="https://stackoverflow.com/a/57558928">original</a></p><p>I know I'm late to the party here, but I came here for opinions on my own desire to use state in actions, and then formed my own, when I realized what I think is the correct behavior.</p>
+
+<p>This is where a selector makes the most sense to me. Your component that issues this request should be told wether it's time to issue it through selection. </p>
+
+<pre><code>export const SOME_ACTION = 'SOME_ACTION';
+export function someAction(items) {
+  return (dispatch) =&gt; {
+    dispatch(anotherAction(items));
+  }
+}
+</code></pre>
+
+<p>It might feel like leaking abstractions, but your component clearly needs to send a message and the message payload should contain pertinent state. Unfortunately your question doesn't have a concrete example because we could work through a 'better model' of selectors and actions that way.</p>
+</div>
+<p class="meta">Showing 6 of 8 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

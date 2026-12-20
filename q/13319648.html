@@ -1,0 +1,256 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to provide warnings during validation in ASP.NET MVC?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/forms-and-buttons.html">Forms and buttons</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to provide warnings during validation in ASP.NET MVC?</h1>
+<p class="meta"><b>51 votes</b> · asked 2012-11-09 by Alex · <span class="tag">c#</span><span class="tag">javascript</span><span class="tag">asp.net-mvc</span><span class="tag">validation</span> · <a href="https://stackoverflow.com/questions/13319648/how-to-provide-warnings-during-validation-in-asp-net-mvc">original on Stack Overflow</a></p>
+<p>Sometimes user input is not strictly invalid but can be considered problematic.</p>
+
+<p>For example:</p>
+
+<ul>
+<li>A user enters a long sentence in a single-line <code>Name</code> field. <em>He probably should
+have used the <code>Description</code> field instead</em>.</li>
+<li>A user enters a <code>Name</code> that is very similar to that of an existing entity. <em>Perhaps he's inputting the same entity but didn't realize it already exists, or some concurrent user has just entered it.</em></li>
+</ul>
+
+<p>Some of these can easily be checked client-side, some require server-side checks.</p>
+
+<p><strong>What's the best way</strong>, perhaps something similar to <code>DataAnnotations</code> validation, <strong>to provide warnings to the user in such cases?</strong> The key here is that the user has to be able to override the warning and still submit the form (or re-submit the form, depending on the implementation).</p>
+
+<p>The most viable solution that comes to mind is to create some attribute, similar to a <code>CustomValidationAttribute</code>, that may make an AJAX call and would display some warning text but doesn't affect the <code>ModelState</code>. The intended usage is this:</p>
+
+<pre><code>[WarningOnFieldLength(MaxLength = 150)]
+[WarningOnPossibleDuplicate()]
+public string Name { get; set; }
+</code></pre>
+
+<p>In the view:</p>
+
+<pre><code>@Html.EditorFor(model =&gt; model.Name)
+@Html.WarningMessageFor(model =&gt; model.Name)
+@Html.ValidationMessageFor(model =&gt; model.Name)
+</code></pre>
+
+<p>So, any ideas?</p>
+
+<div class="ans acc"><p class="meta"><b>56 votes</b> · ✔ accepted answer · by Serge Belov · 2012-11-13 · <a href="https://stackoverflow.com/a/13359812">original</a></p><p><strong>Overall Design</strong></p>
+
+<p>To start with, I believe you would have to track somehow if the user choose to ignore the warnings. A simple and transparent way to do that is to have an <em>Ignore Warnings</em> check-box, which user would have to check before submit. Another option is a have them submit the form two times and ignore the warnings on the second submit; then you'd probably need an <em>IgnoreWarnings</em> hidden field. There could be other designs, but for the sake of simplicity I'll go with the first option.</p>
+
+<p>In short, the approach is to create</p>
+
+<ul>
+<li>A custom data annotation attribute for all view models supporting the warning type of validation;</li>
+<li>A known base class which the view models will inherit from;</li>
+<li>We'll have to duplicate the logic in JavaScript for each custom attribute.</li>
+</ul>
+
+<p>Please note that the code below just illustrates the approach and I have to assume quite a lot of things without knowing the full context.</p>
+
+<p><strong>View Model</strong></p>
+
+<p>In this scenario it's best to separate a view model from an actual model which is a good idea anyway. One possible approach is to have a base class for all view models which support warnings:</p>
+
+<pre><code>public abstract class BaseViewModel
+{
+    public bool IgnoreWarnings { get; set; }
+}
+</code></pre>
+
+<p>The key reason a model needs to be separate is that there's little sense in storing the <code>IgnoreWarnings</code> property in your database. </p>
+
+<p>Your derived view model will then look as follows:</p>
+
+<pre><code>public class YourViewModel : BaseViewModel
+{
+    [Required]
+    [StringLengthWarning(MaximumLength = 5, ErrorMessage = "Your Warning Message")]
+    public string YourProperty { get; set; }
+}
+</code></pre>
+
+<p><code>StringLengthWarning</code> is a custom data annotation attribute for server and client-side validation. It just supports the maximum length and can easily be extended with any other necessary properties.</p>
+
+<p><strong>Data Annotation Attribute</strong></p>
+
+<p>The core of the attribute is <code>IsValid(value, validationContext</code> method.</p>
+
+<pre><code>[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field, AllowMultiple = false, Inherited = true)]
+public class StringLengthWarningAttribute : ValidationAttribute, IClientValidatable 
+{
+    public int MaximumLength { get; set; }
+
+    public override bool IsValid(object value)
+    {
+        return true;
+    }
+
+    protected override ValidationResult IsValid(object value, ValidationContext validationContext)
+    {
+        var model = validationContext.ObjectInstance as BaseViewModel;
+        var str = value as string;
+        if (!model.IgnoreWarnings &amp;&amp; (string.IsNullOrWhiteSpace(str) || str.Length &gt; MaximumLength))
+            return new ValidationResult(ErrorMessage);
+        return base.IsValid(value, validationContext);
+    }
+
+    public IEnumerable&lt;ModelClientValidationRule&gt; GetClientValidationRules(ModelMetadata metadata, ControllerContext context)
+    {
+        yield return new StringLengthWarningValidationRule(MaximumLength, ErrorMessage);
+    }
+}
+</code></pre>
+
+<p>The attribute implements <code>IClientValidatable</code> and utilizes a custom client validation rule:</p>
+
+<pre><code>public class StringLengthWarningValidationRule : ModelClientValidationRule
+{
+    public StringLengthWarningValidationRule(int maximumLength, string errorMessage)
+    {
+        ErrorMessage = errorMessage;
+        ValidationType = "stringlengthwarning";
+        ValidationParameters.Add("maximumlength", maximumLength);
+        ValidationParameters.Add("ignorewarningsfield", "IgnoreWarnings");
+    }
+}
+</code></pre>
+
+<p><strong>Client-side JavaScript</strong></p>
+
+<p>Finally, to make it work, you'll need the following JavaScript referenced from your view:</p>
+
+<pre><code>$(function () {
+    $.validator.addMethod('stringlengthwarning', function (value, element, params) {
+        var maximumlength = params['maximumlength'];
+        var ignorewarningsfield = params['ignorewarningsfield'];
+
+        var ctl = $("#" + ignorewarningsfield);
+        if (ctl == null || ctl.is(':checked'))
+            return true;
+        return value.length &lt;= maximumlength;
+    });
+
+    $.validator.unobtrusive.adapters.add("stringlengthwarning", ["maximumlength", "ignorewarningsfield"], function (options) {
+        var value = {
+            maximumlength: options.params.maximumlength,
+            ignorewarningsfield: options.params.ignorewarningsfield
+        };
+        options.rules["stringlengthwarning"] = value;
+        if (options.message) {
+            options.messages["stringlengthwarning"] = options.message;
+        }
+    });
+
+}(jQuery));
+</code></pre>
+
+<p>The JavaScript makes some assumptions you might want to revisit (the check-box name, etc).</p>
+
+<p><strong>UPDATE: HTML Helpers</strong></p>
+
+<p>To display the validation messages separately for errors and warnings, a couple of helpers will be necessary. The following class provides a sample:</p>
+
+<pre><code>public static class  MessageHelpers
+{
+    public static MvcHtmlString WarningMessageFor&lt;TModel, TProperty&gt;(this HtmlHelper&lt;TModel&gt; htmlHelper, Expression&lt;Func&lt;TModel, TProperty&gt;&gt; expression)
+    {
+        if (htmlHelper.ViewData.ModelState["IgnoreWarnings"] != null)
+            return htmlHelper.ValidationMessageFor(expression);
+        return MvcHtmlString.Empty;
+    }
+
+    public static MvcHtmlString ErrorMessageFor&lt;TModel, TProperty&gt;(this HtmlHelper&lt;TModel&gt; htmlHelper, Expression&lt;Func&lt;TModel, TProperty&gt;&gt; expression)
+    {
+        if (htmlHelper.ViewData.ModelState["IgnoreWarnings"] == null)
+            return htmlHelper.ValidationMessageFor(expression);
+        return MvcHtmlString.Empty;
+    }
+}
+</code></pre>
+
+<p>In the view they can be used as usual:</p>
+
+<pre><code>        @Html.EditorFor(model =&gt; model.YourProperty)
+        @Html.ErrorMessageFor(model =&gt; model.YourProperty)
+        @Html.WarningMessageFor(model =&gt; model.YourProperty)
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by VJAI · 2012-11-13 · <a href="https://stackoverflow.com/a/13362393">original</a></p><p>You could use the <code>depends</code> function of jquery validation to simplify your life.</p>
+
+<p>Ex.</p>
+
+<pre><code>@Html.LabelFor(m =&gt; m.UserName)
+@Html.TextBoxFor(m =&gt; m.UserName)
+@Html.ValidationMessageFor(m =&gt; m.UserName)
+
+&lt;label&gt;Ignore Warnings&lt;/label&gt;
+&lt;input id="ignore-warnings" type="checkbox" /&gt;
+
+&lt;script&gt;
+  $(function () {
+    $("#UserName").rules("add", {
+      minlength: {
+        param: 6,
+        depends: function (element) {
+          return !$("#ignore-warnings").attr('checked');
+        }
+      },
+
+      // server side remote validation for duplicate check
+      remote: {
+        param: '/account/duplicate',
+        depends: function (element) {
+          return !$("#ignore-warnings").attr('checked');
+        }
+      }
+    });
+  });
+&lt;/script&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by brains911 · 2012-11-09 · <a href="https://stackoverflow.com/a/13320157">original</a></p><p>Just a quick comment on the possible re-submit implementation you mentioned...</p>
+
+<p>For the "did you mean to do this?" validation type, from a user's perspective, having to re-submit a form based off an assumption that they made a mistake could be very annoying.  I would only implement this 'pseudo-validation' on the client side with javascript and (hopefully quick) ajax calls if you have to hit the server.</p>
+
+<p>I would also attempt to display the warnings on the input's blur/change events so they show before the user hits submit.  Maybe not practical in all situations, but I just thought i'd throw it out there.</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Peter Smith · 2012-11-13 · <a href="https://stackoverflow.com/a/13365200">original</a></p><p>This is just a sketch of a possible solution. There are plenty of examples of adding custom attributes (including above) so I'll skip that bit.</p>
+
+<p>It may be possible to add the use of ignore in the <a href="http://docs.jquery.com/Plugins/Validation/validate#toptions" rel="nofollow">jQuery validator function</a>.</p>
+
+<p>Then use</p>
+
+<pre><code>$("form").validate({  
+ignore: ".warning-only"
+});
+</code></pre>
+
+<p>and use the client side validator to add the 'warning-only' class after a first pass through the validator. This should then allow the form to be sent to the server. </p>
+
+<p>As I say, just a sketch, but it is something I have been researching for furture use.</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Tom Regan · 2013-04-09 · <a href="https://stackoverflow.com/a/15910503">original</a></p><p>Here is a way to do a warning without writing any server-side code.  Add the class "ignore-validation" to the desired invalid elements on form submit, and in your custom validation method return "true" if the element has this class (if it has the class it means the form was submitted once).  You'll also need to remove the "ignore-validation" class from #IdOfInput on blur or change, depending upon the kind of control it is, that bit of code is not represented here:  <br/></p>
+
+<pre><code>&lt;script type="text/javascript"&gt;    
+$.validator.addMethod('isValidCustomMethod', function (value, element) {
+        if($(element).hasClass('ignore-validation')){
+            return true;
+        }
+        var isValid = false;    //your code to do validation would actually go here
+        return isValid;
+    });
+
+$(document).ready(function () {
+
+    $('#IdOfInput').rules('add', { isValidCustomMethod: true, messages: { isValidCustomMethod: 'Your warning message here'} });
+
+    $('form').submit(function () {
+                    $(this).validate().invalidElements().each(function () {
+                        if($(this).attr('id')=='IdOfInput'){
+                            $(this).addClass('ignore-validation');
+                        }
+                    });
+                });
+        }); 
+    &lt;/script&gt;
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

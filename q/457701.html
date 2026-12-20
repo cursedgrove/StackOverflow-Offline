@@ -1,0 +1,353 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to strip HTML tags from a string in SQL Server?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>How to strip HTML tags from a string in SQL Server?</h1>
+<p class="meta"><b>149 votes</b> · asked 2009-01-19 by Rory · <span class="tag">html</span><span class="tag">sql</span><span class="tag">sql-server</span><span class="tag">string</span><span class="tag">sql-server-2005</span> · <a href="https://stackoverflow.com/questions/457701/how-to-strip-html-tags-from-a-string-in-sql-server">original on Stack Overflow</a></p>
+<p>I've got data in SQL Server 2005 that contains HTML tags and I'd like to strip all that out, leaving just the text between the tags. Ideally also replacing things like <code>&amp;lt;</code> with <code>&lt;</code>, etc.</p>
+<p>Is there an easy way to do this or has someone already got some sample T-SQL code?</p>
+<p>I don't have the ability to add extended stored procs and the like, so would prefer a pure T-SQL approach (preferably one backwards compatible with SQL 2000).</p>
+<p>I just want to retrieve the data with stripped out HTML, not update it, so ideally it would be written as a user-defined function, to make for easy reuse.</p>
+<p>So for example converting this:</p>
+<pre><code>&lt;B&gt;Some useful text&lt;/B&gt;&amp;nbsp;
+&lt;A onclick=&quot;return openInfo(this)&quot;
+   href=&quot;http://there.com/3ce984e88d0531bac5349&quot;
+   target=globalhelp&gt;
+   &lt;IMG title=&quot;Source Description&quot; height=15 alt=&quot;Source Description&quot; 
+        src=&quot;/ri/new_info.gif&quot; width=15 align=top border=0&gt;
+&lt;/A&gt;&amp;gt;&amp;nbsp;&lt;b&gt;more text&lt;/b&gt;&lt;/TD&gt;&lt;/TR&gt;
+</code></pre>
+<p>to this:</p>
+<pre><code>Some useful text &gt; more text
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>201 votes</b> · ✔ accepted answer · by D&#x27;Arcy Rittich · 2009-01-19 · <a href="https://stackoverflow.com/a/457725">original</a></p><p>There is a UDF that will do that described here: </p>
+
+<p><a href="http://blog.sqlauthority.com/2007/06/16/sql-server-udf-user-defined-function-to-strip-html-parse-html-no-regular-expression/" rel="noreferrer">User Defined Function to Strip HTML</a></p>
+
+<pre><code>CREATE FUNCTION [dbo].[udf_StripHTML] (@HTMLText VARCHAR(MAX))
+RETURNS VARCHAR(MAX) AS
+BEGIN
+    DECLARE @Start INT
+    DECLARE @End INT
+    DECLARE @Length INT
+    SET @Start = CHARINDEX('&lt;',@HTMLText)
+    SET @End = CHARINDEX('&gt;',@HTMLText,CHARINDEX('&lt;',@HTMLText))
+    SET @Length = (@End - @Start) + 1
+    WHILE @Start &gt; 0 AND @End &gt; 0 AND @Length &gt; 0
+    BEGIN
+        SET @HTMLText = STUFF(@HTMLText,@Start,@Length,'')
+        SET @Start = CHARINDEX('&lt;',@HTMLText)
+        SET @End = CHARINDEX('&gt;',@HTMLText,CHARINDEX('&lt;',@HTMLText))
+        SET @Length = (@End - @Start) + 1
+    END
+    RETURN LTRIM(RTRIM(@HTMLText))
+END
+GO
+</code></pre>
+
+<p>Edit: note this is for SQL Server 2005, but if you change the keyword MAX to something like 4000, it will work in SQL Server 2000 as well.</p>
+</div>
+<div class="ans"><p class="meta"><b>31 votes</b> · by Patrick Honorez · 2016-09-16 · <a href="https://stackoverflow.com/a/39532235">original</a></p><p>Derived from @Goner Doug answer, with a few things updated:<br>
+ - using REPLACE where possible<br>
+ - conversion of predefined entities like <code>&amp;eacute;</code> (I chose the ones I needed :-)<br>
+ - some conversion of list tags <code>&lt;ul&gt; and &lt;li&gt;</code>  </p>
+
+<pre><code>ALTER FUNCTION [dbo].[udf_StripHTML]
+--by Patrick Honorez --- www.idevlop.com
+--inspired by http://stackoverflow.com/questions/457701/best-way-to-strip-html-tags-from-a-string-in-sql-server/39253602#39253602
+(
+@HTMLText varchar(MAX)
+)
+RETURNS varchar(MAX)
+AS
+BEGIN
+DECLARE @Start  int
+DECLARE @End    int
+DECLARE @Length int
+
+set @HTMLText = replace(@htmlText, '&lt;br&gt;',CHAR(13) + CHAR(10))
+set @HTMLText = replace(@htmlText, '&lt;br/&gt;',CHAR(13) + CHAR(10))
+set @HTMLText = replace(@htmlText, '&lt;br /&gt;',CHAR(13) + CHAR(10))
+set @HTMLText = replace(@htmlText, '&lt;li&gt;','- ')
+set @HTMLText = replace(@htmlText, '&lt;/li&gt;',CHAR(13) + CHAR(10))
+
+set @HTMLText = replace(@htmlText, '&amp;rsquo;' collate Latin1_General_CS_AS, ''''  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;quot;' collate Latin1_General_CS_AS, '"'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;amp;' collate Latin1_General_CS_AS, '&amp;'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;euro;' collate Latin1_General_CS_AS, '€'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;lt;' collate Latin1_General_CS_AS, '&lt;'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;gt;' collate Latin1_General_CS_AS, '&gt;'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;oelig;' collate Latin1_General_CS_AS, 'oe'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;nbsp;' collate Latin1_General_CS_AS, ' '  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;copy;' collate Latin1_General_CS_AS, '©'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;laquo;' collate Latin1_General_CS_AS, '«'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;reg;' collate Latin1_General_CS_AS, '®'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;plusmn;' collate Latin1_General_CS_AS, '±'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;sup2;' collate Latin1_General_CS_AS, '²'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;sup3;' collate Latin1_General_CS_AS, '³'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;micro;' collate Latin1_General_CS_AS, 'µ'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;middot;' collate Latin1_General_CS_AS, '·'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;ordm;' collate Latin1_General_CS_AS, 'º'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;raquo;' collate Latin1_General_CS_AS, '»'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;frac14;' collate Latin1_General_CS_AS, '¼'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;frac12;' collate Latin1_General_CS_AS, '½'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;frac34;' collate Latin1_General_CS_AS, '¾'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;Aelig' collate Latin1_General_CS_AS, 'Æ'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;Ccedil;' collate Latin1_General_CS_AS, 'Ç'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;Egrave;' collate Latin1_General_CS_AS, 'È'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;Eacute;' collate Latin1_General_CS_AS, 'É'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;Ecirc;' collate Latin1_General_CS_AS, 'Ê'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;Ouml;' collate Latin1_General_CS_AS, 'Ö'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;agrave;' collate Latin1_General_CS_AS, 'à'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;acirc;' collate Latin1_General_CS_AS, 'â'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;auml;' collate Latin1_General_CS_AS, 'ä'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;aelig;' collate Latin1_General_CS_AS, 'æ'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;ccedil;' collate Latin1_General_CS_AS, 'ç'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;egrave;' collate Latin1_General_CS_AS, 'è'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;eacute;' collate Latin1_General_CS_AS, 'é'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;ecirc;' collate Latin1_General_CS_AS, 'ê'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;euml;' collate Latin1_General_CS_AS, 'ë'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;icirc;' collate Latin1_General_CS_AS, 'î'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;ocirc;' collate Latin1_General_CS_AS, 'ô'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;ouml;' collate Latin1_General_CS_AS, 'ö'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;divide;' collate Latin1_General_CS_AS, '÷'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;oslash;' collate Latin1_General_CS_AS, 'ø'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;ugrave;' collate Latin1_General_CS_AS, 'ù'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;uacute;' collate Latin1_General_CS_AS, 'ú'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;ucirc;' collate Latin1_General_CS_AS, 'û'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;uuml;' collate Latin1_General_CS_AS, 'ü'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;quot;' collate Latin1_General_CS_AS, '"'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;amp;' collate Latin1_General_CS_AS, '&amp;'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;lsaquo;' collate Latin1_General_CS_AS, '&lt;'  collate Latin1_General_CS_AS)
+set @HTMLText = replace(@htmlText, '&amp;rsaquo;' collate Latin1_General_CS_AS, '&gt;'  collate Latin1_General_CS_AS)
+
+
+-- Remove anything between &lt;STYLE&gt; tags
+SET @Start = CHARINDEX('&lt;STYLE', @HTMLText)
+SET @End = CHARINDEX('&lt;/STYLE&gt;', @HTMLText, CHARINDEX('&lt;', @HTMLText)) + 7
+SET @Length = (@End - @Start) + 1
+
+WHILE (@Start &gt; 0 AND @End &gt; 0 AND @Length &gt; 0) BEGIN
+SET @HTMLText = STUFF(@HTMLText, @Start, @Length, '')
+SET @Start = CHARINDEX('&lt;STYLE', @HTMLText)
+SET @End = CHARINDEX('&lt;/STYLE&gt;', @HTMLText, CHARINDEX('&lt;/STYLE&gt;', @HTMLText)) + 7
+SET @Length = (@End - @Start) + 1
+END
+
+-- Remove anything between &lt;whatever&gt; tags
+SET @Start = CHARINDEX('&lt;', @HTMLText)
+SET @End = CHARINDEX('&gt;', @HTMLText, CHARINDEX('&lt;', @HTMLText))
+SET @Length = (@End - @Start) + 1
+
+WHILE (@Start &gt; 0 AND @End &gt; 0 AND @Length &gt; 0) BEGIN
+SET @HTMLText = STUFF(@HTMLText, @Start, @Length, '')
+SET @Start = CHARINDEX('&lt;', @HTMLText)
+SET @End = CHARINDEX('&gt;', @HTMLText, CHARINDEX('&lt;', @HTMLText))
+SET @Length = (@End - @Start) + 1
+END
+
+RETURN LTRIM(RTRIM(@HTMLText))
+
+END
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by Goner Doug · 2016-08-31 · <a href="https://stackoverflow.com/a/39253602">original</a></p><p>Here's an updated version of this function that incorporates the <a href="https://stackoverflow.com/a/457725/1501497">RedFilter answer</a> (Pinal's original) with the LazyCoders additions and the goodeye typo corrections AND my own addition to handle in-line <code>&lt;STYLE&gt;</code> tags inside the HTML.</p>
+<pre><code>ALTER FUNCTION [dbo].[udf_StripHTML]
+(
+@HTMLText varchar(MAX)
+)
+RETURNS varchar(MAX)
+AS
+BEGIN
+DECLARE @Start  int
+DECLARE @End    int
+DECLARE @Length int
+
+-- Replace the HTML entity &amp;amp; with the '&amp;' character (this needs to be done first, as
+-- '&amp;' might be double encoded as '&amp;amp;amp;')
+SET @Start = CHARINDEX('&amp;amp;', @HTMLText)
+SET @End = @Start + 4
+SET @Length = (@End - @Start) + 1
+
+WHILE (@Start &gt; 0 AND @End &gt; 0 AND @Length &gt; 0) BEGIN
+SET @HTMLText = STUFF(@HTMLText, @Start, @Length, '&amp;')
+SET @Start = CHARINDEX('&amp;amp;', @HTMLText)
+SET @End = @Start + 4
+SET @Length = (@End - @Start) + 1
+END
+
+-- Replace the HTML entity &amp;lt; with the '&lt;' character
+SET @Start = CHARINDEX('&amp;lt;', @HTMLText)
+SET @End = @Start + 3
+SET @Length = (@End - @Start) + 1
+
+WHILE (@Start &gt; 0 AND @End &gt; 0 AND @Length &gt; 0) BEGIN
+SET @HTMLText = STUFF(@HTMLText, @Start, @Length, '&lt;')
+SET @Start = CHARINDEX('&amp;lt;', @HTMLText)
+SET @End = @Start + 3
+SET @Length = (@End - @Start) + 1
+END
+
+-- Replace the HTML entity &amp;gt; with the '&gt;' character
+SET @Start = CHARINDEX('&amp;gt;', @HTMLText)
+SET @End = @Start + 3
+SET @Length = (@End - @Start) + 1
+
+WHILE (@Start &gt; 0 AND @End &gt; 0 AND @Length &gt; 0) BEGIN
+SET @HTMLText = STUFF(@HTMLText, @Start, @Length, '&gt;')
+SET @Start = CHARINDEX('&amp;gt;', @HTMLText)
+SET @End = @Start + 3
+SET @Length = (@End - @Start) + 1
+END
+
+-- Replace the HTML entity &amp;amp; with the '&amp;' character
+SET @Start = CHARINDEX('&amp;amp;amp;', @HTMLText)
+SET @End = @Start + 4
+SET @Length = (@End - @Start) + 1
+
+WHILE (@Start &gt; 0 AND @End &gt; 0 AND @Length &gt; 0) BEGIN
+SET @HTMLText = STUFF(@HTMLText, @Start, @Length, '&amp;')
+SET @Start = CHARINDEX('&amp;amp;amp;', @HTMLText)
+SET @End = @Start + 4
+SET @Length = (@End - @Start) + 1
+END
+
+-- Replace the HTML entity &amp;nbsp; with the ' ' character
+SET @Start = CHARINDEX('&amp;nbsp;', @HTMLText)
+SET @End = @Start + 5
+SET @Length = (@End - @Start) + 1
+
+WHILE (@Start &gt; 0 AND @End &gt; 0 AND @Length &gt; 0) BEGIN
+SET @HTMLText = STUFF(@HTMLText, @Start, @Length, ' ')
+SET @Start = CHARINDEX('&amp;nbsp;', @HTMLText)
+SET @End = @Start + 5
+SET @Length = (@End - @Start) + 1
+END
+
+-- Replace any &lt;br&gt; tags with a newline
+SET @Start = CHARINDEX('&lt;br&gt;', @HTMLText)
+SET @End = @Start + 3
+SET @Length = (@End - @Start) + 1
+
+WHILE (@Start &gt; 0 AND @End &gt; 0 AND @Length &gt; 0) BEGIN
+SET @HTMLText = STUFF(@HTMLText, @Start, @Length, CHAR(13) + CHAR(10))
+SET @Start = CHARINDEX('&lt;br&gt;', @HTMLText)
+SET @End = @Start + 3
+SET @Length = (@End - @Start) + 1
+END
+
+-- Replace any &lt;br/&gt; tags with a newline
+SET @Start = CHARINDEX('&lt;br/&gt;', @HTMLText)
+SET @End = @Start + 4
+SET @Length = (@End - @Start) + 1
+
+WHILE (@Start &gt; 0 AND @End &gt; 0 AND @Length &gt; 0) BEGIN
+SET @HTMLText = STUFF(@HTMLText, @Start, @Length, CHAR(13) + CHAR(10))
+SET @Start = CHARINDEX('&lt;br/&gt;', @HTMLText)
+SET @End = @Start + 4
+SET @Length = (@End - @Start) + 1
+END
+
+-- Replace any &lt;br /&gt; tags with a newline
+SET @Start = CHARINDEX('&lt;br /&gt;', @HTMLText)
+SET @End = @Start + 5
+SET @Length = (@End - @Start) + 1
+
+WHILE (@Start &gt; 0 AND @End &gt; 0 AND @Length &gt; 0) BEGIN
+SET @HTMLText = STUFF(@HTMLText, @Start, @Length, CHAR(13) + CHAR(10))
+SET @Start = CHARINDEX('&lt;br /&gt;', @HTMLText)
+SET @End = @Start + 5
+SET @Length = (@End - @Start) + 1
+END
+
+-- Remove anything between &lt;STYLE&gt; tags
+SET @Start = CHARINDEX('&lt;STYLE', @HTMLText)
+SET @End = CHARINDEX('&lt;/STYLE&gt;', @HTMLText, CHARINDEX('&lt;', @HTMLText)) + 7
+SET @Length = (@End - @Start) + 1
+
+WHILE (@Start &gt; 0 AND @End &gt; 0 AND @Length &gt; 0) BEGIN
+SET @HTMLText = STUFF(@HTMLText, @Start, @Length, '')
+SET @Start = CHARINDEX('&lt;STYLE', @HTMLText)
+SET @End = CHARINDEX('&lt;/STYLE&gt;', @HTMLText, CHARINDEX('&lt;/STYLE&gt;', @HTMLText)) + 7
+SET @Length = (@End - @Start) + 1
+END
+
+-- Remove anything between &lt;whatever&gt; tags
+SET @Start = CHARINDEX('&lt;', @HTMLText)
+SET @End = CHARINDEX('&gt;', @HTMLText, CHARINDEX('&lt;', @HTMLText))
+SET @Length = (@End - @Start) + 1
+
+WHILE (@Start &gt; 0 AND @End &gt; 0 AND @Length &gt; 0) BEGIN
+SET @HTMLText = STUFF(@HTMLText, @Start, @Length, '')
+SET @Start = CHARINDEX('&lt;', @HTMLText)
+SET @End = CHARINDEX('&gt;', @HTMLText, CHARINDEX('&lt;', @HTMLText))
+SET @Length = (@End - @Start) + 1
+END
+
+RETURN LTRIM(RTRIM(@HTMLText))
+
+END
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by dudeNumber4 · 2011-08-12 · <a href="https://stackoverflow.com/a/7046708">original</a></p><p>If your HTML is well formed, I think this is a better solution:</p>
+
+<pre><code>create function dbo.StripHTML( @text varchar(max) ) returns varchar(max) as
+begin
+    declare @textXML xml
+    declare @result varchar(max)
+    set @textXML = REPLACE( @text, '&amp;', '' );
+    with doc(contents) as
+    (
+        select chunks.chunk.query('.') from @textXML.nodes('/') as chunks(chunk)
+    )
+    select @result = contents.value('.', 'varchar(max)') from doc
+    return @result
+end
+go
+
+select dbo.StripHTML('This &lt;i&gt;is&lt;/i&gt; an &lt;b&gt;html&lt;/b&gt; test')
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by Clement · 2019-09-13 · <a href="https://stackoverflow.com/a/57933154">original</a></p><p>Here is a version that doesn't require an UDF and works even if the HTML contains tags without matching closing tags.</p>
+
+<pre><code>TRY_CAST(REPLACE(REPLACE(REPLACE([HtmlCol], '&gt;', '/&gt; '), '&lt;/', '&lt;'), '--/&gt;', '--&gt;') AS XML).value('.', 'NVARCHAR(MAX)')
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by David · 2013-05-21 · <a href="https://stackoverflow.com/a/16678409">original</a></p><p>This is not a complete new solution but a correction for <em>afwebservant</em>'s solution:</p>
+
+<pre><code>--note comments to see the corrections
+
+CREATE FUNCTION [dbo].[StripHTML] (@HTMLText VARCHAR(MAX))  
+RETURNS VARCHAR(MAX)  
+AS  
+BEGIN  
+ DECLARE @Start  INT  
+ DECLARE @End    INT  
+ DECLARE @Length INT  
+ --DECLARE @TempStr varchar(255) (this is not used)  
+
+ SET @Start = CHARINDEX('&lt;',@HTMLText)  
+ SET @End = CHARINDEX('&gt;',@HTMLText,CHARINDEX('&lt;',@HTMLText))  
+ SET @Length = (@End - @Start) + 1  
+
+ WHILE @Start &gt; 0 AND @End &gt; 0 AND @Length &gt; 0  
+ BEGIN  
+   IF (UPPER(SUBSTRING(@HTMLText, @Start, 4)) &lt;&gt; '&lt;BR&gt;') AND (UPPER(SUBSTRING(@HTMLText, @Start, 5)) &lt;&gt; '&lt;/BR&gt;')  
+    begin  
+      SET @HTMLText = STUFF(@HTMLText,@Start,@Length,'')  
+      end  
+-- this ELSE and SET is important
+   ELSE  
+      SET @Length = 0;  
+
+-- minus @Length here below is important
+   SET @Start = CHARINDEX('&lt;',@HTMLText, @End-@Length)  
+   SET @End = CHARINDEX('&gt;',@HTMLText,CHARINDEX('&lt;',@HTMLText, @Start))  
+-- instead of -1 it should be +1
+   SET @Length = (@End - @Start) + 1  
+ END  
+
+ RETURN RTRIM(LTRIM(@HTMLText))  
+END  
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 13 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

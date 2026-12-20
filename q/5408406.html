@@ -1,0 +1,207 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Web workers without a separate Javascript file?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Web workers without a separate Javascript file?</h1>
+<p class="meta"><b>366 votes</b> · asked 2011-03-23 by Ben Dilts · <span class="tag">javascript</span><span class="tag">web-worker</span> · <a href="https://stackoverflow.com/questions/5408406/web-workers-without-a-separate-javascript-file">original on Stack Overflow</a></p>
+<p>As far as I can tell, web workers need to be written in a separate JavaScript file, and called like this: </p>
+
+<pre><code>new Worker('longrunning.js')
+</code></pre>
+
+<p>I'm using the closure compiler to combine and minify all my JavaScript source code, and I'd rather not have to have my workers in separate files for distribution. Is there some way to do this?</p>
+
+<pre><code>new Worker(function() {
+    //Long-running work here
+});
+</code></pre>
+
+<p>Given that first-class functions are so crucial to JavaScript, why does the standard way to do background work have to load a whole other JavaScript file from the web server?</p>
+
+<div class="ans acc"><p class="meta"><b>306 votes</b> · ✔ accepted answer · by vsync · 2011-06-23 · <a href="https://stackoverflow.com/a/6454685">original</a></p><p>A <a href="https://developer.mozilla.org/en-US/docs/Web/API/Blob" rel="noreferrer">blob</a> can be used instead of external javascript worker file, and it can be created from an inline <code>&lt;script&gt;</code>, a function or raw string.</p>
+<p><a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers#embedded_workers" rel="noreferrer">https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers#embedded_workers</a></p>
+<blockquote>
+<p>What if you want to create your worker script on the fly, or create a self-contained page without having to create separate worker files? With Blob(), you can &quot;inline&quot; your worker in the same HTML file as your main logic by creating a URL handle to the worker code as a string</p>
+</blockquote>
+<br/>
+<h2>Full example of BLOB inline worker:</h2>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;!DOCTYPE html&gt;
+&lt;script id="worker1" type="javascript/worker"&gt;
+  // This script won't be parsed by JS engines because its type is javascript/worker.
+  self.onmessage = function(e) {
+    self.postMessage('msg from worker');
+  };
+  // Rest of your worker code goes here.
+&lt;/script&gt;
+&lt;script&gt;
+  var blob = new Blob([
+    document.querySelector('#worker1').textContent
+  ], { type: "text/javascript" })
+
+  // Note: window.webkitURL.createObjectURL() in Chrome 10+.
+  var worker = new Worker(window.URL.createObjectURL(blob));
+  worker.onmessage = function(e) {
+    console.log("Received: " + e.data);
+  }
+  worker.postMessage("hello"); // Start the worker.
+&lt;/script&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>203 votes</b> · by Adria · 2013-10-05 · <a href="https://stackoverflow.com/a/19201292">original</a></p><p>The html5rocks solution of embedding the web worker code in HTML is fairly horrible.<br />
+And a blob of escaped JavaScript-as-a-string is no better, not least because it complicates work-flow (Closure compiler can't operate on strings).</p>
+<p>Personally I really like the toString methods, but <a href="https://stackoverflow.com/a/16799132/1090770">@dan-man</a> THAT regex!</p>
+<p>My preferred approach:</p>
+<pre><code>// Build a worker from an anonymous function body
+var blobURL = URL.createObjectURL( new Blob([ '(',
+
+function(){
+    //Long-running work here
+}.toString(),
+
+')()' ], { type: 'application/javascript' } ) ),
+
+worker = new Worker( blobURL );
+
+// Won't be needing this anymore
+URL.revokeObjectURL( blobURL );
+</code></pre>
+<p>Support is the intersection of these three tables:</p>
+<ul>
+<li><a href="http://caniuse.com/#feat=webworkers" rel="noreferrer">http://caniuse.com/#feat=webworkers</a></li>
+<li><a href="http://caniuse.com/#feat=blobbuilder" rel="noreferrer">http://caniuse.com/#feat=blobbuilder</a></li>
+<li><a href="http://caniuse.com/#feat=bloburls" rel="noreferrer">http://caniuse.com/#feat=bloburls</a></li>
+</ul>
+<p>This won't work for a <strong>SharedWorker</strong> however, because the URL must be an exact match, even if the optional 'name' parameter matches. For a SharedWorker, you'll need a separate JavaScript file.</p>
+<hr>
+<h3>2015 update - The ServiceWorker singularity arrives</h3>
+<p>Now there's an even more powerful way of solving this problem.
+Again, store the worker code as a function, (rather than a static string) and convert using .toString(), then insert the code into CacheStorage under a static URL of your choice.</p>
+<pre><code>// Post code from window to ServiceWorker...
+navigator.serviceWorker.controller.postMessage(
+ [ '/my_workers/worker1.js', '(' + workerFunction1.toString() + ')()' ]
+);
+
+// Insert via ServiceWorker.onmessage. Or directly once window.caches is exposed
+caches.open( 'myCache' ).then( function( cache )
+{
+ cache.put( '/my_workers/worker1.js',
+  new Response( workerScript, { headers: {'content-type':'application/javascript'}})
+ );
+});
+</code></pre>
+<p>There are two possible fall-backs. ObjectURL as above, or more seamlessly, put a <strong>real</strong> JavaScript file at /my_workers/worker1.js</p>
+<p>Advantages of this approach are:</p>
+<ol>
+<li>SharedWorkers can also be supported.</li>
+<li>Tabs can share a single cached copy at a fixed address. The blob approach proliferates random objectURLs for every tab.</li>
+</ol>
+</div>
+<div class="ans"><p class="meta"><b>38 votes</b> · by Delan Azabani · 2012-04-13 · <a href="https://stackoverflow.com/a/10136565">original</a></p><p>You can create a single JavaScript file that is aware of its execution context and can act as both a parent script and a worker. Let's start off with a basic structure for a file like this:</p>
+
+<pre><code>(function(global) {
+    var is_worker = !this.document;
+    var script_path = is_worker ? null : (function() {
+        // append random number and time to ID
+        var id = (Math.random()+''+(+new Date)).substring(2);
+        document.write('&lt;script id="wts' + id + '"&gt;&lt;/script&gt;');
+        return document.getElementById('wts' + id).
+            previousSibling.src;
+    })();
+    function msg_parent(e) {
+        // event handler for parent -&gt; worker messages
+    }
+    function msg_worker(e) {
+        // event handler for worker -&gt; parent messages
+    }
+    function new_worker() {
+        var w = new Worker(script_path);
+        w.addEventListener('message', msg_worker, false);
+        return w;
+    }
+    if (is_worker)
+        global.addEventListener('message', msg_parent, false);
+
+    // put the rest of your library here
+    // to spawn a worker, use new_worker()
+})(this);
+</code></pre>
+
+<p>As you can see, the script contains all code for both the parent's and the worker's point of view, checking if its own individual instance is a worker with <code>!document</code>. The somewhat unwieldy <code>script_path</code> computation is used to accurately calculate the script's path relative to the parent page, as the path supplied to <code>new Worker</code> is relative to the parent page, not the script.</p>
+</div>
+<div class="ans"><p class="meta"><b>30 votes</b> · by dan-man · 2013-05-28 · <a href="https://stackoverflow.com/a/16799132">original</a></p><p>Using the <code>Blob</code> method, how about this for a worker factory:</p>
+
+<pre><code>var BuildWorker = function(foo){
+   var str = foo.toString()
+             .match(/^\s*function\s*\(\s*\)\s*\{(([\s\S](?!\}$))*[\s\S])/)[1];
+   return  new Worker(window.URL.createObjectURL(
+                      new Blob([str],{type:'text/javascript'})));
+}
+</code></pre>
+
+<p>So you could use it like this...</p>
+
+<pre><code>var myWorker = BuildWorker(function(){
+   //first line of worker
+   self.onmessage(){....};
+   //last line of worker
+});
+</code></pre>
+
+<p><strong>EDIT:</strong></p>
+
+<p>I've just extended this idea further to make it easier to do cross-thread communication: <a href="https://gist.github.com/d1manson/6714892" rel="noreferrer">bridged-worker.js</a>.</p>
+
+<p><strong>EDIT 2:</strong> </p>
+
+<p>The above link is to a gist I created. Someone else later turned it into an <a href="https://github.com/blittle/bridged-worker" rel="noreferrer">actual repo</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by GG. · 2018-04-04 · <a href="https://stackoverflow.com/a/49660411">original</a></p><h1>Recent answer (2018)</h1>
+
+<p>You can use <a href="https://github.com/developit/greenlet" rel="noreferrer">Greenlet</a>:</p>
+
+<blockquote>
+  <p>Move an async function into its own thread. A simplified single-function version of <a href="https://github.com/developit/workerize" rel="noreferrer">Workerize</a>.</p>
+</blockquote>
+
+<p>Example:</p>
+
+<pre class="lang-js prettyprint-override"><code>import greenlet from 'greenlet'
+
+const getName = greenlet(async username =&gt; {
+  const url = `https://api.github.com/users/${username}`
+  const res = await fetch(url)
+  const profile = await res.json()
+  return profile.name
+})
+
+console.log(await getName('developit'))
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by Sean Kinsey · 2011-03-23 · <a href="https://stackoverflow.com/a/5408653">original</a></p><p>Web workers operate in entirely separate contexts as individual Program's.</p>
+
+<p>This means that code cannot be moved from one context to another in object form, as they would then be able to reference objects via closures belonging to the other context.<br>
+This is especially crucial as ECMAScript is designed to be a single threaded language, and since web workers operate in separate threads, you would then have the risk of non-thread-safe operations being performed. </p>
+
+<p>This again means that web workers need to be initialized with code in source form.</p>
+
+<p>The spec from <a href="http://www.whatwg.org/specs/web-workers/current-work/#dom-worker" rel="noreferrer">WHATWG</a> says</p>
+
+<blockquote>
+  <p>If the origin of the resulting
+  absolute URL is not the same as the
+  origin of the entry script, then throw
+  a SECURITY_ERR exception.</p>
+  
+  <p>Thus, scripts must be external files
+  with the same scheme as the original
+  page: you can't load a script from a
+  data: URL or javascript: URL, and an
+  https: page couldn't start workers
+  using scripts with http: URLs.</p>
+</blockquote>
+
+<p>but unfortunately it doesn't really explain why one couldn't have allowed passing a string with source code to the constructor.</p>
+</div>
+<p class="meta">Showing 6 of 31 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

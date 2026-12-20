@@ -1,0 +1,321 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to change mock implementation on a per single test basis?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to change mock implementation on a per single test basis?</h1>
+<p class="meta"><b>263 votes</b> · asked 2018-02-14 by Andrea Carraro · <span class="tag">javascript</span><span class="tag">jestjs</span> · <a href="https://stackoverflow.com/questions/48790927/how-to-change-mock-implementation-on-a-per-single-test-basis">original on Stack Overflow</a></p>
+<p>I'd like to change the implementation of a mocked dependency on a per single test basis by extending the default mock's behaviour and reverting it back to the original implementation when the next test executes.</p>
+<p>More briefly, this is what I'm trying to achieve:</p>
+<ol>
+<li>Mock dependency</li>
+<li>Change/extend mock implementation in a single test</li>
+<li>Revert back to original mock when next test executes</li>
+</ol>
+<p>I'm currently using Jest v21. Here is what a typical test would look like:</p>
+<pre><code>// __mocks__/myModule.js
+
+const myMockedModule = jest.genMockFromModule('../myModule');
+
+myMockedModule.a = jest.fn(() =&gt; true);
+myMockedModule.b = jest.fn(() =&gt; true);
+
+export default myMockedModule;
+</code></pre>
+<pre><code>// __tests__/myTest.js
+
+import myMockedModule from '../myModule';
+
+// Mock myModule
+jest.mock('../myModule');
+
+beforeEach(() =&gt; {
+  jest.clearAllMocks();
+});
+
+describe('MyTest', () =&gt; {
+  it('should test with default mock', () =&gt; {
+    myMockedModule.a(); // === true
+    myMockedModule.b(); // === true
+  });
+
+  it('should override myMockedModule.b mock result (and leave the other methods untouched)', () =&gt; {
+    // Extend change mock
+    myMockedModule.a(); // === true
+    myMockedModule.b(); // === 'overridden'
+    // Restore mock to original implementation with no side effects
+  });
+
+  it('should revert back to default myMockedModule mock', () =&gt; {
+    myMockedModule.a(); // === true
+    myMockedModule.b(); // === true
+  });
+});
+</code></pre>
+<p>Here is what I've tried so far:</p>
+<ol>
+<li><p><a href="https://facebook.github.io/jest/docs/en/mock-function-api.html#mockfnmockimplementationoncefn" rel="noreferrer"><code>mockFn.mockImplementationOnce(fn)</code></a></p>
+<pre><code>it('should override myModule.b mock result (and leave the other methods untouched)', () =&gt; {
+
+  myMockedModule.b.mockImplementationOnce(() =&gt; 'overridden');
+
+  myModule.a(); // === true
+  myModule.b(); // === 'overridden'
+});
+</code></pre>
+<p><strong>Pros</strong></p>
+<ul>
+<li>Reverts back to original implementation after first call</li>
+</ul>
+<p><strong>Cons</strong></p>
+<ul>
+<li>It breaks if the test calls <code>b</code> multiple times</li>
+<li>It doesn't revert to original implementation until <code>b</code> is not called (leaking out in the next test)</li>
+</ul>
+</li>
+<li><p><a href="https://facebook.github.io/jest/docs/en/jest-object.html#jestdomockmodulename-factory-options" rel="noreferrer"><code>jest.doMock(moduleName, factory, options)</code></a></p>
+<pre><code>it('should override myModule.b mock result (and leave the other methods untouched)', () =&gt; {
+
+  jest.doMock('../myModule', () =&gt; {
+    return {
+      a: jest.fn(() =&gt; true,
+      b: jest.fn(() =&gt; 'overridden',
+    }
+  });
+
+  myModule.a(); // === true
+  myModule.b(); // === 'overridden'
+});
+</code></pre>
+<p><strong>Pros</strong></p>
+<ul>
+<li>Explicitly re-mocks on every test</li>
+</ul>
+<p><strong>Cons</strong></p>
+<ul>
+<li>Cannot define default mock implementation for all tests</li>
+<li>Cannot extend default implementation forcing to re-declare each mocked method</li>
+</ul>
+</li>
+<li><p>Manual mocking with setter methods (as explained <a href="https://facebook.github.io/jest/docs/en/manual-mocks.html#docsNav" rel="noreferrer">here</a>)</p>
+<pre><code>// __mocks__/myModule.js
+
+const myMockedModule = jest.genMockFromModule('../myModule');
+
+let a = true;
+let b = true;
+
+myMockedModule.a = jest.fn(() =&gt; a);
+myMockedModule.b = jest.fn(() =&gt; b);
+
+myMockedModule.__setA = (value) =&gt; { a = value };
+myMockedModule.__setB = (value) =&gt; { b = value };
+myMockedModule.__reset = () =&gt; {
+  a = true;
+  b = true;
+};
+export default myMockedModule;
+</code></pre>
+<pre><code>// __tests__/myTest.js
+
+it('should override myModule.b mock result (and leave the other methods untouched)', () =&gt; {
+  myModule.__setB('overridden');
+
+  myModule.a(); // === true
+  myModule.b(); // === 'overridden'
+
+  myModule.__reset();
+});
+</code></pre>
+<p><strong>Pros</strong></p>
+<ul>
+<li>Full control over mocked results</li>
+</ul>
+<p><strong>Cons</strong></p>
+<ul>
+<li>Lot of boilerplate code</li>
+<li>Hard to maintain on long term</li>
+</ul>
+</li>
+<li><p><a href="https://facebook.github.io/jest/docs/en/jest-object.html#jestspyonobject-methodname" rel="noreferrer"><code>jest.spyOn(object, methodName)</code></a></p>
+<pre><code>beforeEach(() =&gt; {
+  jest.clearAllMocks();
+  jest.restoreAllMocks();
+});
+
+// Mock myModule
+jest.mock('../myModule');
+
+it('should override myModule.b mock result (and leave the other methods untouched)', () =&gt; {
+
+  const spy = jest.spyOn(myMockedModule, 'b').mockImplementation(() =&gt; 'overridden');
+
+  myMockedModule.a(); // === true
+  myMockedModule.b(); // === 'overridden'
+
+  // How to get back to original mocked value?
+});
+</code></pre>
+<p><strong>Cons</strong></p>
+<ul>
+<li>I can't revert <code>mockImplementation</code> back to the original mocked return value, therefore affecting the next tests</li>
+</ul>
+</li>
+</ol>
+
+<div class="ans acc"><p class="meta"><b>101 votes</b> · ✔ accepted answer · by user1095118 · 2018-02-22 · <a href="https://stackoverflow.com/a/48926343">original</a></p><p>A nice pattern for writing tests is to create a setup factory function that returns the data you need for testing the current module.</p>
+<p>Below is some sample code following your second example although allows the provision of default and override values in a reusable way.</p>
+<pre class="lang-js prettyprint-override"><code>
+const spyReturns = returnValue =&gt; jest.fn(() =&gt; returnValue);
+
+describe(&quot;scenario&quot;, () =&gt; {
+  beforeEach(() =&gt; {
+    jest.resetModules();
+  });
+
+  const setup = (mockOverrides) =&gt; {
+    const mockedFunctions =  {
+      a: spyReturns(true),
+      b: spyReturns(true),
+      ...mockOverrides
+    }
+    jest.doMock('../myModule', () =&gt; mockedFunctions)
+    return {
+      mockedModule: require('../myModule')
+    }
+  }
+
+  it(&quot;should return true for module a&quot;, () =&gt; {
+    const { mockedModule } = setup();
+    expect(mockedModule.a()).toEqual(true)
+  });
+
+  it(&quot;should return override for module a&quot;, () =&gt; {
+    const EXPECTED_VALUE = &quot;override&quot;
+    const { mockedModule } = setup({ a: spyReturns(EXPECTED_VALUE)});
+    expect(mockedModule.a()).toEqual(EXPECTED_VALUE)
+  });
+});
+</code></pre>
+<p>It's important to say that you <strong>must</strong> reset modules that have been cached using <code>jest.resetModules()</code>. This can be done in <code>beforeEach</code> or a similar teardown function.</p>
+<p>See jest object documentation for more info: <a href="https://jestjs.io/docs/jest-object" rel="noreferrer">https://jestjs.io/docs/jest-object</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>147 votes</b> · by A Jar of Clay · 2018-10-25 · <a href="https://stackoverflow.com/a/52994828">original</a></p><p>Use <a href="https://jestjs.io/docs/en/mock-function-api.html#mockfnmockimplementationfn" rel="noreferrer">mockFn.mockImplementation(fn)</a>.</p>
+<pre class="lang-js prettyprint-override"><code>import { funcToMock } from './somewhere';
+jest.mock('./somewhere');
+
+beforeEach(() =&gt; {
+  funcToMock.mockImplementation(() =&gt; { /* default implementation */ });
+  // (funcToMock as jest.Mock)... in TS
+});
+
+test('case that needs a different implementation of funcToMock', () =&gt; {
+  funcToMock.mockImplementation(() =&gt; { /* implementation specific to this test */ });
+  // (funcToMock as jest.Mock)... in TS
+
+  // ...
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>69 votes</b> · by Thomas Hagström · 2019-01-25 · <a href="https://stackoverflow.com/a/54361996">original</a></p><p>Little late to the party, but if someone else is having issues with this.</p>
+
+<p>We use TypeScript, ES6 and babel for react-native development.</p>
+
+<p>We usually mock external NPM modules in the root <code>__mocks__</code> directory.</p>
+
+<p>I wanted to override a specific function of a module in the Auth class of aws-amplify for a specific test.</p>
+
+<pre class="lang-js prettyprint-override"><code>    import { Auth } from 'aws-amplify';
+    import GetJwtToken from './GetJwtToken';
+    ...
+    it('When idToken should return "123"', async () =&gt; {
+      const spy = jest.spyOn(Auth, 'currentSession').mockImplementation(() =&gt; ({
+        getIdToken: () =&gt; ({
+          getJwtToken: () =&gt; '123',
+        }),
+      }));
+
+      const result = await GetJwtToken();
+      expect(result).toBe('123');
+      spy.mockRestore();
+    });
+</code></pre>
+
+<p>Gist:
+<a href="https://gist.github.com/thomashagstrom/e5bffe6c3e3acec592201b6892226af2" rel="noreferrer">https://gist.github.com/thomashagstrom/e5bffe6c3e3acec592201b6892226af2</a></p>
+
+<p>Tutorial:
+<a href="https://medium.com/p/b4ac52a005d#19c5" rel="noreferrer">https://medium.com/p/b4ac52a005d#19c5</a></p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Denis P · 2021-07-15 · <a href="https://stackoverflow.com/a/68398254">original</a></p><p>When mocking a single method (when it's required to leave the rest of a class/module implementation intact) I discovered the following approach to be helpful to reset any implementation tweaks from individual tests.</p>
+<p>I found this approach to be the concisest one, with no need to <code>jest.mock</code> something at the beginning of the file etc. You need just the code you see below to mock <code>MyClass.methodName</code>. Another advantage is that by default <code>spyOn</code> keeps the original method implementation but also saves all the stats (# of calls, arguments, results etc.) to test against, and keeping the default implementation is a must in some cases. So you have the flexibility to keep the default implementation or to change it with a simple addition of <code>.mockImplementation</code> as mentioned in the code below.</p>
+<p>The code is in Typescript with comments highlighting the difference for JS (the difference is in one line, to be precise). Tested with Jest 26.6.</p>
+<pre><code>describe('test set', () =&gt; {
+    let mockedFn: jest.SpyInstance&lt;void&gt;; // void is the return value of the mocked function, change as necessary
+    // For plain JS use just: let mockedFn;
+
+    beforeEach(() =&gt; {
+        mockedFn = jest.spyOn(MyClass.prototype, 'methodName');
+        // Use the following instead if you need not to just spy but also to replace the default method implementation:
+        // mockedFn = jest.spyOn(MyClass.prototype, 'methodName').mockImplementation(() =&gt; {/*custom implementation*/});
+    });
+
+    afterEach(() =&gt; {
+        // Reset to the original method implementation (non-mocked) and clear all the mock data
+        mockedFn.mockRestore();
+    });
+
+    it('does first thing', () =&gt; {
+        /* Test with the default mock implementation */
+    });
+
+    it('does second thing', () =&gt; {
+        mockedFn.mockImplementation(() =&gt; {/*custom implementation just for this test*/});
+        /* Test utilising this custom mock implementation. It is reset after the test. */
+    });
+
+    it('does third thing', () =&gt; {
+        /* Another test with the default mock implementation */
+    });
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Ben Butterworth · 2023-06-08 · <a href="https://stackoverflow.com/a/76432956">original</a></p><p>I needed to solve the same problem in the title, but I use <strong>typescript</strong> and <strong>vitest</strong> (same API as Jest). I was stuck for a while until I found this simple API, <a href="https://vitest.dev/api/vi.html#vi-mocked" rel="nofollow noreferrer"><code>mocked</code></a> (<a href="https://jestjs.io/docs/mock-function-api#jestmockedsource-options" rel="nofollow noreferrer">jest docs</a>).</p>
+<pre class="lang-js prettyprint-override"><code>// A default export
+import getProducts from '../../product-service';
+// Or not:
+import {getCategories, deleteProduct} from '../../product-service');
+
+vi.mock('../../product-service');
+
+describe('ProductManager', () =&gt; {
+  it('will not finish when an error is returned', async () =&gt; {
+    vi.mocked(getProducts).mockRejectedValue(null);
+    vi.mocked(getCategories).mockRejectedValue(null);
+    // do something and assert the results
+  })
+
+  it('will not finish when an error is returned', async () =&gt; {
+    vi.mocked(getProducts).mockResolvedValue(true);
+    // do something and assert the results
+  })
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Ohhh · 2023-07-07 · <a href="https://stackoverflow.com/a/76640292">original</a></p><p>In Jest with Typescript using the <a href="https://jestjs.io/docs/mock-function-api#jestmockedsource-options" rel="nofollow noreferrer"><code>jest.mocked</code></a> api lets us avoid needing to do any casting.</p>
+<pre><code>import * as someModule from './somewhere';
+
+jest.mock('./somewhere', () =&gt; ({
+  functionToMock: jest.fn().mockResolvedValue('defaultValue');
+}))
+
+describe('someModule', ()=&gt;{
+  it('should return &quot;customValue&quot;',()=&gt;{
+    jest.mocked(someModule)
+      .functionToMock
+      .mockImplementation(jest.fn().mockResolvedValue('customValue');
+    
+    // Do something that calls `functionToMock` and use the result.
+  });
+});
+</code></pre>
+<p>Thanks to Ben Butterworth's answer for the inspiration.</p>
+</div>
+<p class="meta">Showing 6 of 8 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

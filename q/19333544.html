@@ -1,0 +1,230 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Skip nested forms validation with AngularJS</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/forms-and-buttons.html">Forms and buttons</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Skip nested forms validation with AngularJS</h1>
+<p class="meta"><b>34 votes</b> · asked 2013-10-12 by Antelle · <span class="tag">javascript</span><span class="tag">angularjs</span> · <a href="https://stackoverflow.com/questions/19333544/skip-nested-forms-validation-with-angularjs">original on Stack Overflow</a></p>
+<p>How can I skip validation of nested forms with AngularJS? I have to make an outer form valid even when its child form is invalid. </p>
+
+<p>In the example below outer form should be valid (<code>fOuter.$valid</code> must be true). By default, it is not. Is there an option?</p>
+
+<p>Code (<a href="http://jsfiddle.net/Antelle/vpyKw/" rel="noreferrer">jsFiddle</a>):</p>
+
+<pre><code>&lt;div ng-app ng-controller="Ctrl"&gt;  
+    &lt;ng-form name="fOuter"&gt;  
+        &lt;h3&gt;Outer form (valid={{fOuter.$valid}})&lt;/h3&gt;  
+        &lt;input type="text" name="txtOuter" ng-model="outer" placeholder="(required)" required /&gt;  
+        &lt;ng-form name="fInner"&gt;  
+            &lt;h3&gt;Inner form (valid={{fInner.$valid}})&lt;/h3&gt;  
+            &lt;input type="text" name="txtInner" ng-model="inner" placeholder="(required)" required /&gt;  
+        &lt;/ng-form&gt;  
+    &lt;/ng-form&gt;  
+&lt;/div&gt;
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>0 votes</b> · ✔ accepted answer · by Maxim Shoustin · 2013-10-12 · <a href="https://stackoverflow.com/a/19333600">original</a></p><blockquote>
+  <p>In Angular forms can be nested. This means that the outer form is valid when all of the child forms are valid as well. </p>
+</blockquote>
+
+<p>So there is no way to make outer form to be valid automatically (through <code>$valid</code> key) when one of inner invalid.</p>
+
+<p>Try to use <code>error.required</code></p>
+
+<pre><code>   &lt;h3&gt;Outer form (valid={{!fOuter.txtOuter.$error.required}})&lt;/h3&gt;
+</code></pre>
+
+<p>Demo <kbd><strong><a href="http://jsfiddle.net/vpyKw/1/" rel="nofollow">Fiddle</a></strong></kbd></p>
+
+<p>From Angular <a href="http://docs.angularjs.org/api/ng.directive%3aform" rel="nofollow">ngForm docs</a>:</p>
+
+<p>The other way should be to use controller, like:</p>
+
+<pre><code>&lt;h3&gt;Outer form (valid={{isOuterFormValid}})&lt;/h3&gt;
+</code></pre>
+
+<p><em>controller</em></p>
+
+<pre><code>$scope.isOuterFormValid = true;
+
+// here, add listener on each input and change flag `isOuterFormValid`
+... 
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>39 votes</b> · by 91K00 · 2014-07-24 · <a href="https://stackoverflow.com/a/24936234">original</a></p><p>Here is my solution inspired by mbernath, that isolates completely the form itself from its father. </p>
+
+<p>This solution take care of the:</p>
+
+<ul>
+<li>Form validity ($valid, $invalid)</li>
+<li>Form interaction ($pristine, $dirty)</li>
+<li>Nested forms validity and interaction</li>
+</ul>
+
+<p>See it in action in this <a href="http://jsfiddle.net/gikoo/qNrFX/" rel="noreferrer">JSFiddle</a>.</p>
+
+<pre><code>angular.module('isolateForm',[]).directive('isolateForm', [function () {
+    return {
+        restrict: 'A',
+        require: '?form',
+        link: function (scope, elm, attrs, ctrl) {
+            if (!ctrl) {
+                return;
+            }
+
+            // Do a copy of the controller
+            var ctrlCopy = {};
+            angular.copy(ctrl, ctrlCopy);
+
+            // Get the parent of the form
+            var parent = elm.parent().controller('form');
+            // Remove parent link to the controller
+            parent.$removeControl(ctrl);
+
+            // Replace form controller with a "isolated form"
+            var isolatedFormCtrl = {
+                $setValidity: function (validationToken, isValid, control) {
+                    ctrlCopy.$setValidity(validationToken, isValid, control);
+                    parent.$setValidity(validationToken, true, ctrl);
+                },
+                $setDirty: function () {
+                    elm.removeClass('ng-pristine').addClass('ng-dirty');
+                    ctrl.$dirty = true;
+                    ctrl.$pristine = false;
+                },
+            };
+            angular.extend(ctrl, isolatedFormCtrl);
+        }
+    };
+}]);
+</code></pre>
+
+<p>To use it just call the directive "isolate-form" :</p>
+
+<pre><code>&lt;form name="parent"&gt;
+    &lt;input type="text" ng-model="outside"/&gt;
+    &lt;ng-form name="subform" isolate-form&gt;
+        &lt;input type="text" ng-model="inside"/&gt;
+    &lt;/ng-form&gt;
+&lt;/form&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by mbernath · 2014-05-08 · <a href="https://stackoverflow.com/a/23541054">original</a></p><p>I faced the same problem. Inside a larger form I needed to have a subform with several controls that shouldn't touch the state of the parent form.</p>
+
+<p>Here's my solution: I wrote a directive "null-form" that removes the subform from the parent form and that does not send any state changes its parent.</p>
+
+<pre><code>angular.module('nullForm',[]).directive('nullForm', [function () {
+  return {
+    restrict: 'A',
+    require: '?form',
+    link: function link(scope, element, iAttrs, formController) {
+
+      if (! formController) {
+        return;
+      }
+
+      // Remove this form from parent controller
+      var parentFormController = element.parent().controller('form');
+      parentFormController.$removeControl(formController);
+
+      // Replace form controller with a "null-controller"
+      var nullFormCtrl = {
+        $addControl: angular.noop,
+        $removeControl: angular.noop,
+        $setValidity: angular.noop,
+        $setDirty: angular.noop,
+        $setPristine: angular.noop
+      };
+
+      angular.extend(formController, nullFormCtrl);
+    }
+  };
+}]);
+</code></pre>
+
+<p>You can then use it like this:</p>
+
+<pre><code>&lt;form name="parent"&gt;
+  &lt;input type="text" ng-model="outside"/&gt;
+  &lt;ng-form name="subform" null-form&gt;
+    &lt;input type="text" ng-model="inside"/&gt;
+  &lt;/ng-form&gt;
+&lt;/form&gt;
+</code></pre>
+
+<p>Any change or negative validation of "inside" won't take an effect on "parent".</p>
+
+<p>There's one downside, however, due to this solution: subform will not have any state either nor will its CSS classes like ng-invalid etc. work. To accomplish this you would need to re-implement this functionality from the original form-controller.</p>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by Christopher Lenz · 2016-05-27 · <a href="https://stackoverflow.com/a/37481846">original</a></p><p>At least with Angular 1.5 it seems to be enough to remove the nested form from the parent using <code>$removeControl</code>:</p>
+
+<pre><code>module.directive('isolateForm', function() {
+  return {
+    restrict: 'A',
+    require: '?form',
+    link: function(scope, element, attrs, formController) {
+      if (!formController) {
+        return;
+      }
+
+      var parentForm = formController.$$parentForm; // Note this uses private API
+      if (!parentForm) {
+        return;
+      }
+
+      // Remove this form from parent controller
+      parentForm.$removeControl(formController);
+    }
+  };
+});
+</code></pre>
+
+<p>Et voila, pristine and validity states of the parent are no longer affected by the nested form.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by AviG · 2015-07-23 · <a href="https://stackoverflow.com/a/31587712">original</a></p><p>I found out the solution that worked best was Anton's.</p>
+
+<p>Setting the nullFormCtrl suggested by mbernath disables validation on the child form (thxs for paving the way though...).</p>
+
+<p>The only change that I made was in the way the parentForm is accessed. angular does provide a method for that.</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>.directive('isolateForm', [function () {
+    return {
+        restrict: 'A',
+        require: '?form',
+        link: function link(scope, element, iAttrs, formController) {
+
+            if (!formController) {
+                return;
+            }
+
+            // Remove this form from parent controller
+            formController.$$parentForm.$removeControl(formController)
+
+            var _handler = formController.$setValidity;
+            formController.$setValidity = function (validationErrorKey, isValid, cntrl) {
+                _handler(validationErrorKey, isValid, cntrl);
+                formController.$$parentForm.$setValidity(validationErrorKey, true, this);
+            }
+        }
+    };
+}]);</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Sugumar · 2014-03-06 · <a href="https://stackoverflow.com/a/22244435">original</a></p><p>I am a newbie to Angular however, please check whether the below approach helps. </p>
+
+<p><code>&lt;div ng-app ng-controller="Ctrl"&gt;
+    &lt;ng-form name="fOuter"&gt;
+        &lt;h3&gt;Outer form (valid={{fOuter.$valid}})&lt;/h3&gt;
+        &lt;ng-form name="fInner1"&gt;
+            &lt;h3&gt;Inner form 1 (valid={{fInner1.$valid}})&lt;/h3&gt;
+            &lt;input type="text" name="txtInner1" ng-model="outer" placeholder="(required)" required /&gt;
+        &lt;/ng-form&gt;
+        &lt;ng-form name="fInner2"&gt;
+            &lt;h3&gt;Inner form 2 (valid={{fInner2.$valid}})&lt;/h3&gt;
+            &lt;input type="text" name="txtInner2" ng-model="inner" placeholder="(required)" required /&gt;
+        &lt;/ng-form&gt;
+    &lt;/ng-form&gt;
+&lt;/div&gt;</code></p>
+</div>
+<p class="meta">Showing 6 of 12 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

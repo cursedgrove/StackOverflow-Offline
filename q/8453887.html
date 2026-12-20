@@ -1,0 +1,272 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Why is it necessary to set “.prototype.constructor” of a constructor function?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Why is it necessary to set “.prototype.constructor” of a constructor function?</h1>
+<p class="meta"><b>319 votes</b> · asked 2011-12-09 by trinth · <span class="tag">javascript</span><span class="tag">oop</span><span class="tag">inheritance</span> · <a href="https://stackoverflow.com/questions/8453887/why-is-it-necessary-to-set-prototype-constructor-of-a-constructor-function">original on Stack Overflow</a></p>
+<p>In the <a href="https://developer.mozilla.org/en/Introduction_to_Object-Oriented_JavaScript#Inheritance" rel="nofollow noreferrer">section about inheritance in the MDN article <em>Introduction to Object Oriented Javascript</em></a>, I noticed they set the prototype.constructor:</p>
+<pre><code>// correct the constructor pointer because it points to Person
+Student.prototype.constructor = Student;  
+</code></pre>
+<p>Does this serve any important purpose? Is it okay to omit it?</p>
+
+<div class="ans acc"><p class="meta"><b>281 votes</b> · ✔ accepted answer · by LWB · 2011-12-09 · <a href="https://stackoverflow.com/a/8454111">original</a></p><p>It's not always necessary, but it does have its uses. Suppose we wanted to make a copy method on the base <code>Person</code> class. Like this:</p>
+
+<pre><code>// define the Person Class  
+function Person(name) {
+    this.name = name;
+}  
+
+Person.prototype.copy = function() {  
+    // return new Person(this.name); // just as bad
+    return new this.constructor(this.name);
+};  
+
+// define the Student class  
+function Student(name) {  
+    Person.call(this, name);
+}  
+
+// inherit Person  
+Student.prototype = Object.create(Person.prototype);
+</code></pre>
+
+<p>Now what happens when we create a new <code>Student</code> and copy it?       </p>
+
+<pre><code>var student1 = new Student("trinth");  
+console.log(student1.copy() instanceof Student); // =&gt; false
+</code></pre>
+
+<p>The copy is not an instance of <code>Student</code>. This is because (without explicit checks), we'd have no way to return a <code>Student</code> copy from the "base" class. We can only return a <code>Person</code>. However, if we had reset the constructor:</p>
+
+<pre><code>// correct the constructor pointer because it points to Person  
+Student.prototype.constructor = Student;
+</code></pre>
+
+<p>...then everything works as expected:</p>
+
+<pre><code>var student1 = new Student("trinth");  
+console.log(student1.copy() instanceof Student); // =&gt; true
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>82 votes</b> · by T.J. Crowder · 2016-02-21 · <a href="https://stackoverflow.com/a/35538702">original</a></p><blockquote>
+  <p>Does this serve any important purpose?</p>
+</blockquote>
+
+<p>Yes and no.</p>
+
+<p>In ES5 and earlier, JavaScript itself didn't use <code>constructor</code> for anything. It defined that the default object on a function's <code>prototype</code> property would have it and that it would refer back to the function, and <em>that was it</em>. Nothing else in the specification referred to it at all.</p>
+
+<p>That changed in ES2015 (ES6), which started using it in relation to inheritance hierarchies. For instance, <a href="http://www.ecma-international.org/ecma-262/7.0/index.html#sec-promise.prototype.then"><code>Promise#then</code></a> uses the <code>constructor</code> property of the promise you call it on (via <a href="http://www.ecma-international.org/ecma-262/7.0/index.html#sec-speciesconstructor">SpeciesConstructor</a>) when building the new promise to return. It's also involved in subtyping arrays (via <a href="http://www.ecma-international.org/ecma-262/7.0/index.html#sec-arrayspeciescreate">ArraySpeciesCreate</a>).</p>
+
+<p>Outside of the language itself, sometimes people would use it when trying to build generic "clone" functions or just generally when they wanted to refer to what they believed would be the object's constructor function. My experience is that using it is rare, but sometimes people do use it.</p>
+
+<blockquote>
+  <p>Is it okay to omit it?</p>
+</blockquote>
+
+<p>It's there by default, you only need to put it back when you <em>replace</em> the object on a function's <code>prototype</code> property:</p>
+
+<pre><code>Student.prototype = Object.create(Person.prototype);
+</code></pre>
+
+<p>If you don't do this:</p>
+
+<pre><code>Student.prototype.constructor = Student;
+</code></pre>
+
+<p>...then <code>Student.prototype.constructor</code> inherits from <code>Person.prototype</code> which (presumably) has <code>constructor = Person</code>. So it's misleading. And of course, if you're subclassing something that uses it (like <code>Promise</code> or <code>Array</code>) and not using <code>class</code>¹ (which handles this for you), you'll want to make sure you set it correctly. So basically: It's a good idea.</p>
+
+<p>It's okay if nothing in your code (or library code you use) uses it. I've always ensured it was correctly wired up.</p>
+
+<p>Of course, with ES2015 (aka ES6)'s <code>class</code> keyword, most of the time we would have used it, we don't have to anymore, because it's handled for us when we do</p>
+
+<pre><code>class Student extends Person {
+}
+</code></pre>
+
+<hr>
+
+<p>¹ <em>"...if you're subclassing something that uses it (like <code>Promise</code> or <code>Array</code>) and not using <code>class</code>..."</em>&nbsp;&mdash; It's <em>possible</em> to do that, but it's a real pain (and a bit silly). You have to use <a href="http://www.ecma-international.org/ecma-262/7.0/index.html#sec-reflect.construct"><code>Reflect.construct</code></a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>15 votes</b> · by bthehuman · 2016-02-26 · <a href="https://stackoverflow.com/a/35663532">original</a></p><p><strong>TLDR; Not super necessary, but will probably help in the long run, and it is more accurate to do so.</strong></p>
+
+<p><em>NOTE: Much edited as my previous answer was confusingly written and had some errors that I missed in my rush to answer. Thanks to those who pointed out some egregious errors.</em></p>
+
+<p>Basically, it's to wire subclassing up correctly in Javascript. When we subclass, we have to do some funky things to make sure that the prototypal delegation works correctly, including overwriting a <code>prototype</code> object. Overwriting a <code>prototype</code> object includes the <code>constructor</code>, so we then need to fix the reference.</p>
+
+<p>Let's quickly go through how 'classes' in ES5 work.</p>
+
+<p>Let's say you have a constructor function and its prototype:</p>
+
+<pre><code>//Constructor Function
+var Person = function(name, age) {
+  this.name = name;
+  this.age = age;
+}
+
+//Prototype Object - shared between all instances of Person
+Person.prototype = {
+  species: 'human',
+}
+</code></pre>
+
+<p>When you call the constructor to instantiate, say <code>Adam</code>:</p>
+
+<pre><code>// instantiate using the 'new' keyword
+var adam = new Person('Adam', 19);
+</code></pre>
+
+<p>The <code>new</code> keyword invoked with 'Person' basically will run the Person constructor with a few additional lines of code:</p>
+
+<pre><code>function Person (name, age) {
+  // This additional line is automatically added by the keyword 'new'
+  // it sets up the relationship between the instance and the prototype object
+  // So that the instance will delegate to the Prototype object
+  this = Object.create(Person.prototype);
+
+  this.name = name;
+  this.age = age;
+
+  return this;
+}
+
+/* So 'adam' will be an object that looks like this:
+ * {
+ *   name: 'Adam',
+ *   age: 19
+ * }
+ */
+</code></pre>
+
+<p>If we <code>console.log(adam.species)</code>, the lookup will fail at the <code>adam</code> instance, and look up the prototypal chain to its <code>.prototype</code>, which is <code>Person.prototype</code> - and <code>Person.prototype</code> <em>has</em> a <code>.species</code> property, so the lookup will succeed at <code>Person.prototype</code>. It will then log <code>'human'</code>.</p>
+
+<p>Here, the <code>Person.prototype.constructor</code> will correctly point to <code>Person</code>.</p>
+
+<p>So now the interesting part, the so-called 'subclassing'. If we want to create a <code>Student</code> class, that is a subclass of the <code>Person</code> class with some additional changes, we'll need to make sure that the <code>Student.prototype.constructor</code> points to Student for accuracy.</p>
+
+<p>It doesn't do this by itself. When you subclass, the code looks like this:</p>
+
+<pre><code>var Student = function(name, age, school) {
+ // Calls the 'super' class, as every student is an instance of a Person
+ Person.call(this, name, age);
+ // This is what makes the Student instances different
+ this.school = school
+}
+
+var eve = new Student('Eve', 20, 'UCSF');
+
+console.log(Student.prototype); // this will be an empty object: {}
+</code></pre>
+
+<p>Calling <code>new Student()</code> here would return an object with all of the properties we want. Here, if we check <code>eve instanceof Person</code>, it would return <code>false</code>. If we try to access <code>eve.species</code>, it would return <code>undefined</code>.</p>
+
+<p>In other words, we need to wire up the delegation so that <code>eve instanceof Person</code> returns true and so that instances of <code>Student</code> delegate correctly to <code>Student.prototype</code>, and then <code>Person.prototype</code>.</p>
+
+<p>BUT since we're calling it with the <code>new</code> keyword, remember what that invocation adds? It would call <code>Object.create(Student.prototype)</code>, which is how we set up that delegational relationship between <code>Student</code> and <code>Student.prototype</code>. Note that right now, <code>Student.prototype</code> is empty. So looking up <code>.species</code> an instance of <code>Student</code> would fail as it delegates to <em>only</em> <code>Student.prototype</code>, and the <code>.species</code> property doesn't exist on <code>Student.prototype</code>.</p>
+
+<p>When we do assign <code>Student.prototype</code> to <code>Object.create(Person.prototype)</code>, <code>Student.prototype</code> itself then delegates to <code>Person.prototype</code>, and looking up <code>eve.species</code> will return <code>human</code> as we expect. Presumably we would want it to inherit from Student.prototype AND Person.prototype. So we need to fix all of that.</p>
+
+<pre><code>/* This sets up the prototypal delegation correctly 
+ *so that if a lookup fails on Student.prototype, it would delegate to Person's .prototype
+ *This also allows us to add more things to Student.prototype 
+ *that Person.prototype may not have
+ *So now a failed lookup on an instance of Student 
+ *will first look at Student.prototype, 
+ *and failing that, go to Person.prototype (and failing /that/, where do we think it'll go?)
+*/
+Student.prototype = Object.create(Person.prototype);
+</code></pre>
+
+<p>Now the delegation works, but we're overwriting <code>Student.prototype</code> with an of <code>Person.prototype</code>. So if we call <code>Student.prototype.constructor</code>, it would point to <code>Person</code> instead of <code>Student</code>. <strong>This</strong> is why we need to fix it. </p>
+
+<pre><code>// Now we fix what the .constructor property is pointing to    
+Student.prototype.constructor = Student
+
+// If we check instanceof here
+console.log(eve instanceof Person) // true
+</code></pre>
+
+<p>In ES5, our <code>constructor</code> property is a reference that refers to a function that we've written with the intent to be a 'constructor'. Aside from what the <code>new</code> keyword gives us, the constructor is otherwise a 'plain' function.</p>
+
+<p>In ES6, the <code>constructor</code> is now built into the way we write classes -  as in, it's provided as a method when we declare a class. This is simply syntactic sugar but it does accord us some conveniences like access to a <code>super</code> when we are extending an existing class. So we would write the above code like this:</p>
+
+<pre><code>class Person {
+  // constructor function here
+  constructor(name, age) {
+    this.name = name;
+    this.age = age;
+  }
+  // static getter instead of a static property
+  static get species() {
+    return 'human';
+  }
+}
+
+class Student extends Person {
+   constructor(name, age, school) {
+      // calling the superclass constructor
+      super(name, age);
+      this.school = school;
+   }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Stephen · 2011-12-09 · <a href="https://stackoverflow.com/a/8453986">original</a></p><p>I'd disagree. It isn't necessary to set the prototype. Take that exact same code but remove the prototype.constructor line. Does anything change? No. Now, make the following changes:</p>
+
+<pre><code>Person = function () {
+    this.favoriteColor = 'black';
+}
+
+Student = function () {
+    Person.call(this);
+    this.favoriteColor = 'blue';
+}
+</code></pre>
+
+<p>and at the end of the test code...</p>
+
+<pre><code>alert(student1.favoriteColor);
+</code></pre>
+
+<p>The color will be blue.</p>
+
+<p>A change to the prototype.constructor, in my experience, doesn't do much unless you're doing very specific, very complicated things that probably aren't good practice anyway :)</p>
+
+<p>Edit:
+After poking around the web for a bit and doing some experimentation, it looks like people set the constructor so that it 'looks' like the thing that is being constructed with 'new'. I guess I would argue that the problem with this is that javascript is a prototype language - there is no such thing as inheritence. But most programmers come from a background of programming that pushes inheritence as 'the way'. So we come up with all sorts of things to try and make this prototypical language a 'classic' language.. such as extending 'classes'. Really, in the example they gave, a new student is a person - it isn't 'extending' from another student.. the student is all about the person, and whatever the person is the student is as well. Extend the student, and whatever you've extended is a student at heart, but is customized to fit your needs. </p>
+
+<p>Crockford is a bit crazy and overzealous, but do some serious reading on some of the stuff that he's written.. it'll make you look at this stuff very differently.</p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by James D · 2014-08-26 · <a href="https://stackoverflow.com/a/25518257">original</a></p><p>This has the huge pitfall that if you wrote </p>
+
+<pre><code>Student.prototype.constructor = Student;
+</code></pre>
+
+<p>but then if there was a Teacher whose prototype was also Person and you wrote</p>
+
+<pre><code>Teacher.prototype.constructor = Teacher;
+</code></pre>
+
+<p>then the Student constructor is now Teacher!</p>
+
+<p>Edit:
+You can avoid this by ensuring that you had set the Student and Teacher prototypes using new instances of the Person class created using Object.create, as in the Mozilla example.</p>
+
+<pre><code>Student.prototype = Object.create(Person.prototype);
+Teacher.prototype = Object.create(Person.prototype);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Mahavir · 2015-09-30 · <a href="https://stackoverflow.com/a/32862537">original</a></p><p>So far confusion is still there.</p>
+
+<p>Following the original example, as you have an existing object <code>student1</code> as:</p>
+
+<pre><code>var student1 = new Student("Janet", "Applied Physics");
+</code></pre>
+
+<p>Suppose you don't want to know how <code>student1</code> is created, you just want another object like it, you can use the constructor property of <code>student1</code> like:</p>
+
+<pre><code>var student2 = new student1.constructor("Mark", "Object-Oriented JavaScript");
+</code></pre>
+
+<p>Here it will fail to get the properties from <code>Student</code> if the constructor property is not set. Rather it will create a <code>Person</code> object.</p>
+</div>
+<p class="meta">Showing 6 of 15 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

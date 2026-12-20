@@ -1,0 +1,210 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to use Javascript to read local text file and read line by line?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>How to use Javascript to read local text file and read line by line?</h1>
+<p class="meta"><b>112 votes</b> · asked 2014-04-27 by litaoshen · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">file</span> · <a href="https://stackoverflow.com/questions/23331546/how-to-use-javascript-to-read-local-text-file-and-read-line-by-line">original on Stack Overflow</a></p>
+<p>I have a web page made by html+javascript which is demo, I want to know how to read a local csv file and read line by line so that I can extract data from the csv file.</p>
+
+<div class="ans acc"><p class="meta"><b>140 votes</b> · ✔ accepted answer · by sites · 2014-04-27 · <a href="https://stackoverflow.com/a/23332116">original</a></p><p>Without jQuery:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const $output = document.getElementById('output')
+document.getElementById('file').onchange = function() {
+  var file = this.files[0];
+
+  var reader = new FileReader();
+  reader.onload = function(progressEvent) {
+    // Entire file
+    const text = this.result;
+    $output.innerText = text
+
+    // By lines
+    var lines = text.split('\n');
+    for (var line = 0; line &lt; lines.length; line++) {
+      console.log(lines[line]);
+    }
+  };
+  reader.readAsText(file);
+};</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;input type="file" name="file" id="file"&gt;
+&lt;div id='output'&gt;
+  ...
+&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+<p>Remember to put your javascript code after the file field is rendered.</p>
+</div>
+<div class="ans"><p class="meta"><b>50 votes</b> · by JuJoDi · 2017-02-18 · <a href="https://stackoverflow.com/a/42316936">original</a></p><p>Using ES6 the javascript becomes a little cleaner</p>
+
+<pre><code>handleFiles(input) {
+
+    const file = input.target.files[0];
+    const reader = new FileReader();
+
+    reader.onload = (event) =&gt; {
+        const file = event.target.result;
+        const allLines = file.split(/\r\n|\n/);
+        // Reading line by line
+        allLines.forEach((line) =&gt; {
+            console.log(line);
+        });
+    };
+
+    reader.onerror = (event) =&gt; {
+        alert(event.target.error.name);
+    };
+
+    reader.readAsText(file);
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by bobbyg603 · 2023-11-02 · <a href="https://stackoverflow.com/a/77411352">original</a></p><p>Here's a function from the <a href="https://developer.mozilla.org/en-US/docs/Web/API/ReadableStreamDefaultReader/read#example_2_-_handling_text_line_by_line" rel="noreferrer">MDN docs</a> that shows you how to use a <a href="https://developer.mozilla.org/en-US/docs/Web/API/Streams_API/Using_readable_streams" rel="noreferrer">ReadableStream</a> to read a File line-by-line. This example uses <code>fetch</code>, but if you already have a <a href="https://developer.mozilla.org/en-US/docs/Web/API/File" rel="noreferrer">File</a>, you can call <code>stream()</code> and <code>getReader()</code> instead.</p>
+<pre class="lang-js prettyprint-override"><code>async function* makeTextFileLineIterator(fileURL) {
+  const utf8Decoder = new TextDecoder(&quot;utf-8&quot;);
+  let response = await fetch(fileURL);
+  let reader = response.body.getReader();
+  let { value: chunk, done: readerDone } = await reader.read();
+  chunk = chunk ? utf8Decoder.decode(chunk, { stream: true }) : &quot;&quot;;
+
+  let re = /\r\n|\n|\r/gm;
+  let startIndex = 0;
+
+  for (;;) {
+    let result = re.exec(chunk);
+    if (!result) {
+      if (readerDone) {
+        break;
+      }
+      let remainder = chunk.substr(startIndex);
+      ({ value: chunk, done: readerDone } = await reader.read());
+      chunk =
+        remainder + (chunk ? utf8Decoder.decode(chunk, { stream: true }) : &quot;&quot;);
+      startIndex = re.lastIndex = 0;
+      continue;
+    }
+    yield chunk.substring(startIndex, result.index);
+    startIndex = re.lastIndex;
+  }
+  if (startIndex &lt; chunk.length) {
+    // last line didn't end in a newline char
+    yield chunk.substr(startIndex);
+  }
+}
+
+for await (let line of makeTextFileLineIterator(urlOfFile)) {
+  processLine(line);
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Venkata Raju · 2025-11-03 · <a href="https://stackoverflow.com/a/79807745">original</a></p><p>Files can be processed line by line like this:</p>
+<pre class="lang-js prettyprint-override"><code>async function * asyncLinesFromFile (file)
+{
+  let textStream = file.stream ().pipeThrough (
+    new TextDecoderStream ('utf-8', { fatal: true }));
+
+  let regex = /\r\n?|\n/g;
+  let remainder = '', skipN = false;
+
+  for await (let text of textStream)
+  {
+    text = remainder + text;
+
+    let li = (skipN &amp;&amp; text.startsWith ('\n')) ? 1 : 0;
+    regex.lastIndex = remainder.length || li;
+    for (let m; (m = regex.exec (text)) !== null;)
+    {
+      yield text.slice (li, m.index);
+      li = regex.lastIndex;
+    }
+
+    remainder = text.slice (li);
+
+    // if this chunk ends with '\r',
+    // skips '\n' in the next text chunk beginning
+    skipN = !remainder &amp;&amp; text.endsWith ('\r');
+  }
+
+  yield remainder;
+}
+</code></pre>
+<p>Usage:</p>
+<pre class="lang-js prettyprint-override"><code>for await (let line of asyncLinesFromFile (file))
+  console.log (line);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by WawaBrother · 2024-03-19 · <a href="https://stackoverflow.com/a/78188658">original</a></p><p>You can reference the following code to read the first lines of a file. But note some caveats and observations:</p>
+<ul>
+<li><p>Why search for the position of the line break? You might want to directly read 512KB(or any other chunk size) as text. But note that unless you read the entire file all at once, you risk breaking a Unicode character at the 512KB boundary. The last several bytes in the chunk might be an incomplete Unicode. When you are slicing the Blob(File) object, you are slicing a byte array instead of a character array. However, if we locate the position of the line break and read up to that location, we know everything that come before it are whole Unicode characters.</p>
+</li>
+<li><p>Does this guarantee not reading a whole file? I do not know, but at least from the consumption point of view, I am not touching anything after the chunks I read. If the underlying mechanism on the browser side wants to mobilize the entire file, this is none of my concern and will be the best I can do.</p>
+</li>
+</ul>
+<p>Example code:</p>
+<pre class="lang-js prettyprint-override"><code>/*
+    This function is used to scan the first few lines of a file to determine the position of the nth line break. 
+    This is useful for large files where we want to avoid reading the entire file into memory.
+    Read is done in chunks of 512KB.
+*/
+async function scanLinePosition(file: File, lines: number): Promise&lt;number&gt; {
+    return await new Promise((resolve, reject) =&gt; {
+        const reader = new FileReader();
+        let rowsRead = 0;
+        let chunkSize = 512 * 1024; // 512KB
+        let totalRead = 0;
+
+        reader.onload = () =&gt; {
+            const bytes = new Uint8Array(reader.result as ArrayBuffer);
+            for (let i = 0; i &lt; bytes.length; i++) {
+                if (bytes[i] === 10) {
+                    rowsRead++;
+                }
+                if (rowsRead &gt;= lines) {
+                    break;
+                }
+            }
+
+            totalRead += bytes.length;
+
+            if (rowsRead &gt;= lines) {
+                resolve(totalRead);
+                return;
+            }
+
+            if (bytes.length === chunkSize &amp;&amp; rowsRead &lt; lines) {
+                reader.readAsArrayBuffer(file.slice(totalRead, totalRead + chunkSize));
+            } else {
+                resolve(totalRead);
+            }
+        };
+
+        reader.onerror = (error) =&gt; {
+            reject(error);
+        };
+
+        reader.readAsArrayBuffer(file.slice(0, chunkSize));
+    });
+}
+
+async function readFileContent(file: File, lines: number) {
+    const readLimit = await scanLinePosition(file, lines);
+
+    return await new Promise((resolve, reject) =&gt; {
+        const reader = new FileReader();
+        reader.onload = () =&gt; {
+            const rows = (reader.result as string).split(&quot;\n&quot;);
+            if (rows.length &gt;= lines) {
+                resolve(rows.slice(0, lines));
+            } else {
+                reject(new Error(&quot;File is too short&quot;));
+            }
+        };
+
+        reader.onerror = (error) =&gt; {
+            reject(error);
+        };
+
+        reader.readAsText(file.slice(0, readLimit));
+    });
+}
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

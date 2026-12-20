@@ -1,0 +1,169 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Profile anatomy and format</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="js_self-profiling_api/profile_content_and_format"><main><h1>Profile anatomy and format</h1><p>In this page we'll describe how to interpret a profile captured using the Self-Profiling API.</p>
+<p>The format of the object returned by <a href="../../profiler/stop/index.html"><code>Profiler.stop()</code></a> is designed to be space-efficient: for example, the format aims to avoid duplicating URL values for functions which are defined in the same script. This means that some interpretation is needed to understand how a sample in the profile object maps to a location in the program, and this guide page aims to explain how to perform this interpretation.</p>
+<p>In the first section, we'll describe the <a href="#anatomy_of_a_profile">abstract structure of a profile</a>. In the next section we'll describe <a href="#profile_format">the format of the profile object</a> returned by <a href="../../profiler/stop/index.html"><code>Profiler.stop()</code></a>. Finally we'll <a href="#example">walk through an example</a> to show what a profile for a given program looks like and how it can be interpreted.</p>
+<h2 id="anatomy_of_a_profile">Anatomy of a profile</h2>
+<p>In this section we'll describe the abstract structure of a profile. Note that this isn't the same as the format of the object returned by returned by <a href="../../profiler/stop/index.html"><code>Profiler.stop()</code></a>: we'll describe that format in the next section of this guide.</p>
+<p>A profile consists of an array of samples. Each sample consists of a timestamp and a call stack. Each call stack consists of an array of stack frames, and each stack frame contains information about the location of its corresponding function in the program:</p>
+<p><img src="profile.svg" alt="Diagram of a profile" /></p>
+<p>The timestamp is a <a href="../../domhighrestimestamp/index.html"><code>DOMHighResTimeStamp</code></a> which measures milliseconds since the <em>time origin</em>: for a window context, this is the time the window was created (if the window is new) or the time the browser started navigating to this document.</p>
+<p>The call stack is a representation of the JavaScript call stack, which enables you to understand the execution path to the program's location at the point that the sample was taken.</p>
+<p>The call stack consists of an array of stack frames. A stack frame essentially represents a nested function call, so if function <code>a()</code> calls function <code>b()</code>, which calls function <code>c()</code>, and a sample is taken while the browser is executing <code>c()</code>, then the call stack will consist of frames <code>[a, b, c]</code>:</p>
+<pre><code class="language-js">function c() {
+  // sample taken here
+}
+
+function b() {
+  c();
+}
+
+function a() {
+  b();
+}
+</code></pre>
+<p>Each stack frame contains information about the location of its corresponding function in the program:</p>
+<ul>
+<li>The URL of the script</li>
+<li>The name of the function</li>
+<li>The line number of the function definition in the script</li>
+<li>The column number of the function definition in the line</li>
+</ul>
+<h2 id="profile_format">Profile format</h2>
+<p>Although the section above describes the <em>logical</em> structure of a profile, the format of the object returned by <a href="../../profiler/stop/index.html"><code>Profiler.stop()</code></a> is different. The reason is that the format is designed to be space-efficient: for example, the format aims to avoid duplicating URL values for functions which are defined in the same script.</p>
+<p>The profile object contains four properties, all arrays:</p>
+<ul>
+<li>
+<p><code>frames</code></p>
+<ul>
+<li class="def">
+<p>An array of objects, each containing information about a stack frame:</p>
+<ul>
+<li><code>column</code>: the column number of the function definition.</li>
+<li><code>line</code>: the line number of the function definition.</li>
+<li><code>name</code>: the name of the function.</li>
+<li><code>resourceId</code>: the index of an item in <code>resources</code>, representing the URL of the script in which the function is defined.</li>
+</ul>
+<p>Only <code>name</code> is always present: if the function is not defined in a script (for example, if it is a function that's built into the browser) then the other three properties are omitted.</p>
+</li>
+</ul>
+</li>
+<li>
+<p><code>resources</code></p>
+<ul>
+<li class="def">An array of strings, each representing the URL of a script.</li>
+</ul>
+</li>
+<li>
+<p><code>samples</code></p>
+<ul>
+<li class="def">An array of object, each containing two properties:
+<ul>
+<li><code>timestamp</code>: the time at which the sample was taken.</li>
+<li><code>stackId</code>: the index of an element in the <code>stacks</code> array.</li>
+</ul>
+</li>
+</ul>
+</li>
+<li>
+<p><code>stacks</code></p>
+<ul>
+<li class="def">An array of objects, each containing two properties:
+<ul>
+<li><code>frameId</code>: the index of an element in <code>frames</code> which represents the most-nested frame in the stack.</li>
+<li><code>parentId</code>: the index of another entry in <code>stacks</code>, which represents the call stack up to but not including the frame represented by <code>frameId</code>. This is not present if the frame represented by <code>frameId</code> was at the top level of the stack.</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<h2 id="example">Example</h2>
+<p>In the following example we have a web page that contains a button: when the user presses the button, the page generates some prime numbers.</p>
+<p>The HTML contains only the button:</p>
+<pre><code class="language-html">&lt;button id=&quot;generate&quot;&gt;generate!&lt;/button&gt;
+</code></pre>
+<p>The JavaScript is split across two files. The &quot;main.js&quot; script contains the click handler for the button. This starts a profile, then calls the code to generate the primes, then logs the resulting profile:</p>
+<pre><code class="language-js">// main.js
+
+import { genPrimes } from &quot;./generate.js&quot;;
+
+async function handleClick() {
+  const profiler = new Profiler({ sampleInterval: 10, maxBufferSize: 10000 });
+
+  const primes = genPrimes();
+  console.log(`Finished generating ${primes.length} primes!`);
+
+  const trace = await profiler.stop();
+  console.log(JSON.stringify(trace));
+}
+
+document.querySelector(&quot;#generate&quot;).addEventListener(&quot;click&quot;, handleClick);
+</code></pre>
+<p>The &quot;generate.js&quot; script generates the primes, organized into two functions, <code>genPrimes()</code> and <code>isPrime()</code>:</p>
+<pre><code class="language-js">// generate.js
+
+const MAX_PRIME = 1000000000;
+const PRIMES_QUOTA = 10000;
+
+function isPrime(n) {
+  for (let i = 2; i &lt;= Math.sqrt(n); i++) {
+    if (n % i === 0) {
+      return false;
+    }
+  }
+  return n &gt; 1;
+}
+
+export function genPrimes() {
+  const primes = [];
+  while (primes.length &lt; PRIMES_QUOTA) {
+    const candidate = Math.floor(Math.random() * MAX_PRIME);
+    if (isPrime(candidate)) {
+      primes.push(candidate);
+    }
+  }
+  return primes;
+}
+</code></pre>
+<p>If we run this code, a profile such as the one below will be logged to the developer tools console:</p>
+<pre><code class="language-json">{
+  &quot;frames&quot;: [
+    { &quot;name&quot;: &quot;Profiler&quot; },
+    { &quot;column&quot;: 27, &quot;line&quot;: 5, &quot;name&quot;: &quot;handleClick&quot;, &quot;resourceId&quot;: 0 },
+    { &quot;column&quot;: 17, &quot;line&quot;: 6, &quot;name&quot;: &quot;isPrime&quot;, &quot;resourceId&quot;: 1 },
+    { &quot;column&quot;: 26, &quot;line&quot;: 15, &quot;name&quot;: &quot;genPrimes&quot;, &quot;resourceId&quot;: 1 }
+  ],
+  &quot;resources&quot;: [
+    &quot;http://localhost:3000/main.js&quot;,
+    &quot;http://localhost:3000/generate.js&quot;
+  ],
+  &quot;samples&quot;: [
+    { &quot;stackId&quot;: 1, &quot;timestamp&quot;: 2972.734999999404 },
+    { &quot;stackId&quot;: 3, &quot;timestamp&quot;: 2973.4899999946356 },
+    { &quot;stackId&quot;: 3, &quot;timestamp&quot;: 2974.5700000077486 },
+    { &quot;stackId&quot;: 3, &quot;timestamp&quot;: 2977.8649999946356 },
+    { &quot;stackId&quot;: 3, &quot;timestamp&quot;: 2978.4899999946356 },
+    { &quot;stackId&quot;: 3, &quot;timestamp&quot;: 2978.6950000077486 },
+    { &quot;stackId&quot;: 3, &quot;timestamp&quot;: 2978.9500000029802 },
+    { &quot;stackId&quot;: 3, &quot;timestamp&quot;: 2979.405000001192 },
+    { &quot;stackId&quot;: 2, &quot;timestamp&quot;: 2980.030000001192 },
+    { &quot;stackId&quot;: 2, &quot;timestamp&quot;: 2980.655000001192 }
+  ],
+  &quot;stacks&quot;: [
+    { &quot;frameId&quot;: 1 },
+    { &quot;frameId&quot;: 0, &quot;parentId&quot;: 0 },
+    { &quot;frameId&quot;: 3, &quot;parentId&quot;: 0 },
+    { &quot;frameId&quot;: 2, &quot;parentId&quot;: 2 }
+  ]
+}
+</code></pre>
+<p>This profile captured 10 samples, listed in the <code>samples</code> property.</p>
+<p>The <code>stackId</code> property of each sample enables us to understand where the program was at the point the sample was taken, and in this case we've taken samples in three different places:</p>
+<ul>
+<li><code>stackId: 1</code>: one sample</li>
+<li><code>stackId: 3</code>: seven samples</li>
+<li><code>stackId: 2</code>: two samples</li>
+</ul>
+<p>To find the complete call stack for a sample, we retrieve the stack given the <code>stackId</code>, then use the <code>frameId</code> value in the stack to find the most-nested function, then recursively fetch parent stacks using <code>parentId</code>, until we reach the top level, which doesn't have a <code>parentId</code> value.</p>
+<p>For example, the diagram below shows how we could derive the complete call stack for the seven samples whose <code>stackId</code> is 3:</p>
+<p><img src="profile-format.svg" alt="Deriving a call stack from a sample" /></p>
+<p>Note also that the first item in <code>frames</code>, which has a <code>name</code> value of <code>Profiler</code>, represents a sample taken in the <a href="../../profiler/profiler/index.html"><code>Profiler()</code></a> constructor: since this is a function provided by the browser, the frame doesn't include script information.</p>
+<hr><p class="meta">“Profile anatomy and format” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/JS_Self-Profiling_API/Profile_content_and_format/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/JS_Self-Profiling_API/Profile_content_and_format">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

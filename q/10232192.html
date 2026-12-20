@@ -1,0 +1,106 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Exec : display stdout &quot;live&quot;</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Exec : display stdout &quot;live&quot;</h1>
+<p class="meta"><b>267 votes</b> · asked 2012-04-19 by mravey · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">coffeescript</span> · <a href="https://stackoverflow.com/questions/10232192/exec-display-stdout-live">original on Stack Overflow</a></p>
+<p>I have this simple script :</p>
+<pre><code>var exec = require('child_process').exec;
+
+exec('coffee -cw my_file.coffee', function(error, stdout, stderr) {
+    console.log(stdout);
+});
+</code></pre>
+<p>where I simply execute a command to compile a coffee-script file. But stdout never get displayed in the console, because the command never ends (because of the -w option of coffee).
+If I execute the command directly from the console I get message like this :</p>
+<pre><code>18:05:59 - compiled my_file.coffee
+</code></pre>
+<p>My question is : is it possible to display these messages with the node.js exec ? If yes how ? !</p>
+
+<div class="ans acc"><p class="meta"><b>331 votes</b> · ✔ accepted answer · by Pooria Azimi · 2012-04-19 · <a href="https://stackoverflow.com/a/10232330">original</a></p><p>Don't use <code>exec</code>. Use <a href="http://nodejs.org/api/all.html#all_child_process_spawn_command_args_options" rel="noreferrer"><code>spawn</code></a> which is an <code>EventEmmiter</code> object. Then you can listen to <code>stdout</code>/<code>stderr</code> events (<code>spawn.stdout.on('data',callback..)</code>) <em>as they happen</em>.</p>
+<p>From NodeJS documentation:</p>
+<pre class="lang-js prettyprint-override"><code>var spawn = require('child_process').spawn,
+    ls    = spawn('ls', ['-lh', '/usr']);
+
+ls.stdout.on('data', function (data) {
+  console.log('stdout: ' + data.toString());
+});
+
+ls.stderr.on('data', function (data) {
+  console.log('stderr: ' + data.toString());
+});
+
+ls.on('exit', function (code) {
+  console.log('child process exited with code ' + code.toString());
+});
+</code></pre>
+<p><code>exec</code> buffers the output and usually returns it when the command has finished executing.</p>
+</div>
+<div class="ans"><p class="meta"><b>281 votes</b> · by Nathanael Smith · 2015-05-06 · <a href="https://stackoverflow.com/a/30084906">original</a></p><p><code>exec</code> will also return a ChildProcess object that is an EventEmitter. </p>
+
+<pre><code>var exec = require('child_process').exec;
+var coffeeProcess = exec('coffee -cw my_file.coffee');
+
+coffeeProcess.stdout.on('data', function(data) {
+    console.log(data); 
+});
+</code></pre>
+
+<p>OR <code>pipe</code> the child process's stdout to the main stdout. </p>
+
+<pre><code>coffeeProcess.stdout.pipe(process.stdout);
+</code></pre>
+
+<p>OR inherit stdio using spawn</p>
+
+<pre><code>spawn('coffee -cw my_file.coffee', { stdio: 'inherit' });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>103 votes</b> · by Livven · 2017-04-18 · <a href="https://stackoverflow.com/a/43477289">original</a></p><p>There are already several answers however none of them mention the best (and easiest) way to do this, which is using <code>spawn</code> and the <a href="https://nodejs.org/api/child_process.html#child_process_options_stdio" rel="noreferrer"><code>{ stdio: 'inherit' }</code> option</a>. It seems to produce the most accurate output, for example when displaying the progress information from a <code>git clone</code>.</p>
+
+<p>Simply do this:</p>
+
+<pre><code>var spawn = require('child_process').spawn;
+
+spawn('coffee', ['-cw', 'my_file.coffee'], { stdio: 'inherit' });
+</code></pre>
+
+<p>Credit to @MorganTouvereyQuilling for pointing this out in <a href="10232192.html">this comment</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>29 votes</b> · by Tyler Liu · 2016-01-18 · <a href="https://stackoverflow.com/a/34852661">original</a></p><p>Inspired by Nathanael Smith's answer and Eric Freese's comment, it could be as simple as:</p>
+<pre class="lang-js prettyprint-override"><code>var exec = require('child_process').exec;
+exec('coffee -cw my_file.coffee').stdout.pipe(process.stdout);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>23 votes</b> · by Kevin Teljeur · 2014-07-29 · <a href="https://stackoverflow.com/a/25014694">original</a></p><p>I'd just like to add that one small issue with outputting the buffer strings from a spawned process with <code>console.log()</code> is that it adds newlines, which can spread your spawned process output over additional lines. If you output <code>stdout</code> or <code>stderr</code> with <code>process.stdout.write()</code> instead of <code>console.log()</code>, then you'll get the console output from the spawned process 'as is'.</p>
+
+<p>I saw that solution here:
+<a href="https://stackoverflow.com/questions/6157497/node-js-printing-to-console-without-a-trailing-newline">Node.js: printing to console without a trailing newline?</a></p>
+
+<p>Hope that helps someone using the solution above (which is a great one for live output, even if it is from the documentation).</p>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by IanLancaster · 2017-10-06 · <a href="https://stackoverflow.com/a/46617356">original</a></p><p>I have found it helpful to add a custom exec script to my utilities that do this.</p>
+<p>utilities.js</p>
+<pre class="lang-js prettyprint-override"><code>const { exec } = require('child_process')
+
+module.exports.exec = (command) =&gt; {
+  const process = exec(command)
+  
+  process.stdout.on('data', (data) =&gt; {
+    console.log('stdout: ' + data.toString())
+  })
+  
+  process.stderr.on('data', (data) =&gt; {
+    console.log('stderr: ' + data.toString())
+  })
+  
+  process.on('exit', (code) =&gt; {
+    console.log('child process exited with code ' + code.toString())
+  })
+}
+</code></pre>
+<p>app.js</p>
+<pre class="lang-js prettyprint-override"><code>const { exec } = require('./utilities.js')
+    
+exec('coffee -cw my_file.coffee')
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 10 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,324 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Drag operations</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="html_drag_and_drop_api/drag_operations"><main><h1>Drag operations</h1><p>Central to the Drag and Drop API are the various <a href="../index.html#drag_events">drag events</a> that fire in a specific order and are expected to be handled in a specific way. This document describes the steps that occur during a drag and drop operation, and what the application is supposed to do within each handler.</p>
+<p>At a high level, here are the possible steps in a drag and drop operation:</p>
+<ul>
+<li>The user <a href="#starting_a_drag">starts the drag</a> on a source node; the <a href="../../htmlelement/dragstart_event/index.html"><code>dragstart</code></a> event is fired on the source node. Within this event, the source node prepares the context for the drag operation, including the drag data, feedback image, and allowed drop effects.</li>
+<li>The user <a href="#dragging_over_elements_and_specifying_drop_targets">drags the item around</a>: every time a new element is entered, the <a href="../../htmlelement/dragenter_event/index.html"><code>dragenter</code></a> event is fired on that element, and the <a href="../../htmlelement/dragleave_event/index.html"><code>dragleave</code></a> event is fired on the previous element. The <a href="../../htmlelement/dragover_event/index.html"><code>dragover</code></a> event fires repeatedly on the element the drag is currently inside, and the <a href="../../htmlelement/drag_event/index.html"><code>drag</code></a> event fires repeatedly on the source node.</li>
+<li>The drag enters a valid drop target: the drop target cancels its <code>dragover</code> event to indicate that it is a valid drop target. Some form of <a href="#drop_feedback">drop feedback</a> indicates the expected drop effect to the user.</li>
+<li>The user <a href="#performing_a_drop">performs the drop</a>: the <a href="../../htmlelement/drop_event/index.html"><code>drop</code></a> event is fired on the drop target. Within this event, the target node reads the drag data.</li>
+<li>The <a href="#finishing_the_drag">drag operation ends</a>: the <a href="../../htmlelement/dragend_event/index.html"><code>dragend</code></a> event is fired on the source node. This event is fired regardless of whether the drop was successful or not.</li>
+</ul>
+<h2 id="starting_a_drag">Starting a drag</h2>
+<p>The drag starts on a <a href="../index.html#draggable_items">draggable item</a>, which can be a selection, a draggable element (including links, images, and any element with <code>draggable=&quot;true&quot;</code>), a file from the operating system's file explorer, etc. First, the <a href="../../htmlelement/dragstart_event/index.html"><code>dragstart</code></a> event is fired on the <em>source node</em>, which is the draggable element or, for selections, the text node that the drag started on. If this event is canceled, then the drag operation is aborted. Otherwise, the <a href="../../element/pointercancel_event/index.html"><code>pointercancel</code></a> event is also fired on the source node.</p>
+<p>The <code>dragstart</code> event is the only time you can modify the <a href="../../dragevent/datatransfer/index.html"><code>dataTransfer</code></a>. For a custom draggable element, you almost always want to modify the drag data, which is covered in detail in <a href="../drag_data_store/index.html#modifying_the_drag_data_store">Modifying the drag data store</a>. There are two other things you can change: the <a href="#setting_the_drag_feedback_image">feedback image</a> and the <a href="#drop_effects">allowed drop effects</a>.</p>
+<p>In this example, we add a listener for the <a href="../../htmlelement/dragstart_event/index.html"><code>dragstart</code></a> event by using the <code>addEventListener()</code> method.</p>
+<pre><code class="language-html">&lt;p draggable=&quot;true&quot;&gt;This text &lt;strong&gt;may&lt;/strong&gt; be dragged.&lt;/p&gt;
+</code></pre>
+<pre><code class="language-js">const draggableElement = document.querySelector('p[draggable=&quot;true&quot;]');
+draggableElement.addEventListener(&quot;dragstart&quot;, (event) =&gt; {
+  event.dataTransfer.setData(&quot;text/plain&quot;, &quot;This text may be dragged&quot;);
+});
+</code></pre>
+<p>You could also listen to a higher ancestor as drag events bubble up as most other events do. For this reason, it is common to also check the event's target, so that dragging a selection contained within this element does not trigger the <code>setData</code> (although selecting text within the element is hard, it is not impossible):</p>
+<pre><code class="language-js">draggableElement.addEventListener(&quot;dragstart&quot;, (event) =&gt; {
+  if (event.target === draggableElement) {
+    event.dataTransfer.setData(&quot;text/plain&quot;, &quot;This text may be dragged&quot;);
+  }
+});
+</code></pre>
+<h3 id="setting_the_drag_feedback_image">Setting the drag feedback image</h3>
+<p>When a drag occurs, a translucent image is generated from the source node, and follows the user's pointer during the drag. This image is created automatically, so you do not need to create it yourself. However, you can use <a href="../../datatransfer/setdragimage/index.html"><code>setDragImage()</code></a> to specify a custom drag feedback image.</p>
+<pre><code class="language-js">draggableElement.addEventListener(&quot;dragstart&quot;, (event) =&gt; {
+  event.dataTransfer.setDragImage(image, xOffset, yOffset);
+});
+</code></pre>
+<p>Three arguments are necessary. The first is a reference to an image. This reference will typically be to an <code>&lt;img&gt;</code> element, but it can also be to a <code>&lt;canvas&gt;</code> or any other element. The feedback image will be generated from whatever the image looks like on screen, although for images, they will be drawn at their original size. The second and third arguments to the <a href="../../datatransfer/setdragimage/index.html"><code>setDragImage()</code></a> method are offsets where the image should appear relative to the mouse pointer.</p>
+<p>You can also use images and canvases that are not in a document. This technique is useful when drawing custom drag images using the canvas element, as in the following example:</p>
+<pre><code class="language-js">draggableElement.addEventListener(&quot;dragstart&quot;, (event) =&gt; {
+  const canvas = document.createElement(&quot;canvas&quot;);
+  canvas.width = canvas.height = 50;
+
+  const ctx = canvas.getContext(&quot;2d&quot;);
+  ctx.lineWidth = 4;
+  ctx.moveTo(0, 0);
+  ctx.lineTo(50, 50);
+  ctx.moveTo(0, 50);
+  ctx.lineTo(50, 0);
+  ctx.stroke();
+
+  event.dataTransfer.setDragImage(canvas, 25, 25);
+});
+</code></pre>
+<p>In this example, we make one canvas the drag image. As the canvas is 50×50 pixels, we use offsets of half of this (<code>25</code>) so that the image appears centered on the mouse pointer.</p>
+<h2 id="dragging_over_elements_and_specifying_drop_targets">Dragging over elements and specifying drop targets</h2>
+<p>For the entire course of the drag operation, all device input events (such as mouse or keyboard) are suppressed. The dragged data can be moved over various elements in the document, or even elements in other documents. Whenever a new element is entered, a <a href="../../htmlelement/dragenter_event/index.html"><code>dragenter</code></a> event is fired on that element, and a <a href="../../htmlelement/dragleave_event/index.html"><code>dragleave</code></a> event is fired on the previous element.</p>
+<blockquote>
+<p><strong>Note:</strong>
+<code>dragleave</code> always fires <em>after</em> <code>dragenter</code>, so conceptually, in between these two events, the target has entered a new element but has not exited the previous one yet.</p>
+</blockquote>
+<p>During the drag, the <a href="../../htmlelement/drag_event/index.html"><code>drag</code></a> event fires repeatedly at the source node, and the <a href="../../htmlelement/dragover_event/index.html"><code>dragover</code></a> event fires repeatedly at the element the drag is currently inside. Most areas of a web page or application are not valid places to drop data, so elements by default ignore any drop that happened on it. The element can elect itself to be a valid drop target by canceling the <code>dragover</code> event. If the element is an editable text field, such as a <a href="../../../html/reference/elements/textarea/index.html"><code>&lt;textarea&gt;</code></a> or <a href="../../../html/reference/elements/input/text/index.html"><code>&lt;input type=&quot;text&quot;&gt;</code></a>, and the data store contains one <code>text/plain</code> item, then the element is a valid drop target by default without canceling <code>dragover</code>.</p>
+<pre><code class="language-html">&lt;div id=&quot;drop-target&quot;&gt;You can drag and then drop a draggable item here&lt;/div&gt;
+</code></pre>
+<pre><code class="language-js">const dropElement = document.getElementById(&quot;drop-target&quot;);
+
+dropElement.addEventListener(&quot;dragover&quot;, (event) =&gt; {
+  event.preventDefault();
+});
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+The spec requires the <code>dragenter</code> event to be canceled too for a drop target, otherwise the <code>dragover</code> or <code>dragleave</code> events won't even start firing on this element; in practice no browser implements this, and the &quot;current element&quot; changes every time a new element is entered.</p>
+</blockquote>
+<blockquote>
+<p><strong>Note:</strong>
+The spec requires that canceling the <code>drag</code> event <a href="#a_failed_drop">aborts</a> the drag; in practice no browser implements this. See example below:</p>
+</blockquote>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:130px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;p draggable=&quot;true&quot; id=&quot;draggable&quot;&gt;Drag me for 1 second!&lt;/p&gt;
+&lt;p id=&quot;output&quot;&gt;&lt;/p&gt;
+&lt;script&gt;const draggableElement = document.getElementById(&quot;draggable&quot;);
+const output = document.getElementById(&quot;output&quot;);
+let time = null;
+draggableElement.addEventListener(&quot;dragstart&quot;, (event) =&gt; {
+  time = Date.now();
+  output.textContent = &quot;&quot;;
+});
+draggableElement.addEventListener(&quot;drag&quot;, (event) =&gt; {
+  if (time !== null &amp;&amp; Date.now() - time &gt; 1000) {
+    event.preventDefault();
+    output.textContent =
+      &quot;Drag operation canceled; if you are still dragging the node, then your browser does not support canceling the drag programmatically.&quot;;
+    time = null;
+  }
+});
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<h3 id="conditional_drop_targets">Conditional drop targets</h3>
+<p>You usually only want the drop target to accept drops in certain situations (for example, only if a link is being dragged). To do this, check a condition and only cancel the event when the condition is met. For example, you can check if the dragged data contains links:</p>
+<pre><code class="language-js">dropElement.addEventListener(&quot;dragover&quot;, (event) =&gt; {
+  const isLink = event.dataTransfer.types.includes(&quot;text/uri-list&quot;);
+  if (isLink) {
+    event.preventDefault();
+  }
+});
+</code></pre>
+<p>In this example, we use the <code>includes</code> method to check if the type <a href="../drag_data_store/index.html#dragging_links"><code>text/uri-list</code></a> is present in the list of types. If it is, we will cancel the event so that a drop may be allowed. If the drag data does not contain a link, the event will not be canceled, and a drop cannot occur at that location.</p>
+<h2 id="drop_feedback">Drop feedback</h2>
+<p>Now the user is dragging into a valid drop target. There are several ways in which you can indicate to the user that a drop is allowed at this location, and what might happen if the drop happens. Usually, the mouse pointer will update as necessary depending on the value of the <a href="../../datatransfer/dropeffect/index.html"><code>dropEffect</code></a> property. Although the exact appearance depends on the user's platform, typically a plus sign icon will appear for a <code>copy</code> for example, and a &quot;cannot drop here&quot; icon will appear when a drop is not allowed. This mouse pointer feedback is sufficient in many cases.</p>
+<h3 id="drop_effects">Drop effects</h3>
+<p>When dropping, there are several operations that may be performed:</p>
+<ul>
+<li><code>copy</code>
+<ul>
+<li class="def">The data will be simultaneously present at the source and target locations after dropping.</li>
+</ul>
+</li>
+<li><code>move</code>
+<ul>
+<li class="def">The data will only be present at the target location, and will be removed from the source location.</li>
+</ul>
+</li>
+<li><code>link</code>
+<ul>
+<li class="def">Some form of linking will be created between the source and drop locations; there is only one instance of the data at the source location.</li>
+</ul>
+</li>
+<li><code>none</code>
+<ul>
+<li class="def">Nothing happens; the drop failed.</li>
+</ul>
+</li>
+</ul>
+<p>With the <a href="../../htmlelement/dragenter_event/index.html"><code>dragenter</code></a> and <a href="../../htmlelement/dragover_event/index.html"><code>dragover</code></a> events, the <a href="../../datatransfer/dropeffect/index.html"><code>dropEffect</code></a> property is initialized to the effect that the user is requesting. The user can modify the desired effect by pressing modifier keys. Although the exact keys used vary by platform, typically the <kbd>Shift</kbd> and <kbd>Control</kbd> keys would be used to switch between copying, moving, and linking. The mouse pointer will change to indicate which operation is desired. For instance, for a <code>copy</code>, the cursor might appear with a plus sign next to it.</p>
+<p>You can modify the <a href="../../datatransfer/dropeffect/index.html"><code>dropEffect</code></a> property during the <a href="../../htmlelement/dragenter_event/index.html"><code>dragenter</code></a> or <a href="../../htmlelement/dragover_event/index.html"><code>dragover</code></a> events, if for example, a particular drop target only supports certain operations. You can modify the <a href="../../datatransfer/dropeffect/index.html"><code>dropEffect</code></a> property to override the user effect, and enforce a specific drop operation to occur.</p>
+<pre><code class="language-js">target.addEventListener(&quot;dragover&quot;, (event) =&gt; {
+  event.dataTransfer.dropEffect = &quot;move&quot;;
+});
+</code></pre>
+<p>In this example, move is the effect that is performed.</p>
+<p>You can use the value <code>none</code> to indicate that no drop is allowed at this location. You should usually do this if the element is only temporarily not accepting drops; if it's not intended to be a drop target, you should just not cancel the event.</p>
+<p>Note that setting <code>dropEffect</code> only indicates the desired effect <em>at this particular instant</em>; a later <code>dragover</code> dispatch may change it. To persist the choice, you must set it in every <code>dragover</code> event. Also, this effect is only <em>informational</em>, and what effects ends up being implemented depends on both the source and the target nodes (for example, if the source node cannot be modified, then even if a &quot;move&quot; effect is requested, it may not be possible).</p>
+<p>For both user gestures and programmatically setting <code>dropEffect</code>, by default, all three drop effects are available. The draggable element can restrict itself to only allow certain effects by setting the <a href="../../datatransfer/effectallowed/index.html"><code>effectAllowed</code></a> property within a <a href="../../htmlelement/dragstart_event/index.html"><code>dragstart</code></a> event listener.</p>
+<pre><code class="language-js">draggableElement.addEventListener(&quot;dragstart&quot;, (event) =&gt; {
+  event.dataTransfer.effectAllowed = &quot;copyLink&quot;;
+});
+</code></pre>
+<p>In this example, only a copy or link operation is allowed, but a move operation is not possible to be selected either via script or via user gestures.</p>
+<p>The values of <code>effectAllowed</code> are combinations of <code>dropEffect</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>none</code></td>
+<td>No operation is permitted</td>
+</tr>
+<tr>
+<td><code>copy</code></td>
+<td><code>copy</code> only</td>
+</tr>
+<tr>
+<td><code>move</code></td>
+<td><code>move</code> only</td>
+</tr>
+<tr>
+<td><code>link</code></td>
+<td><code>link</code> only</td>
+</tr>
+<tr>
+<td><code>copyMove</code></td>
+<td><code>copy</code> or <code>move</code> only</td>
+</tr>
+<tr>
+<td><code>copyLink</code></td>
+<td><code>copy</code> or <code>link</code> only</td>
+</tr>
+<tr>
+<td><code>linkMove</code></td>
+<td><code>link</code> or <code>move</code> only</td>
+</tr>
+<tr>
+<td><code>all</code></td>
+<td><code>copy</code>, <code>move</code>, or <code>link</code></td>
+</tr>
+<tr>
+<td><code>uninitialized</code></td>
+<td>The default value when the effect has not been set; generally equivalent to <code>all</code>, except the default <code>dropEffect</code> may not always be <code>copy</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>By default, the <code>dropEffect</code> is initialized based on <code>effectAllowed</code>, in the order of <code>copy</code>, <code>link</code>, <code>move</code>, selecting the first one that is allowed. The unselected but allowed effects may also be selected as default if appropriate; for example, on Windows, holding the <kbd>Alt</kbd> key causes <code>link</code> to be used in priority. If <code>effectAllowed</code> is <code>uninitialized</code> and the dragged element is an <code>&lt;a&gt;</code> link, the default <code>dropEffect</code> is <code>link</code>; if <code>effectAllowed</code> is <code>uninitialized</code> and the dragged element is a selection from an editable text field, the default <code>dropEffect</code> is <code>move</code>.</p>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:530px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}.sources-container,
+.targets-container {
+  width: calc(100% - 2rem);
+  border: 2px dashed gray;
+  padding: 0.5rem;
+  margin: 1rem 0;
+}
+
+#sources,
+#targets {
+  display: grid;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+#sources {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+
+#targets {
+  grid-template-columns: 1fr 1fr;
+}
+
+#sources div,
+#targets div {
+  border: 2px solid black;
+  flex: 1 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#sources div {
+  height: 50px;
+}
+
+#targets div {
+  height: 75px;
+}
+&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;div class=&quot;sources-container&quot;&gt;
+  These are the sources with different &lt;code&gt;allowedEffect&lt;/code&gt;
+  &lt;div id=&quot;sources&quot;&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;div class=&quot;targets-container&quot;&gt;
+  These are the targets with different &lt;code&gt;dropEffect&lt;/code&gt;
+  &lt;div id=&quot;targets&quot;&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;script&gt;for (const allowedEffect of [
+  &quot;none&quot;,
+  &quot;copy&quot;,
+  &quot;move&quot;,
+  &quot;link&quot;,
+  &quot;copyMove&quot;,
+  &quot;copyLink&quot;,
+  &quot;linkMove&quot;,
+  &quot;all&quot;,
+  &quot;uninitialized&quot;,
+]) {
+  const div = document.createElement(&quot;div&quot;);
+  div.textContent = allowedEffect;
+  div.draggable = true;
+  div.addEventListener(&quot;dragstart&quot;, (event) =&gt; {
+    event.dataTransfer.effectAllowed = allowedEffect;
+  });
+  document.getElementById(&quot;sources&quot;).appendChild(div);
+}
+
+for (const dropEffect of [&quot;none&quot;, &quot;copy&quot;, &quot;move&quot;, &quot;link&quot;]) {
+  const div = document.createElement(&quot;div&quot;);
+  div.textContent = dropEffect;
+  div.addEventListener(&quot;dragover&quot;, (event) =&gt; {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = dropEffect;
+  });
+  document.getElementById(&quot;targets&quot;).appendChild(div);
+}
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<h3 id="custom_drop_feedback">Custom drop feedback</h3>
+<p>For more complex visual effects, you can perform other operations during the <a href="../../htmlelement/dragenter_event/index.html"><code>dragenter</code></a> event, for example, by inserting an element at the location where the drop will occur. This might be an insertion marker or an element that represents the dragged element in its new location. To do this, you could create an <a href="../../../html/reference/elements/img/index.html"><code>&lt;img&gt;</code></a> element and insert it into the document during the <a href="../../htmlelement/dragenter_event/index.html"><code>dragenter</code></a> event.</p>
+<p>The <a href="../../htmlelement/dragover_event/index.html"><code>dragover</code></a> event will fire at the element the mouse is pointing at. Naturally, you may need to move the insertion marker around inside the <a href="../../htmlelement/dragover_event/index.html"><code>dragover</code></a> event handler as well. You can use the event's <a href="../../mouseevent/clientx/index.html"><code>clientX</code></a> and <a href="../../mouseevent/clienty/index.html"><code>clientY</code></a> properties as with other mouse events to determine the location of the mouse pointer.</p>
+<p>Finally, the <a href="../../htmlelement/dragleave_event/index.html"><code>dragleave</code></a> event will fire at an element when the drag leaves the element. This is the time when you should remove any insertion markers or highlighting. You do not need to cancel this event. The <a href="../../htmlelement/dragleave_event/index.html"><code>dragleave</code></a> event will always fire, even if the drag is canceled, so you can always ensure that any insertion point cleanup can be done during this event.</p>
+<p>For a practical example of using these events, see our <a href="../kanban_board/index.html#inserting_at_a_particular_location">Kanban board example</a>.</p>
+<h2 id="performing_a_drop">Performing a drop</h2>
+<p>When the user releases the mouse, the drag and drop operation ends.</p>
+<p>In order for the drop to be <em>potentially successful</em>, the drop must happen over a valid <a href="#dragging_over_elements_and_specifying_drop_targets">drop target</a>, and the <code>dropEffect</code> must not be <code>none</code> at the time of mouse release. Otherwise, the drop operation is considered <a href="#a_failed_drop">failed</a>.</p>
+<p>If the drop is potentially successful, a <a href="../../htmlelement/drop_event/index.html"><code>drop</code></a> event is fired on the drop target. You need to cancel this event using <code>preventDefault()</code> in order for the drop to be considered actually successful. Otherwise, the drop is also considered successful if the drop was dropping text (the data contains a <code>text/plain</code> item) into an editable text field. In this case, the text is inserted into the field (either at the cursor position or at the end, depending on platform conventions) and, if the <code>dropEffect</code> is <code>move</code> while the source is a selection within an editable region, the source is removed. Otherwise, for all other drag data and drop targets, the drop is considered failed.</p>
+<p>During the <a href="../../htmlelement/drop_event/index.html"><code>drop</code></a> event, you should retrieve the desired data from the drag data store using <a href="../../datatransfer/getdata/index.html"><code>DataTransfer.getData()</code></a>, and insert it at the drop location. You can use the <a href="../../datatransfer/dropeffect/index.html"><code>dropEffect</code></a> property to determine which drag operation was desired. The <code>drop</code> event is the only time when you can read the drag data store, other than <code>dragstart</code>.</p>
+<pre><code class="language-js">target.addEventListener(&quot;drop&quot;, (event) =&gt; {
+  event.preventDefault();
+  const data = event.dataTransfer.getData(&quot;text/plain&quot;);
+  target.textContent = data;
+});
+</code></pre>
+<p>In the example here, once the data has been retrieved, we insert the string as the textual content of the target. This has the effect of inserting the dragged text where it was dropped, assuming that the drop target is an area of text such as a <code>p</code> or <code>div</code> element.</p>
+<p>The <code>getData()</code> method returns an empty string if the data store does not contain data of the specified type. If you implemented <a href="#conditional_drop_targets">conditional drop targets</a>, this situation should not occur, because the drop target should only accept drops when the desired data is present.</p>
+<p>You can retrieve other types of data as well. If the data is a link, it should have the type <a href="../drag_data_store/index.html#dragging_links"><code>text/uri-list</code></a>. You could then insert a link into the content.</p>
+<pre><code class="language-js">target.addEventListener(&quot;drop&quot;, (event) =&gt; {
+  event.preventDefault();
+  const lines = event.dataTransfer.getData(&quot;text/uri-list&quot;).split(&quot;\r\n&quot;);
+  lines
+    .filter((line) =&gt; !line.startsWith(&quot;#&quot;))
+    .forEach((line) =&gt; {
+      const link = document.createElement(&quot;a&quot;);
+      link.href = line;
+      link.textContent = line;
+      target.appendChild(link);
+    });
+});
+</code></pre>
+<p>For more information about how to read drag data, see <a href="../drag_data_store/index.html#reading_the_drag_data_store">Working with the drag data store</a>.</p>
+<p>It is also the source and the target elements' responsibility to collaborate to implement the <code>dropEffect</code>—the source listens for the <code>dragend</code> event and the target listens for the <code>drop</code> event. For example, if the <code>dropEffect</code> is <code>move</code>, then one of these elements must remove the dragged item from its old location (usually the source element itself, because the target element doesn't necessarily know or have control over the source).</p>
+<!-- TODO: default action of dropping files/links into browsers -->
+<h2 id="a_failed_drop">A failed drop</h2>
+<p>The drag-and-drop operation is considered failed if one of the following is true:</p>
+<ol>
+<li>The user pressed the <kbd>Escape</kbd> key</li>
+<li>The drop happened outside of a valid <a href="#dragging_over_elements_and_specifying_drop_targets">drop target</a></li>
+<li>The drop effect was <code>none</code> at the time of mouse release</li>
+<li>The <code>drop</code> event was not canceled and the drop was not dropping text (containing a <code>text/plain</code> data) into an editable text field (see <a href="#performing_a_drop">performing a drop</a>)</li>
+</ol>
+<p>For cases 1 and 3, if the abortion happens while hovering over a valid drop target, the drop target receives a <a href="../../htmlelement/dragleave_event/index.html"><code>dragleave</code></a> event, as if the drop no longer happens over it, so that it can clean up any <a href="#custom_drop_feedback">drop feedback</a>. In all cases, the <code>dropEffect</code> is set to <code>none</code> for subsequent events.</p>
+<p>Afterwards, a <a href="../../htmlelement/dragend_event/index.html"><code>dragend</code></a> event is fired at the source node. The browser may display an animation of the dragged selection going back to the source of the drag-and-drop operation.</p>
+<h2 id="finishing_the_drag">Finishing the drag</h2>
+<p>Once the drag is complete, a <a href="../../htmlelement/dragend_event/index.html"><code>dragend</code></a> event is fired at the source of the drag (the same element that received the <a href="../../htmlelement/dragstart_event/index.html"><code>dragstart</code></a> event). This event will fire regardless of whether the drag succeeded.</p>
+<p>If the <a href="../../datatransfer/dropeffect/index.html"><code>dropEffect</code></a> property has the value <code>none</code> during a <a href="../../htmlelement/dragend_event/index.html"><code>dragend</code></a>, then the drag was canceled. Otherwise, the effect specifies which operation was performed. The source can use this information after a <code>move</code> operation to remove the dragged item from the old location.</p>
+<p>A drop can occur inside the same window or over another application. The <a href="../../htmlelement/dragend_event/index.html"><code>dragend</code></a> event will always fire regardless. The event's <a href="../../mouseevent/screenx/index.html"><code>screenX</code></a> and <a href="../../mouseevent/screeny/index.html"><code>screenY</code></a> properties will be set to the screen coordinates where the drop occurred.</p>
+<p>After the <a href="../../htmlelement/dragend_event/index.html"><code>dragend</code></a> event has finished propagating, the drag and drop operation is complete.</p>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../index.html">HTML Drag and Drop API (Overview)</a></li>
+<li><a href="../drag_data_store/index.html">Working with the drag data store</a></li>
+</ul>
+<hr><p class="meta">“Drag operations” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/HTML_Drag_and_Drop_API/Drag_operations/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/HTML_Drag_and_Drop_API/Drag_operations">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

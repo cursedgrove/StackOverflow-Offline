@@ -1,0 +1,419 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AngularJS : Initialize service with asynchronous data</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>AngularJS : Initialize service with asynchronous data</h1>
+<p class="meta"><b>487 votes</b> · asked 2013-04-29 by testing123 · <span class="tag">javascript</span><span class="tag">angularjs</span><span class="tag">asynchronous</span><span class="tag">service</span><span class="tag">angular-promise</span> · <a href="https://stackoverflow.com/questions/16286605/angularjs-initialize-service-with-asynchronous-data">original on Stack Overflow</a></p>
+<p>I have an AngularJS service that I want to initialize with some asynchronous data. Something like this:</p>
+
+<pre><code>myModule.service('MyService', function($http) {
+    var myData = null;
+
+    $http.get('data.json').success(function (data) {
+        myData = data;
+    });
+
+    return {
+        setData: function (data) {
+            myData = data;
+        },
+        doStuff: function () {
+            return myData.getSomeData();
+        }
+    };
+});
+</code></pre>
+
+<p>Obviously this won't work because if something tries to call <code>doStuff()</code> before <code>myData</code> gets back I will get a null pointer exception. As far as I can tell from reading some of the other questions asked <a href="https://stackoverflow.com/questions/12657389/angularjs-load-service-then-call-controller-and-render">here</a> and <a href="https://stackoverflow.com/questions/15164013/json-to-initialize-data-in-service">here</a> I have a few options, but none of them seem very clean (perhaps I am missing something):</p>
+
+<p><strong>Setup Service with "run"</strong></p>
+
+<p>When setting up my app do this:</p>
+
+<pre><code>myApp.run(function ($http, MyService) {
+    $http.get('data.json').success(function (data) {
+        MyService.setData(data);
+    });
+});
+</code></pre>
+
+<p>Then my service would look like this:</p>
+
+<pre><code>myModule.service('MyService', function() {
+    var myData = null;
+    return {
+        setData: function (data) {
+            myData = data;
+        },
+        doStuff: function () {
+            return myData.getSomeData();
+        }
+    };
+});
+</code></pre>
+
+<p>This works some of the time but if the asynchronous data happens to take longer than it takes for everything to get initialized I get a null pointer exception when I call <code>doStuff()</code></p>
+
+<p><strong>Use promise objects</strong></p>
+
+<p>This would probably work. The only downside it everywhere I call MyService I will have to know that doStuff() returns a promise and all the code will have to us <code>then</code> to interact with the promise. I would rather just wait until myData is back before loading the my application.</p>
+
+<p><strong>Manual Bootstrap</strong> </p>
+
+<pre><code>angular.element(document).ready(function() {
+    $.getJSON("data.json", function (data) {
+       // can't initialize the data here because the service doesn't exist yet
+       angular.bootstrap(document);
+       // too late to initialize here because something may have already
+       // tried to call doStuff() and would have got a null pointer exception
+    });
+});
+</code></pre>
+
+<p><strong>Global Javascript Var</strong>
+I could send my JSON directly to a global Javascript variable:</p>
+
+<p>HTML:</p>
+
+<pre><code>&lt;script type="text/javascript" src="data.js"&gt;&lt;/script&gt;
+</code></pre>
+
+<p>data.js:</p>
+
+<pre><code>var dataForMyService = { 
+// myData here
+};
+</code></pre>
+
+<p>Then it would be available when initializing <code>MyService</code>:</p>
+
+<pre><code>myModule.service('MyService', function() {
+    var myData = dataForMyService;
+    return {
+        doStuff: function () {
+            return myData.getSomeData();
+        }
+    };
+});
+</code></pre>
+
+<p>This would work too, but then I have a global javascript variable which smells bad.</p>
+
+<p>Are these my only options? Are one of these options better than the others? I know this is a pretty long question, but I wanted to show that I have tried to explore all my options. Any guidance would greatly be appreciated. </p>
+
+<div class="ans acc"><p class="meta"><b>328 votes</b> · ✔ accepted answer · by joakimbl · 2013-04-29 · <a href="https://stackoverflow.com/a/16288468">original</a></p><p>Have you had a look at <a href="https://docs.angularjs.org/api/ngRoute/provider/$routeProvider" rel="noreferrer"><code>$routeProvider.when('/path',{ resolve:{...}</code></a>? It can make the promise approach a bit cleaner:</p>
+
+<p>Expose a promise in your service:
+</p>
+
+<pre><code>app.service('MyService', function($http) {
+    var myData = null;
+
+    var promise = $http.get('data.json').success(function (data) {
+      myData = data;
+    });
+
+    return {
+      promise:promise,
+      setData: function (data) {
+          myData = data;
+      },
+      doStuff: function () {
+          return myData;//.getSomeData();
+      }
+    };
+});
+</code></pre>
+
+<p>Add <code>resolve</code> to your route config:</p>
+
+<pre class="lang-js prettyprint-override"><code>app.config(function($routeProvider){
+  $routeProvider
+    .when('/',{controller:'MainCtrl',
+    template:'&lt;div&gt;From MyService:&lt;pre&gt;{{data | json}}&lt;/pre&gt;&lt;/div&gt;',
+    resolve:{
+      'MyServiceData':function(MyService){
+        // MyServiceData will also be injectable in your controller, if you don't want this you could create a new promise with the $q service
+        return MyService.promise;
+      }
+    }})
+  }):
+</code></pre>
+
+<p>Your controller won't get instantiated before all dependencies are resolved:</p>
+
+<pre class="lang-js prettyprint-override"><code>app.controller('MainCtrl', function($scope,MyService) {
+  console.log('Promise is now resolved: '+MyService.doStuff().data)
+  $scope.data = MyService.doStuff();
+});
+</code></pre>
+
+<p>I've made an example at plnkr: <a href="http://plnkr.co/edit/GKg21XH0RwCMEQGUdZKH?p=preview" rel="noreferrer">http://plnkr.co/edit/GKg21XH0RwCMEQGUdZKH?p=preview</a></p>
+</div>
+<div class="ans"><p class="meta"><b>89 votes</b> · by JBCP · 2014-01-17 · <a href="https://stackoverflow.com/a/21189057">original</a></p><p>Based on Martin Atkins' solution, here is a complete, concise pure-Angular solution:</p>
+
+<pre><code>(function() {
+  var initInjector = angular.injector(['ng']);
+  var $http = initInjector.get('$http');
+  $http.get('/config.json').then(
+    function (response) {
+      angular.module('config', []).constant('CONFIG', response.data);
+
+      angular.element(document).ready(function() {
+          angular.bootstrap(document, ['myApp']);
+        });
+    }
+  );
+})();
+</code></pre>
+
+<p>This solution uses a self-executing anonymous function to get the $http service, request the config, and inject it into a constant called CONFIG when it becomes available. </p>
+
+<p>Once completely, we wait until the document is ready and then bootstrap the Angular app. </p>
+
+<p>This is a slight enhancement over Martin's solution, which deferred fetching the config until after the document is ready. As far as I know, there is no reason to delay the $http call for that. </p>
+
+<p><strong>Unit Testing</strong></p>
+
+<p>Note: I have discovered this solution does not work well when unit-testing when the code is included in your <code>app.js</code> file. The reason for this is that the above code runs immediately when the JS file is loaded. This means the test framework (Jasmine in my case) doesn't have a chance to provide a mock implementation of <code>$http</code>. </p>
+
+<p>My solution, which I'm not completely satisfied with, was to move this code to our <code>index.html</code> file, so the Grunt/Karma/Jasmine unit test infrastructure does not see it.</p>
+</div>
+<div class="ans"><p class="meta"><b>49 votes</b> · by philippd · 2013-11-08 · <a href="https://stackoverflow.com/a/19871327">original</a></p><p>I used a similar approach to the one described by @XMLilley but wanted to have the ability to use AngularJS services like <code>$http</code> to load the configuration and do further initialization without the use of low level APIs or jQuery.</p>
+
+<p>Using <code>resolve</code> on routes was also not an option because I needed the values to be available as constants when my app is started, even in <code>module.config()</code> blocks.</p>
+
+<p>I created a small AngularJS app that loads the config, sets them as constants on the actual app and bootstraps it.</p>
+
+<pre><code>// define the module of your app
+angular.module('MyApp', []);
+
+// define the module of the bootstrap app
+var bootstrapModule = angular.module('bootstrapModule', []);
+
+// the bootstrapper service loads the config and bootstraps the specified app
+bootstrapModule.factory('bootstrapper', function ($http, $log, $q) {
+  return {
+    bootstrap: function (appName) {
+      var deferred = $q.defer();
+
+      $http.get('/some/url')
+        .success(function (config) {
+          // set all returned values as constants on the app...
+          var myApp = angular.module(appName);
+          angular.forEach(config, function(value, key){
+            myApp.constant(key, value);
+          });
+          // ...and bootstrap the actual app.
+          angular.bootstrap(document, [appName]);
+          deferred.resolve();
+        })
+        .error(function () {
+          $log.warn('Could not initialize application, configuration could not be loaded.');
+          deferred.reject();
+        });
+
+      return deferred.promise;
+    }
+  };
+});
+
+// create a div which is used as the root of the bootstrap app
+var appContainer = document.createElement('div');
+
+// in run() function you can now use the bootstrapper service and shutdown the bootstrapping app after initialization of your actual app
+bootstrapModule.run(function (bootstrapper) {
+
+  bootstrapper.bootstrap('MyApp').then(function () {
+    // removing the container will destroy the bootstrap app
+    appContainer.remove();
+  });
+
+});
+
+// make sure the DOM is fully loaded before bootstrapping.
+angular.element(document).ready(function() {
+  angular.bootstrap(appContainer, ['bootstrapModule']);
+});
+</code></pre>
+
+<p>See it in action (using <code>$timeout</code> instead of <code>$http</code>) here: <a href="http://plnkr.co/edit/FYznxP3xe8dxzwxs37hi?p=preview">http://plnkr.co/edit/FYznxP3xe8dxzwxs37hi?p=preview</a></p>
+
+<p><strong>UPDATE</strong></p>
+
+<p>I would recommend to use the approach described below by Martin Atkins and JBCP.</p>
+
+<p><strong>UPDATE 2</strong></p>
+
+<p>Because I needed it in multiple projects, I just released a bower module that takes care of this: <a href="https://github.com/philippd/angular-deferred-bootstrap">https://github.com/philippd/angular-deferred-bootstrap</a></p>
+
+<p>Example that loads data from the back-end and sets a constant called APP_CONFIG on the AngularJS module:</p>
+
+<pre><code>deferredBootstrapper.bootstrap({
+  element: document.body,
+  module: 'MyApp',
+  resolve: {
+    APP_CONFIG: function ($http) {
+      return $http.get('/api/demo-config');
+    }
+  }
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>44 votes</b> · by Martin Atkins · 2013-12-07 · <a href="https://stackoverflow.com/a/20448708">original</a></p><p>The "manual bootstrap" case can gain access to Angular services by manually creating an injector before bootstrap. This initial injector will stand alone (not be attached to any elements) and include only a subset of the modules that are loaded. If all you need is core Angular services, it's sufficient to just load <code>ng</code>, like this:</p>
+
+<pre><code>angular.element(document).ready(
+    function() {
+        var initInjector = angular.injector(['ng']);
+        var $http = initInjector.get('$http');
+        $http.get('/config.json').then(
+            function (response) {
+               var config = response.data;
+               // Add additional services/constants/variables to your app,
+               // and then finally bootstrap it:
+               angular.bootstrap(document, ['myApp']);
+            }
+        );
+    }
+);
+</code></pre>
+
+<p>You can, for example, use the <code>module.constant</code> mechanism to make data available to your app:</p>
+
+<pre><code>myApp.constant('myAppConfig', data);
+</code></pre>
+
+<p>This <code>myAppConfig</code> can now be injected just like any other service, and in particular it's available during the configuration phase:</p>
+
+<pre><code>myApp.config(
+    function (myAppConfig, someService) {
+        someService.config(myAppConfig.someServiceConfig);
+    }
+);
+</code></pre>
+
+<p>or, for a smaller app, you could just inject the global config directly into your service, at the expense of spreading knowledge about the configuration format throughout the application.</p>
+
+<p>Of course, since the async operations here will block the bootstrap of the application, and thus block the compilation/linking of the template, it's wise to use the <code>ng-cloak</code> directive to prevent the unparsed template from showing up during the work. You could also provide some sort of loading indication in the DOM , by providing some HTML that gets shown only until AngularJS initializes:</p>
+
+<pre><code>&lt;div ng-if="initialLoad"&gt;
+    &lt;!-- initialLoad never gets set, so this div vanishes as soon as Angular is done compiling --&gt;
+    &lt;p&gt;Loading the app.....&lt;/p&gt;
+&lt;/div&gt;
+&lt;div ng-cloak&gt;
+    &lt;!-- ng-cloak attribute is removed once the app is done bootstrapping --&gt;
+    &lt;p&gt;Done loading the app!&lt;/p&gt;
+&lt;/div&gt;
+</code></pre>
+
+<p>I created <a href="http://plnkr.co/edit/tVbq24">a complete, working example</a> of this approach on Plunker, loading the configuration from a static JSON file as an example.</p>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by XML · 2013-08-20 · <a href="https://stackoverflow.com/a/18336414">original</a></p><p>I had the same problem: I love the <code>resolve</code> object, but that only works for the content of ng-view. What if you have controllers (for top-level nav, let's say) that exist outside of ng-view and which need to be initialized with data before the routing even begins to happen? How do we avoid mucking around on the server-side just to make that work?</p>
+
+<p><strong>Use manual bootstrap and an angular constant</strong>. A naiive XHR gets you your data, and you bootstrap angular in its callback, which deals with your async issues. In the example below, you don't even need to create a global variable. The returned data exists only in angular scope as an injectable, and isn't even present inside of controllers, services, etc. unless you inject it. (Much as you would inject the output of your <code>resolve</code> object into the controller for a routed view.) If you prefer to thereafter interact with that data as a service, you can create a service, inject the data, and nobody will ever be the wiser.</p>
+
+<p>Example:</p>
+
+<pre><code>//First, we have to create the angular module, because all the other JS files are going to load while we're getting data and bootstrapping, and they need to be able to attach to it.
+var MyApp = angular.module('MyApp', ['dependency1', 'dependency2']);
+
+// Use angular's version of document.ready() just to make extra-sure DOM is fully 
+// loaded before you bootstrap. This is probably optional, given that the async 
+// data call will probably take significantly longer than DOM load. YMMV.
+// Has the added virtue of keeping your XHR junk out of global scope. 
+angular.element(document).ready(function() {
+
+    //first, we create the callback that will fire after the data is down
+    function xhrCallback() {
+        var myData = this.responseText; // the XHR output
+
+        // here's where we attach a constant containing the API data to our app 
+        // module. Don't forget to parse JSON, which `$http` normally does for you.
+        MyApp.constant('NavData', JSON.parse(myData));
+
+        // now, perform any other final configuration of your angular module.
+        MyApp.config(['$routeProvider', function ($routeProvider) {
+            $routeProvider
+              .when('/someroute', {configs})
+              .otherwise({redirectTo: '/someroute'});
+          }]);
+
+        // And last, bootstrap the app. Be sure to remove `ng-app` from your index.html.
+        angular.bootstrap(document, ['NYSP']);
+    };
+
+    //here, the basic mechanics of the XHR, which you can customize.
+    var oReq = new XMLHttpRequest();
+    oReq.onload = xhrCallback;
+    oReq.open("get", "/api/overview", true); // your specific API URL
+    oReq.send();
+})
+</code></pre>
+
+<p>Now, your <code>NavData</code> constant exists. Go ahead and inject it into a controller or service: </p>
+
+<pre><code>angular.module('MyApp')
+    .controller('NavCtrl', ['NavData', function (NavData) {
+        $scope.localObject = NavData; //now it's addressable in your templates 
+}]);
+</code></pre>
+
+<p>Of course, using a bare XHR object strips away a number of the niceties that <code>$http</code> or JQuery would take care of for you, but this example works with no special dependencies, at least for a simple <code>get</code>. If you want a little more power for your request, load up an external library to help you out. But I don't think it's possible to access angular's <code>$http</code> or other tools in this context. </p>
+
+<p>(SO <a href="https://stackoverflow.com/questions/16537783/which-method-should-i-use-to-manually-bootstrap-my-angularjs">related post</a>)</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by dewd · 2013-05-25 · <a href="https://stackoverflow.com/a/16754186">original</a></p><p>What you can do is in your .config for the app is create the resolve object for the route and in the function pass in $q (promise object) and the name of the service you're depending on, and resolve the promise in the callback function for the $http in the service like so:</p>
+
+<p>ROUTE CONFIG</p>
+
+<pre><code>app.config(function($routeProvider){
+    $routeProvider
+     .when('/',{
+          templateUrl: 'home.html',
+          controller: 'homeCtrl',
+          resolve:function($q,MyService) {
+                //create the defer variable and pass it to our service
+                var defer = $q.defer();
+                MyService.fetchData(defer);
+                //this will only return when the promise
+                //has been resolved. MyService is going to
+                //do that for us
+                return defer.promise;
+          }
+      })
+}
+</code></pre>
+
+<p>Angular won't render the template or make the controller available until defer.resolve() has been called. We can do that in our service:</p>
+
+<p>SERVICE</p>
+
+<pre><code>app.service('MyService',function($http){
+       var MyService = {};
+       //our service accepts a promise object which 
+       //it will resolve on behalf of the calling function
+       MyService.fetchData = function(q) {
+             $http({method:'GET',url:'data.php'}).success(function(data){
+                 MyService.data = data;
+                 //when the following is called it will
+                 //release the calling function. in this
+                 //case it's the resolve function in our
+                 //route config
+                 q.resolve();
+             }
+       }
+
+       return MyService;
+});
+</code></pre>
+
+<p>Now that MyService has the data assigned to it's data property, and the promise in the route resolve object has been resolved, our controller for the route kicks into life, and we can assign the data from the service to our controller object.</p>
+
+<p>CONTROLLER</p>
+
+<pre><code>  app.controller('homeCtrl',function($scope,MyService){
+       $scope.servicedata = MyService.data;
+  });
+</code></pre>
+
+<p>Now all our binding in the scope of the controller will be able to use the data which originated from MyService.</p>
+</div>
+<p class="meta">Showing 6 of 10 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

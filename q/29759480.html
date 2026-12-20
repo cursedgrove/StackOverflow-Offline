@@ -1,0 +1,162 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to customize object equality for JavaScript Set</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to customize object equality for JavaScript Set</h1>
+<p class="meta"><b>300 votes</b> · asked 2015-04-20 by czerny · <span class="tag">javascript</span><span class="tag">set</span><span class="tag">ecmascript-harmony</span> · <a href="https://stackoverflow.com/questions/29759480/how-to-customize-object-equality-for-javascript-set">original on Stack Overflow</a></p>
+<p>New ES 6 (Harmony) introduces new <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set" rel="noreferrer">Set</a> object. Identity algorithm used by Set is similar to <code>===</code> operator and so not much suitable for comparing objects:</p>
+
+<pre class="lang-js prettyprint-override"><code>var set = new Set();
+set.add({a:1});
+set.add({a:1});
+console.log([...set.values()]); // Array [ Object, Object ]
+</code></pre>
+
+<p>How to customize equality for Set objects in order to do deep object comparison? Is there anything like Java <code>equals(Object)</code>?</p>
+
+<div class="ans acc"><p class="meta"><b>162 votes</b> · ✔ accepted answer · by jfriend00 · 2015-04-20 · <a href="https://stackoverflow.com/a/29759699">original</a></p><p><strong>Update 3/2022</strong></p>
+<p>There is currently a <a href="https://github.com/tc39/proposal-record-tuple#usage-in-mapsetweakmapweakset" rel="noreferrer">proposal</a> to add Records and Tuples (basically immutable Objects and Arrays) to Javascript.  In that proposal, it offers direct comparison of Records and Tuples using <code>===</code> or <code>!==</code> where it compares values, not just object references AND relevant to this answer both <code>Set</code> and <code>Map</code> objects would use the <strong>value</strong> of the Record or Tuple in key comparisons/lookups which would solve what is being asked for here.</p>
+<p>Since the Records and Tuples are immutable (can't be modified) and because they are easily compared by value (by their contents, not just their object reference), it allows Maps and Sets to use object contents as keys and the proposed spec explicitly names this feature for Sets and Maps.</p>
+<p>This original question asked for customizability of a Set comparison in order to support deep object comparison.  This doesn't propose customizability of the Set comparison, but it directly supports deep object comparison if you use the new Record or a Tuple instead of an Object or an Array and thus would solve the original problem here.</p>
+<p>Note, this proposal advanced to Stage 2 in mid-2021.  It has been moving forward recently, but is certainly not done.</p>
+<p>Mozilla work on this new proposal can be tracked <a href="https://bugzilla.mozilla.org/show_bug.cgi?id=1658309" rel="noreferrer">here</a>.</p>
+<p>Official Spec Draft <a href="https://tc39.es/proposal-record-tuple/" rel="noreferrer">here</a>.</p>
+<p>Incomplete polyfill <a href="https://github.com/bloomberg/record-tuple-polyfill" rel="noreferrer">here</a>.</p>
+<p>Note the polyfill will never be a complete polyfill because the spec uses new language features and implements new types in the language.  But, the polyfill can be used with some work-arounds.</p>
+<hr />
+<p><strong>Original Answer</strong></p>
+<p>The ES6 <code>Set</code> object does not have any compare methods or custom compare extensibility.</p>
+<p>The <code>.has()</code>, <code>.add()</code> and <code>.delete()</code> methods work only off it being the same actual object or same value for a primitive and don't have a means to plug into or replace just that logic.</p>
+<p>You could presumably derive your own object from a <code>Set</code> and replace <code>.has()</code>, <code>.add()</code> and <code>.delete()</code> methods with something that did a deep object comparison first to find if the item is already in the Set, but the performance would likely not be good since the underlying <code>Set</code> object would not be helping at all.  You'd probably have to just do a brute force iteration through all existing objects to find a match using your own custom compare before calling the original <code>.add()</code>.</p>
+<p>Here's some info from <a href="http://www.2ality.com/2015/01/es6-maps-sets.html" rel="noreferrer">this article and discussion</a> of ES6 features:</p>
+<blockquote>
+<p><strong>5.2  Why can’t I configure how maps and sets compare keys and values?</strong></p>
+<p>Question: It would be nice if there were a way to configure what map
+keys and what set elements are considered equal. Why isn’t there?</p>
+<p>Answer: That feature has been postponed, as it is difficult to
+implement properly and efficiently. One option is to hand callbacks to
+collections that specify equality.</p>
+<p>Another option, available in Java, is to specify equality via a method
+that object implement (equals() in Java). However, this approach is
+problematic for mutable objects: In general, if an object changes, its
+“location” inside a collection has to change, as well. But that’s not
+what happens in Java. JavaScript will probably go the safer route of
+only enabling comparison by value for special immutable objects
+(so-called value objects). Comparison by value means that two values
+are considered equal if their contents are equal. Primitive values are
+compared by value in JavaScript.</p>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>37 votes</b> · by czerny · 2015-04-21 · <a href="https://stackoverflow.com/a/29783624">original</a></p><p>As mentioned in <a href="https://stackoverflow.com/a/29759699/639687">jfriend00's answer</a> customization of equality relation is probably <strong>not possible</strong>.</p>
+
+<p>Following code presents an outline of computationally efficient (but memory expensive) <strong>workaround</strong>:</p>
+
+<pre class="lang-js prettyprint-override"><code>class GeneralSet {
+
+    constructor() {
+        this.map = new Map();
+        this[Symbol.iterator] = this.values;
+    }
+
+    add(item) {
+        this.map.set(item.toIdString(), item);
+    }
+
+    values() {
+        return this.map.values();
+    }
+
+    delete(item) {
+        return this.map.delete(item.toIdString());
+    }
+
+    // ...
+}
+</code></pre>
+
+<p>Each inserted element has to implement <code>toIdString()</code> method that returns string. Two objects are considered equal if and only if their <code>toIdString</code> methods returns same value.</p>
+</div>
+<div class="ans"><p class="meta"><b>32 votes</b> · by Russell Davis · 2019-05-28 · <a href="https://stackoverflow.com/a/56353815">original</a></p><p>As the <a href="https://stackoverflow.com/a/29759699/639687">top answer</a> mentions, customizing equality is problematic for mutable objects. The good news is (and I'm surprised no one has mentioned this yet) there's a very popular library called <a href="https://github.com/immutable-js/immutable-js/" rel="noreferrer">immutable-js</a> that provides a rich set of immutable types which provide the <a href="https://github.com/immutable-js/immutable-js/#equality-treats-collections-as-values" rel="noreferrer">deep value equality semantics</a> you're looking for.</p>
+
+<p>Here's your example using <strong>immutable-js</strong>:</p>
+
+<pre class="lang-js prettyprint-override"><code>const { Map, Set } = require('immutable');
+var set = new Set();
+set = set.add(Map({a:1}));
+set = set.add(Map({a:1}));
+console.log([...set.values()]); // [Map {"a" =&gt; 1}]
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by mako · 2016-12-04 · <a href="https://stackoverflow.com/a/40965860">original</a></p><p>To add to the answers here, I went ahead and implemented a Map wrapper that takes a custom hash function, a custom equality function, and stores distinct values that have equivalent (custom) hashes in buckets.</p>
+
+<p>Predictably, it <a href="https://jsperf.com/value-based-map-implementations-in-es6" rel="noreferrer">turned out to be slower</a> than <a href="https://stackoverflow.com/a/29783624/1085128">czerny's string concatenation method</a>.</p>
+
+<p>Full source here: <a href="https://github.com/makoConstruct/ValueMap" rel="noreferrer">https://github.com/makoConstruct/ValueMap</a></p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by GuaHsu · 2018-04-11 · <a href="https://stackoverflow.com/a/49782781">original</a></p><p>Maybe you can try to use <code>JSON.stringify()</code> to do deep object comparison.</p>
+<p>for example :</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const arr = [
+  {name:'a', value:10},
+  {name:'a', value:20},
+  {name:'a', value:20},
+  {name:'b', value:30},
+  {name:'b', value:40},
+  {name:'b', value:40}
+];
+
+const names = new Set();
+const result = arr.filter(
+  item =&gt; !names.has(JSON.stringify(item)) 
+    ? names.add(JSON.stringify(item)) 
+    : false
+);
+
+console.log(result);</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by relief.melone · 2018-11-18 · <a href="https://stackoverflow.com/a/53362278">original</a></p><p>Comparing them directly seems not possible, but JSON.stringify works if the keys just were sorted. As I pointed out in a comment</p>
+<pre><code>JSON.stringify({a:1, b:2}) !== JSON.stringify({b:2, a:1});
+</code></pre>
+<p>But we can work around that with a custom <code>stringify</code> method. First we write the method</p>
+<p><strong>Custom Stringify</strong></p>
+<pre><code>Object.prototype.stringifySorted = function(){
+    let oldObj = this;
+    let obj = (oldObj.length || oldObj.length === 0) ? [] : {};
+    for (let key of Object.keys(this).sort((a, b) =&gt; a.localeCompare(b))) {
+        let type = typeof (oldObj[key])
+        if (type === 'object') {
+            obj[key] = oldObj[key].stringifySorted();
+        } else {
+            obj[key] = oldObj[key];
+        }
+    }
+    return JSON.stringify(obj);
+}
+</code></pre>
+<p><strong>The Set</strong></p>
+<p>Now we use a Set. But we use a Set of Strings instead of objects</p>
+<pre><code>let set = new Set()
+set.add({a:1, b:2}.stringifySorted());
+
+set.has({b:2, a:1}.stringifySorted());
+// returns true
+</code></pre>
+<p><strong>Get all the values</strong></p>
+<p>After we created the set and added the values, we can get all values by</p>
+<pre><code>let iterator = set.values();
+let done = false;
+while (!done) {
+  let val = iterator.next();
+  
+  if (!done) {
+    console.log(val.value);
+  }
+  done = val.done;
+}
+</code></pre>
+<p>Here's a link with all in one file
+<a href="http://tpcg.io/FnJg2i" rel="nofollow noreferrer">http://tpcg.io/FnJg2i</a></p>
+</div>
+<p class="meta">Showing 6 of 12 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

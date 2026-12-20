@@ -1,0 +1,269 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Where to write to localStorage in a Redux app?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Where to write to localStorage in a Redux app?</h1>
+<p class="meta"><b>219 votes</b> · asked 2016-02-09 by Marco de Jongh · <span class="tag">javascript</span><span class="tag">redux</span><span class="tag">local-storage</span><span class="tag">state</span> · <a href="https://stackoverflow.com/questions/35305661/where-to-write-to-localstorage-in-a-redux-app">original on Stack Overflow</a></p>
+<p>I want to persist some parts of my state tree to the localStorage. What is the appropriate place to do so? Reducer or action?</p>
+
+<div class="ans acc"><p class="meta"><b>280 votes</b> · ✔ accepted answer · by Dan Abramov · 2016-02-27 · <a href="https://stackoverflow.com/a/35675304">original</a></p><p>Reducer is never an appropriate place to do this because reducers should be pure and have no side effects.</p>
+
+<p>I would recommend just doing it in a subscriber:</p>
+
+<pre><code>store.subscribe(() =&gt; {
+  // persist your state
+})
+</code></pre>
+
+<p>Before creating the store, read those persisted parts:</p>
+
+<pre><code>const persistedState = // ...
+const store = createStore(reducer, persistedState)
+</code></pre>
+
+<p>If you use <code>combineReducers()</code> you’ll notice that reducers that haven’t received the state will “boot up” as normal using their default <code>state</code> argument value. This can be pretty handy.</p>
+
+<p>It is advisable that you debounce your subscriber so you don’t write to localStorage too fast, or you’ll have performance problems.</p>
+
+<p>Finally, you can create a middleware that encapsulates that as an alternative, but I’d start with a subscriber because it’s a simpler solution and does the job well.</p>
+</div>
+<div class="ans"><p class="meta"><b>193 votes</b> · by Andrew Samuelsen · 2016-06-07 · <a href="https://stackoverflow.com/a/37690899">original</a></p><p>To fill in the blanks of Dan Abramov's answer you could use <code>store.subscribe()</code> like this:</p>
+
+<pre><code>store.subscribe(()=&gt;{
+  localStorage.setItem('reduxState', JSON.stringify(store.getState()))
+})
+</code></pre>
+
+<p>Before creating the store, check <code>localStorage</code> and parse any JSON under your key like this:</p>
+
+<pre><code>const persistedState = localStorage.getItem('reduxState') 
+                       ? JSON.parse(localStorage.getItem('reduxState'))
+                       : {}
+</code></pre>
+
+<p>You then pass this <code>persistedState</code> constant to your <code>createStore</code> method like this:</p>
+
+<pre><code>const store = createStore(
+  reducer, 
+  persistedState,
+  /* any middleware... */
+)
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>53 votes</b> · by David L. Walsh · 2016-02-10 · <a href="https://stackoverflow.com/a/35327035">original</a></p><p>In a word: middleware.</p>
+
+<p>Check out <a href="https://github.com/rt2zz/redux-persist" rel="noreferrer">redux-persist</a>. Or write your own.</p>
+
+<p><sub>[UPDATE 18 Dec 2016] Edited to remove mention of two similar projects now inactive or deprecated.</sub><br></p>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by Gardezi · 2018-02-14 · <a href="https://stackoverflow.com/a/48800828">original</a></p><p>If anybody is having any problem with the above solutions, you can write your own to. Let me show you what I did. Ignore <code>saga middleware</code> things just focus on two things <code>localStorageMiddleware</code> and <code>reHydrateStore</code> method. the <code>localStorageMiddleware</code> pull all the <code>redux state</code> and puts it in <code>local storage</code> and <code>rehydrateStore</code> pull all the <code>applicationState</code> in local storage if present and puts it in <code>redux store</code></p>
+
+<pre><code>import {createStore, applyMiddleware} from 'redux'
+import createSagaMiddleware from 'redux-saga';
+import decoristReducers from '../reducers/decorist_reducer'
+
+import sagas from '../sagas/sagas';
+
+const sagaMiddleware = createSagaMiddleware();
+
+/**
+ * Add all the state in local storage
+ * @param getState
+ * @returns {function(*): function(*=)}
+ */
+const localStorageMiddleware = ({getState}) =&gt; { // &lt;--- FOCUS HERE
+    return (next) =&gt; (action) =&gt; {
+        const result = next(action);
+        localStorage.setItem('applicationState', JSON.stringify(
+            getState()
+        ));
+        return result;
+    };
+};
+
+
+const reHydrateStore = () =&gt; { // &lt;-- FOCUS HERE
+
+    if (localStorage.getItem('applicationState') !== null) {
+        return JSON.parse(localStorage.getItem('applicationState')) // re-hydrate the store
+
+    }
+}
+
+
+const store = createStore(
+    decoristReducers,
+    reHydrateStore(),// &lt;-- FOCUS HERE
+    applyMiddleware(
+        sagaMiddleware,
+        localStorageMiddleware,// &lt;-- FOCUS HERE 
+    )
+)
+
+sagaMiddleware.run(sagas);
+
+export default store;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by CanProgram · 2020-05-21 · <a href="https://stackoverflow.com/a/61943772">original</a></p><p>Building on the excellent suggestions and short code excerpts provided in other answers (and <a href="https://medium.com/@jrcreencia/persisting-redux-state-to-local-storage-f81eb0b90e7e" rel="nofollow noreferrer">Jam Creencia's Medium article</a>), here's a complete solution!</p>
+<p>We need a file containing 2 functions that save/load the state to/from local storage:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// FILE: src/common/localStorage/localStorage.js
+
+// Pass in Redux store's state to save it to the user's browser local storage
+export const saveState = (state) =&gt;
+{
+  try
+  {
+    const serializedState = JSON.stringify(state);
+    localStorage.setItem('state', serializedState);
+  }
+  catch
+  {
+    // We'll just ignore write errors
+  }
+};
+
+
+
+// Loads the state and returns an object that can be provided as the
+// preloadedState parameter of store.js's call to configureStore
+export const loadState = () =&gt;
+{
+  try
+  {
+    const serializedState = localStorage.getItem('state');
+    if (serializedState === null)
+    {
+      return undefined;
+    }
+    return JSON.parse(serializedState);
+  }
+  catch (error)
+  {
+    return undefined;
+  }
+};</code></pre>
+</div>
+</div>
+</p>
+<p>Those functions are imported by <strong>store.js</strong> where we configure our store:</p>
+<p><em>NOTE: You'll need to add one dependency: <strong><code>npm install lodash.throttle</code></strong></em></p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// FILE: src/app/redux/store.js
+
+import { configureStore, applyMiddleware } from '@reduxjs/toolkit'
+
+import throttle from 'lodash.throttle';
+
+import rootReducer from "./rootReducer";
+import middleware from './middleware';
+
+import { saveState, loadState } from 'common/localStorage/localStorage';
+
+
+const throttledSaveState = throttle(() =&gt; saveState(store.getState()), 1000);
+
+
+// By providing a preloaded state (loaded from local storage), we can persist
+// the state across the user's visits to the web app.
+//
+// READ: https://redux.js.org/recipes/configuring-your-store
+const store = configureStore({
+    reducer: rootReducer,
+    middleware: middleware,
+    enhancer: applyMiddleware(...middleware),
+    preloadedState: loadState()
+})
+
+
+// We'll subscribe to state changes, saving the store's state to the browser's
+// local storage. We'll throttle this to prevent excessive work.
+store.subscribe(throttledSaveState);
+
+
+export default store;</code></pre>
+</div>
+</div>
+</p>
+<blockquote>
+<p><strong>Note on Debounce vs Throttle</strong>:</p>
+<ul>
+<li>Debounce may be a better choice if you wish to wait until the user has finished making a series of rapid changes before saving.</li>
+<li>Throttle is good if you want to save the first change immediately instead of waiting, but this may have performance implications.</li>
+</ul>
+</blockquote>
+<p>The store is imported into <strong>index.js</strong> so it can be passed into the Provider that wraps <strong>App.js</strong>:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// FILE: src/index.js
+
+import React from 'react'
+import { render } from 'react-dom'
+import { Provider } from 'react-redux'
+
+import App from './app/core/App'
+
+import store from './app/redux/store';
+
+
+// Provider makes the Redux store available to any nested components
+render(
+    &lt;Provider store={store}&gt;
+        &lt;App /&gt;
+    &lt;/Provider&gt;,
+    document.getElementById('root')
+)</code></pre>
+</div>
+</div>
+</p>
+<p>Note that absolute imports require this change to <strong>YourProjectFolder/jsconfig.json</strong> - this tells it where to look for files if it can't find them at first. Otherwise, you'll see complaints about attempting to import something from outside of <strong>src</strong>.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>{
+  "compilerOptions": {
+    "baseUrl": "src"
+  },
+  "include": ["src"]
+}</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Douglas Caina · 2018-10-01 · <a href="https://stackoverflow.com/a/52593860">original</a></p><p>I cannot answer @Gardezi but an option based on his code could be:</p>
+
+<pre><code>const rootReducer = combineReducers({
+    users: authReducer,
+});
+
+const localStorageMiddleware = ({ getState }) =&gt; {
+    return next =&gt; action =&gt; {
+        const result = next(action);
+        if ([ ACTIONS.LOGIN ].includes(result.type)) {
+            localStorage.setItem(appConstants.APP_STATE, JSON.stringify(getState()))
+        }
+        return result;
+    };
+};
+
+const reHydrateStore = () =&gt; {
+    const data = localStorage.getItem(appConstants.APP_STATE);
+    if (data) {
+        return JSON.parse(data);
+    }
+    return undefined;
+};
+
+return createStore(
+    rootReducer,
+    reHydrateStore(),
+    applyMiddleware(
+        thunk,
+        localStorageMiddleware
+    )
+);
+</code></pre>
+
+<p>the difference is that we are just saving some actions, you could event use a debounce function to save only the last interaction of your state</p>
+</div>
+<p class="meta">Showing 6 of 9 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

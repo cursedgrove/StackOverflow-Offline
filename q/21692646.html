@@ -1,0 +1,276 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How does Facebook disable the browser&#x27;s integrated Developer Tools?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How does Facebook disable the browser&#x27;s integrated Developer Tools?</h1>
+<p class="meta"><b>1791 votes</b> · asked 2014-02-10 by Derek 朕會功夫 · <span class="tag">javascript</span><span class="tag">facebook</span><span class="tag">google-chrome-devtools</span> · <a href="https://stackoverflow.com/questions/21692646/how-does-facebook-disable-the-browsers-integrated-developer-tools">original on Stack Overflow</a></p>
+<p>So apparently because of the recent scams, the developer tools are exploited by people to post spam and even used to &quot;hack&quot; accounts. Facebook has blocked the developer tools, and I can't even use the console.</p>
+<p><img src="https://i.sstatic.net/Wiatp.png" alt="Enter image description here" /></p>
+<p>How did they do that?? <a href="https://stackoverflow.com/questions/7559409/disable-developer-tools">One Stack Overflow post claimed it is impossible</a>, but Facebook has proven them wrong.</p>
+<p>Just go to Facebook and open up the developer tools, type one character into the console, and this warning pops up. No matter what you put in, it will not get executed.</p>
+<p>How is this possible?</p>
+<p>They even blocked auto-complete in the console:</p>
+<p><img src="https://i.sstatic.net/j0Zmx.png" alt="Enter image description here" /></p>
+
+<div class="ans acc"><p class="meta"><b>2540 votes</b> · ✔ accepted answer · by Alf · 2014-02-10 · <a href="https://stackoverflow.com/a/21693931">original</a></p><p>I'm a security engineer at Facebook and this is my fault. We're testing this for some users to see if it can slow down some attacks where users are tricked into pasting (malicious) JavaScript code into the browser console.</p>
+
+<p>Just to be clear: trying to block hackers client-side is a <a href="https://stackoverflow.com/questions/7559409/disable-developer-tools">bad idea</a> in general;
+this is to protect against a <a href="https://www.facebook.com/photo.php?v=956977232793" rel="noreferrer">specific social engineering attack</a>.</p>
+
+<p>If you ended up in the test group and are annoyed by this, sorry.
+I tried to make the old opt-out page (now <a href="https://www.facebook.com/selfxss" rel="noreferrer">help page</a>)  as simple as possible while still being scary enough to stop at least <em>some</em> of the victims.</p>
+
+<p>The actual code is pretty similar to <a href="https://stackoverflow.com/a/21692733">@joeldixon66's link</a>; ours is a little more complicated for no good reason.</p>
+
+<p>Chrome wraps all console code in</p>
+
+<pre><code>with ((console &amp;&amp; console._commandLineAPI) || {}) {
+  &lt;code goes here&gt;
+}
+</code></pre>
+
+<p>... so the site redefines <code>console._commandLineAPI</code> to throw:</p>
+
+<pre><code>Object.defineProperty(console, '_commandLineAPI',
+   { get : function() { throw 'Nooo!' } })
+</code></pre>
+
+<p>This is <a href="http://escape.alf.nu/20" rel="noreferrer">not quite enough (try it!)</a>, but that's the
+main trick.</p>
+
+<hr>
+
+<p>Epilogue: The Chrome team decided that defeating the console from user-side JS was a bug and <a href="https://code.google.com/p/chromium/issues/detail?id=349993" rel="noreferrer">fixed the issue</a>, rendering this technique invalid. Afterwards, additional protection was added to <a href="https://code.google.com/p/chromium/issues/detail?id=345205#c21" rel="noreferrer">protect users from self-xss</a>. </p>
+</div>
+<div class="ans"><p class="meta"><b>100 votes</b> · by Salman Arshad · 2014-02-15 · <a href="https://stackoverflow.com/a/21795086">original</a></p><p>I located the Facebook's console buster script using Chrome developer tools. Here is the script with minor changes for readability. I have removed the bits that I could not understand:</p>
+
+<pre><code>Object.defineProperty(window, "console", {
+    value: console,
+    writable: false,
+    configurable: false
+});
+
+var i = 0;
+function showWarningAndThrow() {
+    if (!i) {
+        setTimeout(function () {
+            console.log("%cWarning message", "font: 2em sans-serif; color: yellow; background-color: red;");
+        }, 1);
+        i = 1;
+    }
+    throw "Console is disabled";
+}
+
+var l, n = {
+        set: function (o) {
+            l = o;
+        },
+        get: function () {
+            showWarningAndThrow();
+            return l;
+        }
+    };
+Object.defineProperty(console, "_commandLineAPI", n);
+Object.defineProperty(console, "__commandLineAPI", n);
+</code></pre>
+
+<p>With this, the console auto-complete fails silently while statements typed in console will fail to execute (the exception will be logged).</p>
+
+<p>References:</p>
+
+<ul>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/defineProperty">Object.defineProperty</a></li>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/getOwnPropertyDescriptor">Object.getOwnPropertyDescriptor</a></li>
+<li><a href="https://developers.google.com/chrome-developer-tools/docs/console-api#consolelogobject_object">Chrome's console.log function (for tips on formatting output)</a></li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>49 votes</b> · by Will · 2014-02-10 · <a href="https://stackoverflow.com/a/21692858">original</a></p><p>I couldn't get it to trigger that on any page. A more robust version of this would do it:</p>
+
+<pre><code>window.console.log = function(){
+    console.error('The developer console is temp...');
+    window.console.log = function() {
+        return false;
+    }
+}
+
+console.log('test');
+</code></pre>
+
+<p>To style the output: <a href="https://stackoverflow.com/a/13017382/3189029">Colors in JavaScript console</a></p>
+
+<p><strong>Edit</strong> Thinking <a href="https://stackoverflow.com/a/21692733/282110">@joeldixon66</a> has the right idea: <a href="http://kspace.in/blog/2013/02/22/disable-javascript-execution-from-console/" rel="noreferrer">Disable JavaScript execution from console &laquo;  ::: KSpace :::</a></p>
+</div>
+<div class="ans"><p class="meta"><b>34 votes</b> · by Moritz Roessler · 2014-02-19 · <a href="https://stackoverflow.com/a/21883967">original</a></p><p>Besides redefining <code>console._commandLineAPI</code>,
+there are some other ways to break into InjectedScriptHost on WebKit browsers, to prevent or alter the evaluation of expressions entered into the developer's console.</p>
+
+<p><strong>Edit:</strong></p>
+
+<p>Chrome has fixed this in a past release. <em>- which must have been before February 2015, as I created the gist at that time</em>  </p>
+
+<p>So here's another possibility. This time we hook in, a level above, directly into <code>InjectedScript</code> rather than <code>InjectedScriptHost</code> as opposed to the prior version. </p>
+
+<p>Which is kind of nice, as you can directly monkey patch <code>InjectedScript._evaluateAndWrap</code> instead of having to rely on <code>InjectedScriptHost.evaluate</code> as that gives you more fine-grained control over what should happen. </p>
+
+<p>Another pretty interesting thing is, that we can intercept the internal result when an expression is evaluated and <em>return that</em> to the user instead of the normal behavior. </p>
+
+<p>Here is the code, that does exactly that, return the internal result when a user evaluates something in the console.</p>
+
+<pre><code>var is;
+Object.defineProperty(Object.prototype,"_lastResult",{
+   get:function(){
+       return this._lR;
+   },
+   set:function(v){
+       if (typeof this._commandLineAPIImpl=="object") is=this;
+       this._lR=v;
+   }
+});
+setTimeout(function(){
+   var ev=is._evaluateAndWrap;
+   is._evaluateAndWrap=function(){
+       var res=ev.apply(is,arguments);
+       console.log();
+       if (arguments[2]==="completion") {
+           //This is the path you end up when a user types in the console and autocompletion get's evaluated
+
+           //Chrome expects a wrapped result to be returned from evaluateAndWrap.
+           //You can use `ev` to generate an object yourself.
+           //In case of the autocompletion chrome exptects an wrapped object with the properties that can be autocompleted. e.g.;
+           //{iGetAutoCompleted: true}
+           //You would then go and return that object wrapped, like
+           //return ev.call (is, '', '({test:true})', 'completion', true, false, true);
+           //Would make `test` pop up for every autocompletion.
+           //Note that syntax as well as every Object.prototype property get's added to that list later,
+           //so you won't be able to exclude things like `while` from the autocompletion list,
+           //unless you wou'd find a way to rewrite the getCompletions function.
+           //
+           return res; //Return the autocompletion result. If you want to break that, return nothing or an empty object
+       } else {
+           //This is the path where you end up when a user actually presses enter to evaluate an expression.
+           //In order to return anything as normal evaluation output, you have to return a wrapped object.
+
+           //In this case, we want to return the generated remote object. 
+           //Since this is already a wrapped object it would be converted if we directly return it. Hence,
+           //`return result` would actually replicate the very normal behaviour as the result is converted.
+           //to output what's actually in the remote object, we have to stringify it and `evaluateAndWrap` that object again.`
+           //This is quite interesting;
+           return ev.call (is, null, '(' + JSON.stringify (res) + ')', "console", true, false, true)
+       }
+   };
+},0);
+</code></pre>
+
+<p><em>It's a bit verbose, but I thought I put some comments into it</em></p>
+
+<p>So normally, if a user, for example, evaluates <code>[1,2,3,4]</code> you'd expect the following output:</p>
+
+<p><a href="https://i.sstatic.net/FLAnR.png" rel="noreferrer"><img src="https://i.sstatic.net/FLAnR.png" alt="enter image description here"></a> </p>
+
+<p>After monkeypatching <code>InjectedScript._evaluateAndWrap</code> evaluating the very same expression, gives the following output: </p>
+
+<p><a href="https://i.sstatic.net/1fOfj.png" rel="noreferrer"><img src="https://i.sstatic.net/1fOfj.png" alt="enter image description here"></a></p>
+
+<p>As you see the little-left arrow, indicating output, is still there, but this time we get an object. Where the result of the expression, the array <code>[1,2,3,4]</code> is represented as an object with all its properties described.</p>
+
+<p>I recommend trying to evaluate this and that expression, including those that generate errors. It's quite interesting. </p>
+
+<p>Additionally, take a look at the <code>is</code> <em>- <code>InjectedScriptHost</code> -</em> object. It provides some methods to play with and get a bit of insight into the internals of the inspector. </p>
+
+<p>Of course, you could intercept all that information and still return the original result to the user. </p>
+
+<p>Just replace the return statement in the else path by a <code>console.log (res)</code> following a <code>return res</code>. Then you'd end up with the following. </p>
+
+<p><a href="https://i.sstatic.net/4X4Ep.png" rel="noreferrer"><img src="https://i.sstatic.net/4X4Ep.png" alt="enter image description here"></a> </p>
+
+<p><em>End of Edit</em>  </p>
+
+<hr>
+
+<p>This is the prior version which was fixed by Google. Hence not a possible way anymore.</p>
+
+<p><s>One of it is hooking into <code>Function.prototype.call</code></p>
+
+<p>Chrome evaluates the entered expression by <code>call</code>ing its eval function with <code>InjectedScriptHost</code> as <code>thisArg</code></s></p>
+
+<p><code>var result = evalFunction.call(object, expression);</code></p>
+
+<p>Given this, you can listen for the <code>thisArg</code> of <code>call</code> being <code>evaluate</code> and get a reference to the first argument (<code>InjectedScriptHost</code>)</p>
+
+<pre><code>if (window.URL) {
+    var ish, _call = Function.prototype.call;
+    Function.prototype.call = function () { //Could be wrapped in a setter for _commandLineAPI, to redefine only when the user started typing.
+        if (arguments.length &gt; 0 &amp;&amp; this.name === "evaluate" &amp;&amp; arguments [0].constructor.name === "InjectedScriptHost") { //If thisArg is the evaluate function and the arg0 is the ISH
+            ish = arguments[0];
+            ish.evaluate = function (e) { //Redefine the evaluation behaviour
+                throw new Error ('Rejected evaluation of: \n\'' + e.split ('\n').slice(1,-1).join ("\n") + '\'');
+            };
+            Function.prototype.call = _call; //Reset the Function.prototype.call
+            return _call.apply(this, arguments);  
+        }
+    };
+}
+</code></pre>
+
+<p>You could e.g. throw an error, that the evaluation was rejected.</p>
+
+<p><img src="https://i.sstatic.net/7ARya.png" alt="enter image description here"></p>
+
+<p><sub>
+Here is an <a href="http://jsfiddle.net/Glutamat/jW7jp/show" rel="noreferrer">example</a> where the entered expression gets passed to a CoffeeScript compiler before passing it to the <code>evaluate</code> function.</p>
+
+<p></sub></p>
+</div>
+<div class="ans"><p class="meta"><b>29 votes</b> · by Fizer Khan · 2014-03-05 · <a href="https://stackoverflow.com/a/22216648">original</a></p><p>Netflix also implements this feature</p>
+
+<pre><code>(function() {
+    try {
+        var $_console$$ = console;
+        Object.defineProperty(window, "console", {
+            get: function() {
+                if ($_console$$._commandLineAPI)
+                    throw "Sorry, for security reasons, the script console is deactivated on netflix.com";
+                return $_console$$
+            },
+            set: function($val$$) {
+                $_console$$ = $val$$
+            }
+        })
+    } catch ($ignore$$) {
+    }
+})();
+</code></pre>
+
+<p>They just override <code>console._commandLineAPI</code> to throw security error.</p>
+</div>
+<div class="ans"><p class="meta"><b>27 votes</b> · by Jomar Sevillejo · 2015-11-04 · <a href="https://stackoverflow.com/a/33534889">original</a></p><p>This is actually possible since Facebook was able to do it.
+Well, not the actual web developer tools but the execution of Javascript in console.</p>
+
+<p>See this: <a href="21692646.html">How does Facebook disable the browser&#39;s integrated Developer Tools?</a></p>
+
+<p>This really wont do much though since there are other ways to bypass this type of client-side security.</p>
+
+<p>When you say it is client-side, it happens outside the control of the server, so there is not much you can do about it. If you are asking why Facebook still does this, this is not really for security but to protect normal users that do not know javascript from running code (that they don't know how to read) into the console. This is common for sites that promise auto-liker service or other Facebook functionality bots after you do what they ask you to do, where in most cases, they give you a snip of javascript to run in console.</p>
+
+<p>If you don't have as much users as Facebook, then I don't think there's any need to do what Facebook is doing.</p>
+
+<p>Even if you disable Javascript in console, running javascript via address bar is still possible.</p>
+
+<p><a href="https://i.sstatic.net/pCtTk.png" rel="noreferrer"><img src="https://i.sstatic.net/pCtTk.png" alt="enter image description here"></a></p>
+
+<p><a href="https://i.sstatic.net/QxDLs.png" rel="noreferrer"><img src="https://i.sstatic.net/QxDLs.png" alt="enter image description here"></a></p>
+
+<p>and if the browser disables javascript at address bar, (When you paste code to the address bar in Google Chrome, it deletes the phrase 'javascript:') pasting javascript into one of the links via inspect element is still possible.</p>
+
+<p><strong>Inspect the anchor:</strong></p>
+
+<p><a href="https://i.sstatic.net/VHXyy.png" rel="noreferrer"><img src="https://i.sstatic.net/VHXyy.png" alt="enter image description here"></a></p>
+
+<p><strong>Paste code in href:</strong></p>
+
+<p><a href="https://i.sstatic.net/hwmKo.png" rel="noreferrer"><img src="https://i.sstatic.net/hwmKo.png" alt="enter image description here"></a></p>
+
+<p><a href="https://i.sstatic.net/UTUFH.png" rel="noreferrer"><img src="https://i.sstatic.net/UTUFH.png" alt="enter image description here"></a></p>
+
+<p><a href="https://i.sstatic.net/kwLjP.png" rel="noreferrer"><img src="https://i.sstatic.net/kwLjP.png" alt="enter image description here"></a></p>
+
+<p>Bottom line is server-side validation and security should be first, then do client-side after.</p>
+</div>
+<p class="meta">Showing 6 of 14 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

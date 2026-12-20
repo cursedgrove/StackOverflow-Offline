@@ -1,0 +1,257 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to watch props change with Vue Composition API / Vue 3?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to watch props change with Vue Composition API / Vue 3?</h1>
+<p class="meta"><b>198 votes</b> · asked 2019-12-01 by ux.engineer · <span class="tag">javascript</span><span class="tag">typescript</span><span class="tag">vue.js</span><span class="tag">vuejs3</span><span class="tag">vue-composition-api</span> · <a href="https://stackoverflow.com/questions/59125857/how-to-watch-props-change-with-vue-composition-api-vue-3">original on Stack Overflow</a></p>
+<p>While <a href="https://vue-composition-api-rfc.netlify.com/api.html#watch" rel="noreferrer">Vue Composition API RFC Reference site</a> has many advanced use scenarios with the <code>watch</code> module, there are no examples of <strong>how to watch component props</strong>.</p>
+<p>Neither is it mentioned in <a href="https://vue-composition-api-rfc.netlify.com/#api-introduction" rel="noreferrer">Vue Composition API RFC's main page</a> or <a href="https://github.com/vuejs/composition-api#watch-api" rel="noreferrer">vuejs/composition-api in Github</a>.</p>
+<p>I've created a <a href="https://codesandbox.io/s/how-to-watch-props-with-vue-composition-api-ijno4" rel="noreferrer">Codesandbox</a> to elaborate on this issue.</p>
+<pre class="lang-html prettyprint-override"><code>&lt;template&gt;
+  &lt;div id=&quot;app&quot;&gt;
+    &lt;img width=&quot;25%&quot; src=&quot;./assets/logo.png&quot;&gt;
+    &lt;br&gt;
+    &lt;p&gt;Prop watch demo with select input using v-model:&lt;/p&gt;
+    &lt;PropWatchDemo :selected=&quot;testValue&quot;/&gt;
+  &lt;/div&gt;
+&lt;/template&gt;
+
+&lt;script&gt;
+import { createComponent, onMounted, ref } from &quot;@vue/composition-api&quot;;
+import PropWatchDemo from &quot;./components/PropWatchDemo.vue&quot;;
+
+export default createComponent({
+  name: &quot;App&quot;,
+  components: {
+    PropWatchDemo
+  },
+  setup: (props, context) =&gt; {
+    const testValue = ref(&quot;initial&quot;);
+
+    onMounted(() =&gt; {
+      setTimeout(() =&gt; {
+        console.log(&quot;Changing input prop value after 3s delay&quot;);
+        testValue.value = &quot;changed&quot;;
+        // This value change does not trigger watchers?
+      }, 3000);
+    });
+
+    return {
+      testValue
+    };
+  }
+});
+&lt;/script&gt;
+</code></pre>
+<pre class="lang-html prettyprint-override"><code>&lt;template&gt;
+  &lt;select v-model=&quot;selected&quot;&gt;
+    &lt;option value=&quot;null&quot;&gt;null value&lt;/option&gt;
+    &lt;option value&gt;Empty value&lt;/option&gt;
+  &lt;/select&gt;
+&lt;/template&gt;
+
+&lt;script&gt;
+import { createComponent, watch } from &quot;@vue/composition-api&quot;;
+
+export default createComponent({
+  name: &quot;MyInput&quot;,
+  props: {
+    selected: {
+      type: [String, Number],
+      required: true
+    }
+  },
+  setup(props) {
+    console.log(&quot;Setup props:&quot;, props);
+
+    watch((first, second) =&gt; {
+      console.log(&quot;Watch function called with args:&quot;, first, second);
+      // First arg function registerCleanup, second is undefined
+    });
+
+    // watch(props, (first, second) =&gt; {
+    //   console.log(&quot;Watch props function called with args:&quot;, first, second);
+    //   // Logs error:
+    //   // Failed watching path: &quot;[object Object]&quot; Watcher only accepts simple
+    //   // dot-delimited paths. For full control, use a function instead.
+    // })
+
+    watch(props.selected, (first, second) =&gt; {
+      console.log(
+        &quot;Watch props.selected function called with args:&quot;,
+        first,
+        second
+      );
+      // Both props are undefined so it's just a bare callback func to be run
+    });
+
+    return {};
+  }
+});
+&lt;/script&gt;
+</code></pre>
+<p>Although my question and code example were initially with JavaScript, I'm using TypeScript. Tony Tom's first answer although working, led to a type error. Which was solved by Michal Levý's answer. So I've tagged this question with <code>typescript</code> afterward.</p>
+<p>Here is my polished yet barebones version of the reactive wirings for this custom select component, on top of <code>&lt;b-form-select&gt;</code> from <code>bootstrap-vue</code> <em>(otherwise agnostic-implementation but this underlying component does emit @input and @change events both, based on whether the change was made programmatically or by user interaction)</em>.</p>
+<pre class="lang-html prettyprint-override"><code>&lt;template&gt;
+  &lt;b-form-select
+    v-model=&quot;selected&quot;
+    :options=&quot;{}&quot;
+    @input=&quot;handleSelection('input', $event)&quot;
+    @change=&quot;handleSelection('change', $event)&quot;
+  /&gt;
+&lt;/template&gt;
+
+&lt;script lang=&quot;ts&quot;&gt;
+import {
+  createComponent, SetupContext, Ref, ref, watch, computed,
+} from '@vue/composition-api';
+
+interface Props {
+  value?: string | number | boolean;
+}
+
+export default createComponent({
+  name: 'CustomSelect',
+  props: {
+    value: {
+      type: [String, Number, Boolean],
+      required: false, // Accepts null and undefined as well
+    },
+  },
+  setup(props: Props, context: SetupContext) {
+    // Create a Ref from prop, as two-way binding is allowed only with sync -modifier,
+    // with passing prop in parent and explicitly emitting update event on child:
+    // Ref: https://v2.vuejs.org/v2/guide/components-custom-events.html#sync-Modifier
+    // Ref: https://medium.com/@jithilmt/vue-js-2-two-way-data-binding-in-parent-and-child-components-1cd271c501ba
+    const selected: Ref&lt;Props['value']&gt; = ref(props.value);
+
+    const handleSelection = function emitUpdate(type: 'input' | 'change', value: Props['value']) {
+      // For sync -modifier where 'value' is the prop name
+      context.emit('update:value', value);
+      // For @input and/or @change event propagation
+      // @input emitted by the select component when value changed &lt;programmatically&gt;
+      // @change AND @input both emitted on &lt;user interaction&gt;
+      context.emit(type, value);
+    };
+
+    // Watch prop value change and assign to value 'selected' Ref
+    watch(() =&gt; props.value, (newValue: Props['value']) =&gt; {
+      selected.value = newValue;
+    });
+
+    return {
+      selected,
+      handleSelection,
+    };
+  },
+});
+&lt;/script&gt;
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>261 votes</b> · ✔ accepted answer · by Michal Šindelář · 2019-12-01 · <a href="https://stackoverflow.com/a/59127059">original</a></p><p>If you take a look at <code>watch</code> typings <a href="https://vuejs.org/api/reactivity-core.html#watch" rel="nofollow noreferrer">here</a> it makes it clear the first argument of <code>watch</code> could be an <code>array</code>, <code>function</code> or <code>Ref&lt;T&gt;</code></p>
+<p><code>props</code> passed to the <code>setup</code> function are a reactive object (likely by <a href="https://vuejs.org/api/reactivity-core.html#reactive" rel="nofollow noreferrer"><code>readonly(reactive())</code></a>, it's properties are getters. So what you are doing is passing the value of the getter as the 1st argument of <code>watch</code>, string &quot;initial&quot; in this case. Because Vue 2 <code>$watch</code> <a href="https://v2.vuejs.org/v2/api/#vm-watch" rel="nofollow noreferrer">API</a> is used under the hood (and same function <a href="https://vuejs.org/api/component-instance.html#watch" rel="nofollow noreferrer">exists</a> in Vue 3), you are effectively trying to watch non-existent property with name &quot;initial&quot; on your component instance.</p>
+<p>Your callback was only called once. The reason it was called at least once is because the new <code>watch</code> API is behaving like the current <code>$watch</code> with the <code>immediate</code> option (<strong>UPDATE 03/03/2021</strong> - this was later changed and in release version of Vue 3, <code>watch</code> is lazy same way as it was in Vue 2)</p>
+<p>So by accident you are doing the same thing Tony Tom suggested but with the wrong value. In both cases, it is not valid code when you are using TypeScript.</p>
+<p>You can do this instead:</p>
+<pre class="lang-js prettyprint-override"><code>watch(() =&gt; props.selected, (first, second) =&gt; {
+  console.log(
+    &quot;Watch props.selected function called with args:&quot;,
+    first,
+    second
+  );
+});
+</code></pre>
+<p>Here the 1st function is executed immediately by Vue to collect dependencies (to know what should trigger the callback) and 2nd function is the callback itself.</p>
+<p>Other way would be to convert props object using <code>toRefs</code> so it's properties would be of type <code>Ref&lt;T&gt;</code> and you can pass them as the first argument of <code>watch</code>.</p>
+<p>However, most of the time watching props is not needed. Simply use <code>props.xxx</code> directly in your template (or <code>setup</code>) and let Vue do the rest.</p>
+</div>
+<div class="ans"><p class="meta"><b>87 votes</b> · by Syam Pillai · 2020-02-22 · <a href="https://stackoverflow.com/a/60355847">original</a></p><p>I just wanted to add some more details to the answer above. As Michal mentioned, the <code>props</code> coming is an object and is reactive as a whole. But, each key in the props object is not reactive on its own.</p>
+<p>We need to adjust the <code>watch</code> signature for a value in the <code>reactive</code> object compared to a <code>ref</code> value</p>
+<pre><code>// watching value of a reactive object (watching a getter)
+
+watch(() =&gt; props.selected, (selection, prevSelection) =&gt; { 
+   /* ... */ 
+})
+</code></pre>
+<p><em><em>Note:</em></em> See comment from Michal Levý below before using this potentially erroneous code:</p>
+<pre><code>// directly watching a value
+
+const selected = ref(someValue)
+
+watch(selected, (selection, prevSelection) =&gt; { 
+   /* ... */ 
+})
+
+</code></pre>
+<p>Just some more info even though it's not the mentioned case in the question:
+If we want to watch on multiple properties, one can pass an array instead of a single reference</p>
+<pre><code>// Watching Multiple Sources
+
+watch([ref1, ref2, ...], ([refVal1, refVal2, ...],[prevRef1, prevRef2, ...]) =&gt; { 
+   /* ... */ 
+})
+
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>31 votes</b> · by Robert · 2020-05-02 · <a href="https://stackoverflow.com/a/61562323">original</a></p><p>This does not address the question of how to "watch" properties.  But if you want to know how to make props responsive with Vue's Composition API, then read on.  In most cases you shouldn't have to write a bunch of code to "watch" things (unless you're creating side effects after changes).</p>
+
+<p>The secret is this:  Component <code>props</code> IS reactive.  As soon as you access a particular prop, it is NOT reactive. This process of dividing out or accessing a part of an object is referred to as "destructuring".  In the new Composition API you need to get used to thinking about this all the time--it's a key part of the decision to use <code>reactive()</code> vs <code>ref()</code>.  </p>
+
+<p>So what I'm suggesting (code below) is that you take the property you need and make it a <code>ref</code> if you want to preserve reactivity:</p>
+
+<pre><code>export default defineComponent({
+  name: 'MyAwesomestComponent',
+  props: {
+    title: {
+      type: String,
+      required: true,
+    },
+    todos: {
+      type: Array as PropType&lt;Todo[]&gt;,
+      default: () =&gt; [],
+    },
+    ...
+  },
+  setup(props){ // this is important--pass the root props object in!!!
+    ...
+    // Now I need a reactive reference to my "todos" array...
+    var todoRef = toRefs(props).todos
+    ...
+    // I can pass todoRef anywhere, with reactivity intact--changes from parents will flow automatically.
+    // To access the "raw" value again:
+    todoRef.value
+    // Soon we'll have "unref" or "toRaw" or some official way to unwrap a ref object
+    // But for now you can just access the magical ".value" attribute
+  }
+}
+</code></pre>
+
+<p>I sure hope the Vue wizards can figure out how to make this easier... but as far as I know this is the type of code we'll have to write with the Composition API.</p>
+
+<p>Here is a <a href="https://composition-api.vuejs.org/api.html#setup" rel="noreferrer">link to the official documentation</a>, where they caution you directly against destructuring props.</p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by JackChouMine · 2024-01-25 · <a href="https://stackoverflow.com/a/77884533">original</a></p><p>watch <code>string</code>、<code>number</code> and <code>boolea</code> props, use arrow function：</p>
+<pre class="lang-js prettyprint-override"><code>watch(() =&gt; props.primitiveType,(val,oldVal)=&gt;{})      
+</code></pre>
+<p>watch <code>obj</code>and <code>array</code>, use arrow function and deep:</p>
+<pre class="lang-js prettyprint-override"><code>watch(() =&gt; props.complexType,(val,oldVal)=&gt;{},{deep:true})
+</code></pre>
+<p>or</p>
+<pre class="lang-js prettyprint-override"><code>watch(props.complexType,(val,oldVal)=&gt;{}) // is ok as well
+</code></pre>
+<p><a href="https://vuejs.org/guide/essentials/watchers.html#deep-watchers" rel="nofollow noreferrer">more info in vue docs</a></p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by renzivan · 2022-08-12 · <a href="https://stackoverflow.com/a/73341669">original</a></p><p>In my case I solved it using <code>key</code></p>
+<pre><code>&lt;MessageEdit :key=&quot;message&quot; :message=&quot;message&quot; /&gt;
+</code></pre>
+<p>Maybe on your case would look something like this</p>
+<pre><code>&lt;PropWatchDemo :key=&quot;testValue&quot; :selected=&quot;testValue&quot;/&gt;
+</code></pre>
+<p>But I don't have any idea of its pros and cons versus <code>watch</code></p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Paweł Święcicki · 2023-07-13 · <a href="https://stackoverflow.com/a/76680106">original</a></p><p>Try this one - works for me:</p>
+<pre><code>const currentList = computed(() =&gt; props.items)
+watch(currentList, (newValue, oldValue) =&gt; {
+  console.log(newValue,oldValue)
+})
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 9 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

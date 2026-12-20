@@ -1,0 +1,286 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CSS variables with fallback for older browsers</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/colors-fonts-and-dark-mode.html">Colors, fonts and dark mode</a> · <a href="../css.html">CSS</a></p>
+<h1>CSS variables with fallback for older browsers</h1>
+<p class="meta"><b>22 votes</b> · asked 2017-05-30 by Ced · <span class="tag">css</span><span class="tag">sass</span><span class="tag">css-variables</span> · <a href="https://stackoverflow.com/questions/44271920/css-variables-with-fallback-for-older-browsers">original on Stack Overflow</a></p>
+<p>TL;DR: How can you use SCSS to have CSS variables with a fallback for older browsers.</p>
+
+<p>I'm trying to make sense of this <a href="https://codepen.io/jakealbaugh/post/css4-variables-with-fallbacks-using-sass" rel="noreferrer">article</a>. In my opinion, you have to already be an advanced SASS user to understand it, which I'm not. To make matters worse, it's the only article I found on the subject.</p>
+
+<p>Here is what I'm trying to achieve:</p>
+
+<p>My <strong>scss</strong> should be along the lines of :</p>
+
+<pre><code>body {
+  @include v(background-color, primary)
+}
+</code></pre>
+
+<p>then the processed <strong>CSS</strong> should be</p>
+
+<pre><code>body{
+   background: yellow; /* Yellow being defined above as the primary color */
+   background: var(--color-primary);
+}
+</code></pre>
+
+<p>By playing around a bit, I can already get the value of the CSS variable like so:</p>
+
+<pre><code>$colors: (
+  primary: yellow,
+);
+
+:root {
+  @each $name, $color in $colors {
+    --color-#{$name}: $color;
+  }
+}
+
+@mixin background-color($color_) {
+  background: var(--color-#{$color_});
+}
+</code></pre>
+
+<p>To use it:</p>
+
+<pre><code>body{
+  @include background-color(primary);
+}
+</code></pre>
+
+<p>Which will result in this:</p>
+
+<pre><code>body {
+    background: var(--color-primary);
+    /* But the fallback is missing :(, I tried  things with the map-get but it's really eluding me... */
+}
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>34 votes</b> · ✔ accepted answer · by rdhainaut · 2018-02-10 · <a href="https://stackoverflow.com/a/48719262">original</a></p><p>If you're using Sass, you can automate fallbacks through a Sass mixin. Create a map of your CSS variable names and their values, and then you can look up those values in a mixin that outputs the fallback style and the preferred one</p>
+
+<pre><code>$vars: (
+  primary: yellow,
+);
+
+:root {
+  --primary: map-get($vars, primary);
+}
+
+@mixin var($property, $varName) {
+  #{$property}: map-get($vars, $varName);
+  #{$property}: var(--#{$varName});
+}
+</code></pre>
+
+<p>The above mixin is used like so:</p>
+
+<pre><code>body {
+  @include var(background-color, primary);
+}
+</code></pre>
+
+<p>and outputs the following CSS:</p>
+
+<pre><code>:root {
+  --primary: yellow;
+}
+
+body {
+  background-color: yellow;
+  background-color: var(--primary);
+}
+</code></pre>
+
+<p>Et voilà :)</p>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by Ced · 2017-05-30 · <a href="https://stackoverflow.com/a/44273581">original</a></p><p><strong>Update:</strong> <a href="https://github.com/postcss/postcss-custom-properties" rel="noreferrer">Postcss Custom properties</a> can do fallback and is way easier than the below code</p>
+
+<p><strong>step 1: declare scss variables</strong> </p>
+
+<p>So first of all we want to put some variables in a <code>$map</code>, I'll go with color variables:</p>
+
+<pre><code>$colors: (
+  primary: #FFBB00,
+  secondary: #0969A2
+);
+</code></pre>
+
+<p><strong>step 2: automate css 4 var generation</strong> </p>
+
+<pre><code>// ripped CSS4 vars out of color map
+:root {
+  // each item in color map
+  @each $key, $value in $colors {
+    --colors-#{$key}: $value;
+  }
+}
+</code></pre>
+
+<p>What happens in root is : for each key and value in the colors <em>map</em>, we print the followng :</p>
+
+<pre><code>--colors-#{$key}: $value;
+</code></pre>
+
+<p>Which corresponds to css variable declarations. I believe the weird bit with <code>#{}</code> around the key is to not have spaces around the value.
+Thus the result is:</p>
+
+<pre><code>--colors-primary: #FFBB00,
+--colors-secondary: #0969A2
+</code></pre>
+
+<p>Note that the prefix (<code>--colors-</code>) is the same name as the scss color map above it. The why will become clear in last step.</p>
+
+<hr>
+
+<p><strong>step 3: Plenty of maps !</strong></p>
+
+<pre><code>$props: (
+  background-color: $colors
+);
+
+$map-maps: (
+  background-color: colors
+);
+</code></pre>
+
+<p>Here we add the map <code>$props</code> which maps a css property to the map containing the values. <code>background-color</code> will hold color, so the correct map is <code>$colors</code>.</p>
+
+<p><code>map-maps</code> is a copy of props where instead of the map we have the name of said map. (this is relative to the note in step 2).</p>
+
+<p><strong>Step 4 : let's make it work !</strong></p>
+
+<pre><code>@mixin v($prop, $var) {
+  // get the map from map name
+  $map: map-get($props, $prop);
+  // fallback value, grab the variable's value from the map
+  $var-fall: map-get($map, $var);
+  // our css4 variable output
+  $var-output: var(--#{$map}-#{$var});    
+  #{$prop}: $var-fall;
+  // css4 variable output
+  #{$prop}: $var-output;
+}
+
+body{
+  @include v(background-color, primary);
+}
+</code></pre>
+
+<p>I simplified the code in the article quite a bit, it still works, for this example at least, the code in the article takes more into account.</p>
+
+<p>Anyhow, here is what happens.</p>
+
+<p>First, we call the mixin with:</p>
+
+<pre><code>  @include v(background-color, primary);
+</code></pre>
+
+<p>Then upon entering,</p>
+
+<pre><code> $map: map-get($props, $prop); // map-get($props, background-color)
+</code></pre>
+
+<p>we have a variable called <code>$map</code> to which we assign the value that is inside the <code>$props</code> map at the key <code>background-color</code> which happen to be the <code>$colors</code> map. It's a bit of a maze but it's not that complicated once you resolve it.</p>
+
+<p>Then for the fallback:</p>
+
+<pre><code> $var-fall: map-get($map, $var);
+</code></pre>
+
+<p>This simply gets the value of the map we just got (which is <code>$colors</code>) at the <code>$var</code> key (which happens to be primary). Thus the result is <code>#FFBB00</code>.</p>
+
+<p>For the css var</p>
+
+<pre><code>  $map-name: map-get($map-maps, $prop);
+  $var-output: var(--#{$map-name}-#{$var});
+</code></pre>
+
+<p>we recreate what we did to generate the var in the <code>@each</code> loop</p>
+
+<hr>
+
+<p>Whole code would be :</p>
+
+<pre><code>$colors: (
+  primary: #FFBB00,
+  secondary: #0969A2
+);
+
+// ripped CSS4 vars out of color map
+:root {
+  // each item in color map
+  @each $name, $color in $colors {
+    --colors-#{$name}: $color;
+  }
+}
+
+
+
+$props: (
+  background-color: $colors,
+  color:            $colors
+);
+
+$map-maps: (
+  background-color: colors
+);
+
+
+
+@mixin v($prop, $var) {
+  // get the map from map name
+  $map: map-get($props, $prop);
+  // fallback value, grab the variable's value from the map
+  $var-fall: map-get($map, $var);
+  // our css4 variable output
+
+  $map-name: map-get($map-maps, $prop);
+  $var-output: var(--#{$map-name}-#{$var});
+
+  #{$prop}: $var-fall;
+  // css4 variable output
+  #{$prop}: $var-output;
+}
+
+body{
+  @include v(background-color, primary);
+}
+</code></pre>
+
+<hr>
+
+<p>Now this is a simplification of what is done in the article.  You should check it out to have code a bit more robust.</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by karthick · 2017-05-30 · <a href="https://stackoverflow.com/a/44272992">original</a></p><p>I assume you are aware of the reason why it didn't show the fallback. But since it's an answer I will explain the reasons</p>
+
+<p>The current mixin block has only one background property which makes the sass compiler to generate only one property. I don't think sass can identify whether 'var' is supported in browser or not. So, we have to explicitly specify if we need the fallback.</p>
+
+<p>Since you already have the map all you need is to get the value by giving the key 'primary'</p>
+
+<pre><code> @mixin background-color($color_) {
+      background: var(--color-#{$color_});  
+      background: map-get($colors, primary);
+    }
+</code></pre>
+
+<p>This will add the background: yellow to the body class always. Alternatively if you want to control the addition of the fallback based on condition. You can do like this</p>
+
+<pre><code>@mixin background-color($color_, $showFall) {
+  background: var(--color-#{$color_});  
+  @if $showFall {
+    background: map-get($colors, primary);
+  }
+}
+</code></pre>
+
+<p>and call like this</p>
+
+<pre><code>body{
+  @include background-color(primary, true);
+}
+</code></pre>
+
+<p>Code pen for the same
+<a href="https://codepen.io/srajagop/pen/xdovON" rel="nofollow noreferrer">https://codepen.io/srajagop/pen/xdovON</a></p>
+
+<p>Note: I am writing the answer under the assumption that you want only the background-color to work and not all the other properties like mentioned in that post. For that you need to create a proper data structure</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,96 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PublicKeyCredential: signalUnknownCredential() static method</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="publickeycredential/signalunknowncredential_static"><main><h1>PublicKeyCredential: signalUnknownCredential() static method</h1><p class="meta"><b>Needs a secure page:</b> works on <code>https://</code> sites and on <code>localhost</code>.</p>
+<p>The <strong><code>signalUnknownCredential()</code></strong> static method of the <a href="../index.html"><code>PublicKeyCredential</code></a> interface signals to the authenticator that a <a href="../../publickeycredentialrequestoptions/index.html#id">credential ID</a> was not recognized by the <a href="https://en.wikipedia.org/wiki/Relying_party">relying party</a> (RP) server.</p>
+<p>This allows the authenticator to remove credentials that are not allowed by the RP, such as those for deleted accounts, or accounts that were created and stored on the authenticator but not properly updated on the server. Generally the method is called after sign in fails because the account details were not available to the RP. It can be used even when the current user is not authenticated because it does not expose sensitive information.</p>
+<h2 id="syntax">Syntax</h2>
+<pre><code class="language-js-nolint">signalUnknownCredential(options)
+</code></pre>
+<h3 id="parameters">Parameters</h3>
+<ul>
+<li><code>options</code>
+<ul>
+<li class="def">An object representing the unrecognized credential, which contains the following properties:
+<ul>
+<li><code>credentialId</code>
+<ul>
+<li class="def">A base64url-encoded string representing the <a href="../../publickeycredentialrequestoptions/index.html#id"><code>id</code> of the credential</a> that was unrecognized.</li>
+</ul>
+</li>
+<li><code>rpId</code>
+<ul>
+<li class="def">A string representing the <a href="../../publickeycredentialcreationoptions/index.html#id_2"><code>id</code> of the RP</a> that sent the signal.</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<h3 id="return_value">Return value</h3>
+<p>A <a href="../../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a> that resolves to <a href="../../../javascript/reference/global_objects/undefined/index.html"><code>undefined</code></a>.</p>
+<h3 id="exceptions">Exceptions</h3>
+<p>The promise rejects with the following exceptions:</p>
+<ul>
+<li><code>SecurityError</code> <a href="../../domexception/index.html"><code>DOMException</code></a>
+<ul>
+<li class="def">The RP domain is not valid.</li>
+</ul>
+</li>
+<li><a href="../../../javascript/reference/global_objects/typeerror/index.html"><code>TypeError</code></a>
+<ul>
+<li class="def">The <code>credentialId</code> is not a valid base64url-encoded string.</li>
+</ul>
+</li>
+</ul>
+<h2 id="description">Description</h2>
+<p>It is possible for the information stored in a user's authenticator about a <a href="../../web_authentication_api/index.html#discoverable_and_non-discoverable_credentials">discoverable credential</a> (for example, a <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Authentication/Passkeys">passkey</a>) to go out sync with the server. This usually occurs when the user deletes a credential from the RP web app without updating the authenticator.</p>
+<p>When a user attempts to log in using discoverable credentials, they are presented with a set of credentials from the authenticator to choose from, and the selected credential is returned to the RP web app to log in with. If the user selects a credential that has been deleted from the RP server, it won't be recognized, and the login will fail. This is a confusing experience for users, who expect to only be offered credentials that should succeed.</p>
+<p>To mitigate this issue, <code>signalUnknownCredential()</code> should be called on the RP web app each time a discoverable credential-based sign-in fails, to inform the authenticator that the credential ID was not recognized.</p>
+<p>It is up to the authenticator how to handle this information, but the expectation is that it will delete the relevant credential so that there is no mismatch in the data stored on the authenticator and relying party.</p>
+<p>In addition, <code>signalUnknownCredential()</code> might also be called if a web app is able to create a discoverable credential on the authenticator but is, for any reason, unable to upload the credential information to the server.</p>
+<p><code>signalUnknownCredential()</code> can be called even when the current user is not authenticated because it does not expose sensitive information.</p>
+<h2 id="examples">Examples</h2>
+<h3 id="signaling_an_unknown_credential">Signaling an unknown credential</h3>
+<p>In this example, a login attempt is made using discoverable credentials via a <a href="../../credentialscontainer/get/index.html"><code>get()</code></a> call. The credential is returned successfully, and the credential ID and payload are stored in constants.</p>
+<p>The payload is sent to the RP server via a <a href="../../window/fetch/index.html"><code>fetch()</code></a> request to log the user in, but the request fails with a <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/404"><code>404</code></a> response because the RP doesn't recognize that user (for example because that credential was previously deleted from the RP).</p>
+<p>As a result of this, we invoke the <code>signalUnknownCredential()</code> method, passing it the <code>rpId</code> and credential ID, to inform the authenticator that the credential is unknown to the RP. The authenticator should then delete the credential so it does not cause the same problem again.</p>
+<pre><code class="language-js">const credential = await navigator.credentials.get({
+  challenge: new Uint8Array([139, 66, 181, 87, 7, 203 /* … */]),
+  rpId: &quot;example.com&quot;,
+  allowCredentials: [],
+  // Empty allowCredentials list means only discoverable
+  // credentials are presented to the user
+});
+
+// Retrieve base64url-encoded credential ID,
+// such as &quot;vI0qOggiE3OT01ZRWBYz5l4MEgU0c7PmAA&quot;
+const credID = credential.id;
+// Retrieve payload to send to the RP server
+const payload = credential.toJSON();
+
+const result = await fetch(&quot;/login&quot;, {
+  // fetch() options, will include the payload in the request body
+});
+
+// Detect authentication failure due to lack of the credential
+if (result.status === 404) {
+  if (PublicKeyCredential.signalUnknownCredential) {
+    await PublicKeyCredential.signalUnknownCredential({
+      rpId: &quot;example.com&quot;,
+      credentialId: credID,
+    });
+  } else {
+    // Encourage the user to delete the credential from the authenticator
+  }
+}
+</code></pre>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://w3c.github.io/webauthn/#dom-publickeycredential-signalunknowncredential">w3c.github.io/webauthn/#dom-publickeycredential-signalunknowncredential</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>signalUnknownCredential()</code> static method</th><td class="yes">✔ Since 132</td><td class="yes">✔ Since 132</td><td class="no">✘ No</td><td class="yes">✔ Since 26</td><td class="yes">✔ Since 132</td><td class="yes">✔ Since 26</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../signalallacceptedcredentials_static/index.html"><code>PublicKeyCredential.signalAllAcceptedCredentials()</code></a></li>
+<li><a href="../signalcurrentuserdetails_static/index.html"><code>PublicKeyCredential.signalCurrentUserDetails()</code></a></li>
+<li><a href="https://developer.chrome.com/docs/identity/webauthn-signal-api">Keep passkeys consistent with credentials on your server with the Signal API</a> on developer.chrome.com (2024)</li>
+</ul>
+<hr><p class="meta">“PublicKeyCredential: signalUnknownCredential() static method” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/PublicKeyCredential/signalUnknownCredential_static/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/PublicKeyCredential/signalUnknownCredential_static">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

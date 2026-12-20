@@ -1,0 +1,262 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>What&#x27;s a good way to extend Error in JavaScript?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>What&#x27;s a good way to extend Error in JavaScript?</h1>
+<p class="meta"><b>543 votes</b> · asked 2009-09-04 by Josh Gibson · <span class="tag">javascript</span><span class="tag">exception</span><span class="tag">error-handling</span> · <a href="https://stackoverflow.com/questions/1382107/whats-a-good-way-to-extend-error-in-javascript">original on Stack Overflow</a></p>
+<p>I want to throw some things in my JS code and I want them to be instanceof Error, but I also want to have them be something else.</p>
+
+<p>In Python, typically, one would subclass Exception.  </p>
+
+<p>What's the appropriate thing to do in JS?</p>
+
+<div class="ans"><p class="meta"><b>339 votes</b> · by Mohsen · 2015-09-23 · <a href="https://stackoverflow.com/a/32750746">original</a></p><p>In ES6:</p>
+
+<pre><code>class MyError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'MyError';
+  }
+}
+</code></pre>
+
+<p><a href="http://azimi.me/2015/09/23/high-custom-error-class-es6.html">source</a></p>
+</div>
+<div class="ans"><p class="meta"><b>263 votes</b> · by Tero · 2011-03-09 · <a href="https://stackoverflow.com/a/5251506">original</a></p><p>The only standard field Error object has is the <code>message</code> property. (See <a href="https://developer.mozilla.org/en/JavaScript/Reference/Global_Objects/Error" rel="noreferrer">MDN</a>, or EcmaScript Language Specification, section 15.11) <strong><em>Everything else is platform specific.</em></strong></p>
+
+<p>Mosts environments set the <code>stack</code> property, but <code>fileName</code> and <code>lineNumber</code> are practically useless to be used in inheritance.</p>
+
+<p>So, the minimalistic approach is:</p>
+
+<pre><code>function MyError(message) {
+    this.name = 'MyError';
+    this.message = message;
+    this.stack = (new Error()).stack;
+}
+MyError.prototype = new Error;  // &lt;-- remove this if you do not 
+                                //     want MyError to be instanceof Error
+</code></pre>
+
+<p>You could sniff the stack, unshift unwanted elements from it and extract information like fileName and lineNumber, but doing so requires information about the platform JavaScript is currently running upon. Most cases that is unnecessary -- and you can do it in post-mortem if you really want.</p>
+
+<p><em>Safari</em> is a notable exception. There is no <code>stack</code> property, but the <code>throw</code> keyword sets <code>sourceURL</code> and <code>line</code> properties of the object that is being thrown. Those things are guaranteed to be correct.</p>
+
+<p>Test cases I used can be found here: <a href="http://pastebin.com/aRpPr5Sd" rel="noreferrer">JavaScript self-made Error object comparison</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>88 votes</b> · by JBE · 2017-04-24 · <a href="https://stackoverflow.com/a/43595019">original</a></p><p><strong>In short:</strong></p>
+
+<ul>
+<li><p>If you are using ES6 <strong>without transpilers</strong>:</p>
+
+<pre><code>class CustomError extends Error { /* ... */}
+</code></pre></li>
+<li><p>If you are using <strong>Babel transpiler</strong>:</p></li>
+</ul>
+
+<p>Option 1: use <a href="https://github.com/loganfsmyth/babel-plugin-transform-builtin-extend" rel="noreferrer">babel-plugin-transform-builtin-extend</a></p>
+
+<p>Option 2: do it yourself (inspired from that same library)</p>
+
+<pre><code>    function CustomError(...args) {
+      const instance = Reflect.construct(Error, args);
+      Reflect.setPrototypeOf(instance, Reflect.getPrototypeOf(this));
+      return instance;
+    }
+    CustomError.prototype = Object.create(Error.prototype, {
+      constructor: {
+        value: Error,
+        enumerable: false,
+        writable: true,
+        configurable: true
+      }
+    });
+    Reflect.setPrototypeOf(CustomError, Error);
+</code></pre>
+
+<ul>
+<li><p>If you are using <strong>pure ES5</strong>:</p>
+
+<pre><code>function CustomError(message, fileName, lineNumber) {
+  var instance = new Error(message, fileName, lineNumber);
+  Object.setPrototypeOf(instance, Object.getPrototypeOf(this));
+  return instance;
+}
+CustomError.prototype = Object.create(Error.prototype, {
+  constructor: {
+    value: Error,
+    enumerable: false,
+    writable: true,
+    configurable: true
+  }
+});
+if (Object.setPrototypeOf){
+    Object.setPrototypeOf(CustomError, Error);
+} else {
+    CustomError.__proto__ = Error;
+}
+</code></pre></li>
+<li><p>Alternative: use <a href="https://github.com/WebReflection/classtrophobic/" rel="noreferrer">Classtrophobic</a> framework</p></li>
+</ul>
+
+<p><strong>Explanation:</strong></p>
+
+<p><em>Why extending the Error class using ES6 and Babel is a problem?</em></p>
+
+<p>Because an instance of CustomError is not anymore recognized as such.</p>
+
+<pre><code>class CustomError extends Error {}
+console.log(new CustomError('test') instanceof Error);// true
+console.log(new CustomError('test') instanceof CustomError);// false
+</code></pre>
+
+<p>In fact, from the official documentation of Babel, you <a href="http://babeljs.io/docs/usage/caveats/#classes" rel="noreferrer">cannot extend any built-in JavaScript classes</a> such as <code>Date</code>, <code>Array</code>, <code>DOM</code> or <code>Error</code>.</p>
+
+<p>The issue is described here:</p>
+
+<ul>
+<li><a href="https://github.com/babel/babel/issues/4480" rel="noreferrer">Native extends breaks HTMLELement, Array, and others</a></li>
+<li><a href="https://github.com/babel/babel/issues/5496" rel="noreferrer">an object of The class which is extends by base type like Array,Number,Object,String or Error is not instanceof this class</a></li>
+</ul>
+
+<p><em>What about the other SO answers?</em></p>
+
+<p>All the given answers fix the <code>instanceof</code> issue but you lose the regular error <code>console.log</code>:</p>
+
+<pre><code>console.log(new CustomError('test'));
+// output:
+// CustomError {name: "MyError", message: "test", stack: "Error↵    at CustomError (&lt;anonymous&gt;:4:19)↵    at &lt;anonymous&gt;:1:5"}
+</code></pre>
+
+<p>Whereas using the method mentioned above, not only you fix the <code>instanceof</code> issue but you also keep the regular error <code>console.log</code>:</p>
+
+<pre><code>console.log(new CustomError('test'));
+// output:
+// Error: test
+//     at CustomError (&lt;anonymous&gt;:2:32)
+//     at &lt;anonymous&gt;:1:5
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>50 votes</b> · by 700 Software · 2011-12-10 · <a href="https://stackoverflow.com/a/8460753">original</a></p><p><strong>Edit:</strong> Please read comments. It turns out this only works well in V8 (Chrome / Node.JS) My intent was to provide a cross-browser solution, which would work in all browsers, and provide stack trace where support is there.</p>
+
+<p><strong>Edit:</strong> I made this Community Wiki to allow for more editing.</p>
+
+<p>Solution for V8 (Chrome / Node.JS), works in Firefox, and can be modified to function mostly correctly in IE. (see end of post)</p>
+
+<pre><code>function UserError(message) {
+  this.constructor.prototype.__proto__ = Error.prototype // Make this an instanceof Error.
+  Error.call(this) // Does not seem necessary. Perhaps remove this line?
+  Error.captureStackTrace(this, this.constructor) // Creates the this.stack getter
+  this.name = this.constructor.name; // Used to cause messages like "UserError: message" instead of the default "Error: message"
+  this.message = message; // Used to set the message
+}
+</code></pre>
+
+<p><a href="http://jayyy0v.wordpress.com/2011/12/08/creating-custom-error-extending-error-type-in-node-js/" rel="noreferrer">Original post on "Show me the code !"</a></p>
+
+<p>Short version:</p>
+
+<pre><code>function UserError(message) {
+  this.constructor.prototype.__proto__ = Error.prototype
+  Error.captureStackTrace(this, this.constructor)
+  this.name = this.constructor.name
+  this.message = message
+}
+</code></pre>
+
+<p>I keep <code>this.constructor.prototype.__proto__ = Error.prototype</code> inside the function to keep all the code together. But you can also replace <code>this.constructor</code> with <code>UserError</code> and that allows you to move the code to outside the function, so it only gets called once.</p>
+
+<p>If you go that route, make sure you call that line <em>before</em> the first time you throw <code>UserError</code>.</p>
+
+<p>That caveat does not apply the function, because functions are created first, no matter the order. Thus, you can move the function to the end of the file, without a problem.</p>
+
+<p><strong>Browser Compatibility</strong></p>
+
+<p>Works in Firefox and Chrome (and Node.JS) and fills all promises.</p>
+
+<p>Internet Explorer fails in the following</p>
+
+<ul>
+<li><p>Errors do not have <code>err.stack</code> to begin with, so "it's not my fault".</p></li>
+<li><p><code>Error.captureStackTrace(this, this.constructor)</code> does not exist so you need to do something else like</p>
+
+<pre><code>if(Error.captureStackTrace) // AKA if not IE
+    Error.captureStackTrace(this, this.constructor)
+</code></pre></li>
+<li><p><code>toString</code> ceases to exist when you subclass <code>Error</code>. So you also need to add.</p>
+
+<pre><code>else
+    this.toString = function () { return this.name + ': ' + this.message }
+</code></pre></li>
+<li><p>IE will not consider <code>UserError</code> to be an <code>instanceof Error</code> unless you run the following some time before you <code>throw UserError</code></p>
+
+<pre><code>UserError.prototype = Error.prototype
+</code></pre></li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>31 votes</b> · by Ruben Verborgh · 2015-01-13 · <a href="https://stackoverflow.com/a/27925672">original</a></p><p>To <strong>avoid the boilerplate</strong> for every different type of error, I combined the wisdom of some of the solutions into a <code>createErrorType</code> function:</p>
+
+<pre><code>function createErrorType(name, init) {
+  function E(message) {
+    if (!Error.captureStackTrace)
+      this.stack = (new Error()).stack;
+    else
+      Error.captureStackTrace(this, this.constructor);
+    this.message = message;
+    init &amp;&amp; init.apply(this, arguments);
+  }
+  E.prototype = new Error();
+  E.prototype.name = name;
+  E.prototype.constructor = E;
+  return E;
+}
+</code></pre>
+
+<p>Then you can <strong>define new error types easily</strong> as follows:</p>
+
+<pre><code>var NameError = createErrorType('NameError', function (name, invalidChar) {
+  this.message = 'The name ' + name + ' may not contain ' + invalidChar;
+});
+
+var UnboundError = createErrorType('UnboundError', function (variableName) {
+  this.message = 'Variable ' + variableName + ' is not bound';
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>29 votes</b> · by Onur Yıldırım · 2016-03-08 · <a href="https://stackoverflow.com/a/35881508">original</a></p><p>In <strong>2018</strong>, I think this is the best way; that supports IE9+ and modern browsers.</p>
+
+<p><strong>UPDATE</strong>: See <a href="https://onury.github.io/custom-error-test/" rel="noreferrer">this test</a> and <a href="https://github.com/onury/custom-error-test" rel="noreferrer">repo</a> for comparison on different implementations.</p>
+
+<pre class="lang-js prettyprint-override"><code>function CustomError(message) {
+    Object.defineProperty(this, 'name', {
+        enumerable: false,
+        writable: false,
+        value: 'CustomError'
+    });
+
+    Object.defineProperty(this, 'message', {
+        enumerable: false,
+        writable: true,
+        value: message
+    });
+
+    if (Error.hasOwnProperty('captureStackTrace')) { // V8
+        Error.captureStackTrace(this, CustomError);
+    } else {
+        Object.defineProperty(this, 'stack', {
+            enumerable: false,
+            writable: false,
+            value: (new Error(message)).stack
+        });
+    }
+}
+
+if (typeof Object.setPrototypeOf === 'function') {
+    Object.setPrototypeOf(CustomError.prototype, Error.prototype);
+} else {
+    CustomError.prototype = Object.create(Error.prototype, {
+        constructor: { value: CustomError }
+    });
+}
+</code></pre>
+
+<p><em>Also beware that <code>__proto__</code> property is <a href="https://developer.mozilla.org/en/docs/Web/JavaScript/Reference/Global_Objects/Object/proto" rel="noreferrer">deprecated</a> which is widely used in other answers.</em></p>
+</div>
+<p class="meta">Showing 6 of 27 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

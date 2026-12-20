@@ -1,0 +1,219 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Processing $http response in service</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Processing $http response in service</h1>
+<p class="meta"><b>233 votes</b> · asked 2012-09-19 by bsr · <span class="tag">javascript</span><span class="tag">angularjs</span><span class="tag">angular-http</span> · <a href="https://stackoverflow.com/questions/12505760/processing-http-response-in-service">original on Stack Overflow</a></p>
+<p>I recently posted a detailed description of the issue I am facing <a href="https://stackoverflow.com/questions/12504747/angularjs-processing-asynchronous-data-in-service">here</a> at SO. As I couldn't send an actual <code>$http</code> request, I used timeout to simulate asynchronous behavior. Data binding from my model to view is working correct, with the help of @Gloopy</p>
+
+<p>Now, when I use <code>$http</code> instead of <code>$timeout</code> (tested locally), I could see the asynchronous request was successful and <code>data</code> is filled with json response in my service. But, my view is not updating.</p>
+
+<p>updated Plunkr <a href="http://plnkr.co/edit/RbzODj?p=preview" rel="noreferrer">here</a></p>
+
+<div class="ans acc"><p class="meta"><b>416 votes</b> · ✔ accepted answer · by Pete BD · 2012-09-20 · <a href="https://stackoverflow.com/a/12513509">original</a></p><p>Here is a Plunk that does what you want: <a href="http://plnkr.co/edit/TTlbSv?p=preview">http://plnkr.co/edit/TTlbSv?p=preview</a></p>
+
+<p>The idea is that you work with promises directly and their "then" functions to manipulate and access the asynchronously returned responses.</p>
+
+<pre><code>app.factory('myService', function($http) {
+  var myService = {
+    async: function() {
+      // $http returns a promise, which has a then function, which also returns a promise
+      var promise = $http.get('test.json').then(function (response) {
+        // The then function here is an opportunity to modify the response
+        console.log(response);
+        // The return value gets picked up by the then in the controller.
+        return response.data;
+      });
+      // Return the promise to the controller
+      return promise;
+    }
+  };
+  return myService;
+});
+
+app.controller('MainCtrl', function( myService,$scope) {
+  // Call the async method and then do stuff with what is returned inside our own then function
+  myService.async().then(function(d) {
+    $scope.data = d;
+  });
+});
+</code></pre>
+
+<p>Here is a slightly more complicated version that caches the request so you only make it first time (<a href="http://plnkr.co/edit/2yH1F4IMZlMS8QsV9rHv?p=preview">http://plnkr.co/edit/2yH1F4IMZlMS8QsV9rHv?p=preview</a>):</p>
+
+<pre><code>app.factory('myService', function($http) {
+  var promise;
+  var myService = {
+    async: function() {
+      if ( !promise ) {
+        // $http returns a promise, which has a then function, which also returns a promise
+        promise = $http.get('test.json').then(function (response) {
+          // The then function here is an opportunity to modify the response
+          console.log(response);
+          // The return value gets picked up by the then in the controller.
+          return response.data;
+        });
+      }
+      // Return the promise to the controller
+      return promise;
+    }
+  };
+  return myService;
+});
+
+app.controller('MainCtrl', function( myService,$scope) {
+  $scope.clearData = function() {
+    $scope.data = {};
+  };
+  $scope.getData = function() {
+    // Call the async method and then do stuff with what is returned inside our own then function
+    myService.async().then(function(d) {
+      $scope.data = d;
+    });
+  };
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>82 votes</b> · by allenhwkim · 2013-12-20 · <a href="https://stackoverflow.com/a/20712283">original</a></p><p>Let it be simple. It's as simple as </p>
+
+<ol>
+<li>Return <code>promise</code> in your service(no need to use <code>then</code> in service)</li>
+<li>Use <code>then</code> in your controller</li>
+</ol>
+
+<p>Demo. <a href="http://plnkr.co/edit/cbdG5p?p=preview">http://plnkr.co/edit/cbdG5p?p=preview</a></p>
+
+<pre><code>var app = angular.module('plunker', []);
+
+app.factory('myService', function($http) {
+  return {
+    async: function() {
+      return $http.get('test.json');  //1. this returns promise
+    }
+  };
+});
+
+app.controller('MainCtrl', function( myService,$scope) {
+  myService.async().then(function(d) { //2. so you can use .then()
+    $scope.data = d;
+  });
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>58 votes</b> · by Tosh · 2012-09-19 · <a href="https://stackoverflow.com/a/12506588">original</a></p><p>Because it is asynchronous, the <code>$scope</code> is getting the data before the ajax call is complete.</p>
+
+<p>You could use <code>$q</code> in your service to create <code>promise</code> and give it back to
+controller, and controller obtain the result within <code>then()</code> call against <code>promise</code>.</p>
+
+<p>In your service,</p>
+
+<pre><code>app.factory('myService', function($http, $q) {
+  var deffered = $q.defer();
+  var data = [];  
+  var myService = {};
+
+  myService.async = function() {
+    $http.get('test.json')
+    .success(function (d) {
+      data = d;
+      console.log(d);
+      deffered.resolve();
+    });
+    return deffered.promise;
+  };
+  myService.data = function() { return data; };
+
+  return myService;
+});
+</code></pre>
+
+<p>Then, in your controller:</p>
+
+<pre><code>app.controller('MainCtrl', function( myService,$scope) {
+  myService.async().then(function() {
+    $scope.data = myService.data();
+  });
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>23 votes</b> · by Guillaume86 · 2012-09-20 · <a href="https://stackoverflow.com/a/12509041">original</a></p><p>tosh shimayama have a solution but you can simplify a lot if you use the fact that $http returns promises and that promises can return a value:</p>
+
+<pre><code>app.factory('myService', function($http, $q) {
+  myService.async = function() {
+    return $http.get('test.json')
+    .then(function (response) {
+      var data = reponse.data;
+      console.log(data);
+      return data;
+    });
+  };
+
+  return myService;
+});
+
+app.controller('MainCtrl', function( myService,$scope) {
+  $scope.asyncData = myService.async();
+  $scope.$watch('asyncData', function(asyncData) {
+    if(angular.isDefined(asyncData)) {
+      // Do something with the returned data, angular handle promises fine, you don't have to reassign the value to the scope if you just want to use it with angular directives
+    }
+  });
+
+});
+</code></pre>
+
+<p>A little demonstration in coffeescript: <a href="http://plunker.no.de/edit/ksnErx?live=preview" rel="noreferrer">http://plunker.no.de/edit/ksnErx?live=preview</a></p>
+
+<p>Your plunker updated with my method: <a href="http://plnkr.co/edit/mwSZGK?p=preview" rel="noreferrer">http://plnkr.co/edit/mwSZGK?p=preview</a></p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by HasanAboShally · 2013-11-03 · <a href="https://stackoverflow.com/a/19754425">original</a></p><p>A much better way I think would be something like this:</p>
+
+<p>Service:</p>
+
+<pre><code>app.service('FruitsManager',function($q){
+
+    function getAllFruits(){
+        var deferred = $q.defer();
+
+        ...
+
+        // somewhere here use: deferred.resolve(awesomeFruits);
+
+        ...
+
+        return deferred.promise;
+    }
+
+    return{
+        getAllFruits:getAllFruits
+    }
+
+});
+</code></pre>
+
+<p>And in the controller you can simply use:</p>
+
+<pre><code>$scope.fruits = FruitsManager.getAllFruits();
+</code></pre>
+
+<p>Angular will automatically put the resolved <code>awesomeFruits</code> into the <code>$scope.fruits</code>.</p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by JhonQO · 2017-01-19 · <a href="https://stackoverflow.com/a/41753514">original</a></p><p>I had the same problem, but when I was surfing on the internet I understood that $http return back by default a promise, then I could use it with "then" after return the "data". look at the code:</p>
+
+<pre><code> app.service('myService', function($http) {
+       this.getData = function(){
+         var myResponseData = $http.get('test.json').then(function (response) {
+            console.log(response);.
+            return response.data;
+          });
+         return myResponseData;
+
+       }
+});    
+ app.controller('MainCtrl', function( myService, $scope) {
+      // Call the getData and set the response "data" in your scope.  
+      myService.getData.then(function(myReponseData) {
+        $scope.data = myReponseData;
+      });
+ });
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 12 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

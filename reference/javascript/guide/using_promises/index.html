@@ -1,0 +1,412 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Using promises</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="javascript" data-path="guide/using_promises"><main><h1>Using promises</h1><p>A <a href="../../reference/global_objects/promise/index.html"><code>Promise</code></a> is an object representing the eventual completion or failure of an asynchronous operation. Since most people are consumers of already-created promises, this guide will explain consumption of returned promises before explaining how to create them.</p>
+<p>Essentially, a promise is a returned object to which you attach callbacks, instead of passing callbacks into a function. Imagine a function, <code>createAudioFileAsync()</code>, which asynchronously generates a sound file given a configuration record and two callback functions: one called if the audio file is successfully created, and the other called if an error occurs.</p>
+<p>Here's some code that uses <code>createAudioFileAsync()</code>:</p>
+<pre><code class="language-js">function successCallback(result) {
+  console.log(`Audio file ready at URL: ${result}`);
+}
+
+function failureCallback(error) {
+  console.error(`Error generating audio file: ${error}`);
+}
+
+createAudioFileAsync(audioSettings, successCallback, failureCallback);
+</code></pre>
+<p>If <code>createAudioFileAsync()</code> were rewritten to return a promise, you would attach your callbacks to it instead:</p>
+<pre><code class="language-js">createAudioFileAsync(audioSettings).then(successCallback, failureCallback);
+</code></pre>
+<p>This convention has several advantages. We will explore each one.</p>
+<h2 id="chaining">Chaining</h2>
+<p>A common need is to execute two or more asynchronous operations back to back, where each subsequent operation starts when the previous operation succeeds, with the result from the previous step. In the old days, doing several asynchronous operations in a row would lead to the classic <a href="https://medium.com/@raihan_tazdid/callback-hell-in-javascript-all-you-need-to-know-296f7f5d3c1">callback hell</a>:</p>
+<pre><code class="language-js-nolint">doSomething(function (result) {
+  doSomethingElse(result, function (newResult) {
+    doThirdThing(newResult, function (finalResult) {
+      console.log(`Got the final result: ${finalResult}`);
+    }, failureCallback);
+  }, failureCallback);
+}, failureCallback);
+</code></pre>
+<p>With promises, we accomplish this by creating a promise chain. The API design of promises makes this great, because callbacks are attached to the returned promise object, instead of being passed into a function.</p>
+<p>Here's the magic: the <code>then()</code> function returns a <strong>new promise</strong>, different from the original:</p>
+<pre><code class="language-js">const promise = doSomething();
+const promise2 = promise.then(successCallback, failureCallback);
+</code></pre>
+<p>This second promise (<code>promise2</code>) represents the completion not just of <code>doSomething()</code>, but also of the <code>successCallback</code> or <code>failureCallback</code> you passed in — which can be other asynchronous functions returning a promise. When that's the case, any callbacks added to <code>promise2</code> get queued behind the promise returned by either <code>successCallback</code> or <code>failureCallback</code>.</p>
+<blockquote>
+<p><strong>Note:</strong>
+If you want a working example to play with, you can use the following template to create any function returning a promise:</p>
+<pre><code class="language-js">function doSomething() {
+  return new Promise((resolve) =&gt; {
+    setTimeout(() =&gt; {
+      // Other things to do before completion of the promise
+      console.log(&quot;Did something&quot;);
+      // The fulfillment value of the promise
+      resolve(&quot;https://example.com/&quot;);
+    }, 200);
+  });
+}
+</code></pre>
+<p>The implementation is discussed in the <a href="#creating_a_promise_around_an_old_callback_api">Creating a Promise around an old callback API</a> section below.</p>
+</blockquote>
+<p>With this pattern, you can create longer chains of processing, where each promise represents the completion of one asynchronous step in the chain. In addition, the arguments to <code>then</code> are optional, and <code>catch(failureCallback)</code> is short for <code>then(null, failureCallback)</code> — so if your error handling code is the same for all steps, you can attach it to the end of the chain:</p>
+<pre><code class="language-js">doSomething()
+  .then(function (result) {
+    return doSomethingElse(result);
+  })
+  .then(function (newResult) {
+    return doThirdThing(newResult);
+  })
+  .then(function (finalResult) {
+    console.log(`Got the final result: ${finalResult}`);
+  })
+  .catch(failureCallback);
+</code></pre>
+<p>You might see this expressed with <a href="../../reference/functions/arrow_functions/index.html">arrow functions</a> instead:</p>
+<pre><code class="language-js">doSomething()
+  .then((result) =&gt; doSomethingElse(result))
+  .then((newResult) =&gt; doThirdThing(newResult))
+  .then((finalResult) =&gt; {
+    console.log(`Got the final result: ${finalResult}`);
+  })
+  .catch(failureCallback);
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+Arrow function expressions can have an <a href="../../reference/functions/arrow_functions/index.html#function_body">implicit return</a>; so, <code>() =&gt; x</code> is short for <code>() =&gt; { return x; }</code>.</p>
+</blockquote>
+<p><code>doSomethingElse</code> and <code>doThirdThing</code> can return any value — if they return promises, that promise is first waited until it settles, and the next callback receives the fulfillment value, not the promise itself. It is important to always return promises from <code>then</code> callbacks, even if the promise always resolves to <code>undefined</code>. If the previous handler started a promise but did not return it, there's no way to track its settlement anymore, and the promise is said to be &quot;floating&quot;.</p>
+<pre><code class="language-js">doSomething()
+  .then((url) =&gt; {
+    // Missing `return` keyword in front of fetch(url).
+    fetch(url);
+  })
+  .then((result) =&gt; {
+    // result is undefined, because nothing is returned from the previous
+    // handler. There's no way to know the return value of the fetch()
+    // call anymore, or whether it succeeded at all.
+  });
+</code></pre>
+<p>By returning the result of the <code>fetch</code> call (which is a promise), we can both track its completion and receive its value when it completes.</p>
+<pre><code class="language-js">doSomething()
+  .then((url) =&gt; {
+    // `return` keyword added
+    return fetch(url);
+  })
+  .then((result) =&gt; {
+    // result is a Response object
+  });
+</code></pre>
+<p>Floating promises could be worse if you have race conditions — if the promise from the last handler is not returned, the next <code>then</code> handler will be called early, and any value it reads may be incomplete.</p>
+<pre><code class="language-js">const listOfIngredients = [];
+
+doSomething()
+  .then((url) =&gt; {
+    // Missing `return` keyword in front of fetch(url).
+    fetch(url)
+      .then((res) =&gt; res.json())
+      .then((data) =&gt; {
+        listOfIngredients.push(data);
+      });
+  })
+  .then(() =&gt; {
+    console.log(listOfIngredients);
+    // listOfIngredients will always be [], because the fetch request hasn't completed yet.
+  });
+</code></pre>
+<p>Therefore, as a rule of thumb, whenever your operation encounters a promise, return it and defer its handling to the next <code>then</code> handler.</p>
+<pre><code class="language-js">const listOfIngredients = [];
+
+doSomething()
+  .then((url) =&gt; {
+    // `return` keyword now included in front of fetch call.
+    return fetch(url)
+      .then((res) =&gt; res.json())
+      .then((data) =&gt; {
+        listOfIngredients.push(data);
+      });
+  })
+  .then(() =&gt; {
+    console.log(listOfIngredients);
+    // listOfIngredients will now contain data from fetch call.
+  });
+</code></pre>
+<p>Even better, you can flatten the nested chain into a single chain, which is simpler and makes error handling easier. The details are discussed in the <a href="#nesting">Nesting</a> section below.</p>
+<pre><code class="language-js">doSomething()
+  .then((url) =&gt; fetch(url))
+  .then((res) =&gt; res.json())
+  .then((data) =&gt; {
+    listOfIngredients.push(data);
+  })
+  .then(() =&gt; {
+    console.log(listOfIngredients);
+  });
+</code></pre>
+<p>Using <a href="../../reference/statements/async_function/index.html"><code>async</code>/<code>await</code></a> can help you write code that's more intuitive and resembles synchronous code. Below is the same example using <code>async</code>/<code>await</code>:</p>
+<pre><code class="language-js">async function logIngredients() {
+  const url = await doSomething();
+  const res = await fetch(url);
+  const data = await res.json();
+  listOfIngredients.push(data);
+  console.log(listOfIngredients);
+}
+</code></pre>
+<p>Note how the code looks exactly like synchronous code, except for the <code>await</code> keywords in front of promises. One of the only tradeoffs is that it may be easy to forget the <a href="../../reference/statements/async_function/index.html"><code>await</code></a> keyword, which can only be fixed when there's a type mismatch (e.g., trying to use a promise as a value).</p>
+<p><code>async</code>/<code>await</code> builds on promises — for example, <code>doSomething()</code> is the same function as before, so there's minimal refactoring needed to change from promises to <code>async</code>/<code>await</code>. You can read more about the <code>async</code>/<code>await</code> syntax in the <a href="../../reference/statements/async_function/index.html">async functions</a> and <a href="../../reference/operators/await/index.html"><code>await</code></a> references.</p>
+<blockquote>
+<p><strong>Note:</strong>
+<code>async</code>/<code>await</code> has the same concurrency semantics as normal promise chains. <code>await</code> within one async function does not stop the entire program, only the parts that depend on its value, so other async jobs can still run while the <code>await</code> is pending.</p>
+</blockquote>
+<h2 id="error_handling">Error handling</h2>
+<p>You might recall seeing <code>failureCallback</code> three times in the pyramid of doom earlier, compared to only once at the end of the promise chain:</p>
+<pre><code class="language-js">doSomething()
+  .then((result) =&gt; doSomethingElse(result))
+  .then((newResult) =&gt; doThirdThing(newResult))
+  .then((finalResult) =&gt; console.log(`Got the final result: ${finalResult}`))
+  .catch(failureCallback);
+</code></pre>
+<p>If there's an exception, the browser will look down the chain for <code>.catch()</code> handlers or <code>onRejected</code>. This is very much modeled after how synchronous code works:</p>
+<pre><code class="language-js">try {
+  const result = syncDoSomething();
+  const newResult = syncDoSomethingElse(result);
+  const finalResult = syncDoThirdThing(newResult);
+  console.log(`Got the final result: ${finalResult}`);
+} catch (error) {
+  failureCallback(error);
+}
+</code></pre>
+<p>This symmetry with asynchronous code culminates in the <code>async</code>/<code>await</code> syntax:</p>
+<pre><code class="language-js">async function foo() {
+  try {
+    const result = await doSomething();
+    const newResult = await doSomethingElse(result);
+    const finalResult = await doThirdThing(newResult);
+    console.log(`Got the final result: ${finalResult}`);
+  } catch (error) {
+    failureCallback(error);
+  }
+}
+</code></pre>
+<p>Promises solve a fundamental flaw with the callback pyramid of doom, by catching all errors, even thrown exceptions and programming errors. This is essential for functional composition of asynchronous operations. All errors are now handled by the <a href="../../reference/global_objects/promise/catch/index.html"><code>catch()</code></a> method at the end of the chain, and you should almost never need to use <code>try</code>/<code>catch</code> without using <code>async</code>/<code>await</code>.</p>
+<h3 id="nesting">Nesting</h3>
+<p>In the examples above involving <code>listOfIngredients</code>, the first one has one promise chain nested in the return value of another <code>then()</code> handler, while the second one uses an entirely flat chain. Simple promise chains are best kept flat without nesting, as nesting can be a result of careless composition.</p>
+<p>Nesting is a control structure to limit the scope of <code>catch</code> statements. Specifically, a nested <code>catch</code> only catches failures in its scope and below, not errors higher up in the chain outside the nested scope. When used correctly, this gives greater precision in error recovery:</p>
+<pre><code class="language-js">doSomethingCritical()
+  .then((result) =&gt;
+    doSomethingOptional(result)
+      .then((optionalResult) =&gt; doSomethingExtraNice(optionalResult))
+      .catch((e) =&gt; {}),
+  ) // Ignore if optional stuff fails; proceed.
+  .then(() =&gt; moreCriticalStuff())
+  .catch((e) =&gt; console.error(`Critical failure: ${e.message}`));
+</code></pre>
+<p>Note that the optional steps here are nested — with the nesting caused not by the indentation, but by the placement of the outer <code>(</code> and <code>)</code> parentheses around the steps.</p>
+<p>The inner error-silencing <code>catch</code> handler only catches failures from <code>doSomethingOptional()</code> and <code>doSomethingExtraNice()</code>, after which the code resumes with <code>moreCriticalStuff()</code>. Importantly, if <code>doSomethingCritical()</code> fails, its error is caught by the final (outer) <code>catch</code> only, and does not get swallowed by the inner <code>catch</code> handler.</p>
+<p>In <code>async</code>/<code>await</code>, this code looks like:</p>
+<pre><code class="language-js">async function main() {
+  try {
+    const result = await doSomethingCritical();
+    try {
+      const optionalResult = await doSomethingOptional(result);
+      await doSomethingExtraNice(optionalResult);
+    } catch (e) {
+      // Ignore failures in optional steps and proceed.
+    }
+    await moreCriticalStuff();
+  } catch (e) {
+    console.error(`Critical failure: ${e.message}`);
+  }
+}
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+If you don't have sophisticated error handling, you very likely don't need nested <code>then</code> handlers. Instead, use a flat chain and put the error handling logic at the end.</p>
+</blockquote>
+<h3 id="chaining_after_a_catch">Chaining after a catch</h3>
+<p>It's possible to chain <em>after</em> a failure, i.e., a <code>catch</code>, which is useful to accomplish new actions even after an action failed in the chain. Read the following example:</p>
+<pre><code class="language-js">doSomething()
+  .then(() =&gt; {
+    throw new Error(&quot;Something failed&quot;);
+
+    console.log(&quot;Do this&quot;);
+  })
+  .catch(() =&gt; {
+    console.error(&quot;Do that&quot;);
+  })
+  .then(() =&gt; {
+    console.log(&quot;Do this, no matter what happened before&quot;);
+  });
+</code></pre>
+<p>This will output the following text:</p>
+<pre><code class="language-plain">Do that
+Do this, no matter what happened before
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+The text &quot;Do this&quot; is not displayed because the &quot;Something failed&quot; error caused a rejection.</p>
+</blockquote>
+<p>In <code>async</code>/<code>await</code>, this code looks like:</p>
+<pre><code class="language-js">async function main() {
+  try {
+    await doSomething();
+    throw new Error(&quot;Something failed&quot;);
+    console.log(&quot;Do this&quot;);
+  } catch (e) {
+    console.error(&quot;Do that&quot;);
+  }
+  console.log(&quot;Do this, no matter what happened before&quot;);
+}
+</code></pre>
+<h3 id="promise_rejection_events">Promise rejection events</h3>
+<p>If a promise rejection event is not handled by any handler, it bubbles to the top of the call stack, and the host needs to surface it. On the web, whenever a promise is rejected, one of two events is sent to the global scope (generally, this is either the <a href="../../../browser/window/index.html"><code>window</code></a> or, if being used in a web worker, it's the <a href="../../../browser/worker/index.html"><code>Worker</code></a> or other worker-based interface). The two events are:</p>
+<ul>
+<li><a href="../../../browser/window/unhandledrejection_event/index.html"><code>unhandledrejection</code></a>
+<ul>
+<li class="def">Sent when a promise is rejected but there is no rejection handler available.</li>
+</ul>
+</li>
+<li><a href="../../../browser/window/rejectionhandled_event/index.html"><code>rejectionhandled</code></a>
+<ul>
+<li class="def">Sent when a handler is attached to a rejected promise that has already caused an <code>unhandledrejection</code> event.</li>
+</ul>
+</li>
+</ul>
+<p>In both cases, the event (of type <a href="../../../browser/promiserejectionevent/index.html"><code>PromiseRejectionEvent</code></a>) has as members a <a href="../../../browser/promiserejectionevent/promise/index.html"><code>promise</code></a> property indicating the promise that was rejected, and a <a href="../../../browser/promiserejectionevent/reason/index.html"><code>reason</code></a> property that provides the reason given for the promise to be rejected.</p>
+<p>These make it possible to offer fallback error handling for promises, as well as to help debug issues with your promise management. These handlers are global per context, so all errors will go to the same event handlers, regardless of source.</p>
+<p>In <a href="https://developer.mozilla.org/en-US/docs/Glossary/Node.js">Node.js</a>, handling promise rejection is slightly different. You capture unhandled rejections by adding a handler for the Node.js <code>unhandledRejection</code> event (notice the difference in capitalization of the name), like this:</p>
+<pre><code class="language-js">process.on(&quot;unhandledRejection&quot;, (reason, promise) =&gt; {
+  // Add code here to examine the &quot;promise&quot; and &quot;reason&quot; values
+});
+</code></pre>
+<p>For Node.js, to prevent the error from being logged to the console (the default action that would otherwise occur), adding that <code>process.on()</code> listener is all that's necessary; there's no need for an equivalent of the browser runtime's <a href="../../../browser/event/preventdefault/index.html"><code>preventDefault()</code></a> method.</p>
+<p>However, if you add that <code>process.on</code> listener but don't also have code within it to handle rejected promises, they will just be dropped on the floor and silently ignored. So ideally, you should add code within that listener to examine each rejected promise and make sure it was not caused by an actual code bug.</p>
+<h2 id="composition">Composition</h2>
+<p>There are four <a href="../../reference/global_objects/promise/index.html#promise_concurrency">composition tools</a> for running asynchronous operations concurrently: <a href="../../reference/global_objects/promise/all/index.html"><code>Promise.all()</code></a>, <a href="../../reference/global_objects/promise/allsettled/index.html"><code>Promise.allSettled()</code></a>, <a href="../../reference/global_objects/promise/any/index.html"><code>Promise.any()</code></a>, and <a href="../../reference/global_objects/promise/race/index.html"><code>Promise.race()</code></a>.</p>
+<p>We can start operations at the same time and wait for them all to finish like this:</p>
+<pre><code class="language-js">Promise.all([func1(), func2(), func3()]).then(([result1, result2, result3]) =&gt; {
+  // use result1, result2 and result3
+});
+</code></pre>
+<p>If one of the promises in the array rejects, <code>Promise.all()</code> immediately rejects the returned promise. The other operations continue to run, but their outcomes are not available via the return value of <code>Promise.all()</code>. This may cause unexpected state or behavior. <a href="../../reference/global_objects/promise/allsettled/index.html"><code>Promise.allSettled()</code></a> is another composition tool that ensures all operations are complete before resolving.</p>
+<p>These methods all run promises concurrently — a sequence of promises are started simultaneously and do not wait for each other. Sequential composition is possible using some clever JavaScript:</p>
+<pre><code class="language-js">[func1, func2, func3]
+  .reduce((p, f) =&gt; p.then(f), Promise.resolve())
+  .then((result3) =&gt; {
+    /* use result3 */
+  });
+</code></pre>
+<p>In this example, we <a href="../../reference/global_objects/array/reduce/index.html">reduce</a> an array of asynchronous functions down to a promise chain. The code above is equivalent to:</p>
+<pre><code class="language-js">Promise.resolve()
+  .then(func1)
+  .then(func2)
+  .then(func3)
+  .then((result3) =&gt; {
+    /* use result3 */
+  });
+</code></pre>
+<p>This can be made into a reusable compose function, which is common in functional programming:</p>
+<pre><code class="language-js">const applyAsync = (acc, val) =&gt; acc.then(val);
+const composeAsync =
+  (...funcs) =&gt;
+  (x) =&gt;
+    funcs.reduce(applyAsync, Promise.resolve(x));
+</code></pre>
+<p>The <code>composeAsync()</code> function accepts any number of functions as arguments and returns a new function that accepts an initial value to be passed through the composition pipeline:</p>
+<pre><code class="language-js">const transformData = composeAsync(func1, func2, func3);
+const result3 = transformData(data);
+</code></pre>
+<p>Sequential composition can also be done more succinctly with async/await:</p>
+<pre><code class="language-js">let result;
+for (const f of [func1, func2, func3]) {
+  result = await f(result);
+}
+/* use last result (i.e. result3) */
+</code></pre>
+<p>However, before you compose promises sequentially, consider if it's really necessary — it's always better to run promises concurrently so that they don't unnecessarily block each other unless one promise's execution depends on another's result.</p>
+<h2 id="cancellation">Cancellation</h2>
+<p><code>Promise</code> itself has no first-class protocol for cancellation, but you may be able to directly cancel the underlying asynchronous operation, typically using <a href="../../../browser/abortcontroller/index.html"><code>AbortController</code></a>.</p>
+<h2 id="creating_a_promise_around_an_old_callback_api">Creating a Promise around an old callback API</h2>
+<p>A <a href="../../reference/global_objects/promise/index.html"><code>Promise</code></a> can be created from scratch using its <a href="../../reference/global_objects/promise/promise/index.html">constructor</a>. This should be needed only to wrap old APIs.</p>
+<p>In an ideal world, all asynchronous functions would already return promises. Unfortunately, some APIs still expect success and/or failure callbacks to be passed in the old way. The most obvious example is the <a href="../../../browser/window/settimeout/index.html"><code>setTimeout()</code></a> function:</p>
+<pre><code class="language-js">setTimeout(() =&gt; saySomething(&quot;10 seconds passed&quot;), 10 * 1000);
+</code></pre>
+<p>Mixing old-style callbacks and promises is problematic. If <code>saySomething()</code> fails or contains a programming error, nothing catches it. This is intrinsic to the design of <code>setTimeout()</code>.</p>
+<p>Luckily we can wrap <code>setTimeout()</code> in a promise. The best practice is to wrap the callback-accepting functions at the lowest possible level, and then never call them directly again:</p>
+<pre><code class="language-js">const wait = (ms) =&gt; new Promise((resolve) =&gt; setTimeout(resolve, ms));
+
+wait(10 * 1000)
+  .then(() =&gt; saySomething(&quot;10 seconds&quot;))
+  .catch(failureCallback);
+</code></pre>
+<p>The promise constructor takes an executor function that lets us resolve or reject a promise manually. Since <code>setTimeout()</code> doesn't really fail, we left out reject in this case. For more information on how the executor function works, see the <a href="../../reference/global_objects/promise/promise/index.html"><code>Promise()</code></a> reference.</p>
+<h2 id="timing">Timing</h2>
+<p>Lastly, we will look into the more technical details, about when the registered callbacks get called.</p>
+<h3 id="guarantees">Guarantees</h3>
+<p>In the callback-based API, when and how the callback gets called depends on the API implementor. For example, the callback may be called synchronously or asynchronously:</p>
+<pre><code class="language-js">function doSomething(callback) {
+  if (Math.random() &gt; 0.5) {
+    callback();
+  } else {
+    setTimeout(() =&gt; callback(), 1000);
+  }
+}
+</code></pre>
+<p>The above design is strongly discouraged because it leads to the so-called &quot;state of Zalgo&quot;. In the context of designing asynchronous APIs, this means a callback is called synchronously in some cases but asynchronously in other cases, creating ambiguity for the caller. For further background, see the article <a href="https://blog.izs.me/2013/08/designing-apis-for-asynchrony/">Designing APIs for Asynchrony</a>, where the term was first formally presented. This API design makes side effects hard to analyze:</p>
+<pre><code class="language-js">let value = 1;
+doSomething(() =&gt; {
+  value = 2;
+});
+console.log(value); // 1 or 2?
+</code></pre>
+<p>On the other hand, promises are a form of <a href="https://en.wikipedia.org/wiki/Inversion_of_control">inversion of control</a> — the API implementor does not control when the callback gets called. Instead, the job of maintaining the callback queue and deciding when to call the callbacks is delegated to the promise implementation, and both the API user and API developer automatically get strong semantic guarantees, including:</p>
+<ul>
+<li>Callbacks added with <a href="../../reference/global_objects/promise/then/index.html"><code>then()</code></a> will never be invoked before the <a href="../../reference/execution_model/index.html#run-to-completion">completion of the current run</a> of the JavaScript event loop.</li>
+<li>These callbacks will be invoked even if they were added <em>after</em> the success or failure of the asynchronous operation that the promise represents.</li>
+<li>Multiple callbacks may be added by calling <a href="../../reference/global_objects/promise/then/index.html"><code>then()</code></a> several times. They will be invoked one after another, in the order in which they were inserted.</li>
+</ul>
+<p>To avoid surprises, functions passed to <a href="../../reference/global_objects/promise/then/index.html"><code>then()</code></a> will never be called synchronously, even with an already-resolved promise:</p>
+<pre><code class="language-js">Promise.resolve().then(() =&gt; console.log(2));
+console.log(1);
+// Logs: 1, 2
+</code></pre>
+<p>Instead of running immediately, the passed-in function is put on a microtask queue, which means it runs later (only after the function which created it exits, and when the JavaScript execution stack is empty), just before control is returned to the event loop; i.e., pretty soon:</p>
+<pre><code class="language-js">const wait = (ms) =&gt; new Promise((resolve) =&gt; setTimeout(resolve, ms));
+
+wait(0).then(() =&gt; console.log(4));
+Promise.resolve()
+  .then(() =&gt; console.log(2))
+  .then(() =&gt; console.log(3));
+console.log(1); // 1, 2, 3, 4
+</code></pre>
+<h3 id="task_queues_vs._microtasks">Task queues vs. microtasks</h3>
+<p>Promise callbacks are handled as a <a href="../../../browser/html_dom_api/microtask_guide/index.html">microtask</a> whereas <a href="../../../browser/window/settimeout/index.html"><code>setTimeout()</code></a> callbacks are handled as task queues.</p>
+<pre><code class="language-js">const promise = new Promise((resolve, reject) =&gt; {
+  console.log(&quot;Promise callback&quot;);
+  resolve();
+}).then((result) =&gt; {
+  console.log(&quot;Promise callback (.then)&quot;);
+});
+
+setTimeout(() =&gt; {
+  console.log(&quot;event-loop cycle: Promise (fulfilled)&quot;, promise);
+}, 0);
+
+console.log(&quot;Promise (pending)&quot;, promise);
+</code></pre>
+<p>The code above will output:</p>
+<pre><code class="language-plain">Promise callback
+Promise (pending) Promise {&lt;pending&gt;}
+Promise callback (.then)
+event-loop cycle: Promise (fulfilled) Promise {&lt;fulfilled&gt;}
+</code></pre>
+<p>For more details, refer to <a href="../../../browser/html_dom_api/microtask_guide/in_depth/index.html#tasks_vs._microtasks">Tasks vs. microtasks</a>.</p>
+<h3 id="when_promises_and_tasks_collide">When promises and tasks collide</h3>
+<p>If you run into situations in which you have promises and tasks (such as events or callbacks) which are firing in unpredictable orders, it's possible you may benefit from using a microtask to check status or balance out your promises when promises are created conditionally.</p>
+<p>If you think microtasks may help solve this problem, see the <a href="../../../browser/html_dom_api/microtask_guide/index.html">microtask guide</a> to learn more about how to use <a href="../../../browser/window/queuemicrotask/index.html"><code>queueMicrotask()</code></a> to enqueue a function as a microtask.</p>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../../reference/global_objects/promise/index.html"><code>Promise</code></a></li>
+<li><a href="../../reference/statements/async_function/index.html"><code>async function</code></a></li>
+<li><a href="../../reference/operators/await/index.html"><code>await</code></a></li>
+<li><a href="https://promisesaplus.com/">Promises/A+ specification</a></li>
+<li><a href="https://pouchdb.com/2015/05/18/we-have-a-problem-with-promises.html">We have a problem with promises</a> on pouchdb.com (2015)</li>
+</ul>
+<hr><p class="meta">“Using promises” by <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Using_promises/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Using_promises">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-javascript.js"></script><script src="../../../../site.js"></script></body></html>

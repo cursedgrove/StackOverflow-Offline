@@ -1,0 +1,139 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Is localStorage thread safe?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Is localStorage thread safe?</h1>
+<p class="meta"><b>35 votes</b> · asked 2014-02-24 by Tomáš Zato · <span class="tag">javascript</span><span class="tag">multithreading</span><span class="tag">local-storage</span> · <a href="https://stackoverflow.com/questions/22001112/is-localstorage-thread-safe">original on Stack Overflow</a></p>
+<p>I'm curious about the possibility of damaging <code>localStorage</code> entry by overwriting it in two browser tabs simultaneously. Should I create a mutex for local storage?<br>
+I was already thinking of such pseudo-class:</p>
+
+<pre><code>LocalStorageMan.prototype.v = LocalStorageMan.prototype.value = function(name, val) {
+  //Set inner value
+  this.data[name] = val;
+  //Delay any changes if the local storage is being changed
+  if(localStorage[this.name+"__mutex"]==1) {
+    setTimeout(function() {this.v(name, val);}, 1);
+    return null;  //Very good point @Lightness Races in Orbit 
+  }
+  //Lock the mutext to prevent overwriting
+  localStorage[this.name+"__mutex"] = 1;
+  //Save serialized data
+  localStorage[this.name] = this.serializeData;
+  //Allow usage from another tabs
+  localStorage[this.name+"__mutex"] = 0;
+}
+</code></pre>
+
+<p>The function above implies local storage manager that is managing one specific key of the local storage - <code>localStorage["test"]</code> for example. I want to use this for greasomonkey userscripts where avoiding conlicts is a priority.</p>
+
+<div class="ans acc"><p class="meta"><b>41 votes</b> · ✔ accepted answer · by Benjamin Gruenbaum · 2014-02-24 · <a href="https://stackoverflow.com/a/22001740">original</a></p><p>Yes, it is thread safe. However, your code isn't atomic and <em>that's</em> your problem there. I'll get to thread safety of <code>localStorage</code> but first, how to fix your problem.</p>
+<p>Both tabs can pass the <code>if</code> check <em>together</em> and write to the item overwriting each other. The correct way to handle this problem is using <a href="https://developer.mozilla.org/en-US/docs/Web/API/StorageEvent" rel="noreferrer"><code>StorageEvent</code></a>s.</p>
+<p>These let you notify other windows when a key has changed in localStorage, effectively solving the problem for you in a built in message passing safe way. <a href="http://diveintohtml5.info/storage.html" rel="noreferrer">Here is a nice read about them</a>. Let's give an example:</p>
+<pre><code>// tab 1
+localStorage.setItem(&quot;Foo&quot;,&quot;Bar&quot;);
+
+// tab 2
+window.addEventListener(&quot;storage&quot;,function(e){
+    alert(&quot;StorageChanged!&quot;); // this will run when the localStorage is changed
+});
+</code></pre>
+<hr />
+<p>Now, what I promised about thread safety :)</p>
+<p>As I like - let's observe this from two angles - from the specification and using the implementation.</p>
+<h3>The specification</h3>
+<p>Let's show it's thread safe by specification.</p>
+<p>If we check the <a href="http://www.w3.org/TR/webstorage/" rel="noreferrer">specification of Web Storage</a> we can see that it <a href="http://www.w3.org/TR/webstorage/#threads" rel="noreferrer">specifically notes</a>:</p>
+<blockquote>
+<p>Because of the use of the storage mutex, multiple browsing contexts will be able to access the local storage areas simultaneously in such a manner that scripts cannot detect any concurrent script execution.</p>
+<p>Thus, the length attribute of a Storage object, and the value of the various properties of that object, cannot change while a script is executing, other than in a way that is predictable by the script itself.</p>
+</blockquote>
+<p>It even elaborates further:</p>
+<blockquote>
+<p>Whenever the properties of a <code>localStorage</code> attribute's <code>Storage</code> object are to be examined, returned, set, or deleted, whether as part of a direct property access, when checking for the presence of a property, during property enumeration, when determining the number of properties present, or as part of the execution of any of the methods or attributes defined on the Storage interface, <strong>the user agent must first obtain the storage mutex</strong>.</p>
+</blockquote>
+<p>Emphasis mine. It also notes that some implementors don't like this as a note.</p>
+<h3>In practice</h3>
+<p>Let's show it's thread safe in implementation.</p>
+<p>Choosing a random browser, I chose WebKit (because I didn't know where that code is located there before). If we check at WebKit's implementation of <a href="https://svn.webkit.org/repository/webkit/trunk/Source/WebCore/storage/StorageTracker.cpp" rel="noreferrer">Storage</a> we can see that it has its fare share of mutexes.</p>
+<p>Let's take it from the start. When you call <code>setItem</code> or assign, this happens:</p>
+<pre><code>void Storage::setItem(const String&amp; key, const String&amp; value, ExceptionCode&amp; ec)
+{
+    if (!m_storageArea-&gt;canAccessStorage(m_frame)) {
+        ec = SECURITY_ERR;
+        return;
+    }
+
+    if (isDisabledByPrivateBrowsing()) {
+        ec = QUOTA_EXCEEDED_ERR;
+        return;
+    }
+
+    bool quotaException = false;
+    m_storageArea-&gt;setItem(m_frame, key, value, quotaException);
+
+    if (quotaException)
+        ec = QUOTA_EXCEEDED_ERR;
+}
+</code></pre>
+<p>Next, this happens in <code>StorageArea</code>:</p>
+<pre><code>void StorageAreaImpl::setItem(Frame* sourceFrame, const String&amp; key, const String&amp; value, bool&amp; quotaException)
+{
+    ASSERT(!m_isShutdown);
+    ASSERT(!value.isNull());
+    blockUntilImportComplete();
+
+    String oldValue;
+    RefPtr&lt;StorageMap&gt; newMap = m_storageMap-&gt;setItem(key, value, oldValue, quotaException);
+    if (newMap)
+        m_storageMap = newMap.release();
+
+    if (quotaException)
+        return;
+
+    if (oldValue == value)
+        return;
+
+    if (m_storageAreaSync)
+        m_storageAreaSync-&gt;scheduleItemForSync(key, value);
+
+    dispatchStorageEvent(key, oldValue, value, sourceFrame);
+}
+</code></pre>
+<p>Note that <code>blockUntilImportComplete</code> here. Let's look at that:</p>
+<pre><code>void StorageAreaSync::blockUntilImportComplete()
+{
+    ASSERT(isMainThread());
+
+    // Fast path.  We set m_storageArea to 0 only after m_importComplete being true.
+    if (!m_storageArea)
+        return;
+
+    MutexLocker locker(m_importLock);
+    while (!m_importComplete)
+        m_importCondition.wait(m_importLock);
+    m_storageArea = 0;
+}
+</code></pre>
+<p>They also went as far as add a nice note:</p>
+<pre><code>// FIXME: In the future, we should allow use of StorageAreas while it's importing (when safe to do so).
+// Blocking everything until the import is complete is by far the simplest and safest thing to do, but
+// there is certainly room for safe optimization: Key/length will never be able to make use of such an
+// optimization (since the order of iteration can change as items are being added). Get can return any
+// item currently in the map. Get/remove can work whether or not it's in the map, but we'll need a list
+// of items the import should not overwrite. Clear can also work, but it'll need to kill the import
+// job first.
+</code></pre>
+<p>Explaining this works, but it can be more efficient.</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by LEW21 · 2022-03-04 · <a href="https://stackoverflow.com/a/71350679">original</a></p><p>No, it's not. Mutex was removed from the spec, and this warning was added instead:</p>
+<blockquote>
+<p>The localStorage getter provides access to shared state. This
+specification does not define the interaction with other browsing
+contexts in a multiprocess user agent, and authors are encouraged to
+assume that there is no locking mechanism. A site could, for instance,
+try to read the value of a key, increment its value, then write it
+back out, using the new value as a unique identifier for the session;
+if the site does this twice in two different browser windows at the
+same time, it might end up using the same &quot;unique&quot; identifier for both
+sessions, with potentially disastrous effects.</p>
+</blockquote>
+<p>See <a href="https://html.spec.whatwg.org/multipage/webstorage.html#introduction-15" rel="noreferrer">HTML Spec: 12 Web storage</a></p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

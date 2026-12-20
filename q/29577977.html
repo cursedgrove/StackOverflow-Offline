@@ -1,0 +1,476 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Unable to access React instance (this) inside event handler</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Unable to access React instance (this) inside event handler</h1>
+<p class="meta"><b>244 votes</b> · asked 2015-04-11 by user3696212 · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">ecmascript-6</span><span class="tag">babeljs</span> · <a href="https://stackoverflow.com/questions/29577977/unable-to-access-react-instance-this-inside-event-handler">original on Stack Overflow</a></p>
+<p>I am writing a simple component in ES6 (with BabelJS), and functions <code>this.setState</code> is not working. </p>
+
+<p>Typical errors include something like</p>
+
+<blockquote>
+  <p>Cannot read property 'setState' of undefined </p>
+</blockquote>
+
+<p>or</p>
+
+<blockquote>
+  <p>this.setState is not a function</p>
+</blockquote>
+
+<p>Do you know why? Here is the code:</p>
+
+<pre><code>import React from 'react'
+
+class SomeClass extends React.Component {
+  constructor(props) {
+    super(props)
+    this.state = {inputContent: 'startValue'}
+  }
+
+  sendContent(e) {
+    console.log('sending input content '+React.findDOMNode(React.refs.someref).value)
+  }
+
+  changeContent(e) {
+    this.setState({inputContent: e.target.value})
+  } 
+
+  render() {
+    return (
+      &lt;div&gt;
+        &lt;h4&gt;The input form is here:&lt;/h4&gt;
+        Title: 
+        &lt;input type="text" ref="someref" value={this.inputContent} 
+          onChange={this.changeContent} /&gt; 
+        &lt;button onClick={this.sendContent}&gt;Submit&lt;/button&gt;
+      &lt;/div&gt;
+    )
+  }
+}
+
+export default SomeClass
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>270 votes</b> · ✔ accepted answer · by Alexandre Kirszenberg · 2015-04-11 · <a href="https://stackoverflow.com/a/29578232">original</a></p>
+
+<p><code>this.changeContent</code> needs to be bound to the component instance via <code>this.changeContent.bind(this)</code> before being passed as the <code>onChange</code> prop, otherwise the <code>this</code> variable in the body of the function will not refer to the component instance but to <code>window</code>. See <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/bind" rel="noreferrer">Function::bind</a>.</p>
+
+<p>When using <code>React.createClass</code> instead of ES6 classes, every non-lifecycle method defined on a component is automatically bound to the component instance. See <a href="https://facebook.github.io/react/blog/2015/01/27/react-v0.13.0-beta-1.html#autobinding" rel="noreferrer">Autobinding</a>.</p>
+
+<p>Be aware that binding a function creates a new function. You can either bind it directly in render, which means a new function will be created every time the component renders, or bind it in your constructor, which will only fire once.</p>
+
+<pre class="lang-js prettyprint-override"><code>constructor() {
+  this.changeContent = this.changeContent.bind(this);
+}
+</code></pre>
+
+<p>vs</p>
+
+<pre class="lang-js prettyprint-override"><code>render() {
+  return &lt;input onChange={this.changeContent.bind(this)} /&gt;;
+}
+</code></pre>
+
+<hr>
+
+<p>Refs are set on the component instance and not on <code>React.refs</code>: you need to change <code>React.refs.someref</code> to <code>this.refs.someref</code>. You'll also need to bind the <code>sendContent</code> method to the component instance so that <code>this</code> refers to it.</p>
+</div>
+<div class="ans"><p class="meta"><b>105 votes</b> · by Kyeotic · 2015-12-02 · <a href="https://stackoverflow.com/a/34050078">original</a></p><p>Morhaus is correct, but this can be solved without <code>bind</code>.</p>
+
+<p>You can use an <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Functions/Arrow_functions">arrow function</a> together with the <a href="https://github.com/jeffmo/es-class-fields-and-static-properties"><em>class properties</em> proposal</a>: </p>
+
+<pre><code>class SomeClass extends React.Component {
+  changeContent = (e) =&gt; {
+    this.setState({inputContent: e.target.value})
+  } 
+
+  render() {
+    return &lt;input type="text" onChange={this.changeContent} /&gt;;
+  }
+}
+</code></pre>
+
+<p>Because the arrow function is declared in the scope of the constructor, and because arrow functions maintain <code>this</code> from their declaring scope, it all works. The downside here is that these wont be functions on the prototype, they will all be recreated with each component. However, this isn't much of a downside since <code>bind</code> results in the same thing.</p>
+</div>
+<div class="ans"><p class="meta"><b>57 votes</b> · by Kaloyan Kosev · 2016-12-21 · <a href="https://stackoverflow.com/a/41272784">original</a></p><p>This issue is one of the first things most of us experience, when transitioning from the <code>React.createClass()</code> component definition syntax to the ES6 class way of extending <code>React.Component</code>.</p>
+
+<p><strong>It is caused by the <code>this</code> context differences in <code>React.createClass()</code> vs <code>extends React.Component</code></strong>.</p>
+
+<p>Using <code>React.createClass()</code> will automatically bind <code>this</code> context (values) correctly, but that is not the case when using ES6 classes. When doing it the ES6 way (by extending <code>React.Component</code>) the <code>this</code> context is <code>null</code> by default. Properties of the class do not automatically bind to the React class (component) instance.</p>
+
+<hr>
+
+<h1>Approaches to Solve this Issue</h1>
+
+<p>I know a total of 4 general approaches.</p>
+
+<ol>
+<li><p><strong>Bind your functions in the class constructor</strong>. Considered by many as a best-practice approach that avoids touching JSX at all and doesn't create a new function on each component re-render.</p>
+
+<pre><code>class SomeClass extends React.Component {
+  constructor(props) {
+    super(props);
+    this.handleClick = this.handleClick.bind(this);
+  }
+  handleClick() {
+    console.log(this); // the React Component instance
+  }
+  render() {
+    return (
+      &lt;button onClick={this.handleClick}&gt;&lt;/button&gt;
+    );
+  }
+}
+</code></pre></li>
+<li><p><strong>Bind your functions inline</strong>. You can still find this approach used here and there in some tutorials / articles / etc, so it's important you're aware of it. It it the same concept like #1, but be aware that binding a function creates a new function per each re-render.</p>
+
+<pre><code>class SomeClass extends React.Component {
+  handleClick() {
+    console.log(this); // the React Component instance
+  }
+  render() {
+    return (
+      &lt;button onClick={this.handleClick.bind(this)}&gt;&lt;/button&gt;
+    );
+  }
+}
+</code></pre></li>
+<li><p><strong>Use a fat arrow function</strong>. Until arrow functions, every new function defined its own <code>this</code> value. However, the arrow function does not create its own <code>this</code> context, so <code>this</code> has the original meaning from the React component instance. Therefore, we can:</p>
+
+<pre><code>class SomeClass extends React.Component {
+  handleClick() {
+    console.log(this); // the React Component instance
+  }
+  render() {
+    return (
+      &lt;button onClick={ () =&gt; this.handleClick() }&gt;&lt;/button&gt;
+    );
+  }
+}
+</code></pre>
+
+<p>or</p>
+
+<pre><code>class SomeClass extends React.Component {
+  handleClick = () =&gt; {
+    console.log(this); // the React Component instance
+  }
+  render() {
+    return (
+      &lt;button onClick={this.handleClick}&gt;&lt;/button&gt;
+    );
+  }
+}
+</code></pre></li>
+<li><p><strong>Use utility function library to automatically bind your functions</strong>. There are a few utility libraries out there, that automatically does the job for you. Here are some of the popular, just to mention a few:</p>
+
+<ul>
+<li><p><a href="https://github.com/andreypopp/autobind-decorator" rel="noreferrer">Autobind Decorator</a> is an NPM package which binds methods of a class to the correct instance of <code>this</code>, even when the methods are detached. The package <strong>uses <code>@autobind</code> before methods to bind <code>this</code> to the correct reference</strong> to the component's context.</p>
+
+<pre><code>import autobind from 'autobind-decorator';
+
+class SomeClass extends React.Component {
+  @autobind
+  handleClick() {
+    console.log(this); // the React Component instance
+  }
+  render() {
+    return (
+      &lt;button onClick={this.handleClick}&gt;&lt;/button&gt;
+    );
+  }
+}
+</code></pre>
+
+<p>Autobind Decorator is smart enough to let us bind all methods inside a component class at once, just like approach #1.</p></li>
+<li><p><a href="https://www.npmjs.com/package/class-autobind" rel="noreferrer">Class Autobind</a> is another NPM package that is widely used to solve this binding issue. Unlike Autobind Decorator, it does not use of the decorator pattern, but really <strong>just uses a function inside your constructor that automatically binds</strong> the Component's methods to the correct reference of <code>this</code>.</p>
+
+<pre><code>import autobind from 'class-autobind';
+
+class SomeClass extends React.Component {
+  constructor() {
+    autobind(this);
+    // or if you want to bind only only select functions:
+    // autobind(this, 'handleClick');
+  }
+  handleClick() {
+    console.log(this); // the React Component instance
+  }
+  render() {
+    return (
+      &lt;button onClick={this.handleClick}&gt;&lt;/button&gt;
+    );
+  }
+}
+</code></pre>
+
+<p>PS: Other very similar library is <a href="https://github.com/cassiozen/React-autobind" rel="noreferrer">React Autobind</a>.</p></li>
+</ul></li>
+</ol>
+
+<hr>
+
+<h1>Recommendation</h1>
+
+<p>If I were you, I would stick with approach #1. However, as soon as you get a ton of binds in your class constructor, I would recommend you to explore one of the helper libraries mentioned in approach #4.</p>
+
+<hr>
+
+<h1>Other</h1>
+
+<p>It's not related to the issue you have, but you <a href="https://facebook.github.io/react/docs/refs-and-the-dom.html#dont-overuse-refs" rel="noreferrer">shouldn't overuse refs</a>.</p>
+
+<blockquote>
+  <p>Your first inclination may be to use refs to "make things happen" in your app. If this is the case, take a moment and think more critically about where state should be owned in the component hierarchy.</p>
+</blockquote>
+
+<p>For similar purposes, just like the one you need, using a <a href="https://facebook.github.io/react/docs/forms.html#controlled-components" rel="noreferrer">controlled component</a> is the preferred way. I suggest you to consider using your <a href="https://facebook.github.io/react/docs/react-component.html#state" rel="noreferrer">Component <code>state</code></a>. So, you can simply access the value like this: <code>this.state.inputContent</code>.</p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by Andrew Li · 2018-08-08 · <a href="https://stackoverflow.com/a/51759791">original</a></p><p>Although the previous answers have provided the basic overview of solutions (i.e. binding, arrow functions, decorators that do this for you), I've yet to come across an answer which actually explains <strong>why</strong> this is necessary—which in my opinion is the root of confusion, and leads to unnecessary steps such as needless rebinding and blindly following what others do.</p>
+
+<h2><code>this</code> is dynamic</h2>
+
+<p>To understand this specific situation, a brief introduction to how <code>this</code> works. The key thing here is that <code>this</code> is a runtime binding and depends on the current execution context. Hence why it's commonly referred to as "context"—giving information on the current execution context, and why you need to bind is because you loose "context". But let me illustrate the issue with a snippet:</p>
+
+<pre><code>const foobar = {
+  bar: function () {
+    return this.foo;
+  },
+  foo: 3,
+};
+console.log(foobar.bar()); // 3, all is good!
+</code></pre>
+
+<p>In this example, we get <code>3</code>, as expected. But take this example:</p>
+
+<pre><code>const barFunc = foobar.bar;
+console.log(barFunc()); // Uh oh, undefined!
+</code></pre>
+
+<p>It may be unexpected to find that it logs undefined—where did the <code>3</code> go? The answer lies in <em>"context"</em>, or how you <em>execute</em> a function. Compare how we call the functions:</p>
+
+<pre><code>// Example 1
+foobar.bar();
+// Example 2
+const barFunc = foobar.bar;
+barFunc();
+</code></pre>
+
+<p>Notice the difference. In the first example, we are specifying exactly where the <code>bar</code> method<sup>1</sup> is located—on the <code>foobar</code> object:</p>
+
+<pre><code>foobar.bar();
+^^^^^^
+</code></pre>
+
+<p>But in the second, we store the method into a new variable, and use that variable to call the method, without explicitly stating where the method actually exists, <strong>thus losing context</strong>:</p>
+
+<pre><code>barFunc(); // Which object is this function coming from?
+</code></pre>
+
+<p>And therein lies the problem, when you store a method in a variable, the original information about where that method is located (the context in which the method is being executed), is lost. Without this information, at runtime, there is no way for the JavaScript interpreter to bind the correct <code>this</code>—without specific context, <code>this</code> does not work as expected<sup>2</sup>. </p>
+
+<h2>Relating to React</h2>
+
+<p>Here's an example of a React component (shortened for brevity) suffering from the <code>this</code> problem:</p>
+
+<pre><code>handleClick() {
+  this.setState(({ clicks }) =&gt; ({ // setState is async, use callback to access previous state
+    clicks: clicks + 1, // increase by 1
+  }));
+}
+
+render() {
+  return (
+    &lt;button onClick={this.handleClick}&gt;{this.state.clicks}&lt;/button&gt;
+  );
+}
+</code></pre>
+
+<p>But why, and how does the previous section relate to this? This is because they suffer from an abstraction of the same problem. If you take a look how <a href="https://github.com/facebook/react/blob/64e1921aab4f7ad7e2f345f392033ffe724e52e9/packages/events/EventPluginHub.js#L148" rel="noreferrer">React handles event handlers</a>:</p>
+
+<pre><code>// Edited to fit answer, React performs other checks internally
+// props is the current React component's props, registrationName is the name of the event handle prop, i.e "onClick"
+let listener = props[registrationName];
+// Later, listener is called
+</code></pre>
+
+<p>So, when you do <code>onClick={this.handleClick}</code>, the method <code>this.handleClick</code> is eventually assigned to the variable <code>listener</code><sup>3</sup>. But now you see the problem arise—since we've assigned <code>this.handleClick</code> to <code>listener</code>, we no longer specify exactly where <code>handleClick</code> is coming from! From React's point of view, <code>listener</code> is just some function, not attached to any object (or in this case, React component instance). We have lost context and thus the interpreter cannot infer a <code>this</code> value to use <strong>inside</strong> <code>handleClick</code>.</p>
+
+<h2>Why binding works</h2>
+
+<p>You might be wondering, if the interpreter decides the <code>this</code> value at runtime, why can I bind the handler so that it <em>does work</em>? This is because you can use <code>Function#bind</code> to <em>guarantee</em> the <code>this</code> value at runtime. This is done by setting an internal <code>this</code> binding property on a function, allowing it to not infer <code>this</code>:</p>
+
+<pre><code>this.handleClick = this.handleClick.bind(this);
+</code></pre>
+
+<p>When this line is executed, presumably in the constructor, <em>the current <code>this</code> is captured</em> (the React component instance) and set as an internal <code>this</code> binding of a entirely new function, returned from <code>Function#bind</code>. This makes sure that when <code>this</code> is being calculated at runtime, the interpreter will not try to infer anything, but use the provided <code>this</code> value you given it.</p>
+
+<h2>Why arrow function properties work</h2>
+
+<p>Arrow function class properties currently work through Babel based on the transpilation:</p>
+
+<pre><code>handleClick = () =&gt; { /* Can use this just fine here */ }
+</code></pre>
+
+<p>Becomes:</p>
+
+<pre><code>constructor() {
+  super();
+  this.handleClick = () =&gt; {}
+}
+</code></pre>
+
+<p>And this works due to the fact arrow functions do <strong>not</strong> bind their own this, but take the <code>this</code> of their enclosing scope. In this case, the <code>constructor</code>'s <code>this</code>, which points to the React component instance—thus giving you the correct <code>this</code>.<sup>4</sup></p>
+
+<hr>
+
+<p><sup>1</sup> I use "method" to refer to a function that is supposed to be bound to an object, and "function" for those not.</p>
+
+<p><sup>2</sup> In the second snippet, undefined is logged instead of 3 because <code>this</code> defaults to the global execution context (<code>window</code> when not in strict mode, or else <code>undefined</code>) when it cannot be determined via specific context. And in the example <code>window.foo</code> does not exist thus yielding undefined.</p>
+
+<p><sup>3</sup> If you go down the rabbit hole of how events in the event queue are executed, <a href="https://github.com/facebook/react/blob/64e1921aab4f7ad7e2f345f392033ffe724e52e9/packages/shared/invokeGuardedCallback.js#L27" rel="noreferrer"><code>invokeGuardedCallback</code></a> is called on the listener. </p>
+
+<p><sup>4</sup> It's actually <em>a lot more complicated</em>. React internally tries to use <code>Function#apply</code> on listeners for its own use, but this does not work arrow functions as they simply do not bind <code>this</code>. That means, when <code>this</code> inside the arrow function is actually evaluated, the <code>this</code> is resolved up each lexical environment of each execution context of the current code of the module. The execution context which finally resolves to have a <code>this</code> binding <em>is</em> the constructor, which has a <code>this</code> pointing to the current React component instance, allowing it to work.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Liju Kuriakose · 2017-09-13 · <a href="https://stackoverflow.com/a/46194131">original</a></p><p>You can tackle this by three ways </p>
+
+<p>1.Bind the event function in the constructor itself as follows</p>
+
+<pre><code>import React from 'react'
+
+class SomeClass extends React.Component {
+  constructor(props) {
+    super(props)
+    this.state = {inputContent: 'startValue'}
+    this.changeContent = this.changeContent.bind(this);
+  }
+
+  sendContent(e) {
+    console.log('sending input content '+React.findDOMNode(React.refs.someref).value)
+  }
+
+  changeContent(e) {
+    this.setState({inputContent: e.target.value})
+  } 
+
+  render() {
+    return (
+      &lt;div&gt;
+        &lt;h4&gt;The input form is here:&lt;/h4&gt;
+        Title: 
+        &lt;input type="text" ref="someref" value={this.inputContent} 
+          onChange={this.changeContent} /&gt; 
+        &lt;button onClick={this.sendContent}&gt;Submit&lt;/button&gt;
+      &lt;/div&gt;
+    )
+  }
+}
+
+export default SomeClass
+</code></pre>
+
+<p>2.Bind when it is called </p>
+
+<pre><code>import React from 'react'
+
+class SomeClass extends React.Component {
+  constructor(props) {
+    super(props)
+    this.state = {inputContent: 'startValue'}
+  }
+
+  sendContent(e) {
+    console.log('sending input content '+React.findDOMNode(React.refs.someref).value)
+  }
+
+  changeContent(e) {
+    this.setState({inputContent: e.target.value})
+  } 
+
+  render() {
+    return (
+      &lt;div&gt;
+        &lt;h4&gt;The input form is here:&lt;/h4&gt;
+        Title: 
+        &lt;input type="text" ref="someref" value={this.inputContent} 
+          onChange={this.changeContent} /&gt; 
+        &lt;button onClick={this.sendContent.bind(this)}&gt;Submit&lt;/button&gt;
+      &lt;/div&gt;
+    )
+  }
+}
+
+export default SomeClass
+</code></pre>
+
+<p>3.By using Arrow functions</p>
+
+<pre><code>import React from 'react'
+
+class SomeClass extends React.Component {
+  constructor(props) {
+    super(props)
+    this.state = {inputContent: 'startValue'}
+  }
+
+  sendContent(e) {
+    console.log('sending input content '+React.findDOMNode(React.refs.someref).value)
+  }
+
+  changeContent(e) {
+    this.setState({inputContent: e.target.value})
+  } 
+
+  render() {
+    return (
+      &lt;div&gt;
+        &lt;h4&gt;The input form is here:&lt;/h4&gt;
+        Title: 
+        &lt;input type="text" ref="someref" value={this.inputContent} 
+          onChange={this.changeContent} /&gt; 
+        &lt;button onClick={()=&gt;this.sendContent()}&gt;Submit&lt;/button&gt;
+      &lt;/div&gt;
+    )
+  }
+}
+
+export default SomeClass
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Liju Kuriakose · 2017-08-21 · <a href="https://stackoverflow.com/a/45793623">original</a></p><p>We need to bind the event function with the component in constructor as follows,</p>
+
+<pre><code>import React from 'react'
+
+class SomeClass extends React.Component {
+  constructor(props) {
+    super(props)
+    this.state = {inputContent: 'startValue'}
+    this.changeContent = this.changeContent.bind(this);
+  }
+
+  sendContent(e) {
+    console.log('sending input content '+React.findDOMNode(React.refs.someref).value)
+  }
+
+  changeContent(e) {
+    this.setState({inputContent: e.target.value})
+  } 
+
+  render() {
+    return (
+      &lt;div&gt;
+        &lt;h4&gt;The input form is here:&lt;/h4&gt;
+        Title: 
+        &lt;input type="text" ref="someref" value={this.inputContent} 
+          onChange={this.changeContent} /&gt; 
+        &lt;button onClick={this.sendContent}&gt;Submit&lt;/button&gt;
+      &lt;/div&gt;
+    )
+  }
+}
+
+export default SomeClass
+</code></pre>
+
+<p>Thanks</p>
+</div>
+<p class="meta">Showing 6 of 19 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

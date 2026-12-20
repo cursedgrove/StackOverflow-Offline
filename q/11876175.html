@@ -1,0 +1,135 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to get a file or blob from an object URL?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to get a file or blob from an object URL?</h1>
+<p class="meta"><b>269 votes</b> · asked 2012-08-08 by BrianFreud · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">blob</span><span class="tag">fileapi</span> · <a href="https://stackoverflow.com/questions/11876175/how-to-get-a-file-or-blob-from-an-object-url">original on Stack Overflow</a></p>
+<p>I am allowing the user to load images into a page via drag&amp;drop and other methods.  When an image is dropped, I'm using <code>URL.createObjectURL</code> to convert to an object URL to display the image.  I am not revoking the url, as I do reuse it.</p>
+<p>So, when it comes time to create a <code>FormData</code> object, so that I can allow them to upload a form with one of those images in it, is there some way I can then reverse that Object URL back into a <code>Blob</code> or <code>File</code> so I can then append it to a <code>FormData</code> object?</p>
+
+<div class="ans acc"><p class="meta"><b>291 votes</b> · ✔ accepted answer · by user993683 · 2018-09-19 · <a href="https://stackoverflow.com/a/52410044">original</a></p><p>Modern solution:</p>
+
+<pre><code>let blob = await fetch(url).then(r =&gt; r.blob());
+</code></pre>
+
+<p>The url can be an object url or a normal url.</p>
+</div>
+<div class="ans"><p class="meta"><b>95 votes</b> · by BrianFreud · 2012-08-10 · <a href="https://stackoverflow.com/a/11901662">original</a></p><p>As gengkev alludes to in his comment above, it looks like the best/only way to do this is with an async xhr2 call:</p>
+<pre><code>var xhr = new XMLHttpRequest();
+xhr.open('GET', 'blob:http%3A//your.blob.url.here', true);
+xhr.responseType = 'blob';
+xhr.onload = function(e) {
+  if (this.status == 200) {
+    var myBlob = this.response;
+    // myBlob is now the blob that the object URL pointed to.
+  }
+};
+xhr.send();
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>20 votes</b> · by spedy · 2018-02-06 · <a href="https://stackoverflow.com/a/48642305">original</a></p><p>Maybe someone finds this useful when working with React/Node/Axios. I used this for my Cloudinary image upload feature with <code>react-dropzone</code> on the UI.</p>
+
+<pre><code>    axios({
+        method: 'get',
+        url: file[0].preview, // blob url eg. blob:http://127.0.0.1:8000/e89c5d87-a634-4540-974c-30dc476825cc
+        responseType: 'blob'
+    }).then(function(response){
+         var reader = new FileReader();
+         reader.readAsDataURL(response.data); 
+         reader.onloadend = function() {
+             var base64data = reader.result;
+             self.props.onMainImageDrop(base64data)
+         }
+
+    })
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by Kaiido · 2021-04-07 · <a href="https://stackoverflow.com/a/66998406">original</a></p><p>The problem with fetching the blob URL again is that this will create a full <strong>copy</strong> of the Blob's data, and so instead of having it only once in memory, you'll have it twice. With big Blobs this can blow your memory usage quite quickly.</p>
+<p>It's rather unfortunate that the File API doesn't give us access to the currently linked Blobs, certainly they thought web-authors should store that Blob themselves at creation time anyway, which is true:</p>
+<p><strong>The best here is to store the object you used when creating the blob:// URL.</strong></p>
+<p>If you are afraid this would prevent the Blob from being Garbage Collected, you're right, but so does the blob:// URL in the first place, until you revoke it. So holding yourself a pointer to that Blob won't change a thing.</p>
+<p>But for those who aren't responsible for the creation of the blob:// URI (e.g because a library made it), we can still fill that API hole ourselves by overriding the default <em>URL.createObjectURL</em> and <em>URL.revokeObjectURL</em> methods so that they do store references to the object passed.</p>
+<p>Be sure to call this function before the code that does generate the blob:// URI is called.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// Adds an URL.getFromObjectURL( &lt;blob:// URI&gt; ) method
+// returns the original object (&lt;Blob&gt; or &lt;MediaSource&gt;) the URI points to or null
+(() =&gt; {
+  // overrides URL methods to be able to retrieve the original blobs later on
+  const old_create = URL.createObjectURL;
+  const old_revoke = URL.revokeObjectURL;
+  Object.defineProperty(URL, 'createObjectURL', {
+    get: () =&gt; storeAndCreate
+  });
+  Object.defineProperty(URL, 'revokeObjectURL', {
+    get: () =&gt; forgetAndRevoke
+  });
+  Object.defineProperty(URL, 'getFromObjectURL', {
+    get: () =&gt; getBlob
+  });
+  const dict = {};
+
+  function storeAndCreate(blob) {
+    const url = old_create(blob); // let it throw if it has to
+    dict[url] = blob;
+    return url
+  }
+
+  function forgetAndRevoke(url) {
+    old_revoke(url);
+    try {
+      if(new URL(url).protocol === 'blob:') {
+        delete dict[url];
+      }
+    } catch(e){}
+  }
+
+  function getBlob(url) {
+    return dict[url] || null;
+  }
+})();
+
+//  Usage:
+const blob = new Blob( ["foo"] );
+const url = URL.createObjectURL( blob );
+console.log( url );
+const retrieved = URL.getFromObjectURL( url );
+console.log( "retrieved Blob is Same Object?", retrieved === blob );
+fetch( url ).then( (resp) =&gt; resp.blob() )
+  .then( (fetched) =&gt; console.log( "fetched Blob is Same Object?", fetched === blob ) );</code></pre>
+</div>
+</div>
+</p>
+<p>And an other advantage is that it can even retrieve <a href="https://developer.mozilla.org/en-US/docs/Web/API/MediaSource" rel="noreferrer">MediaSource</a> objects, while the fetching solutions would just err in that case.</p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by user3843418 · 2019-09-19 · <a href="https://stackoverflow.com/a/58021822">original</a></p><p>Using fetch for example like below: </p>
+
+<pre><code> fetch(&lt;"yoururl"&gt;, {
+    method: 'GET',
+    headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + &lt;your access token if need&gt;
+    },
+       })
+.then((response) =&gt; response.blob())
+.then((blob) =&gt; {
+// 2. Create blob link to download
+ const url = window.URL.createObjectURL(new Blob([blob]));
+const link = document.createElement('a');
+link.href = url;
+link.setAttribute('download', `sample.xlsx`);
+ // 3. Append to html page
+ document.body.appendChild(link);
+ // 4. Force download
+ link.click();
+ // 5. Clean up and remove the link
+ link.parentNode.removeChild(link);
+})
+</code></pre>
+
+<p>You can paste in on Chrome console to test. the file with download with 'sample.xlsx' Hope it can help!</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Michel Floyd · 2014-12-12 · <a href="https://stackoverflow.com/a/27452767">original</a></p><p>See <a href="https://stackoverflow.com/questions/8022425/getting-blob-data-from-xhr-request">Getting BLOB data from XHR request</a> which points out that BlobBuilder doesn't work in Chrome so you need to use:</p>
+
+<pre><code>xhr.responseType = 'arraybuffer';
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 10 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

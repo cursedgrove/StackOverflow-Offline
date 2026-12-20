@@ -1,0 +1,123 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Is Safari on iOS 6 caching $.ajax results?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Is Safari on iOS 6 caching $.ajax results?</h1>
+<p class="meta"><b>1100 votes</b> · asked 2012-09-19 by user1684978 · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">ajax</span><span class="tag">caching</span><span class="tag">mobile-safari</span> · <a href="https://stackoverflow.com/questions/12506897/is-safari-on-ios-6-caching-ajax-results">original on Stack Overflow</a></p>
+<p>Since the upgrade to iOS 6, we are seeing Safari's web view take the liberty of caching <code>$.ajax</code> calls. This is in the context of a PhoneGap application so it is using the Safari WebView. Our <code>$.ajax</code> calls are <code>POST</code> methods and we have cache set to false <code>{cache:false}</code>, but still this is happening. We tried manually adding a <code>TimeStamp</code> to the headers but it did not help.</p>
+<p>We did more research and found that Safari is only returning cached results for web services that have a function signature that is static and does not change from call to call.  For instance, imagine a function called something like:</p>
+<pre><code>getNewRecordID(intRecordType)
+</code></pre>
+<p>This function receives the same input parameters over and over again, but the data it returns should be different every time.</p>
+<p>Must be in Apple's haste to make iOS 6 zip along impressively they got too happy with the cache settings.  Has anyone else seen this behavior on iOS 6? If so, what exactly is causing it?</p>
+<hr />
+<p>The workaround that we found was to modify the function signature to be something like this:</p>
+<pre><code>getNewRecordID(intRecordType, strTimestamp)
+</code></pre>
+<p>and then always pass in a <code>TimeStamp</code> parameter as well, and just discard that value on the server side.  This works around the issue.</p>
+
+<div class="ans"><p class="meta"><b>449 votes</b> · by Kieran · 2012-09-20 · <a href="https://stackoverflow.com/a/12516555">original</a></p><p>After a bit of investigation, turns out that Safari on iOS6 will cache POSTs that have either no Cache-Control headers or even "Cache-Control: max-age=0".</p>
+
+<p>The only way I've found of preventing this caching from happening at a global level rather than having to hack random querystrings onto the end of service calls is to set "Cache-Control: no-cache".</p>
+
+<p>So:</p>
+
+<ul>
+<li>No Cache-Control or Expires headers = iOS6 Safari will cache</li>
+<li>Cache-Control max-age=0 and an immediate Expires = iOS6 Safari will cache</li>
+<li>Cache-Control: no-cache = iOS6 Safari will NOT cache</li>
+</ul>
+
+<p>I suspect that Apple is taking advantage of this from the HTTP spec in section 9.5 about POST:</p>
+
+<blockquote>
+  <p>Responses to this method are not cacheable, unless the response
+     includes appropriate Cache-Control or Expires header fields. However,
+     the 303 (See Other) response can be used to direct the user agent to
+     retrieve a cacheable resource.</p>
+</blockquote>
+
+<p>So in theory you can cache POST responses...who knew. But no other browser maker has ever thought it would be a good idea until now. But that does NOT account for the caching when no Cache-Control or Expires headers are set, only when there are some set. So it must be a bug.</p>
+
+<p>Below is what I use in the right bit of my Apache config to target the whole of my API because as it happens I don't actually want to cache anything, even gets. What I don't know is how to set this just for POSTs.</p>
+
+<pre><code>Header set Cache-Control "no-cache"
+</code></pre>
+
+<p>Update: Just noticed that I didn't point out that it is only when the POST is the same, so change any of the POST data or URL and you're fine. So you can as mentioned elsewhere just add some random data to the URL or a bit of POST data.</p>
+
+<p>Update: You can limit the "no-cache" just to POSTs if you wish like this in Apache:</p>
+
+<pre><code>SetEnvIf Request_Method "POST" IS_POST
+Header set Cache-Control "no-cache" env=IS_POST
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>148 votes</b> · by Dave · 2012-10-12 · <a href="https://stackoverflow.com/a/12856562">original</a></p><p>I hope this can be of use to other developers banging their head against the wall on this one.  I found that any of the following prevents Safari on iOS 6 from caching the POST response:</p>
+
+<ul>
+<li>adding [cache-control: no-cache] in the request headers</li>
+<li>adding a variable URL parameter such as the current time</li>
+<li>adding [pragma: no-cache] in the response headers</li>
+<li>adding [cache-control: no-cache] in the response headers</li>
+</ul>
+
+<p>My solution was the following in my Javascript (all my AJAX requests are POST).</p>
+
+<pre><code>$.ajaxSetup({
+    type: 'POST',
+    headers: { "cache-control": "no-cache" }
+});
+</code></pre>
+
+<p>I also add the [pragma: no-cache] header to many of my server responses.</p>
+
+<p>If you use the above solution be aware that any $.ajax() calls you make that are set to global: false will NOT use the settings specified in $.ajaxSetup(), so you will need to add the headers in again.</p>
+</div>
+<div class="ans"><p class="meta"><b>69 votes</b> · by Baz1nga · 2012-09-21 · <a href="https://stackoverflow.com/a/12527248">original</a></p><p>Simple solution for all your web service requests, assuming you're using jQuery:</p>
+
+<pre><code>$.ajaxPrefilter(function (options, originalOptions, jqXHR) {
+    // you can use originalOptions.type || options.type to restrict specific type of requests
+    options.data = jQuery.param($.extend(originalOptions.data||{}, { 
+      timeStamp: new Date().getTime()
+    }));
+});
+</code></pre>
+
+<p>Read more about the jQuery prefilter call <a href="http://api.jquery.com/jQuery.ajaxPrefilter/">here</a>.</p>
+
+<p>If you aren't using jQuery, check the docs for your library of choice.  They may have similar functionality.</p>
+</div>
+<div class="ans"><p class="meta"><b>45 votes</b> · by Bashevis · 2012-09-20 · <a href="https://stackoverflow.com/a/12507961">original</a></p><p>I just had this issue as well in a <a href="http://en.wikipedia.org/wiki/PhoneGap">PhoneGap</a> application. I solved it by using the JavaScript function <code>getTime()</code> in the following manner:</p>
+
+<pre><code>var currentTime = new Date();
+var n = currentTime.getTime();
+postUrl = "http://www.example.com/test.php?nocache="+n;
+$.post(postUrl, callbackFunction);
+</code></pre>
+
+<p>I wasted a few hours figuring this out. It would have been nice of Apple to notify developers of this caching issue.</p>
+</div>
+<div class="ans"><p class="meta"><b>43 votes</b> · by Tadej · 2012-09-20 · <a href="https://stackoverflow.com/a/12521180">original</a></p><p>I had the same problem with a webapp getting data from ASP.NET webservice</p>
+
+<p>This worked for me:</p>
+
+<pre><code>public WebService()
+{
+    HttpContext.Current.Response.Cache.SetCacheability(HttpCacheability.NoCache);
+    ...
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>25 votes</b> · by goker · 2012-09-22 · <a href="https://stackoverflow.com/a/12542888">original</a></p><p>Finally, I've a solution to my uploading problem.</p>
+
+<p>In JavaScript:</p>
+
+<pre><code>var xhr = new XMLHttpRequest();
+xhr.open("post", 'uploader.php', true);
+xhr.setRequestHeader("pragma", "no-cache");
+</code></pre>
+
+<p>In <a href="http://en.wikipedia.org/wiki/PHP" rel="noreferrer">PHP</a>:</p>
+
+<pre><code>header('cache-control: no-cache');
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 25 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

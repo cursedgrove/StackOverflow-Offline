@@ -1,0 +1,356 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to do a deep comparison between 2 objects with lodash?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to do a deep comparison between 2 objects with lodash?</h1>
+<p class="meta"><b>516 votes</b> · asked 2015-07-28 by JLavoie · <span class="tag">javascript</span><span class="tag">lodash</span><span class="tag">equality</span> · <a href="https://stackoverflow.com/questions/31683075/how-to-do-a-deep-comparison-between-2-objects-with-lodash">original on Stack Overflow</a></p>
+<p>I have 2 nested objects which are different and I need to know if they have a difference in one of their nested properties.</p>
+<pre class="lang-js prettyprint-override"><code>var a = {};
+var b = {};
+
+a.prop1 = 2;
+a.prop2 = { prop3: 2 };
+
+b.prop1 = 2;
+b.prop2 = { prop3: 3 };
+</code></pre>
+<p>The object could be much more complex with more nested properties. But this one is a good example. I have the option to use recursive functions or something with lodash...</p>
+
+<div class="ans acc"><p class="meta"><b>727 votes</b> · ✔ accepted answer · by JLavoie · 2015-07-28 · <a href="https://stackoverflow.com/a/31683111">original</a></p><p>An easy and elegant solution is to use <a href="https://lodash.com/docs/4.17.4#isEqual" rel="noreferrer"><code>_.isEqual</code></a>, which performs a deep comparison:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var a = {};
+var b = {};
+
+a.prop1 = 2;
+a.prop2 = { prop3: 2 };
+
+b.prop1 = 2;
+b.prop2 = { prop3: 3 };
+
+console.log(_.isEqual(a, b)); // returns false if different</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/lodash.js/4.17.4/lodash.min.js"&gt;&lt;/script&gt;</code></pre>
+</div>
+</div>
+</p>
+<p>However, this solution doesn't show which property is different.</p>
+</div>
+<div class="ans"><p class="meta"><b>328 votes</b> · by Adam Boduch · 2015-07-28 · <a href="https://stackoverflow.com/a/31686152">original</a></p><p>If you need to know which properties are different, use <a href="https://lodash.com/docs#reduce">reduce()</a>:</p>
+
+<pre><code>_.reduce(a, function(result, value, key) {
+    return _.isEqual(value, b[key]) ?
+        result : result.concat(key);
+}, []);
+// → [ "prop2" ]
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>83 votes</b> · by Johan Persson · 2016-11-15 · <a href="https://stackoverflow.com/a/40610459">original</a></p><p>For anyone stumbling upon this thread, here's a more complete solution. It will compare <strong>two objects</strong> and give you the key of all properties that are either <strong>only in object1</strong>, <strong>only in object2</strong>, or are <strong>both in object1 and object2 but have different values</strong>:</p>
+
+<pre><code>/*
+ * Compare two objects by reducing an array of keys in obj1, having the
+ * keys in obj2 as the intial value of the result. Key points:
+ *
+ * - All keys of obj2 are initially in the result.
+ *
+ * - If the loop finds a key (from obj1, remember) not in obj2, it adds
+ *   it to the result.
+ *
+ * - If the loop finds a key that are both in obj1 and obj2, it compares
+ *   the value. If it's the same value, the key is removed from the result.
+ */
+function getObjectDiff(obj1, obj2) {
+    const diff = Object.keys(obj1).reduce((result, key) =&gt; {
+        if (!obj2.hasOwnProperty(key)) {
+            result.push(key);
+        } else if (_.isEqual(obj1[key], obj2[key])) {
+            const resultKeyIndex = result.indexOf(key);
+            result.splice(resultKeyIndex, 1);
+        }
+        return result;
+    }, Object.keys(obj2));
+
+    return diff;
+}
+</code></pre>
+
+<p>Here's an example output:</p>
+
+<pre><code>// Test
+let obj1 = {
+    a: 1,
+    b: 2,
+    c: { foo: 1, bar: 2},
+    d: { baz: 1, bat: 2 }
+}
+
+let obj2 = {
+    b: 2, 
+    c: { foo: 1, bar: 'monkey'}, 
+    d: { baz: 1, bat: 2 }
+    e: 1
+}
+getObjectDiff(obj1, obj2)
+// ["c", "e", "a"]
+</code></pre>
+
+<p>If you don't care about nested objects and want to skip lodash, you can substitute the <code>_.isEqual</code> for a normal value comparison, e.g. <code>obj1[key] === obj2[key]</code>.</p>
+</div>
+<div class="ans"><p class="meta"><b>50 votes</b> · by Rashad Saleh · 2017-01-02 · <a href="https://stackoverflow.com/a/41431685">original</a></p><p>Based on <a href="https://stackoverflow.com/a/31686152/2468508">the answer by Adam Boduch</a>, I wrote this function which <strong>compares two objects in the deepest possible sense</strong>, returning paths that have different values as well as paths missing from one or the other object.</p>
+
+<p>The code was not written with efficiency in mind, and improvements in that regard are most welcome, but here is the basic form:</p>
+
+<pre><code>var compare = function (a, b) {
+
+  var result = {
+    different: [],
+    missing_from_first: [],
+    missing_from_second: []
+  };
+
+  _.reduce(a, function (result, value, key) {
+    if (b.hasOwnProperty(key)) {
+      if (_.isEqual(value, b[key])) {
+        return result;
+      } else {
+        if (typeof (a[key]) != typeof ({}) || typeof (b[key]) != typeof ({})) {
+          //dead end.
+          result.different.push(key);
+          return result;
+        } else {
+          var deeper = compare(a[key], b[key]);
+          result.different = result.different.concat(_.map(deeper.different, (sub_path) =&gt; {
+            return key + "." + sub_path;
+          }));
+
+          result.missing_from_second = result.missing_from_second.concat(_.map(deeper.missing_from_second, (sub_path) =&gt; {
+            return key + "." + sub_path;
+          }));
+
+          result.missing_from_first = result.missing_from_first.concat(_.map(deeper.missing_from_first, (sub_path) =&gt; {
+            return key + "." + sub_path;
+          }));
+          return result;
+        }
+      }
+    } else {
+      result.missing_from_second.push(key);
+      return result;
+    }
+  }, result);
+
+  _.reduce(b, function (result, value, key) {
+    if (a.hasOwnProperty(key)) {
+      return result;
+    } else {
+      result.missing_from_first.push(key);
+      return result;
+    }
+  }, result);
+
+  return result;
+}
+</code></pre>
+
+<p>You can try the code using this snippet (running in full page mode is recommended):</p>
+
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="false" data-babel="true">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var compare = function (a, b) {
+
+  var result = {
+    different: [],
+    missing_from_first: [],
+    missing_from_second: []
+  };
+
+  _.reduce(a, function (result, value, key) {
+    if (b.hasOwnProperty(key)) {
+      if (_.isEqual(value, b[key])) {
+        return result;
+      } else {
+        if (typeof (a[key]) != typeof ({}) || typeof (b[key]) != typeof ({})) {
+          //dead end.
+          result.different.push(key);
+          return result;
+        } else {
+          var deeper = compare(a[key], b[key]);
+          result.different = result.different.concat(_.map(deeper.different, (sub_path) =&gt; {
+            return key + "." + sub_path;
+          }));
+
+          result.missing_from_second = result.missing_from_second.concat(_.map(deeper.missing_from_second, (sub_path) =&gt; {
+            return key + "." + sub_path;
+          }));
+
+          result.missing_from_first = result.missing_from_first.concat(_.map(deeper.missing_from_first, (sub_path) =&gt; {
+            return key + "." + sub_path;
+          }));
+          return result;
+        }
+      }
+    } else {
+      result.missing_from_second.push(key);
+      return result;
+    }
+  }, result);
+
+  _.reduce(b, function (result, value, key) {
+    if (a.hasOwnProperty(key)) {
+      return result;
+    } else {
+      result.missing_from_first.push(key);
+      return result;
+    }
+  }, result);
+
+  return result;
+}
+
+var a_editor = new JSONEditor($('#a')[0], {
+  name: 'a',
+  mode: 'code'
+});
+var b_editor = new JSONEditor($('#b')[0], {
+  name: 'b',
+  mode: 'code'
+});
+
+var a = {
+  same: 1,
+  different: 2,
+  missing_from_b: 3,
+  missing_nested_from_b: {
+    x: 1,
+    y: 2
+  },
+  nested: {
+    same: 1,
+    different: 2,
+    missing_from_b: 3
+  }
+}
+
+var b = {
+  same: 1,
+  different: 99,
+  missing_from_a: 3,
+  missing_nested_from_a: {
+    x: 1,
+    y: 2
+  },
+  nested: {
+    same: 1,
+    different: 99,
+    missing_from_a: 3
+  }
+}
+
+a_editor.set(a);
+b_editor.set(b);
+
+var result_editor = new JSONEditor($('#result')[0], {
+  name: 'result',
+  mode: 'view'
+});
+
+var do_compare = function() {
+  var a = a_editor.get();
+  var b = b_editor.get();
+  result_editor.set(compare(a, b));
+}</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>#objects {} #objects section {
+  margin-bottom: 10px;
+}
+#objects section h1 {
+  background: #444;
+  color: white;
+  font-family: monospace;
+  display: inline-block;
+  margin: 0;
+  padding: 5px;
+}
+.jsoneditor-outer, .ace_editor {
+min-height: 230px !important;
+}
+button:hover {
+  background: orangered;
+}
+button {
+  cursor: pointer;
+  background: red;
+  color: white;
+  text-align: left;
+  font-weight: bold;
+  border: 5px solid crimson;
+  outline: 0;
+  padding: 10px;
+  margin: 10px 0px;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;link href="https://cdnjs.cloudflare.com/ajax/libs/jsoneditor/5.5.10/jsoneditor.min.css" rel="stylesheet" /&gt;
+&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/jsoneditor/5.5.10/jsoneditor.min.js"&gt;&lt;/script&gt;
+&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/lodash.js/4.17.4/lodash.min.js"&gt;&lt;/script&gt;
+&lt;script src="https://ajax.googleapis.com/ajax/libs/jquery/2.1.1/jquery.min.js"&gt;&lt;/script&gt;
+&lt;div id="objects"&gt;
+  &lt;section&gt;
+    &lt;h1&gt;a (first object)&lt;/h1&gt;
+    &lt;div id="a"&gt;&lt;/div&gt;
+  &lt;/section&gt;
+  &lt;section&gt;
+    &lt;h1&gt;b (second object)&lt;/h1&gt;
+    &lt;div id="b"&gt;&lt;/div&gt;
+  &lt;/section&gt;
+  &lt;button onClick="do_compare()"&gt;compare&lt;/button&gt;
+  &lt;section&gt;
+    &lt;h1&gt;result&lt;/h1&gt;
+    &lt;div id="result"&gt;&lt;/div&gt;
+  &lt;/section&gt;
+&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>34 votes</b> · by DPG · 2016-04-13 · <a href="https://stackoverflow.com/a/36608535">original</a></p><p>Here's a concise solution using <a href="https://docs-lodash.com/v4/difference-with/" rel="noreferrer">Lodash</a>:</p>
+<pre><code>_.differenceWith(a, b, _.isEqual);
+</code></pre>
+<p>Note both inputs need to be arrays (possibly an array of one object).</p>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by Santiago Bendavid · 2018-01-09 · <a href="https://stackoverflow.com/a/48181184">original</a></p><p>To recursively show how an object is different with other you can use <em>_.reduce</em> combined with <em>_.isEqual</em> and <em>_.isPlainObject</em>. In this case you can compare how a is different with b or how b is different with a:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const objectA = {
+  a: {
+    1: "SAME WILL BE MISSING IN RESULT", 
+    2: "BBB", 
+    3: [1, 2, 3]
+  }, 
+  b: "not", 
+  c: "foo bar"
+};
+const objectB = {
+  a: {
+    1: "SAME WILL BE MISSING IN RESULT",
+    2: [1, 2]
+  }, 
+  b: "foo", 
+  c: "bar"
+};
+
+const diff = function(obj1, obj2) {
+  return _.reduce(obj1, function(result, value, key) {
+if (_.isPlainObject(value)) {
+  result[key] = diff(value, obj2[key]);
+} else if (!_.isEqual(value, obj2[key])) {
+  result[key] = value;
+}
+return result;
+  }, {});
+};
+
+const diffAOverB = diff(objectA, objectB);
+const diffBOverA = diff(objectB, objectA);
+console.log(diffAOverB);
+console.log(diffBOverA);</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://cdn.jsdelivr.net/npm/lodash@4.17.4/lodash.min.js"&gt;&lt;/script&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<p class="meta">Showing 6 of 25 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

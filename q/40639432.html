@@ -1,0 +1,250 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>What is the best way to limit concurrency when using ES6&#x27;s Promise.all()?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>What is the best way to limit concurrency when using ES6&#x27;s Promise.all()?</h1>
+<p class="meta"><b>238 votes</b> · asked 2016-11-16 by Chris · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">es6-promise</span> · <a href="https://stackoverflow.com/questions/40639432/what-is-the-best-way-to-limit-concurrency-when-using-es6s-promise-all">original on Stack Overflow</a></p>
+<p>I have some code that is iterating over a list that was queried out of a database and making an HTTP request for each element in that list.  That list can sometimes be a reasonably large number (in the thousands), and I would like to make sure I am not hitting a web server with thousands of concurrent HTTP requests.</p>
+
+<p>An abbreviated version of this code currently looks something like this...</p>
+
+<pre><code>function getCounts() {
+  return users.map(user =&gt; {
+    return new Promise(resolve =&gt; {
+      remoteServer.getCount(user) // makes an HTTP request
+      .then(() =&gt; {
+        /* snip */
+        resolve();
+      });
+    });
+  });
+}
+
+Promise.all(getCounts()).then(() =&gt; { /* snip */});
+</code></pre>
+
+<p>This code is running on Node 4.3.2.  To reiterate, can <code>Promise.all</code> be managed so that only a certain number of Promises are in progress at any given time?</p>
+
+<div class="ans acc"><p class="meta"><b>80 votes</b> · ✔ accepted answer · by TimoStaudinger · 2016-11-16 · <a href="https://stackoverflow.com/a/40639551">original</a></p><p>Note that <code>Promise.all()</code> doesn't trigger the promises to start their work, creating the promise itself does.</p>
+<p>With that in mind, one solution would be to check whenever a promise is resolved whether a new promise should be started or whether you're already at the limit.</p>
+<p>However, there is really no need to reinvent the wheel here. <a href="https://www.npmjs.com/package/es6-promise-pool" rel="noreferrer">One library that you could use for this purpose is <code>es6-promise-pool</code></a>. From their examples:</p>
+<pre><code>var PromisePool = require('es6-promise-pool')
+ 
+var promiseProducer = function () {
+  // Your code goes here. 
+  // If there is work left to be done, return the next work item as a promise. 
+  // Otherwise, return null to indicate that all promises have been created. 
+  // Scroll down for an example. 
+}
+ 
+// The number of promises to process simultaneously. 
+var concurrency = 3
+ 
+// Create a pool. 
+var pool = new PromisePool(promiseProducer, concurrency)
+ 
+// Start the pool. 
+var poolPromise = pool.start()
+ 
+// Wait for the pool to settle. 
+poolPromise.then(function () {
+  console.log('All promises fulfilled')
+}, function (error) {
+  console.log('Some promise rejected: ' + error.message)
+})
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>173 votes</b> · by Matthew Rideout · 2018-09-10 · <a href="https://stackoverflow.com/a/52262024">original</a></p><p><strong>P-Limit</strong></p>
+
+<p>I have compared promise concurrency limitation with a custom script, bluebird, es6-promise-pool, and p-limit. I believe that <a href="https://www.npmjs.com/package/p-limit" rel="noreferrer">p-limit</a> has the most simple, stripped down implementation for this need. <a href="https://www.npmjs.com/package/p-limit" rel="noreferrer">See their documentation</a>.</p>
+
+<p><strong>Requirements</strong></p>
+
+<p>To be compatible with async in example</p>
+
+<ul>
+<li><a href="https://www.w3schools.com/js/js_versions.asp" rel="noreferrer">ECMAScript 2017 (version 8)</a></li>
+<li>Node version > <a href="https://node.green/" rel="noreferrer">8.2.1</a> </li>
+</ul>
+
+<p><strong>My Example</strong></p>
+
+<p>In this example, we need to run a function for every URL in the array (like, maybe an API request). Here this is called <code>fetchData()</code>. If we had an array of thousands of items to process, concurrency would definitely be useful to save on CPU and memory resources. </p>
+
+<pre><code>const pLimit = require('p-limit');
+
+// Example Concurrency of 3 promise at once
+const limit = pLimit(3);
+
+let urls = [
+    "http://www.exampleone.com/",
+    "http://www.exampletwo.com/",
+    "http://www.examplethree.com/",
+    "http://www.examplefour.com/",
+]
+
+// Create an array of our promises using map (fetchData() returns a promise)
+let promises = urls.map(url =&gt; {
+
+    // wrap the function we are calling in the limit function we defined above
+    return limit(() =&gt; fetchData(url));
+});
+
+(async () =&gt; {
+    // Only three promises are run at once (as defined above)
+    const result = await Promise.all(promises);
+    console.log(result);
+})();
+</code></pre>
+
+<p>The console log result is an array of your resolved promises response data.</p>
+</div>
+<div class="ans"><p class="meta"><b>137 votes</b> · by user431528 · 2019-11-03 · <a href="https://stackoverflow.com/a/58686835">original</a></p><p>Using <code>Array.prototype.splice</code></p>
+<pre><code>while (funcs.length) {
+  // 100 at a time
+  await Promise.all( funcs.splice(0, 100).map(f =&gt; f()) )
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>94 votes</b> · by Endless · 2018-06-25 · <a href="https://stackoverflow.com/a/51020535">original</a></p><p>If you know how iterators work and how they are consumed you would't need any extra library, since it can become very easy to build your own concurrency yourself. Let me demonstrate:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>/* [Symbol.iterator]() is equivalent to .values()
+const iterator = [1,2,3][Symbol.iterator]() */
+const iterator = [1,2,3].values()
+
+
+// loop over all items with for..of
+for (const x of iterator) {
+  console.log('x:', x)
+  
+  // notices how this loop continues the same iterator
+  // and consumes the rest of the iterator, making the
+  // outer loop not logging any more x's
+  for (const y of iterator) {
+    console.log('y:', y)
+  }
+}</code></pre>
+</div>
+</div>
+</p>
+<p>We can use the same iterator and share it across workers.</p>
+<p>If you had used <code>.entries()</code> instead of <code>.values()</code> you would have gotten a iterator that yields <code>[index, value]</code> which i will demonstrate below with a concurrency of 2</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const sleep = t =&gt; new Promise(rs =&gt; setTimeout(rs, t))
+const iterator = Array.from('abcdefghij').entries()
+// const results = [] || Array(someLength)
+
+async function doWork (iterator, i) {
+  for (let [index, item] of iterator) {
+    await sleep(1000)
+    console.log(`Worker#${i}: ${index},${item}`)
+
+    // in case you need to store the results in order
+    // results[index] = item + item
+
+    // or if the order dose not mather
+    // results.push(item + item)
+  }
+}
+
+const workers = Array(2).fill(iterator).map(doWork)
+//    ^--- starts two workers sharing the same iterator
+
+Promise.allSettled(workers).then(console.log.bind(null, 'done'))</code></pre>
+</div>
+</div>
+</p>
+<p>The benefit of this is that you can have a <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/function*" rel="noreferrer">generator function</a> instead of having everything ready at once.</p>
+<p>What's even more awesome is that you can do <code>stream.Readable.from(iterator)</code> in node (and eventually in whatwg streams as well). and with transferable ReadbleStream, this makes this potential very useful in the feature if you are working with web workers also for performances</p>
+<hr />
+<p><strong>Note:</strong> the different from this compared to example <a href="https://github.com/rxaviers/async-pool/blob/master/lib/es7.js" rel="noreferrer">async-pool</a> is that it spawns two workers, so if one worker throws an error for some reason at say index 5 it won't stop the other worker from doing the rest. So you go from doing 2 concurrency down to 1. (so it won't stop there) So my advise is that you catch all errors inside the <code>doWork</code> function</p>
+</div>
+<div class="ans"><p class="meta"><b>25 votes</b> · by tcooc · 2016-11-16 · <a href="https://stackoverflow.com/a/40639733">original</a></p><p>Instead of using promises for limiting http requests, use node's built-in <a href="https://nodejs.org/api/http.html#http_agent_maxsockets" rel="noreferrer">http.Agent.maxSockets</a>. This removes the requirement of using a library or writing your own pooling code, and has the added advantage more control over what you're limiting.</p>
+<blockquote>
+<p>agent.maxSockets</p>
+<p>By default set to Infinity. Determines how many concurrent sockets the agent can have open per origin. Origin is either a 'host:port' or 'host:port:localAddress' combination.</p>
+</blockquote>
+<p>For example:</p>
+<pre><code>var http = require('http');
+var agent = new http.Agent({maxSockets: 5}); // 5 concurrent connections per origin
+var request = http.request({..., agent: agent}, ...);
+</code></pre>
+<p>If making multiple requests to the same origin, it might also benefit you to set <code>keepAlive</code> to true (see docs above for more info).</p>
+</div>
+<div class="ans"><p class="meta"><b>25 votes</b> · by Dan Fabulich · 2021-09-17 · <a href="https://stackoverflow.com/a/69219159">original</a></p><p>As all others in this answer thread have pointed out, <code>Promise.all()</code> won't do the right thing if you need to limit concurrency. But ideally you shouldn't even <em>want</em> to wait until <em>all</em> of the Promises are done before processing them.</p>
+<p>Instead, you want to process each result ASAP as soon as it becomes available, so you don't have to wait for the very last promise to finish before you start iterating over them.</p>
+<p>So, here's a code sample that does just that, based partly on <a href="https://stackoverflow.com/a/51020535/54829">the answer by Endless</a> and also on <a href="https://stackoverflow.com/a/50587599/54829">this answer by T.J. Crowder</a>.</p>
+<p><strong>EDIT: I've turned this little snippet into a library, <a href="https://www.npmjs.com/package/concurrency-limit-runner" rel="noreferrer">concurrency-limit-runner</a>.</strong></p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// example tasks that sleep and return a number
+// in real life, you'd probably fetch URLs or something
+const tasks = [];
+for (let i = 0; i &lt; 20; i++) {
+    tasks.push(async () =&gt; {
+        console.log(`start ${i}`);
+        await sleep(Math.random() * 1000);
+        console.log(`end ${i}`);
+        return i;
+    });
+}
+function sleep(ms) { return new Promise(r =&gt; setTimeout(r, ms)); }
+
+(async () =&gt; {
+    for await (let value of runTasks(3, tasks.values())) {
+        console.log(`output ${value}`);
+    }
+})();
+
+async function* runTasks(maxConcurrency, taskIterator) {
+    async function* createWorkerIterator() {
+        // Each AsyncGenerator that this function* creates is a worker,
+        // polling for tasks from the shared taskIterator. Sharing the
+        // taskIterator ensures that each worker gets unique tasks.
+        for (const task of taskIterator) yield await task();
+    }
+
+    const asyncIterators = new Array(maxConcurrency);
+    for (let i = 0; i &lt; maxConcurrency; i++) {
+        asyncIterators[i] = createWorkerIterator();
+    }
+    yield* raceAsyncIterators(asyncIterators);
+}
+
+async function* raceAsyncIterators(asyncIterators) {
+    async function nextResultWithItsIterator(iterator) {
+        return { result: await iterator.next(), iterator: iterator };
+    }
+    /** @type Map&lt;AsyncIterator&lt;T&gt;,
+        Promise&lt;{result: IteratorResult&lt;T&gt;, iterator: AsyncIterator&lt;T&gt;}&gt;&gt; */
+    const promises = new Map();
+    for (const iterator of asyncIterators) {
+        promises.set(iterator, nextResultWithItsIterator(iterator));
+    }
+    while (promises.size) {
+        const { result, iterator } = await Promise.race(promises.values());
+        if (result.done) {
+            promises.delete(iterator);
+        } else {
+            promises.set(iterator, nextResultWithItsIterator(iterator));
+            yield result.value;
+        }
+    }
+}</code></pre>
+</div>
+</div>
+</p>
+<p>There's a lot of magic in here; let me explain.</p>
+<p>This solution is built around <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/for-await...of#iterating_over_async_generators" rel="noreferrer">async generator functions</a>, which many JS developers may not be familiar with.</p>
+<p>A <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/function*" rel="noreferrer">generator function</a> (aka <code>function*</code> function) returns a &quot;generator,&quot; an iterator of results. Generator functions are allowed to use the <code>yield</code> keyword where you might have normally used a <code>return</code> keyword. The first time a caller calls <code>next()</code> on the generator (or uses a <code>for...of</code> loop), the <code>function*</code> function runs until it <code>yield</code>s a value; that becomes the <code>next()</code> value of the iterator. But the subsequent time <code>next()</code> is called, the generator function resumes from the <code>yield</code> statement, right where it left off, even if it's in the middle of a loop. (You can also <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/yield*" rel="noreferrer"><code>yield*</code></a>, to yield all of the results of another generator function.)</p>
+<p>An &quot;async generator function&quot; (<code>async function*</code>) is a generator function that returns an &quot;async iterator,&quot; which is an iterator of promises. You can call <code>for await...of</code> on an async iterator. Async generator functions can use the <code>await</code> keyword, as you might do in any <code>async function</code>.</p>
+<p>In the example, we call <code>runTasks()</code> with an array of task functions; we call <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/values" rel="noreferrer"><code>.values()</code></a> on the array to convert the array into an iterator.</p>
+<p><code>runTasks()</code> is an async generator function, so we can call it with a <code>for await...of</code> loop. Each time the loop runs, we'll process the result of the latest completed task.</p>
+<p><code>runTasks()</code> creates N async iterators, the &quot;workers.&quot; Each worker polls for tasks from the shared <code>taskIterator</code>, ensuring that each worker gets a unique task.</p>
+<p>The example calls <code>runTasks</code> with 3 concurrent workers, so no more than 3 tasks are launched at the same time. When any task completes, we immediately queue up the next task. (This is superior to &quot;batching&quot;, where you do 3 tasks at once, await all three of them, and don't start the next batch of three until the entire previous batch has finished.)</p>
+<p><code>runTasks()</code> concludes by &quot;racing&quot; its async iterators with <code>yield* raceAsyncIterators()</code>. <code>raceAsyncIterators()</code> is like <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/race" rel="noreferrer"><code>Promise.race()</code></a> but it races N iterators of Promises instead of just N Promises; it returns an async iterator that yields the results of resolved Promises.</p>
+<p><code>raceAsyncIterators()</code> starts by defining a <code>promises</code> <code>Map</code> from each of the iterators to promises. Each promise is a promise for an iteration result along with the iterator that generated it.</p>
+<p>With the <code>promises</code> map, we can <code>Promise.race()</code> the values of the map, giving us the winning iteration result and its iterator. If the iterator is completely <code>done</code>, we remove it from the map; otherwise we replace its Promise in the <code>promises</code> map with the iterator's <code>next()</code> Promise and <code>yield result.value</code>.</p>
+<p>In conclusion, <code>runTasks()</code> is an async generator function that yields the results of racing N concurrent async iterators of tasks, so the end user can just <code>for await (let value of runTasks(3, tasks.values()))</code> to process each result as soon as it becomes available.</p>
+</div>
+<p class="meta">Showing 6 of 32 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

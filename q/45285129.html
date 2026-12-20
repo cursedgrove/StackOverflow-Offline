@@ -1,0 +1,490 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Any difference between await Promise.all() and multiple await?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Any difference between await Promise.all() and multiple await?</h1>
+<p class="meta"><b>417 votes</b> · asked 2017-07-24 by Hidden · <span class="tag">javascript</span><span class="tag">async-await</span> · <a href="https://stackoverflow.com/questions/45285129/any-difference-between-await-promise-all-and-multiple-await">original on Stack Overflow</a></p>
+<p>Is there any difference between:</p>
+
+<pre><code>const [result1, result2] = await Promise.all([task1(), task2()]);
+</code></pre>
+
+<p>and</p>
+
+<pre><code>const t1 = task1();
+const t2 = task2();
+
+const result1 = await t1;
+const result2 = await t2;
+</code></pre>
+
+<p>and</p>
+
+<pre><code>const [t1, t2] = [task1(), task2()];
+const [result1, result2] = [await t1, await t2];
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>422 votes</b> · ✔ accepted answer · by zzzzBov · 2017-07-24 · <a href="https://stackoverflow.com/a/45286517">original</a></p><p><strong>Note</strong>: this answer just covers the timing differences between <code>await</code> in series and <code>Promise.all</code>. Be sure to read <a href="https://stackoverflow.com/a/54291660/497418">@mikep's comprehensive answer that also covers the more important differences in error handling</a>.</p>
+<hr />
+<p>For the purposes of this answer I will be using some example methods:</p>
+<ul>
+<li><code>res(ms)</code> is a function that takes an integer of milliseconds and returns a promise that resolves after that many milliseconds.</li>
+<li><code>rej(ms)</code> is a function that takes an integer of milliseconds and returns a promise that rejects after that many milliseconds.</li>
+</ul>
+<p>Calling <code>res</code> starts the timer. Using <code>Promise.all</code> to wait for a handful of delays will resolve after all the delays have finished, but remember they execute at the same time:</p>
+<h4><sub>Example #1</sub></h4>
+<pre><code>const data = await Promise.all([res(3000), res(2000), res(1000)])
+//                              ^^^^^^^^^  ^^^^^^^^^  ^^^^^^^^^
+//                               delay 1    delay 2    delay 3
+//
+// ms ------1---------2---------3
+// =============================O delay 1
+// ===================O           delay 2
+// =========O                     delay 3
+//
+// =============================O Promise.all
+</code></pre>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>async function example() {
+  const start = Date.now()
+  let i = 0
+  function res(n) {
+    const id = ++i
+    return new Promise((resolve, reject) =&gt; {
+      setTimeout(() =&gt; {
+        resolve()
+        console.log(`res #${id} called after ${n} milliseconds`, Date.now() - start)
+      }, n)
+    })
+  }
+
+  const data = await Promise.all([res(3000), res(2000), res(1000)])
+  console.log(`Promise.all finished`, Date.now() - start)
+}
+
+example()</code></pre>
+</div>
+</div>
+</p>
+<p>This means that <code>Promise.all</code> will resolve with the data from the inner promises after 3 seconds.</p>
+<p>But, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all#Promise.all_fail-fast_behaviour" rel="noreferrer"><code>Promise.all</code> has a &quot;fail fast&quot; behavior</a>:</p>
+<h4><sub>Example #2</sub></h4>
+<pre><code>const data = await Promise.all([res(3000), res(2000), rej(1000)])
+//                              ^^^^^^^^^  ^^^^^^^^^  ^^^^^^^^^
+//                               delay 1    delay 2    delay 3
+//
+// ms ------1---------2---------3
+// =============================O delay 1
+// ===================O           delay 2
+// =========X                     delay 3
+//
+// =========X                     Promise.all
+</code></pre>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>async function example() {
+  const start = Date.now()
+  let i = 0
+  function res(n) {
+    const id = ++i
+    return new Promise((resolve, reject) =&gt; {
+      setTimeout(() =&gt; {
+        resolve()
+        console.log(`res #${id} called after ${n} milliseconds`, Date.now() - start)
+      }, n)
+    })
+  }
+  
+  function rej(n) {
+    const id = ++i
+    return new Promise((resolve, reject) =&gt; {
+      setTimeout(() =&gt; {
+        reject()
+        console.log(`rej #${id} called after ${n} milliseconds`, Date.now() - start)
+      }, n)
+    })
+  }
+  
+  try {
+    const data = await Promise.all([res(3000), res(2000), rej(1000)])
+  } catch (error) {
+    console.log(`Promise.all finished`, Date.now() - start)
+  }
+}
+
+example()</code></pre>
+</div>
+</div>
+</p>
+<p>If you use <code>async-await</code> instead, you will have to wait for each promise to resolve sequentially, which may not be as efficient:</p>
+<h4><sub>Example #3</sub></h4>
+<pre><code>const delay1 = res(3000)
+const delay2 = res(2000)
+const delay3 = rej(1000)
+
+const data1 = await delay1
+const data2 = await delay2
+const data3 = await delay3
+
+// ms ------1---------2---------3
+// =============================O delay 1
+// ===================O           delay 2
+// =========X                     delay 3
+//
+// =============================X await
+</code></pre>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>async function example() {
+  const start = Date.now()
+  let i = 0
+  function res(n) {
+    const id = ++i
+    return new Promise((resolve, reject) =&gt; {
+      setTimeout(() =&gt; {
+        resolve()
+        console.log(`res #${id} called after ${n} milliseconds`, Date.now() - start)
+      }, n)
+    })
+  }
+  
+  function rej(n) {
+    const id = ++i
+    return new Promise((resolve, reject) =&gt; {
+      setTimeout(() =&gt; {
+        reject()
+        console.log(`rej #${id} called after ${n} milliseconds`, Date.now() - start)
+      }, n)
+    })
+  }
+  
+  try {
+    const delay1 = res(3000)
+    const delay2 = res(2000)
+    const delay3 = rej(1000)
+
+    const data1 = await delay1
+    const data2 = await delay2
+    const data3 = await delay3
+  } catch (error) {
+    console.log(`await finished`, Date.now() - start)
+  }
+}
+
+example()</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>337 votes</b> · by mikep · 2019-01-21 · <a href="https://stackoverflow.com/a/54291660">original</a></p><h2>First difference - Fail Fast</h2>
+<p>I agree with <a href="https://stackoverflow.com/a/45286517/10158227">@zzzzBov’s answer</a>, but the fail-fast advantage of <code>Promise.all</code> is not the only difference. Some users in the comments have asked why using <code>Promise.all</code> is worth it when it is only faster in the failure scenario (when some task fails). And I ask, why not? If I have two async concurrent tasks and the first one takes a very long time to resolve but the second is rejected in a very short time, why leave the user to wait for the longer call to finish to receive an error message? In real-life applications we must consider the failure scenario. But OK - in this first difference you can decide which alternative to use: <code>Promise.all</code> vs. multiple <code>await</code>.</p>
+<h2>Second difference - Error Handling</h2>
+<p>But when considering error handling, <strong>you must</strong> use <code>Promise.all</code>. It is not possible to correctly handle errors of async concurrent tasks triggered with multiple <code>await</code>s. In the failure scenario, you will always end with <code>UnhandledPromiseRejectionWarning</code> and <code>PromiseRejectionHandledWarning</code>, regardless of where you use <code>try</code>-<code>catch</code>. That is why <code>Promise.all</code> was designed. Of course someone could say that we can suppress those errors using <code>process.on('unhandledRejection', e =&gt; {})</code> and <code>process.on('rejectionHandled', e =&gt; {})</code> but this is not good practice. I have found many examples on the web that do not consider error handling for two or more async concurrent tasks at all, or consider it but in the wrong way - just using <code>try</code>-<code>catch</code> and hoping it will catch errors. It is almost impossible to find good practice in this.</p>
+<h2>Summary</h2>
+<p><strong>TL;DR: Never use multiple <code>await</code> for two or more async concurrent tasks, because you will not be able to handle errors correctly. Always use <code>Promise.all</code> for this use case.</strong></p>
+<p><code>async</code>-<code>await</code> is not a replacement for promises, it is just a pretty way to use promises. Async code is written in sync style and we can avoid multiple <code>then</code>s in promises.</p>
+<p>Some people say that when using <code>Promise.all</code> we cannot handle task errors separately, and that we can only handle the error from the first rejected promise (separate handling can be useful, for instance for logging). This is not a problem - see the ‘Addition’ heading at the bottom of this answer.</p>
+<h2>Examples</h2>
+<p>Consider this async task.</p>
+<pre class="lang-js prettyprint-override"><code>function task(id, duration, fail) {
+  return new Promise((resolve, reject) =&gt; {
+    setTimeout(() =&gt; {
+      if (fail) {
+        reject(new Error(`Task ${id} failed!`));
+      } else {
+        resolve(`Task ${id} succeeded!`);
+      }
+    }, duration);
+  });
+}
+</code></pre>
+<p>When you run tasks in the success scenario there is no difference between <code>Promise.all</code> and multiple <code>await</code>s. Both examples end with <code>Task 1 succeeded! Task 2 succeeded!</code> after 5 seconds.</p>
+<pre class="lang-js prettyprint-override"><code>// Promise.all alternative
+async function run() {
+  // run tasks concurrently
+  const t1 = task(1, 5000, false);
+  const t2 = task(2, 5000, false);
+  // wait for both results
+  const [r1, r2] = await Promise.all([t1, t2]);
+  console.log(r1, r2);
+}
+
+run();
+// at the 5th second: Task 1 succeeded! Task 2 succeeded!
+</code></pre>
+<pre class="lang-js prettyprint-override"><code>// multiple await alternative
+async function run() {
+  // run tasks concurrently
+  const t1 = task(1, 5000, false);
+  const t2 = task(2, 5000, false);
+  // wait for each result sequentially
+  const r1 = await t1;
+  const r2 = await t2;
+  console.log(r1, r2);
+}
+
+run();
+// at the 5th second: Task 1 succeeded! Task 2 succeeded!
+</code></pre>
+<p>However when you run task in the failure scenario, for instance if the first task takes 10 seconds and succeeds and the second task takes 5 seconds and fails, there are differences in the errors issued.</p>
+<pre class="lang-js prettyprint-override"><code>// Promise.all alternative
+async function run() {
+  const t1 = task(1, 10000, false);
+  const t2 = task(2, 5000, true);
+  const [r1, r2] = await Promise.all([t1, t2]);
+  console.log(r1, r2);
+}
+
+run();
+// at the 5th second: UnhandledPromiseRejectionWarning: Error: Task 2 failed!
+</code></pre>
+<pre class="lang-js prettyprint-override"><code>// multiple await alternative
+async function run() {
+  const t1 = task(1, 10000, false);
+  const t2 = task(2, 5000, true);
+  const r1 = await t1;
+  const r2 = await t2;
+  console.log(r1, r2);
+}
+
+run();
+// at the 5th second: UnhandledPromiseRejectionWarning: Error: Task 2 failed!
+// at the 10th second: PromiseRejectionHandledWarning: Promise rejection was handled asynchronously (rejection id: 1)
+// at the 10th second: UnhandledPromiseRejectionWarning: Error: Task 2 failed!
+</code></pre>
+<p>We should already notice here that we are doing something wrong when using multiple <code>await</code>s sequentially. Let us try handling the errors:</p>
+<pre class="lang-js prettyprint-override"><code>// Promise.all alternative
+async function run() {
+  const t1 = task(1, 10000, false);
+  const t2 = task(2, 5000, true);
+  const [r1, r2] = await Promise.all([t1, t2]);
+  console.log(r1, r2);
+}
+
+run().catch(e =&gt; {
+  console.error('Caught error', e);
+});
+// at the 5th second: Caught error [Error: Task 2 failed!]
+</code></pre>
+<p>As you can see, to successfully handle errors, we need to add just one catch to the <code>run</code> function and add code with catch logic into the callback. We do not need to handle errors inside the <code>run</code> function because async functions do this automatically - promise rejection of the <code>task</code> function causes rejection of the <code>run</code> function.</p>
+<p>To avoid a callback we can use sync style (<code>async</code>-<code>await</code> and <code>try</code>-<code>catch</code>):</p>
+<pre><code>try { 
+  await run(); 
+} catch (e) { 
+  console.error('Caught error', e); 
+}
+</code></pre>
+<p>But in this example it is not possible because we cannot use <code>await</code> in the main thread - it can only be used in async functions (because nobody wants to block main thread). To test if handling works in sync style we can call the <code>run</code> function from another async function or use an IIFE (Immediately Invoked Function Expression: <a href="https://developer.mozilla.org/en-US/docs/Glossary/IIFE" rel="nofollow noreferrer">MDN</a>):</p>
+<pre class="lang-js prettyprint-override"><code>// Promise.all alternative
+async function run() {
+  const t1 = task(1, 10000, false);
+  const t2 = task(2, 5000, true);
+  const [r1, r2] = await Promise.all([t1, t2]);
+  console.log(r1, r2);
+}
+
+(async function () {
+  try {
+    await run();
+  } catch (e) {
+    console.error('Caught error', e);
+  }
+})();
+</code></pre>
+<p><strong>This is the only correct way to run two or more async concurrent tasks and handle errors. You should avoid the examples below.</strong></p>
+<h2>Bad Examples</h2>
+<pre class="lang-js prettyprint-override"><code>// multiple await alternative
+async function run() {
+  const t1 = task(1, 10000, false);
+  const t2 = task(2, 5000, true);
+  const r1 = await t1;
+  const r2 = await t2;
+  console.log(r1, r2);
+}
+
+run().catch(e =&gt; {
+  console.error('Caught error', e);
+});
+// at the 5th second: UnhandledPromiseRejectionWarning: Error: Task 2 failed!
+// at the 10th second: Caught error [Error: Task 2 failed!]
+// at the 10th second: PromiseRejectionHandledWarning: Promise rejection was handled asynchronously (rejection id: 1)
+</code></pre>
+<p>We see that the error for task 2 was not handled and later that it was caught. Misleading and still full of errors in console, it is still unusable this way. We get an unhandled error because we are calling an async task function synchronously (without the <code>await</code> keyword), and this task runs and fails outside the <code>run()</code> function.<br />
+It is similar to when we are not able to handle errors by <code>try</code>-<code>catch</code> when calling some sync function which calls <code>setTimeout</code>:</p>
+<pre class="lang-js prettyprint-override"><code>function test() {
+  setTimeout(() =&gt; {
+    throw new Error();
+  }, 0);
+}
+
+try {
+  test();
+} catch (e) { // this will never catch the error
+  console.error('Caught error', e);
+}
+</code></pre>
+<p>Another poor example:</p>
+<pre class="lang-js prettyprint-override"><code>async function run() {
+  try {
+    const t1 = task(1, 10000, false);
+    const t2 = task(2, 5000, true);
+    const r1 = await t1;
+    const r2 = await t2;
+    console.log(r1, r2);
+  } catch (e) {
+    console.error('Caught inner error', e);
+  }
+}
+
+run().catch(e =&gt; {
+  console.error('Caught error', e);
+});
+// at the 5th second: UnhandledPromiseRejectionWarning: Error: Task 2 failed!
+// at the 10th second: Caught inner error [Error: Task 2 failed!]
+// at the 10th second: PromiseRejectionHandledWarning: Promise rejection was handled asynchronously (rejection id: 1)
+</code></pre>
+<p>Only two errors (3rd one is missing) but nothing is caught.</p>
+<h2>Addition - Handling Separate Task Errors</h2>
+<pre class="lang-js prettyprint-override"><code>async function run() {
+  const t1 = task(1, 10000, true).catch(e =&gt; {
+    console.error('Task 1 failed!');
+    throw e;
+  });
+  const t2 = task(2, 5000, true).catch(e =&gt; {
+    console.error('Task 2 failed!');
+    throw e;
+  };
+  const [r1, r2] = await Promise.all([t1, t2]);
+  console.log(r1, r2);
+}
+
+run().catch(e =&gt; {
+  console.error('Run failed (does not matter which task)!');
+});
+// at the 5th second: Task 2 failed!
+// at the 5th second: Run failed (does not matter which task)!
+// at the 10th second: Task 1 failed!
+</code></pre>
+<p>Note that in this example I rejected both tasks to better demonstrate what happens (<code>throw e</code> is used to fire the fail-fast error).</p>
+</div>
+<div class="ans"><p class="meta"><b>72 votes</b> · by GavinBelson · 2020-01-04 · <a href="https://stackoverflow.com/a/59596936">original</a></p><p>Generally, using <code>Promise.all()</code> runs requests &quot;async&quot; in parallel. Using <code>await</code> can run in parallel <strong>OR</strong> be &quot;sync&quot; blocking.</p>
+<p><strong>test1</strong> and <strong>test2</strong> functions below show how <code>await</code> can run async or sync.</p>
+<p><strong>test3</strong> shows <code>Promise.all()</code> that is async.</p>
+<p><a href="https://jsfiddle.net/znup6vLj/" rel="noreferrer">jsfiddle with timed results</a>  - open browser console to see test results</p>
+<p><strong>Sync</strong> behavior. Does NOT run in parallel, takes ~<strong>1800ms</strong>:</p>
+<pre><code>const test1 = async () =&gt; {
+  const delay1 = await Promise.delay(600); //runs 1st
+  const delay2 = await Promise.delay(600); //waits 600 for delay1 to run
+  const delay3 = await Promise.delay(600); //waits 600 more for delay2 to run
+};
+</code></pre>
+<p><strong>Async</strong> behavior. Runs in paralel, takes ~<strong>600ms</strong>:</p>
+<pre><code>const test2 = async () =&gt; {
+  const delay1 = Promise.delay(600);
+  const delay2 = Promise.delay(600);
+  const delay3 = Promise.delay(600);
+  const data1 = await delay1;
+  const data2 = await delay2;
+  const data3 = await delay3; //runs all delays simultaneously
+}
+</code></pre>
+<p><strong>Async</strong> behavior. Runs in parallel, takes ~<strong>600ms</strong>:</p>
+<pre><code>const test3 = async () =&gt; {
+  await Promise.all([
+  Promise.delay(600), 
+  Promise.delay(600), 
+  Promise.delay(600)]); //runs all delays simultaneously
+};
+</code></pre>
+<p>TLDR; If you are using <code>Promise.all()</code> it will also &quot;fast-fail&quot; - stop running at the time of the <strong>first</strong> failure of any of the included functions.</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by zpr · 2017-10-23 · <a href="https://stackoverflow.com/a/46895089">original</a></p><p>You can check for yourself.</p>
+
+<p>In this <a href="https://jsfiddle.net/wcrxo7y1/" rel="noreferrer">fiddle</a>, I ran a test to demonstrate the blocking nature of <code>await</code>, as opposed to <code>Promise.all</code> which will start all of the promises and while one is waiting it will go on with the others.</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Waleed Naveed · 2019-10-02 · <a href="https://stackoverflow.com/a/58201976">original</a></p><p>In case of <strong>await Promise.all([task1(), task2()]);</strong> "task1()" and "task2()" will run parallel and will wait until both promises are completed (either resolved or rejected). Whereas in case of </p>
+
+<pre><code>const result1 = await t1;
+const result2 = await t2;
+</code></pre>
+
+<p>t2 will only run after t1 has finished execution (has been resolved or rejected). Both t1 and t2 will not run parallel.</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Serious Angel · 2022-12-08 · <a href="https://stackoverflow.com/a/74734915">original</a></p><p>Just in case, in addition to the already awesome answers:</p>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const rejectAt = 3;
+
+// No worries. "3" is purely awesome, too! Just for the tiny example!
+
+document.body.innerHTML = '';
+o("// With 'Promise.all()':");
+
+let a = Promise.all([
+    test(1),
+    test(2),
+    test(3),
+    test(4),
+    test(5),
+]).then(v =&gt; {
+    o(`+ Look! We got all: ${v}`);
+}).catch(e =&gt; {
+    o(`x Oh! Got rejected with '${e}'`);
+}).finally(() =&gt; {
+    o("\n// With 'await':");
+
+    async function test2() {
+        try {
+            r = [];
+            r.push(await test(1));
+            r.push(await test(2));
+            r.push(await test(3));
+            r.push(await test(4));
+            r.push(await test(5));
+            o(`+ Look! We got all: ${r.join(',')} // Twice as happy! ^^`);
+        } catch (e) {
+            o(`x Ah! Got rejected with '${e}'`);
+        }
+    }
+
+    test2();
+});
+
+function test(v) {
+    if (v === rejectAt) {
+        o(`- Test ${v} (reject)`);
+        return new Promise((undefined, reject) =&gt; reject(v));
+    }
+
+    o(`- Test ${v} (resolve)`);
+    return new Promise((resolve, undefined) =&gt; resolve(v));
+}
+
+// ----------------------------------------
+
+// Output
+function o(value) {
+    document.write(`${value}\n`);
+}</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>body {
+  white-space: pre;
+  font-family: 'monospace';
+}</code></pre>
+</div>
+</div>
+</p>
+<p>A possible result:</p>
+<pre class="lang-js prettyprint-override"><code>// With 'Promise.all()':
+- Test 1 (resolve)
+- Test 2 (resolve)
+- Test 3 (reject)
+- Test 4 (resolve)
+- Test 5 (resolve)
+x Oh! Got rejected with '3'
+
+// With 'await':
+- Test 1 (resolve)
+- Test 2 (resolve)
+- Test 3 (reject)
+x Ah! Got rejected with '3'
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

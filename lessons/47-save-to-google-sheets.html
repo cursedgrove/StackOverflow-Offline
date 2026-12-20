@@ -1,0 +1,138 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Save a form to Google Sheets</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="lessons" data-tree="lessons" data-path="47-save-to-google-sheets"><main><h1>Save a form to Google Sheets</h1>
+<p>Add a new row to your Google Sheet every time someone fills in a form on your page.</p>
+<h2 id="what_youll_learn">What you'll learn</h2>
+<ul>
+<li>Writing a small script that runs on Google's computers</li>
+<li>Sending a form to it</li>
+<li>Telling people whether it worked</li>
+</ul>
+<h2 id="step_1_make_the_sheet">Step 1: Make the sheet</h2>
+<p>Make a new Google Sheet. Put these names in the first row: <strong>Time</strong>, <strong>Name</strong>, <strong>Message</strong>.</p>
+<p>Unlike <a href="46-google-sheets.html">Live data from Google Sheets</a>, you <strong>don't</strong> need to share this one. Keep it private.</p>
+<h2 id="step_2_add_the_script">Step 2: Add the script</h2>
+<p>In the sheet, choose <strong>Extensions &gt; Apps Script</strong>. Delete what's there and paste this:</p>
+<pre><code class="language-js">function doPost(e) {
+  const clean = (text) =&gt; {
+    text = String(text || &quot;&quot;).slice(0, 1000);            // no giant messages
+    return /^[=+\-@]/.test(text) ? &quot;'&quot; + text : text;    // don't run text as a formula
+  };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);                                  // one person at a time
+  try {
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
+    sheet.appendRow([new Date(), clean(e.parameter.name), clean(e.parameter.message)]);
+  } finally {
+    lock.releaseLock();
+  }
+  return ContentService.createTextOutput(JSON.stringify({ ok: true }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+</code></pre>
+<p>Google runs <code>doPost</code> each time your form is sent. Click the <strong>Save</strong> icon.</p>
+<h2 id="step_3_turn_it_on">Step 3: Turn it on</h2>
+<ol>
+<li>Click <strong>Deploy &gt; New deployment</strong>.</li>
+<li>Click the gear next to <strong>Select type</strong> and choose <strong>Web app</strong>.</li>
+<li>Set <strong>Execute as</strong> to <strong>Me</strong>, and <strong>Who has access</strong> to <strong>Anyone</strong>.</li>
+<li>Click <strong>Deploy</strong>, and allow access when Google asks. Google may warn that it hasn't checked the app. That's expected, because you wrote it yourself.</li>
+<li>Copy the <strong>Web app URL</strong>. It ends in <code>/exec</code>.</li>
+</ol>
+<p><strong>Careful:</strong> anyone can send rows to this address. They can't read your sheet with it, but you may get junk. Don't ask for passwords or other private information.</p>
+<h2 id="step_4_send_the_form">Step 4: Send the form</h2>
+<pre><code class="language-js">const response = await fetch(scriptLink, {
+  method: &quot;POST&quot;,
+  body: new URLSearchParams(new FormData(form)),
+});
+const answer = await response.json();
+</code></pre>
+<p><code>FormData</code> collects every box that has a <code>name</code>. Those names must match the script: <code>e.parameter.name</code> and <code>e.parameter.message</code>.</p>
+<h2 id="try_it">Try it</h2>
+<p>Without a link, rows go into a pretend sheet under the form, so it works offline. To use your real sheet, paste the web app address between the quotes in <code>scriptLink</code>.</p>
+<div class="play"><textarea spellcheck="false" aria-label="Code editor">
+&lt;!DOCTYPE html&gt;
+&lt;html lang=&quot;en&quot;&gt;
+&lt;head&gt;
+&lt;meta charset=&quot;utf-8&quot;&gt;
+&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1&quot;&gt;
+&lt;title&gt;Guest book&lt;/title&gt;
+&lt;style&gt;
+  body { margin: 0; padding: 20px; font-family: system-ui, sans-serif; }
+  form { display: grid; gap: 12px; max-width: 360px; }
+  label { display: grid; gap: 4px; }
+  input, textarea, button { font: inherit; padding: 8px; }
+  table { border-collapse: collapse; margin-top: 12px; }
+  th, td { border: 1px solid #ccc; padding: 6px 12px; text-align: left; overflow-wrap: anywhere; }
+&lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;h1&gt;Guest book&lt;/h1&gt;
+  &lt;form id=&quot;form&quot;&gt;
+    &lt;label&gt;Your name &lt;input name=&quot;name&quot; maxlength=&quot;100&quot; required&gt;&lt;/label&gt;
+    &lt;label&gt;Message &lt;textarea name=&quot;message&quot; maxlength=&quot;1000&quot; rows=&quot;3&quot; required&gt;&lt;/textarea&gt;&lt;/label&gt;
+    &lt;button id=&quot;send&quot;&gt;Send&lt;/button&gt;
+  &lt;/form&gt;
+  &lt;p id=&quot;status&quot; role=&quot;status&quot;&gt;&lt;/p&gt;
+
+  &lt;div id=&quot;pretend&quot; hidden&gt;
+    &lt;h2&gt;Pretend sheet&lt;/h2&gt;
+    &lt;table&gt;
+      &lt;thead&gt;&lt;tr&gt;&lt;th&gt;Time&lt;/th&gt;&lt;th&gt;Name&lt;/th&gt;&lt;th&gt;Message&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+      &lt;tbody id=&quot;rows&quot;&gt;&lt;/tbody&gt;
+    &lt;/table&gt;
+  &lt;/div&gt;
+
+  &lt;script&gt;
+    const scriptLink = &quot;&quot;; // paste your web app address here (it ends in /exec)
+
+    const form = document.querySelector(&quot;#form&quot;);
+    const send = document.querySelector(&quot;#send&quot;);
+    const status = document.querySelector(&quot;#status&quot;);
+
+    async function save(data) {
+      if (!scriptLink) return pretendToSave(data);
+      const response = await fetch(scriptLink, { method: &quot;POST&quot;, body: new URLSearchParams(data) });
+      const answer = await response.json();
+      if (!answer.ok) throw new Error(&quot;the script didn&#x27;t save it&quot;);
+    }
+
+    function pretendToSave(data) {
+      const row = document.createElement(&quot;tr&quot;);
+      for (const text of [new Date().toLocaleTimeString(), data.get(&quot;name&quot;), data.get(&quot;message&quot;)]) {
+        const cell = document.createElement(&quot;td&quot;);
+        cell.textContent = text;
+        row.append(cell);
+      }
+      document.querySelector(&quot;#rows&quot;).append(row);
+      document.querySelector(&quot;#pretend&quot;).hidden = false;
+    }
+
+    form.addEventListener(&quot;submit&quot;, async (event) =&gt; {
+      event.preventDefault();       // stay on this page
+      send.disabled = true;         // no double clicks
+      status.textContent = &quot;Sending…&quot;;
+      try {
+        await save(new FormData(form));
+        status.textContent = &quot;Thanks! Your message was saved.&quot;;
+        form.reset();
+      } catch (error) {
+        status.textContent = `Couldn&#x27;t confirm that it was saved: ${error.message}`;
+      }
+      send.disabled = false;
+    });
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;
+</textarea><iframe title="Preview"></iframe></div>
+<h2 id="practice">Practice</h2>
+<ol>
+<li>Add an <strong>Email</strong> box. You need a new <code>&lt;input name=&quot;email&quot;&gt;</code>, a new column, and <code>clean(e.parameter.email)</code> in the script.</li>
+<li>Show the messages on your page using <a href="46-google-sheets.html">Live data from Google Sheets</a>. You'd have to share the sheet for that, so anyone could read it all.</li>
+</ol>
+<h2 id="if_something_goes_wrong">If something goes wrong</h2>
+<ul>
+<li><strong>You changed the script but nothing is different:</strong> saving isn't enough. Choose <strong>Deploy &gt; Manage deployments</strong>, click the pencil, set <strong>Version</strong> to <strong>New version</strong>, and click <strong>Deploy</strong>.</li>
+<li><strong>&quot;Couldn't confirm that it was saved&quot;:</strong> look in the sheet first, because the row may be there. Then check that the address ends in <code>/exec</code> and that access is <strong>Anyone</strong>.</li>
+<li><strong>The row has empty cells:</strong> the <code>name</code> of each box must match the word after <code>e.parameter.</code> in the script.</li>
+<li><strong>You want to stop it:</strong> choose <strong>Deploy &gt; Manage deployments</strong>, then archive the deployment.</li>
+</ul>
+</main><script src="../nav-lessons.js"></script><script src="../site.js"></script></body></html>

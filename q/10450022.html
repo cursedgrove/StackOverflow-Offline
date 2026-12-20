@@ -1,0 +1,70 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Optimizing SVG-based sprite-sheets for CSS3 HW GPU acceleration in the (mobile) browser</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/phones-and-screen-sizes.html">Phones and screen sizes</a> · <a href="../html.html">HTML</a> · <a href="../css.html">CSS</a></p>
+<h1>Optimizing SVG-based sprite-sheets for CSS3 HW GPU acceleration in the (mobile) browser</h1>
+<p class="meta"><b>37 votes</b> · asked 2012-05-04 by Michael · <span class="tag">html</span><span class="tag">css</span><span class="tag">webkit</span><span class="tag">svg</span><span class="tag">mobile-safari</span> · <a href="https://stackoverflow.com/questions/10450022/optimizing-svg-based-sprite-sheets-for-css3-hw-gpu-acceleration-in-the-mobile">original on Stack Overflow</a></p>
+<p>Over the past week I've been helping a friend experiment with SVG-based sprite sheets in the browser. We wanted to come up with an <strong>ideal workflow</strong> to prepare, publish, and run high-quality animated graphics in the browser. So ideally have a single source of animation data that would work for small smartphone screens, tablets, retina displays, and desktop browsers.</p>
+
+<p>In theory, (vector-based) SVG should be ideal for that, but since SVG is not usually used that much - we decided to test it out. The idea was not to use SMIL SVG (so no SVG-based animation) but instead create an animation sprite-sheet (as you normally would with raster data PNG/JPG) but do this with pure vectors i.e. SVG. Its was a bit bigger but if it works this - it would work even with something thats even more optimized.</p>
+
+<p>Plus frame-by-frame vector animation could do great things for our workflow - it would allow us to use the Flash editor to do the animations and then export them to SVG sprite sheets.</p>
+
+<p>Anyway, <strong>the result works surprisingly well</strong> but also fails in some areas (please note for test purposes we only worked with Webkit-based browsers i.e. Safari, Chrome, mobile Safari on iOS, and Android ICS).</p>
+
+<p>In CSS it's pretty easy to trigger hardware acceleration for a sprite sheet like this (at least in modern browsers with keyframes and steps) - you simply do this:</p>
+
+<pre><code>background-image: url(my.svg);
+-webkit-animation: walk 1s steps(12, end) infinite; 
+</code></pre>
+
+<p>to call keyframe-based animation shown here:</p>
+
+<pre><code>@-webkit-keyframes walk {
+    from { -webkit-transform: translate3d(0, 0, 0); }
+    to { -webkit-transform: translate3d(-100%, 0, 0); }          
+}
+</code></pre>
+
+<p>where the use of translate3d should let GPU kick in and the entire thing should be hardware accelerated in iOS mobile Safari and Android ICS browser.</p>
+
+<p>Surprisingly enough considering that it's kind of a brute-force technique and a fairly large vector animation (600x600px for the test) - the whole thing flies. But its not perfect - it flickers in Safari before taking off. And in the ICS browser its flickering all the time so its not really usable.</p>
+
+<p>So we tried the usual tricks to get rid of flickering such as:</p>
+
+<pre><code>-webkit-transform: translateZ(0);    
+-webkit-backface-visibility: hidden;
+-webkit-perspective: 1000;
+</code></pre>
+
+<p>But that didn't work. So then we tried rasterizing SVG dynamically in memory and using it as a texture with <em>-webkit-transform: scale3d(1, 1, 0)</em> but that didn't help ether. </p>
+
+<p>Finally we just replaced the SVG with a rendered out PNG/JPG sprite sheet of the same size thinking the complex vectors are just too much for the browser - but guess what? Its the same issue - so its not SVG rendering at all - <strong>its a browser drawing issue.</strong> A further proof of that is if we slow the animation down to 1FPS - flickering still persists.</p>
+
+<p>Is the image just too big for GPU? Have we reached the performance limit of what you're able to comfortably draw/animate in the browser (mobile in particular)?</p>
+
+<p>I would really appreciate ideas/hacks on how to potentially get rid of the flickering (especially since its performing sooo fast). Its just a promising technique - hight performance browser animation that adapts to different screen sizes - <strong>the HTML5 Holy Grail</strong> ;)</p>
+
+<p>With a few optimizations such as</p>
+
+<pre><code>&lt;svg preserveAspectRatio="xMinYMax slice" viewBox="0 0 600 50"&gt;
+</code></pre>
+
+<p>and some CSS magic we're able to have the SVG adapt to its container perfectly and change its size from a single CSS class. It really would work wonders - but alas the flickering.</p>
+
+<p>Anyway - please <strong><a href="https://plus.google.com/100663135211813370970/posts/Tmd6tL28ZFD" rel="noreferrer">read more about it here</a></strong> where you're also able to <strong>try it out</strong>. </p>
+
+<div class="ans"><p class="meta"><b>3 votes</b> · by Tom Carchrae · 2012-10-16 · <a href="https://stackoverflow.com/a/12916126">original</a></p><p>Pretty cool idea.  </p>
+
+<p>How about changing the zindex of the frames so you are layering the images on top of each other?  This might solve the flickering because during the redraw the last frame is still visible.  So, you'd just keep increasing the zindex value of the latest frame.  Of course, there is a limit to that and you'll need to reset the zindex again, but it might have a big impact on cutting down the flickering.</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by CupawnTae · 2012-11-03 · <a href="https://stackoverflow.com/a/13214128">original</a></p><p>I don't have ICS here to check it out, but on iOS 6 on an iPhone 5 and Jelly Bean 4.1.1 on a Galaxy Nexus the animation looks pretty smooth, <em>except</em> when I zoom, at which point I get a few flickery frames and then it settles down again.</p>
+
+<p>Which reminded me of a similar issue I was having rendering onto a large canvas and transforming it around the screen (with the majority of the canvas offscreen at any given time).</p>
+
+<p>My black-box analysis at the time suggested it was some optimization where the browser wasn't bothering to render offscreen content, instead waiting until it became visible, which completely defeated the purpose of having the large image and hardware-accelerating it around.</p>
+
+<p>My "solution" was to -webkit-transform: scale the entire image down small enough to guarantee it all fits onscreen (so the browser has no choice but to render the entire image), let it render, and then scale it up to the size I wanted.</p>
+
+<p>(As an aside: to hide this hackery from the user, I initially experimented with setting opacity: 0 so the pre-render wouldn't be visible, but it seems this had the same effect as offscreen rendering - it got optimized out. In the end I set the opacity very low and covered it with an <em>almost</em> opaque "loading" message, meaning the background rendering wasn't visible to the naked eye, but the browser had no absolute visible/invisibles to optimize out. Not sure if this was overkill, but it seemed to work for my setup.)</p>
+
+<p>I'd be very interested to know if a similar technique might work for you.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

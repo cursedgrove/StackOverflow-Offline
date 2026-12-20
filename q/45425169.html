@@ -1,0 +1,132 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Intercept fetch() API requests and responses in JavaScript</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Intercept fetch() API requests and responses in JavaScript</h1>
+<p class="meta"><b>72 votes</b> · asked 2017-07-31 by Hariharan Subramanian · <span class="tag">javascript</span><span class="tag">ajax</span><span class="tag">xmlhttprequest</span><span class="tag">interceptor</span><span class="tag">fetch-api</span> · <a href="https://stackoverflow.com/questions/45425169/intercept-fetch-api-requests-and-responses-in-javascript">original on Stack Overflow</a></p>
+<p>I want to intercept fetch API requests and responses in JavaScript.</p>
+<p>For example, before sending the request I want to intercept the request URL. I'd like to intercept the response once it arrives as well.</p>
+<p>The below code is for intercepting responses of all <code>XMLHTTPRequest</code>s.</p>
+<pre><code>(function(open) {
+  XMLHttpRequest.prototype.open = function(XMLHttpRequest) {
+    var self = this;
+    this.addEventListener(&quot;readystatechange&quot;, function() {
+      if (this.responseText.length &gt; 0 &amp;&amp; 
+          this.readyState == 4 &amp;&amp; 
+          this.responseURL.indexOf('www.google.com') &gt;= 0) {
+
+        Object.defineProperty(self, 'response', {
+          get: function() { return bValue; },
+          set: function(newValue) { bValue = newValue; },
+          enumerable: true,
+          configurable: true
+        });
+        self.response = 'updated value' // Intercepted Value 
+      }
+    }, false);
+    open.apply(this, arguments);
+  };
+})(XMLHttpRequest.prototype.open);
+</code></pre>
+<p>I want to implement the same feature for <code>fetch()</code> API. How can I do this?</p>
+
+<div class="ans acc"><p class="meta"><b>54 votes</b> · ✔ accepted answer · by Hariharan Subramanian · 2017-08-25 · <a href="https://stackoverflow.com/a/45889043">original</a></p><p>For intercepting the fetch request and parameter we can go for below mentioned way. its resolved my issue.</p>
+
+<pre><code> const constantMock = window.fetch;
+ window.fetch = function() {
+     // Get the parameter in arguments
+     // Intercept the parameter here 
+    return constantMock.apply(this, arguments)
+ }
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>102 votes</b> · by ggorlen · 2020-11-22 · <a href="https://stackoverflow.com/a/64961272">original</a></p><p>Existing answers show the general structure for mocking <code>fetch</code> in the browser but omit important details.</p>
+<p>The <a href="https://stackoverflow.com/a/45889043/6243352">accepted answer</a> shows the general pattern for replacing the <code>window.fetch</code> function with custom implementation that intercepts the call and forwards the arguments to <code>fetch</code>. However, the pattern shown doesn't let the interception function do anything with the response (for example, read the status or body or inject a mock) so is only useful for logging request parameters. This is a pretty narrow use case.</p>
+<p><a href="https://stackoverflow.com/a/54068920/6243352">This answer</a> uses an <code>async</code> function to let the interceptor <code>await</code> on the <code>fetch</code> promise and presumably work with the response (mocking, reading, etc) but (at the time of writing) has a superfluous closure and doesn't show how to read the response body non-destructively. It also contains a variable aliasing bug leading to a stack overflow.</p>
+<p><a href="https://stackoverflow.com/a/53448336/6243352">This answer</a> is the most complete so far but has some irrelevant noise in the callback and doesn't mention anything about cloning the response to enable the body to be collected by the interceptor. It doesn't illustrate how a mock could be returned.</p>
+<p>Here's a minimal, complete example that rectifies these issues, showing how to handle parameter logging, reading the body without harming the original caller <a href="https://stackoverflow.com/a/40497917/6243352">by cloning the response</a> and (optionally) providing a mock response.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// replace `window` with `global` for Node
+const {fetch: origFetch} = window;
+window.fetch = async (...args) =&gt; {
+  console.log("fetch called with args:", args);
+  const response = await origFetch(...args);
+
+  /* work with the cloned response in a separate promise
+     chain -- could use the same chain with `await`. */
+  response
+    .clone()
+    .json()
+    .then(data =&gt; console.log("intercepted response data:", data))
+    .catch(err =&gt; console.error(err));
+
+  /* the original response can be resolved unmodified: */
+  //return response;
+
+  /* or mock the response: */
+  return new Response(JSON.stringify({
+    userId: 1,
+    id: 1,
+    title: "Mocked!!",
+    completed: false
+  }));
+};
+
+// test it out with a typical fetch call
+fetch("https://jsonplaceholder.typicode.com/todos/1")
+  .then(response =&gt; response.json())
+  .then(data =&gt; console.log("original caller received:", data))
+  .catch(err =&gt; console.error(err));</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>26 votes</b> · by Eduardo Fabricio · 2018-11-23 · <a href="https://stackoverflow.com/a/53448336">original</a></p><p>For intercepting the response body you need to create a new Promise and resolve or reject current into &quot;then&quot; code. It solved for me and keep content for real app, e.g. React, etc.</p>
+<pre class="lang-js prettyprint-override"><code>const constantMock = window.fetch;
+window.fetch = function() {
+  console.log(arguments);
+
+  return new Promise((resolve, reject) =&gt; {
+    constantMock
+      .apply(this, arguments)
+      .then((response) =&gt; {
+        if (response.url.indexOf(&quot;/me&quot;) &gt; -1 &amp;&amp;
+            response.type != &quot;cors&quot;) {
+          console.log(response);
+          // do something for specificconditions
+        }
+        resolve(response);
+      })
+      .catch((error) =&gt; {
+        reject(error);
+      })
+  });
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>17 votes</b> · by AshUK · 2019-01-06 · <a href="https://stackoverflow.com/a/54068920">original</a></p><pre class="lang-js prettyprint-override"><code>const fetch = window.fetch;
+window.fetch = (...args) =&gt; (async(args) =&gt; {
+    var result = await fetch(...args);
+    console.log(result); // intercept response here
+    return result;
+})(args);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Neil Shah · 2020-07-22 · <a href="https://stackoverflow.com/a/63038915">original</a></p><p>Further to Hariharan's answer, Here is how I updated spinner state in Redux before and after each fetch request</p>
+<pre><code>import store from './../store';
+
+// Set up interceptor on all fetch API calls
+// Increments redux spinner state when api is called
+// Decrements redux spinner state again when it is returned
+(function() {
+    const originalFetch = window.fetch;
+    window.fetch = function() {
+        store.dispatch({type: 'show-spinner'})
+        return originalFetch.apply(this, arguments)
+            .then((res) =&gt; {
+                store.dispatch({type: 'hide-spinner'})
+                return res;
+            })
+    }
+})();
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

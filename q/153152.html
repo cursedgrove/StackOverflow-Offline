@@ -1,0 +1,260 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Resizing an iframe based on content</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Resizing an iframe based on content</h1>
+<p class="meta"><b>526 votes</b> · asked 2008-09-30 by larssg · <span class="tag">javascript</span><span class="tag">iframe</span><span class="tag">widget</span> · <a href="https://stackoverflow.com/questions/153152/resizing-an-iframe-based-on-content">original on Stack Overflow</a></p>
+<p>I am working on an iGoogle-like application. Content from other applications (on other domains) is shown using iframes. </p>
+
+<p>How do I resize the iframes to fit the height of the iframes' content?</p>
+
+<p>I've tried to decipher the javascript Google uses but it's obfuscated, and searching the web has been fruitless so far.</p>
+
+<p><strong>Update:</strong> Please note that content is loaded from other domains, so the <a href="https://en.wikipedia.org/wiki/Same-origin_policy" rel="noreferrer">same-origin policy</a> applies.</p>
+
+<div class="ans acc"><p class="meta"><b>597 votes</b> · ✔ accepted answer · by ConroyP · 2008-12-12 · <a href="https://stackoverflow.com/a/362564">original</a></p><p>We had this type of problem, but slightly in reverse to your situation - we were providing the iframed content to sites on other domains, so the <a href="http://en.wikipedia.org/wiki/Same_origin_policy" rel="noreferrer">same origin policy</a> was also an issue. After many hours spent trawling google, we eventually found a (somewhat..) workable solution, which you may be able to adapt to your needs.</p>
+
+<p>There is a way around the same origin policy, but it requires changes on both the iframed content and the framing page, so if you haven't the ability to request changes on both sides, this method won't be very useful to you, i'm afraid.</p>
+
+<p>There's a browser quirk which allows us to skirt the same origin policy - javascript can communicate either with pages on its own domain, or with pages it has iframed, but never pages in which it is framed, e.g. if you have:</p>
+
+<pre class="lang-none prettyprint-override"><code> www.foo.com/home.html, which iframes
+ |-&gt; www.bar.net/framed.html, which iframes
+     |-&gt; www.foo.com/helper.html
+</code></pre>
+
+<p>then <code>home.html</code> can communicate with <code>framed.html</code> (iframed) and <code>helper.html</code> (same domain). </p>
+
+<pre class="lang-none prettyprint-override"><code> Communication options for each page:
+ +-------------------------+-----------+-------------+-------------+
+ |                         | home.html | framed.html | helper.html |
+ +-------------------------+-----------+-------------+-------------+
+ | www.foo.com/home.html   |    N/A    |     YES     |     YES     |
+ | www.bar.net/framed.html |    NO     |     N/A     |     YES     |
+ | www.foo.com/helper.html |    YES    |     YES     |     N/A     |
+ +-------------------------+-----------+-------------+-------------+
+</code></pre>
+
+<p><code>framed.html</code> can send messages to <code>helper.html</code> (iframed) but <em>not</em> <code>home.html</code> (child can't communicate cross-domain with parent).</p>
+
+<p>The key here is that <code>helper.html</code> can receive messages from <code>framed.html</code>, and <strong>can also communicate</strong> with <code>home.html</code>. </p>
+
+<p>So essentially, when <code>framed.html</code> loads, it works out its own height, tells <code>helper.html</code>, which passes the message on to <code>home.html</code>, which can then resize the iframe in which <code>framed.html</code> sits. </p>
+
+<p>The simplest way we found to pass messages from <code>framed.html</code> to <code>helper.html</code> was through a URL argument. To do this, <code>framed.html</code> has an iframe with <code>src=''</code> specified. When its <code>onload</code> fires, it evaluates its own height, and sets the src of the iframe at this point to <code>helper.html?height=N</code></p>
+
+<p><a href="http://www.quora.com/How-does-Facebook-Connect-do-cross-domain-communication" rel="noreferrer">There's an explanation here</a> of how facebook handle it, which may be slightly clearer than mine above!</p>
+
+<p><hr />
+<strong>Code</strong></p>
+
+<p>In <code>www.foo.com/home.html</code>, the following javascript code is required (this can be loaded from a .js file on any domain, incidentally..):</p>
+
+<pre><code>&lt;script&gt;
+  // Resize iframe to full height
+  function resizeIframe(height)
+  {
+    // "+60" is a general rule of thumb to allow for differences in
+    // IE &amp; and FF height reporting, can be adjusted as required..
+    document.getElementById('frame_name_here').height = parseInt(height)+60;
+  }
+&lt;/script&gt;
+&lt;iframe id='frame_name_here' src='http://www.bar.net/framed.html'&gt;&lt;/iframe&gt;
+</code></pre>
+
+<p>In <code>www.bar.net/framed.html</code>:</p>
+
+<pre><code>&lt;body onload="iframeResizePipe()"&gt;
+&lt;iframe id="helpframe" src='' height='0' width='0' frameborder='0'&gt;&lt;/iframe&gt;
+
+&lt;script type="text/javascript"&gt;
+  function iframeResizePipe()
+  {
+     // What's the page height?
+     var height = document.body.scrollHeight;
+
+     // Going to 'pipe' the data to the parent through the helpframe..
+     var pipe = document.getElementById('helpframe');
+
+     // Cachebuster a precaution here to stop browser caching interfering
+     pipe.src = 'http://www.foo.com/helper.html?height='+height+'&amp;cacheb='+Math.random();
+
+  }
+&lt;/script&gt;
+</code></pre>
+
+<p>Contents of <code>www.foo.com/helper.html</code>:</p>
+
+<pre><code>&lt;html&gt; 
+&lt;!-- 
+This page is on the same domain as the parent, so can
+communicate with it to order the iframe window resizing
+to fit the content 
+--&gt; 
+  &lt;body onload="parentIframeResize()"&gt; 
+    &lt;script&gt; 
+      // Tell the parent iframe what height the iframe needs to be
+      function parentIframeResize()
+      {
+         var height = getParam('height');
+         // This works as our parent's parent is on our domain..
+         parent.parent.resizeIframe(height);
+      }
+
+      // Helper function, parse param from request string
+      function getParam( name )
+      {
+        name = name.replace(/[\[]/,"\\\[").replace(/[\]]/,"\\\]");
+        var regexS = "[\\?&amp;]"+name+"=([^&amp;#]*)";
+        var regex = new RegExp( regexS );
+        var results = regex.exec( window.location.href );
+        if( results == null )
+          return "";
+        else
+          return results[1];
+      }
+    &lt;/script&gt; 
+  &lt;/body&gt; 
+&lt;/html&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>77 votes</b> · by Ahmy · 2009-03-31 · <a href="https://stackoverflow.com/a/701521">original</a></p><p>If you do not need to handle iframe content from a different domain, try this code, it will solve the problem completely and it's simple:</p>
+
+<pre><code>&lt;script language="JavaScript"&gt;
+&lt;!--
+function autoResize(id){
+    var newheight;
+    var newwidth;
+
+    if(document.getElementById){
+        newheight=document.getElementById(id).contentWindow.document .body.scrollHeight;
+        newwidth=document.getElementById(id).contentWindow.document .body.scrollWidth;
+    }
+
+    document.getElementById(id).height= (newheight) + "px";
+    document.getElementById(id).width= (newwidth) + "px";
+}
+//--&gt;
+&lt;/script&gt;
+
+&lt;iframe src="usagelogs/default.aspx" width="100%" height="200px" id="iframe1" marginheight="0" frameborder="0" onLoad="autoResize('iframe1');"&gt;&lt;/iframe&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>42 votes</b> · by Chris Jacob · 2010-07-10 · <a href="https://stackoverflow.com/a/3219970">original</a></p><p><a href="https://developer.mozilla.org/en/DOM/window.postMessage" rel="noreferrer">https://developer.mozilla.org/en/DOM/window.postMessage</a></p>
+
+<blockquote>
+  <p><em>window.postMessage()</em></p>
+  
+  <p>window.postMessage is a method for safely enabling cross-origin communication. Normally, scripts on different pages are only allowed to access each other if and only if the pages which executed them are at locations with the same protocol (usually both http), port number (80 being the default for http), and host (modulo document.domain being set by both pages to the same value). window.postMessage provides a controlled mechanism to circumvent this restriction in a way which is secure when properly used.</p>
+  
+  <p><em>Summary</em></p>
+  
+  <p>window.postMessage, when called, causes a MessageEvent to be dispatched at the target window when any pending script that must be executed completes (e.g. remaining event handlers if window.postMessage is called from an event handler, previously-set pending timeouts, etc.). The MessageEvent has the type message, a data property which is set to the string value of the first argument provided to window.postMessage, an origin property corresponding to the origin of the main document in the window calling window.postMessage at the time window.postMessage was called, and a source property which is the window from which window.postMessage is called. (Other standard properties of events are present with their expected values.)</p>
+</blockquote>
+
+<p>The <em>iFrame-Resizer</em> library uses postMessage to keep an iFrame sized to it's content, along with <a href="https://developer.mozilla.org/en/docs/Web/API/MutationObserver" rel="noreferrer">MutationObserver</a> to detect changes to the content and doesn't depend on jQuery.</p>
+
+<p><a href="https://github.com/davidjbradshaw/iframe-resizer" rel="noreferrer">https://github.com/davidjbradshaw/iframe-resizer</a></p>
+
+<p>jQuery: Cross-domain scripting goodness</p>
+
+<p><a href="http://benalman.com/projects/jquery-postmessage-plugin/" rel="noreferrer">http://benalman.com/projects/jquery-postmessage-plugin/</a></p>
+
+<p>Has demo of resizing iframe window...</p>
+
+<p><a href="http://benalman.com/code/projects/jquery-postmessage/examples/iframe/" rel="noreferrer">http://benalman.com/code/projects/jquery-postmessage/examples/iframe/</a></p>
+
+<p>This article shows how to remove the dependency on jQuery... Plus has a lot of useful info and links to other solutions. </p>
+
+<p><a href="http://www.onlineaspect.com/2010/01/15/backwards-compatible-postmessage/" rel="noreferrer">http://www.onlineaspect.com/2010/01/15/backwards-compatible-postmessage/</a></p>
+
+<p>Barebones example...</p>
+
+<p><a href="http://onlineaspect.com/uploads/postmessage/parent.html" rel="noreferrer">http://onlineaspect.com/uploads/postmessage/parent.html</a></p>
+
+<p>HTML 5 working draft on window.postMessage</p>
+
+<p><a href="http://www.whatwg.org/specs/web-apps/current-work/multipage/comms.html#crossDocumentMessages" rel="noreferrer">http://www.whatwg.org/specs/web-apps/current-work/multipage/comms.html#crossDocumentMessages</a></p>
+
+<p>John Resig on Cross-Window Messaging</p>
+
+<p><a href="http://ejohn.org/blog/cross-window-messaging/" rel="noreferrer">http://ejohn.org/blog/cross-window-messaging/</a></p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Omer Arshad · 2012-08-30 · <a href="https://stackoverflow.com/a/12202664">original</a></p><p>The simplest way using jQuery:</p>
+
+<pre><code>$("iframe")
+.attr({"scrolling": "no", "src":"http://www.someotherlink.com/"})
+.load(function() {
+    $(this).css("height", $(this).contents().height() + "px");
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Selvamani · 2014-06-12 · <a href="https://stackoverflow.com/a/24179165">original</a></p><p>Finally I found some other solution for sending data to parent website from iframe using <code>window.postMessage(message, targetOrigin);</code>. Here I explain How I did.</p>
+
+<p>Site A = <a href="http://foo.com" rel="noreferrer">http://foo.com</a> 
+Site B = <a href="http://bar.com" rel="noreferrer">http://bar.com</a></p>
+
+<p>SiteB is loading inside the siteA website</p>
+
+<p>SiteB website have this line</p>
+
+<pre><code>window.parent.postMessage("Hello From IFrame", "*"); 
+</code></pre>
+
+<p>or</p>
+
+<pre><code>window.parent.postMessage("Hello From IFrame", "http://foo.com");
+</code></pre>
+
+<p>Then siteA have this following code</p>
+
+<pre><code>// Here "addEventListener" is for standards-compliant web browsers and "attachEvent" is for IE Browsers.
+var eventMethod = window.addEventListener ? "addEventListener" : "attachEvent";
+var eventer = window[eventMethod];
+
+
+var messageEvent = eventMethod == "attachEvent" ? "onmessage" : "message";
+
+// Listen to message from child IFrame window
+eventer(messageEvent, function (e) {
+   alert(e.data);
+   // Do whatever you want to do with the data got from IFrame in Parent form.
+}, false); 
+</code></pre>
+
+<p>If you want to add security connection you can use this if condition in <code>eventer(messageEvent, function (e) {})</code></p>
+
+<pre><code>if (e.origin == 'http://iframe.example.com') {
+    alert(e.data); 
+    // Do whatever you want to do with the data got from IFrame in Parent form.
+}
+</code></pre>
+
+<p><strong>For IE</strong></p>
+
+<p>Inside IFrame:</p>
+
+<pre><code> window.parent.postMessage('{"key":"value"}','*');
+</code></pre>
+
+<p>Outside:</p>
+
+<pre><code> eventer(messageEvent, function (e) {
+   var data = jQuery.parseJSON(e.data);
+   doSomething(data.key);
+ }, false);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Macho Matt · 2008-10-30 · <a href="https://stackoverflow.com/a/250275">original</a></p><p>The solution on <a href="http://www.phinesolutions.com/use-jquery-to-adjust-the-iframe-height.html" rel="nofollow noreferrer">http://www.phinesolutions.com/use-jquery-to-adjust-the-iframe-height.html</a> works great (uses jQuery):</p>
+
+<pre><code>&lt;script type=”text/javascript”&gt;
+  $(document).ready(function() {
+    var theFrame = $(”#iFrameToAdjust”, parent.document.body);
+    theFrame.height($(document.body).height() + 30);
+  });
+&lt;/script&gt;
+</code></pre>
+
+<p>I don't know that you need to add 30 to the length... 1 worked for me.</p>
+
+<p><b>FYI</b>: If you already have a "height" attribute on your iFrame, this just adds style="height: xxx".  This might not be what you want.</p>
+</div>
+<p class="meta">Showing 6 of 28 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

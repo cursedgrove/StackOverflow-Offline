@@ -1,0 +1,203 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How can I access Promise resolution callbacks outside the Promise constructor callback’s scope?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How can I access Promise resolution callbacks outside the Promise constructor callback’s scope?</h1>
+<p class="meta"><b>554 votes</b> · asked 2014-10-01 by Morio · <span class="tag">javascript</span><span class="tag">promise</span><span class="tag">es6-promise</span> · <a href="https://stackoverflow.com/questions/26150232/how-can-i-access-promise-resolution-callbacks-outside-the-promise-constructor-ca">original on Stack Overflow</a></p>
+<p>Ordinarily, a <code>Promise</code> is constructed and used like this:</p>
+<pre><code>new Promise((resolve, reject) =&gt; {
+  const obj = new MyEventEmitter();
+  obj.onsuccess = (event) =&gt; { resolve(event.result); };
+  obj.onerror = (event) =&gt; { reject(event.error); };
+});
+</code></pre>
+<p>But recently, I have been doing something like this to take the resolver outside the executor callback for the sake of flexibility:</p>
+<pre><code>let outsideResolve;
+let outsideReject;
+new Promise((resolve, reject) =&gt; {
+  outsideResolve = resolve; 
+  outsideReject = reject; 
+});
+</code></pre>
+<p>And later:</p>
+<pre><code>onClick = function() {
+  outsideResolve();
+}
+</code></pre>
+<p>This works fine, but is there an easier way to do this?  If not, is this a good practice?</p>
+
+<div class="ans acc"><p class="meta"><b>284 votes</b> · ✔ accepted answer · by carter · 2016-03-17 · <a href="https://stackoverflow.com/a/36072263">original</a></p><p>simple:</p>
+
+<pre><code>var promiseResolve, promiseReject;
+
+var promise = new Promise(function(resolve, reject){
+  promiseResolve = resolve;
+  promiseReject = reject;
+});
+
+promiseResolve();
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>172 votes</b> · by Jon Jaques · 2016-01-06 · <a href="https://stackoverflow.com/a/34637436">original</a></p><p>Bit late to the party here, but another way to do it would be to use a <a href="https://api.jquery.com/jquery.deferred/" rel="noreferrer">Deferred</a> object. You essentially have the same amount of boilerplate, but it's handy if you want to pass them around and possibly resolve outside of their definition.</p>
+
+<p><em>Naive Implementation:</em></p>
+
+<pre><code>class Deferred {
+  constructor() {
+    this.promise = new Promise((resolve, reject)=&gt; {
+      this.reject = reject
+      this.resolve = resolve
+    })
+  }
+}
+
+function asyncAction() {
+  var dfd = new Deferred()
+
+  setTimeout(()=&gt; {
+    dfd.resolve(42)
+  }, 500)
+
+  return dfd.promise
+}
+
+asyncAction().then(result =&gt; {
+  console.log(result) // 42
+})
+</code></pre>
+
+<p><em>ES5 Version:</em></p>
+
+<pre><code>function Deferred() {
+  var self = this;
+  this.promise = new Promise(function(resolve, reject) {
+    self.reject = reject
+    self.resolve = resolve
+  })
+}
+
+function asyncAction() {
+  var dfd = new Deferred()
+
+  setTimeout(function() {
+    dfd.resolve(42)
+  }, 500)
+
+  return dfd.promise
+}
+
+asyncAction().then(function(result) {
+  console.log(result) // 42
+})
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>150 votes</b> · by Benjamin Gruenbaum · 2014-10-01 · <a href="https://stackoverflow.com/a/26150465">original</a></p><p>As of ECMAScript 2024 – yes, use <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/withResolvers" rel="noreferrer"><code>Promise.withResolvers()</code></a>.</p>
+<p>For earlier versions, there is no other way to do this – but one thing I can say is that this use case isn't very common. Like Felix said in the comment – what you do will consistently work.</p>
+<p>It's worth mentioning that the reason the promise constructor behaves this way is throw-safety – if an exception you did not anticipate happens while your code is running inside the promise constructor it will turn into a rejection, this form of throw safety – converting thrown errors to rejections is important and helps maintain predictable code.</p>
+<p>For this throw-safety reason, the executor callback was chosen over deferreds (which are an alternative promise construction way that do allow what you're doing) – as for best practices – I'd pass the element and use the promise constructor instead:</p>
+<pre><code>const p = new Promise((resolve, reject) =&gt; {
+    this.onclick = resolve;
+});
+</code></pre>
+<p>For this reason – whenever you <em>can</em> use the promise constructor over exporting the functions – I recommend you do use it. Whenever you can avoid both – avoid both and chain.</p>
+</div>
+<div class="ans"><p class="meta"><b>39 votes</b> · by Rico Kahler · 2017-11-04 · <a href="https://stackoverflow.com/a/47112177">original</a></p><p>I liked @JonJaques answer but I wanted to take it a step further.</p>
+<p>If you bind <code>then</code> and <code>catch</code> then the <code>Deferred</code> object, then it fully implements the <code>Promise</code> API and you can treat it as promise and <code>await</code> it and such.</p>
+<blockquote>
+<p><strong>⚠️ Editor's Note</strong>: I don't recommend this kind of pattern anymore since at the time of writing, <code>Promise.prototype.finally</code> was not a thing yet, then it became a thing… This could happen to other methods so I recommend you augment the promise instance with <code>resolve</code> and <code>reject</code> functions instead:</p>
+<pre class="lang-js prettyprint-override"><code>function createDeferredPromise() {
+  let resolve
+  let reject
+
+  const promise = new Promise((thisResolve, thisReject) =&gt; {
+    resolve = thisResolve
+    reject = thisReject
+  })
+
+  return Object.assign(promise, {resolve, reject})
+}
+</code></pre>
+<p>Go upvote someone else's answer.</p>
+</blockquote>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>class DeferredPromise {
+  constructor() {
+    this._promise = new Promise((resolve, reject) =&gt; {
+      // assign the resolve and reject functions to `this`
+      // making them usable on the class instance
+      this.resolve = resolve;
+      this.reject = reject;
+    });
+    // bind `then` and `catch` to implement the same interface as Promise
+    this.then = this._promise.then.bind(this._promise);
+    this.catch = this._promise.catch.bind(this._promise);
+    this.finally = this._promise.finally.bind(this._promise);
+    this[Symbol.toStringTag] = 'Promise';
+  }
+}
+
+const deferred = new DeferredPromise();
+console.log('waiting 2 seconds...');
+setTimeout(() =&gt; {
+  deferred.resolve('whoa!');
+}, 2000);
+
+async function someAsyncFunction() {
+  const value = await deferred;
+  console.log(value);
+}
+
+someAsyncFunction();</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>31 votes</b> · by Maxmaxmaximus · 2017-07-27 · <a href="https://stackoverflow.com/a/45363133">original</a></p><p>A solution I came up with in 2015 for my framework. I called this type of promises <strong>Task</strong></p>
+<pre><code>function createPromise(handler){
+  var resolve, reject;
+
+  var promise = new Promise(function(_resolve, _reject){
+    resolve = _resolve; 
+    reject = _reject;
+    if(handler) handler(resolve, reject);
+  })
+  
+  promise.resolve = resolve;
+  promise.reject = reject;
+  return promise;
+}
+
+
+// create
+var promise = createPromise()
+promise.then(function(data){ alert(data) })
+
+// resolve from outside
+promise.resolve(200)
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>23 votes</b> · by Ali · 2019-08-06 · <a href="https://stackoverflow.com/a/57385940">original</a></p><p>Accepted answer is wrong. It's pretty easy using scope and references, though it may make Promise <em>purists</em> angry:</p>
+
+<pre><code>const createPromise = () =&gt; {
+    let resolver;
+    return [
+        new Promise((resolve, reject) =&gt; {
+            resolver = resolve;
+        }),
+        resolver,
+    ];
+};
+
+const [ promise, resolver ] = createPromise();
+promise.then(value =&gt; console.log(value));
+setTimeout(() =&gt; resolver('foo'), 1000);
+
+</code></pre>
+
+<p>We are essentially grabbing the reference to the resolve function when the promise is created, and we return that so it can be set externally.</p>
+
+<p>In one second the console will output:</p>
+
+<pre><code>&gt; foo
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 23 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

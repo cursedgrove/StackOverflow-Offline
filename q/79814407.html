@@ -1,0 +1,130 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>React Tailwind project always flash the light background in the dark mode maybe FOUC?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/colors-fonts-and-dark-mode.html">Colors, fonts and dark mode</a> · <a href="../html.html">HTML</a> · <a href="../css.html">CSS</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>React Tailwind project always flash the light background in the dark mode maybe FOUC?</h1>
+<p class="meta"><b>5 votes</b> · asked 2025-11-08 by Ethan Lau · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">css</span><span class="tag">reactjs</span><span class="tag">tailwind-css</span> · <a href="https://stackoverflow.com/questions/79814407/react-tailwind-project-always-flash-the-light-background-in-the-dark-mode-maybe">original on Stack Overflow</a></p>
+<p>I'm writing a personal website on my own but running into an issue that I hardly fixed for a long time:</p>
+<p>There is always a flash of light background in the dark mode (FOUC maybe?). Here are the related sources:</p>
+<p>This is part of my Tailwind CSS v4 index.css file.</p>
+<pre class="lang-css prettyprint-override"><code>@import 'tailwindcss';
+
+@custom-variant dark (&amp;:where(.dark, .dark *));
+
+@theme {
+  --color-bgprimary: var(--color-zinc-50);
+  --color-bgsecondary: var(--color-gray-200);
+  --color-primary: var(--color-zinc-800);
+  --color-secondary: var(--color-violet-800);
+}
+
+/* Dark mode overrides */
+.dark {
+  --color-bgprimary: var(--color-neutral-900);
+  --color-bgsecondary: var(--color-gray-700);
+  --color-primary: var(--color-zinc-200);
+  --color-secondary: var(--color-cyan-400);
+}
+</code></pre>
+<p>This is my <code>Applayout</code> like the entire app entry component. The <code>util-transition-colors</code> is just a utility for <code>transition-colors duration-300 ease-in-out</code>. It still doesn't work if I remove the related <code>transition</code> classes.</p>
+<pre class="lang-js prettyprint-override"><code>&lt;div className=&quot;flex min-h-screen max-w-screen flex-col bg-bgprimary p-[0.05px] text-primary util-transition-colors&quot;&gt;
+  &lt;SiteHeader onOpenDrawer={openDrawer} isDrawerOpen={drawerOpen} /&gt;
+  &lt;MobileDrawer visible={drawerVisible} active={drawerActive} onClose={closeDrawer} /&gt;
+  &lt;main className=&quot;flex grow flex-col util-transition-colors&quot; role=&quot;main&quot;&gt;
+    &lt;SuspenseErrorBoundary fallback={&lt;PageLoadingSpinner /&gt;}&gt;
+      &lt;Outlet /&gt;
+    &lt;/SuspenseErrorBoundary&gt;
+  &lt;/main&gt;
+  &lt;SiteFooter /&gt;
+&lt;/div&gt;
+</code></pre>
+<p>I also have the script to set up the initial dark mode in the <code>index.html</code> like below:</p>
+<pre class="lang-html prettyprint-override"><code>&lt;script&gt;
+  // Set initial theme before rendering to prevent FOUC
+  (function () {
+    function getInitialTheme() {
+      const storedTheme = localStorage.getItem('theme');
+      if (typeof storedTheme === 'string') {
+        return storedTheme;
+      }
+      const userMedia = window.matchMedia('(prefers-color-scheme: dark)');
+      if (userMedia.matches) {
+        return 'dark';
+      }
+      return 'light';
+    }
+
+    const theme = getInitialTheme();
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  })();
+&lt;/script&gt;
+</code></pre>
+<p>This is my dark mode switch logic:</p>
+<pre class="lang-js prettyprint-override"><code>useEffect(() =&gt; {
+  const root = document.documentElement;
+  const applyTheme = () =&gt; {
+    const systemPrefersDark = isSystemDarkMode();
+    const currentTheme = theme === 'system' ? (systemPrefersDark ? 'dark' : 'light') : theme;
+    if (currentTheme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  };
+
+  applyTheme();
+
+  const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+  const handleChange = () =&gt; {
+    if (theme === 'system') {
+      applyTheme();
+    }
+  };
+
+  mediaQuery.addEventListener('change', handleChange);
+  return () =&gt; {
+    mediaQuery.removeEventListener('change', handleChange);
+  };
+}, [theme]);
+</code></pre>
+<p>Despite the above, the problem still exists. It is kind of disturbing me while I tried many ways to solve it.</p>
+<hr />
+<p>Update: the solution is to change the above <code>useEffect</code> to <code>useLayoutEffect</code>.</p>
+
+<div class="ans acc"><p class="meta"><b>5 votes</b> · ✔ accepted answer · by Drew Reese · 2025-11-08 · <a href="https://stackoverflow.com/a/79814411">original</a></p><p>I suggest using the <a href="https://react.dev/reference/react/useLayoutEffect" rel="noreferrer"><code>useLayoutEffect</code></a> hook instead of <code>useEffect</code>. It is intended to run a bit earlier in the rendering cycle where you can interrogate the DOM/etc before the screen is repainted.</p>
+<pre class="lang-js prettyprint-override"><code>useLayoutEffect(() =&gt; {
+  const root = document.documentElement;
+
+  const applyTheme = () =&gt; {
+    const systemPrefersDark = isSystemDarkMode();
+    const currentTheme = theme === 'system'
+      ? (systemPrefersDark ? 'dark' : 'light')
+      : theme;
+    if (currentTheme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  };
+
+  applyTheme();
+
+  const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+
+  const handleChange = () =&gt; {
+    if (theme === 'system') {
+      applyTheme();
+    }
+  };
+
+  mediaQuery.addEventListener('change', handleChange);
+
+  return () =&gt; {
+    mediaQuery.removeEventListener('change', handleChange);
+  };
+}, [theme]);
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

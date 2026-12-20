@@ -1,0 +1,115 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Added non-passive event listener to a scroll-blocking &#x27;touchstart&#x27; event</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Added non-passive event listener to a scroll-blocking &#x27;touchstart&#x27; event</h1>
+<p class="meta"><b>59 votes</b> · asked 2017-09-07 by torbenrudgaard · <span class="tag">javascript</span><span class="tag">jquery</span> · <a href="https://stackoverflow.com/questions/46094912/added-non-passive-event-listener-to-a-scroll-blocking-touchstart-event">original on Stack Overflow</a></p>
+<p>Suddenly today, out of nowhere, I started getting this one on every page on our website</p>
+<pre><code>Added non-passive event listener to a scroll-blocking 'touchstart' event.
+Consider marking event handler as 'passive' to make the page more responsive
+</code></pre>
+<p>And its not just once or twice.. its like thousands of them....</p>
+<p><a href="https://i.sstatic.net/ksFDD.png" rel="noreferrer"><img src="https://i.sstatic.net/ksFDD.png" alt="enter image description here" /></a></p>
+<p>They are running amok.</p>
+<p>The only way to stop the flood of violations is to comment out this line</p>
+<pre><code>  &lt;script src=&quot;https://cdnjs.cloudflare.com/ajax/libs/jquery/1.12.4/jquery.min.js&quot; type=&quot;text/javascript&quot;&gt;&lt;/script&gt;
+</code></pre>
+<p>I read the other posts on what this violation means, but I really cannot see that I did anything different between two hours ago and now (I did a full rollback just to see if it helped)</p>
+<p>It's almost like someone put a bug into jquery.min.js but I seriously doubt that, because then everyone would get it.</p>
+<p>Any ideas?  I tried debugging everything I could and I still have no idea what causes this?!?</p>
+<p><strong>UPDATE</strong></p>
+<p>I replaced all <code>&lt;button&gt;&lt;md-tooltip&gt;text&lt;/md-tooltip&gt;&lt;/button&gt;</code> with <code>&lt;button data-toggle=&quot;tooltip&quot; title=&quot;text&quot;&gt;&lt;/button&gt;</code> This removed 99% of all the violations.</p>
+
+<div class="ans acc"><p class="meta"><b>14 votes</b> · ✔ accepted answer · by Salketer · 2017-09-07 · <a href="https://stackoverflow.com/a/46096006">original</a></p><p>Ok digging this up a little more, this is not a new behavior, it has been reported a while ago and jQuery still hasn't fixed it.</p>
+
+<p>The problem lies in the fact that for an handler to be <code>passive</code> it has to be certain of never calling <code>preventDefault()</code> but jQuery doesn't know in advance...</p>
+
+<p>The only tip I could give you is change your console logging level and remove "Verbose". Follow up on <a href="https://github.com/jquery/jquery/issues/2871" rel="noreferrer">this issue</a> for ideas on solving this.</p>
+</div>
+<div class="ans"><p class="meta"><b>43 votes</b> · by Sergio · 2018-01-04 · <a href="https://stackoverflow.com/a/48098097">original</a></p><p>This solve the problem to me:</p>
+
+<pre><code>jQuery.event.special.touchstart = {
+  setup: function( _, ns, handle ){
+    if ( ns.includes("noPreventDefault") ) {
+      this.addEventListener("touchstart", handle, { passive: false });
+    } else {
+      this.addEventListener("touchstart", handle, { passive: true });
+    }
+  }
+};
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by neel singh · 2019-03-27 · <a href="https://stackoverflow.com/a/55388961">original</a></p><p>I am using various events and this seems to solve my use case</p>
+
+<pre><code>(function () {
+    if (typeof EventTarget !== "undefined") {
+        let func = EventTarget.prototype.addEventListener;
+        EventTarget.prototype.addEventListener = function (type, fn, capture) {
+            this.func = func;
+            if(typeof capture !== "boolean"){
+                capture = capture || {};
+                capture.passive = false;
+            }
+            this.func(type, fn, capture);
+        };
+    };
+}());
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Hans Ganteng · 2019-10-04 · <a href="https://stackoverflow.com/a/58242123">original</a></p><p>The answer from Sergio is correct, add it at the bottom jquery script. If there is issue touchstart and touchmove, just add same code and replace touchstart with touchmove, like this:</p>
+
+<pre><code>jQuery.event.special.touchstart = {
+  setup: function( _, ns, handle ){
+    if ( ns.includes("noPreventDefault") ) {
+      this.addEventListener("touchstart", handle, { passive: false });
+    } else {
+      this.addEventListener("touchstart", handle, { passive: true });
+    }
+  }
+};
+jQuery.event.special.touchmove = {
+  setup: function( _, ns, handle ){
+    if ( ns.includes("noPreventDefault") ) {
+      this.addEventListener("touchmove", handle, { passive: false });
+    } else {
+      this.addEventListener("touchmove", handle, { passive: true });
+    }
+  }
+};
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by AzizStark · 2022-05-27 · <a href="https://stackoverflow.com/a/72404268">original</a></p><p>An improved solution from @neel-singh's answer</p>
+<pre><code>(function () {
+  if (typeof EventTarget !== 'undefined') {
+    let supportsPassive = false;
+    try {
+      // Test via a getter in the options object to see if the passive property is accessed
+      const opts = Object.defineProperty({}, 'passive', {
+        get: () =&gt; {
+          supportsPassive = true;
+        },
+      });
+      window.addEventListener('testPassive', null, opts);
+      window.removeEventListener('testPassive', null, opts);
+    } catch (e) {}
+    const func = EventTarget.prototype.addEventListener;
+    EventTarget.prototype.addEventListener = function (type, fn) {
+      this.func = func;
+      this.func(type, fn, supportsPassive ? { passive: false } : false);
+    };
+  }
+})();
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Riad N Haddad · 2021-04-09 · <a href="https://stackoverflow.com/a/67031360">original</a></p><p>I think in addition to touch-based events you can add scroll-based fixes so to prevent google page score from flagging it for Desktop vs Mobile:</p>
+<pre><code>jQuery.event.special.wheel = {
+    setup: function( _, ns, handle ){
+        this.addEventListener(&quot;wheel&quot;, handle, { passive: true });
+    }
+};
+jQuery.event.special.mousewheel = {
+    setup: function( _, ns, handle ){
+        this.addEventListener(&quot;mousewheel&quot;, handle, { passive: true });
+    }
+};
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 7 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

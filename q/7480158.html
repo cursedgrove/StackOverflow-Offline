@@ -1,0 +1,151 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How do I use Node.js Crypto to create a HMAC-SHA1 hash?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How do I use Node.js Crypto to create a HMAC-SHA1 hash?</h1>
+<p class="meta"><b>244 votes</b> · asked 2011-09-19 by user847495 · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">algorithm</span><span class="tag">hash</span><span class="tag">node-crypto</span> · <a href="https://stackoverflow.com/questions/7480158/how-do-i-use-node-js-crypto-to-create-a-hmac-sha1-hash">original on Stack Overflow</a></p>
+<p>I want to create a hash of <code>I love cupcakes</code> (signed with the key <code>abcdeg</code>)</p>
+
+<p>How can I create that hash, using Node.js Crypto?</p>
+
+<div class="ans acc"><p class="meta"><b>428 votes</b> · ✔ accepted answer · by Ricardo Tomasi · 2011-09-19 · <a href="https://stackoverflow.com/a/7480211">original</a></p><p>Documentation for crypto: <a href="http://nodejs.org/api/crypto.html" rel="noreferrer">http://nodejs.org/api/crypto.html</a></p>
+
+<pre class="lang-js prettyprint-override"><code>const crypto = require('crypto')
+
+const text = 'I love cupcakes'
+const key = 'abcdeg'
+
+crypto.createHmac('sha1', key)
+  .update(text)
+  .digest('hex')
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>104 votes</b> · by Adam Griffiths · 2013-09-15 · <a href="https://stackoverflow.com/a/18813806">original</a></p><p>A few years ago it was said that <code>update()</code> and <code>digest()</code> were legacy methods and the new streaming API approach was introduced. Now the docs say that either method can be used. For example:</p>
+
+<pre><code>var crypto    = require('crypto');
+var text      = 'I love cupcakes';
+var secret    = 'abcdeg'; //make this your secret!!
+var algorithm = 'sha1';   //consider using sha256
+var hash, hmac;
+
+// Method 1 - Writing to a stream
+hmac = crypto.createHmac(algorithm, secret);    
+hmac.write(text); // write in to the stream
+hmac.end();       // can't read from the stream until you call end()
+hash = hmac.read().toString('hex');    // read out hmac digest
+console.log("Method 1: ", hash);
+
+// Method 2 - Using update and digest:
+hmac = crypto.createHmac(algorithm, secret);
+hmac.update(text);
+hash = hmac.digest('hex');
+console.log("Method 2: ", hash);
+</code></pre>
+
+<p>Tested on node v6.2.2 and v7.7.2</p>
+
+<p>See <a href="https://nodejs.org/api/crypto.html#crypto_class_hmac" rel="noreferrer">https://nodejs.org/api/crypto.html#crypto_class_hmac</a>. Gives more examples for using the streaming approach.</p>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by Dave · 2014-10-09 · <a href="https://stackoverflow.com/a/26281808">original</a></p><p>Gwerder's solution wont work because <code>hash = hmac.read();</code> happens before the stream is done being finalized. Thus AngraX's issues. Also the <code>hmac.write</code> statement is un-necessary in this example.</p>
+
+<p>Instead do this:</p>
+
+<pre><code>var crypto    = require('crypto');
+var hmac;
+var algorithm = 'sha1';
+var key       = 'abcdeg';
+var text      = 'I love cupcakes';
+var hash;
+
+hmac = crypto.createHmac(algorithm, key);
+
+// readout format:
+hmac.setEncoding('hex');
+//or also commonly: hmac.setEncoding('base64');
+
+// callback is attached as listener to stream's finish event:
+hmac.end(text, function () {
+    hash = hmac.read();
+    //...do something with the hash...
+});
+</code></pre>
+
+<p>More formally, if you wish, the line</p>
+
+<pre><code>hmac.end(text, function () {
+</code></pre>
+
+<p>could be written </p>
+
+<pre><code>hmac.end(text, 'utf8', function () {
+</code></pre>
+
+<p>because in this example text is a utf string</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Johnny Oshika · 2022-01-03 · <a href="https://stackoverflow.com/a/70573197">original</a></p><p>Despite all the sample code for signing and verifying hashing algorithms, I still had experiment and tweak quite a bit to make it work. Here's my working sample which I believe has all edge cases covered.</p>
+<p>It's URL safe (i.e. doesn't need to be encoded), it takes an expiry time, and will not unexpectedly throw an exception. There is a dependency on <a href="https://day.js.org/" rel="nofollow noreferrer">Day.js</a>, but you can replace that with another date library or roll your own date comparison.</p>
+<p>Written in TypeScript:</p>
+<pre><code>// signature.ts
+import * as crypto from 'crypto';
+import * as dayjs from 'dayjs';
+
+const key = 'some-random-key-1234567890';
+
+const replaceAll = (
+  str: string,
+  searchValue: string,
+  replaceValue: string,
+) =&gt; str.split(searchValue).join(replaceValue);
+
+const swap = (str: string, input: string, output: string) =&gt; {
+  for (let i = 0; i &lt; input.length; i++)
+    str = replaceAll(str, input[i], output[i]);
+
+  return str;
+};
+
+const createBase64Hmac = (message: string, expiresAt: Date) =&gt;
+  swap(
+    crypto
+      .createHmac('sha1', key)
+      .update(`${expiresAt.getTime()}${message}`)
+      .digest('hex'),
+    '+=/', // Used to avoid characters that aren't safe in URLs
+    '-_,',
+  );
+
+export const sign = (message: string, expiresAt: Date) =&gt;
+  `${expiresAt.getTime()}-${createBase64Hmac(message, expiresAt)}`;
+
+export const verify = (message: string, hash: string) =&gt; {
+  const matches = hash.match(/(.+?)-(.+)/);
+  if (!matches) return false;
+
+  const expires = matches[1];
+  const hmac = matches[2];
+
+  if (!/^\d+$/.test(expires)) return false;
+
+  const expiresAt = dayjs(parseInt(expires, 10));
+  if (expiresAt.isBefore(dayjs())) return false;
+
+  const expectedHmac = createBase64Hmac(message, expiresAt.toDate());
+  // Byte lengths must equal, otherwise crypto.timingSafeEqual will throw an exception
+  if (hmac.length !== expectedHmac.length) return false;
+
+  return crypto.timingSafeEqual(
+    Buffer.from(hmac),
+    Buffer.from(expectedHmac),
+  );
+};
+</code></pre>
+<p>You can use it like this:</p>
+<pre><code>import { sign, verify } from './signature';
+
+const message = 'foo-bar';
+const expiresAt = dayjs().add(1, 'day').toDate();
+const hash = sign(message, expiresAt);
+
+const result = verify(message, hash);
+
+expect(result).toBe(true);
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,282 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pass in an array of Deferreds to $.when()</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Pass in an array of Deferreds to $.when()</h1>
+<p class="meta"><b>471 votes</b> · asked 2011-04-11 by adamjford · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">argument-passing</span><span class="tag">jquery-deferred</span><span class="tag">.when</span> · <a href="https://stackoverflow.com/questions/5627284/pass-in-an-array-of-deferreds-to-when">original on Stack Overflow</a></p>
+<p>Here's an contrived example of what's going on: <a href="http://jsfiddle.net/adamjford/YNGcm/20/" rel="noreferrer">http://jsfiddle.net/adamjford/YNGcm/20/</a></p>
+
+<p>HTML:</p>
+
+<pre><code>&lt;a href="#"&gt;Click me!&lt;/a&gt;
+&lt;div&gt;&lt;/div&gt;
+</code></pre>
+
+<p>JavaScript:</p>
+
+<pre><code>function getSomeDeferredStuff() {
+    var deferreds = [];
+
+    var i = 1;
+    for (i = 1; i &lt;= 10; i++) {
+        var count = i;
+
+        deferreds.push(
+        $.post('/echo/html/', {
+            html: "&lt;p&gt;Task #" + count + " complete.",
+            delay: count
+        }).success(function(data) {
+            $("div").append(data);
+        }));
+    }
+
+    return deferreds;
+}
+
+$(function() {
+    $("a").click(function() {
+        var deferreds = getSomeDeferredStuff();
+
+        $.when(deferreds).done(function() {
+            $("div").append("&lt;p&gt;All done!&lt;/p&gt;");
+        });
+    });
+});
+</code></pre>
+
+<p>I want "All done!" to appear after all of the deferred tasks have completed, but <code>$.when()</code> doesn't appear to know how to handle an array of Deferred objects. "All done!" is happening first because the array is not a Deferred object, so jQuery goes ahead and assumes it's just done.</p>
+
+<p>I know one could pass the objects into the function like <code>$.when(deferred1, deferred2, ..., deferredX)</code> but it's unknown how many Deferred objects there will be at execution in the actual problem I'm trying to solve.</p>
+
+<div class="ans acc"><p class="meta"><b>766 votes</b> · ✔ accepted answer · by Alnitak · 2011-04-11 · <a href="https://stackoverflow.com/a/5627301">original</a></p><p>To pass an array of values to <em>any</em> function that normally expects them to be separate parameters, use <code>Function.prototype.apply</code>, so in this case you need:</p>
+
+<pre><code>$.when.apply($, my_array).then( ___ );
+</code></pre>
+
+<p>See <a href="http://jsfiddle.net/YNGcm/21/" rel="noreferrer">http://jsfiddle.net/YNGcm/21/</a></p>
+
+<p>In ES6, you can use the <code>...</code> <a href="https://developer.mozilla.org/en/docs/Web/JavaScript/Reference/Operators/Spread_operator" rel="noreferrer">spread operator</a> instead:</p>
+
+<pre><code>$.when(...my_array).then( ___ );
+</code></pre>
+
+<p>In either case, since it's unlikely that you'll known in advance how many formal parameters the <code>.then</code> handler will require, that handler would need to process the <code>arguments</code> array in order to retrieve the result of each promise.</p>
+</div>
+<div class="ans"><p class="meta"><b>112 votes</b> · by crispyduck · 2013-04-24 · <a href="https://stackoverflow.com/a/16208232">original</a></p><p>The workarounds above (thanks!) don't properly address the problem of getting back the objects provided to the deferred's <code>resolve()</code> method because jQuery calls the <code>done()</code> and <code>fail()</code> callbacks with individual parameters, not an array. That means we have to use the <code>arguments</code> pseudo-array to get all the resolved/rejected objects returned by the array of deferreds, which is ugly:</p>
+<pre class="lang-js prettyprint-override"><code>$.when.apply($,deferreds).then(function() {
+     var objects = arguments; // The array of resolved objects as a pseudo-array
+     ...
+};
+</code></pre>
+<p>Since we passed in an array of deferreds, it would be nice to get back an array of results. It would also be nice to get back an actual array instead of a pseudo-array so we can use methods like <code>Array.sort()</code>.</p>
+<p>Here is a solution inspired by <strong>when.js</strong>'s <code>when.all()</code> method that addresses these problems:</p>
+<pre class="lang-js prettyprint-override"><code>// Put somewhere in your scripting environment
+if (typeof jQuery.when.all === 'undefined') {
+    jQuery.when.all = function (deferreds) {
+        return $.Deferred(function (def) {
+            $.when.apply(jQuery, deferreds).then(
+            // the calling function will receive an array of length N, where N is the number of
+            // deferred objects passed to when.all that succeeded. each element in that array will
+            // itself be an array of 3 objects, corresponding to the arguments passed to jqXHR.done:
+            // ( data, textStatus, jqXHR )
+            function () {
+                var arrayThis, arrayArguments;
+
+                if (Array.isArray(this)) {
+                    arrayThis = this;
+                    arrayArguments = arguments;
+                }
+                else {
+                    arrayThis = [this];
+                    arrayArguments = [arguments];
+                }
+
+                def.resolveWith(arrayThis, [Array.prototype.slice.call(arrayArguments)]);
+            },
+            // the calling function will receive an array of length N, where N is the number of
+            // deferred objects passed to when.all that failed. each element in that array will
+            // itself be an array of 3 objects, corresponding to the arguments passed to jqXHR.fail:
+            // ( jqXHR, textStatus, errorThrown )
+            function () {
+                var arrayThis, arrayArguments;
+
+                if (Array.isArray(this)) {
+                    arrayThis = this;
+                    arrayArguments = arguments;
+                }
+                else {
+                    arrayThis = [this];
+                    arrayArguments = [arguments];
+                }
+
+                def.rejectWith(arrayThis, [Array.prototype.slice.call(arrayArguments)]);
+            });
+        });
+    }
+}
+</code></pre>
+<p>Now you can simply pass in an array of deferreds/promises and get back an array of resolved/rejected objects in your callback, like so:</p>
+<pre><code>$.when.all(deferreds).then(function(objects) {
+    console.log(&quot;Resolved objects:&quot;, objects);
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>39 votes</b> · by Eli · 2011-04-11 · <a href="https://stackoverflow.com/a/5627382">original</a></p><p>You can apply the <code>when</code> method to your array:</p>
+
+<pre><code>var arr = [ /* Deferred objects */ ];
+
+$.when.apply($, arr);
+</code></pre>
+
+<p><a href="https://stackoverflow.com/questions/4878887/how-do-you-work-with-an-array-of-jquery-deferreds">How do you work with an array of jQuery Deferreds?</a></p>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by vinayakj · 2015-07-18 · <a href="https://stackoverflow.com/a/31495189">original</a></p><p>When calling multiple parallel AJAX calls, you have two options for handling the respective responses.</p>
+
+<ol>
+<li>Use Synchronous AJAX call/ one after another/ not recommended</li>
+<li>Use <code>Promises'</code> array and <a href="https://api.jquery.com/jquery.when/" rel="noreferrer"><code>$.when</code></a> which accepts <code>promise</code>s and its callback <code>.done</code> gets called when all the <code>promise</code>s are return successfully with respective responses.</li>
+</ol>
+
+<p><strong>Example</strong></p>
+
+<p><div class="snippet" data-lang="js" data-hide="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function ajaxRequest(capitalCity) {
+   return $.ajax({
+        url: 'https://restcountries.eu/rest/v1/capital/'+capitalCity,
+        success: function(response) {
+        },
+        error: function(response) {
+          console.log("Error")
+        }
+    });
+}
+$(function(){
+   var capitalCities = ['Delhi', 'Beijing', 'Washington', 'Tokyo', 'London'];
+   $('#capitals').text(capitalCities);
+
+   function getCountryCapitals(){ //do multiple parallel ajax requests
+      var promises = [];   
+      for(var i=0,l=capitalCities.length; i&lt;l; i++){
+            var promise = ajaxRequest(capitalCities[i]);
+            promises.push(promise);
+      }
+  
+      $.when.apply($, promises)
+        .done(fillCountryCapitals);
+   }
+  
+   function fillCountryCapitals(){
+        var countries = [];
+        var responses = arguments;
+        for(i in responses){
+            console.dir(responses[i]);
+            countries.push(responses[i][0][0].nativeName)
+        }  
+        $('#countries').text(countries);
+   }
+  
+   getCountryCapitals()
+})</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://ajax.googleapis.com/ajax/libs/jquery/2.1.1/jquery.min.js"&gt;&lt;/script&gt;
+&lt;div&gt;
+  &lt;h4&gt;Capital Cities : &lt;/h4&gt; &lt;span id="capitals"&gt;&lt;/span&gt;
+  &lt;h4&gt;Respective Country's Native Names : &lt;/h4&gt; &lt;span id="countries"&gt;&lt;/span&gt;
+&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by iCollect.it Ltd · 2015-05-08 · <a href="https://stackoverflow.com/a/30131185">original</a></p><p>As a simple alternative, that does not require <code>$.when.apply</code> or an <code>array</code>, you can use the following pattern to generate a single promise for multiple parallel promises:</p>
+
+<pre><code>promise = $.when(promise, anotherPromise);
+</code></pre>
+
+<p>e.g.</p>
+
+<pre><code>function GetSomeDeferredStuff() {
+    // Start with an empty resolved promise (or undefined does the same!)
+    var promise;
+    var i = 1;
+    for (i = 1; i &lt;= 5; i++) {
+        var count = i;
+
+        promise = $.when(promise,
+        $.ajax({
+            type: "POST",
+            url: '/echo/html/',
+            data: {
+                html: "&lt;p&gt;Task #" + count + " complete.",
+                delay: count / 2
+            },
+            success: function (data) {
+                $("div").append(data);
+            }
+        }));
+    }
+    return promise;
+}
+
+$(function () {
+    $("a").click(function () {
+        var promise = GetSomeDeferredStuff();
+        promise.then(function () {
+            $("div").append("&lt;p&gt;All done!&lt;/p&gt;");
+        });
+    });
+});
+</code></pre>
+
+<h2>Notes:</h2>
+
+<ul>
+<li>I figured this one out after seeing someone chain promises sequentially, using <code>promise = promise.then(newpromise)</code></li>
+<li>The downside is it creates extra promise objects behind the scenes and any parameters passed at the end are not very useful (as they are nested inside additional objects). For what you want though it is short and simple.</li>
+<li>The upside is it requires no array or array management.</li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Volodymyr Yasinskyi · 2016-09-22 · <a href="https://stackoverflow.com/a/39635124">original</a></p><p>I want to propose other one with using $.each:</p>
+
+<ol>
+<li><p>We may to declare ajax function like:</p>
+
+<pre><code>function ajaxFn(someData) {
+    this.someData = someData;
+    var that = this;
+    return function () {
+        var promise = $.Deferred();
+        $.ajax({
+            method: "POST",
+            url: "url",
+            data: that.someData,
+            success: function(data) {
+                promise.resolve(data);
+            },
+            error: function(data) {
+                promise.reject(data);
+            }
+        })
+        return promise;
+    }
+}
+</code></pre></li>
+<li><p>Part of code where we creating array of functions with ajax to send:</p>
+
+<pre><code>var arrayOfFn = [];
+for (var i = 0; i &lt; someDataArray.length; i++) {
+    var ajaxFnForArray = new ajaxFn(someDataArray[i]);
+    arrayOfFn.push(ajaxFnForArray);
+}
+</code></pre></li>
+<li><p>And calling functions with sending ajax:</p>
+
+<pre><code>$.when(
+    $.each(arrayOfFn, function(index, value) {
+        value.call()
+    })
+).then(function() {
+        alert("Cheer!");
+    }
+)
+</code></pre></li>
+</ol>
+</div>
+<p class="meta">Showing 6 of 9 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

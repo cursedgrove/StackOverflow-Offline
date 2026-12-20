@@ -1,0 +1,82 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Translate Javascript keyCode into charCode for non-U.S. keyboard layout (i.e. azerty)</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Translate Javascript keyCode into charCode for non-U.S. keyboard layout (i.e. azerty)</h1>
+<p class="meta"><b>18 votes</b> · asked 2011-03-14 by kanaka · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">browser</span><span class="tag">cross-browser</span> · <a href="https://stackoverflow.com/questions/5306132/translate-javascript-keycode-into-charcode-for-non-u-s-keyboard-layout-i-e-az">original on Stack Overflow</a></p>
+<p>Quick background:</p>
+
+<ul>
+<li>when a key is pressed in a browser, three events are generated: <strong>keyDown</strong>, <strong>keyPress</strong> and <strong>keyUp</strong>.</li>
+<li><strong>keyDown</strong> and <strong>keyUp</strong> have a <strong>keyCode</strong> property which is approximately the physical key pressed.</li>
+<li><strong>keyPress</strong> also has <strong>charCode</strong> property set which takes into account modifier keys and keyboard layout (A and a have same keyCode but a different charCode).</li>
+<li>all three events have properties that indicate which modifier keys were pressed during those events.</li>
+</ul>
+
+<p>I'm the main <a href="https://github.com/kanaka/noVNC" rel="noreferrer">noVNC</a> developer and I have a tough problem: noVNC needs the translated <strong>charCode</strong> value without using the <strong>keyPress</strong> event for the following reasons:</p>
+
+<ul>
+<li>noVNC needs to send the keyDown and keyUp events separately to the VNC server (otherwise it's not a completely functional VNC client).</li>
+<li>more importantly, noVNC needs to prevent the default keyboard actions while connected which means calling the <strong>preventDefault()</strong> method of the <strong>keyDown</strong> event. This has the side-effect of also preventing the <strong>keyPress</strong> event from firing.</li>
+</ul>
+
+<p>Due to differences in keyboard layouts (i.e. different keyCode to charCode mappings) I've determine that noVNC will need a lookup table for different keyboard layouts.</p>
+
+<p><strong>But here is the real problem:</strong> on alternate layouts, some different physical keys have the <strong>SAME</strong> keyCode. For example, with an <strong>azerty</strong> (French) keyboard layout the '-' (dash) and '_' underscore keys both generate keyCode 189. Ack!!!</p>
+
+<p>So ... how do I get proper keyCode to charCode mapping and prevent default browser actions at the same time?</p>
+
+<p>BTW, I suspect the solution to this will be applicable to other interactive web applications and HTML5 games since you often want to be able to know full information about the key pressed without triggering any additional browser response to that keypress.</p>
+
+<p>Useful links:</p>
+
+<ul>
+<li><a href="http://kanaka.github.com/noVNC/noVNC/tests/keyboard.html" rel="noreferrer">Here</a> is an useful test page that show the three events and some other useful properties.</li>
+<li><a href="http://unixpapa.com/js/key.html" rel="noreferrer">Summary</a> of the crazy state of key events in Javascript (thanks @Tim)</li>
+<li>Quirksmode <a href="http://www.quirksmode.org/js/keys.html" rel="noreferrer">Detecting keystrokes</a></li>
+<li>Quirksmode <a href="http://www.quirksmode.org/dom/events/tests/keys.html" rel="noreferrer">Events - key events</a></li>
+<li><a href="https://github.com/kanaka/noVNC/issues/#issue/21" rel="noreferrer">noVNC issue</a> with more discussion of the problem.</li>
+</ul>
+
+<p><strong>Solution</strong>: see my post below.</p>
+
+<div class="ans acc"><p class="meta"><b>9 votes</b> · ✔ accepted answer · by kanaka · 2011-04-05 · <a href="https://stackoverflow.com/a/5560986">original</a></p><p>I have solved my own question. It's not a 100% solution but it should cover most of what is needed. Hopefully there will be a cleaner solution when browser vendors start integrating <a href="http://www.w3.org/TR/DOM-Level-3-Events/#keys" rel="noreferrer">DOM Level 3 Events</a>.</p>
+
+<p>Just to re-iterate the main constraints:</p>
+
+<ol>
+<li>The key down and key up events should be reported/sent at the time they actually happen. I.e. sending a key down and key up together during the keyPress event is insufficient.</li>
+<li>Many key combinations must be fully handled during the keyDown event either because they never trigger a keyPress event (i.e. Ctrl key) or because the default action must be stopped in keyDown (WebKit) and doing so prevents the keyPress event from happening.</li>
+<li>The key down and key events should report the translated character code and not keyCode value.</li>
+</ol>
+
+<p>Without some out-of-the-box epiphany, the current browser implementations appear to prevent all three constraints from being fulfilled completely. So I have decided to relax constraint #3 just a bit.</p>
+
+<ul>
+<li><p>On browser <strong>keyDown</strong> event add the event to a key down list and check to see if it is a safe (no undesirable browser default behavior) key combination:</p>
+
+<ul>
+<li><p><strong>Safe</strong>: do nothing until the keyPress.</p></li>
+<li><p><strong>Unsafe</strong>: report/send a key down event immediately. This is where constraint #3 is relaxed because these limited key combinations are not translated to a character code (many of them don't have them though anyways).</p></li>
+</ul></li>
+<li><p>On browser <strong>keyPress</strong> event (which happens immediately after the keyDown event) check to see if it is a safe key combination:</p>
+
+<ul>
+<li><p><strong>Safe</strong>: report/send a key down event. Update the key down list using the translated character code (event.which).</p></li>
+<li><p><strong>Unsafe</strong>: do nothing since it was already reported/sent during keyDown.</p></li>
+</ul></li>
+<li><p>On browser <strong>keyUp</strong> event, find and remove the matching event from the key down list and use the translated code to report/send the key up event.</p></li>
+</ul>
+
+<p>Some additional links for those interesting:</p>
+
+<ul>
+<li>The <a href="https://github.com/kanaka/noVNC/commit/c96f900336b57401a7e2d1678f80cf88662ab566" rel="noreferrer">noVNC commit</a> with the change.</li>
+<li>Some <a href="https://github.com/kanaka/noVNC/wiki/KeyEvents" rel="noreferrer">wiki notes</a> on the issues as related to noVNC.</li>
+<li>This solution has <a href="http://mail.gnome.org/archives/commits-list/2011-April/msg06623.html" rel="noreferrer">been adopted</a> in RedHat's <a href="http://blogs.gnome.org/alexl/2011/03/15/gtk-html-backend-update/" rel="noreferrer">Broadway project (HTML5 GTK+ backend)</a>.</li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Tim Down · 2011-03-15 · <a href="https://stackoverflow.com/a/5309929">original</a></p><p>This is an absolute minefield and I would urge you not to attempt this if you can possibly avoid it. Not only is there a long and tangled history of browser manufacturers not agreeing on key event behaviour, there is also the fact that they still don't agree and are still regularly changing the key behaviour of their browsers.</p>
+
+<p>The following is the best I can offer and the definitive resource on browser key events: <a href="http://unixpapa.com/js/key.html" rel="nofollow">http://unixpapa.com/js/key.html</a></p>
+
+<p>If you have to do this, I think you're going to end up with loads of key code mapping tables that will go out of date very quickly. Good luck.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

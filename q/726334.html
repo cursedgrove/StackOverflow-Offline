@@ -1,0 +1,306 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ASP.NET MVC JsonResult Date Format</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>ASP.NET MVC JsonResult Date Format</h1>
+<p class="meta"><b>272 votes</b> · asked 2009-04-07 by Jon Archway · <span class="tag">javascript</span><span class="tag">asp.net-mvc</span><span class="tag">json</span> · <a href="https://stackoverflow.com/questions/726334/asp-net-mvc-jsonresult-date-format">original on Stack Overflow</a></p>
+<p>I have a controller action that effectively simply returns a JsonResult of my model. So, in my method I have something like the following:</p>
+
+<pre><code>return new JsonResult(myModel);
+</code></pre>
+
+<p>This works well, except for one problem. There is a date property in the model and this appears to be returned in the Json result like so:</p>
+
+<pre><code>"\/Date(1239018869048)\/"
+</code></pre>
+
+<p>How should I be dealing with dates so they are returned in the format I require? Or how do I handle this format above in script?</p>
+
+<div class="ans acc"><p class="meta"><b>211 votes</b> · ✔ accepted answer · by JPot · 2009-04-07 · <a href="https://stackoverflow.com/a/726869">original</a></p><p>Just to expand on <a href="726334.html">casperOne's answer</a>.</p>
+
+<p>The <a href="http://www.json.org/" rel="noreferrer">JSON spec</a> does not account for Date values. MS had to make a call, and the path they chose was to exploit a little trick in the javascript representation of strings: the string literal "/" is the same as "\/", and a string literal will <em>never</em> get serialized to "\/" (even "\/" must be mapped to "\\/").</p>
+
+<p>See <a href="http://msdn.microsoft.com/en-us/library/bb299886.aspx#intro_to_json_topic2" rel="noreferrer">http://msdn.microsoft.com/en-us/library/bb299886.aspx#intro_to_json_topic2</a> for a better explanation (scroll down to "From JavaScript Literals to JSON")</p>
+
+<blockquote>
+  <p>One of the sore points of JSON is the
+  lack of a date/time literal. Many
+  people are surprised and disappointed
+  to learn this when they first
+  encounter JSON. The simple explanation
+  (consoling or not) for the absence of
+  a date/time literal is that JavaScript
+  never had one either: The support for
+  date and time values in JavaScript is
+  entirely provided through the Date
+  object. Most applications using JSON
+  as a data format, therefore, generally
+  tend to use either a string or a
+  number to express date and time
+  values. If a string is used, you can
+  generally expect it to be in the ISO
+  8601 format. If a number is used,
+  instead, then the value is usually
+  taken to mean the number of
+  milliseconds in Universal Coordinated
+  Time (UTC) since epoch, where epoch is
+  defined as midnight January 1, 1970
+  (UTC). Again, this is a mere
+  convention and not part of the JSON
+  standard. If you are exchanging data
+  with another application, you will
+  need to check its documentation to see
+  how it encodes date and time values
+  within a JSON literal. For example,
+  Microsoft's ASP.NET AJAX uses neither
+  of the described conventions. Rather,
+  it encodes .NET DateTime values as a
+  JSON string, where the content of the
+  string is /Date(ticks)/ and where
+  ticks represents milliseconds since
+  epoch (UTC). So November 29, 1989,
+  4:55:30 AM, in UTC is encoded as
+  "\/Date(628318530718)\/".</p>
+</blockquote>
+
+<p>A solution would be to just parse it out:</p>
+
+<pre><code>value = new Date(parseInt(value.replace("/Date(", "").replace(")/",""), 10));
+</code></pre>
+
+<p>However I've heard that there is a setting somewhere to get the serializer to output <code>DateTime</code> objects with the <code>new Date(xxx)</code> syntax. I'll try to dig that out.</p>
+
+<hr>
+
+<p>The second parameter of <code>JSON.parse()</code> accepts a <code>reviver</code> function where prescribes how the value originally produced by, before being returned.</p>
+
+<p>Here is an example for date:</p>
+
+<pre><code>var parsed = JSON.parse(data, function(key, value) {
+  if (typeof value === 'string') {
+    var d = /\/Date\((\d*)\)\//.exec(value);
+    return (d) ? new Date(+d[1]) : value;
+  }
+  return value;
+});
+</code></pre>
+
+<p>See the docs of <a href="https://developer.mozilla.org/en/docs/Web/JavaScript/Reference/Global_Objects/JSON/parse" rel="noreferrer">JSON.parse()</a></p>
+</div>
+<div class="ans"><p class="meta"><b>110 votes</b> · by Roy Tinker · 2009-11-19 · <a href="https://stackoverflow.com/a/1767558">original</a></p><p>Here's my solution in Javascript - very much like JPot's, but shorter (and possibly a tiny bit faster):</p>
+<pre><code>value = new Date(parseInt(value.substr(6)));
+</code></pre>
+<p>&quot;value.substr(6)&quot; takes out the &quot;/Date(&quot; part, and the parseInt function ignores the non-number characters that occur at the end.</p>
+<p>EDIT: I have intentionally left out the radix (the 2nd argument to parseInt); see <a href="726334.html">my comment below</a>. Also, please note that ISO-8601 dates are preferred over this old format -- so this format generally shouldn't be used for new development.</p>
+<p>For ISO-8601 formatted JSON dates, just pass the string into the Date constructor:</p>
+<pre><code>var date = new Date(jsonDate); //no ugly parsing needed; full timezone support
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>71 votes</b> · by Perishable Dave · 2012-02-15 · <a href="https://stackoverflow.com/a/9302054">original</a></p><p>There are quite a bit of answers to handle it client side, but you can change the output server side if you desired.</p>
+
+<p>There are a few ways to approach this, I'll start with the basics. You'll have to subclass the JsonResult class and override the ExecuteResult method. From there you can take a few different approaches to change the serialization.</p>
+
+<p><strong>Approach 1:</strong>
+The default implementation uses the <a href="http://msdn.microsoft.com/en-us/library/system.web.script.serialization.javascriptserializer.aspx" rel="noreferrer" title="JsonScriptSerializer">JsonScriptSerializer</a>. If you take a look at the documentation, you can use the RegisterConverters method to add custom <a href="http://msdn.microsoft.com/en-us/library/system.web.script.serialization.javascriptconverter.aspx" rel="noreferrer" title="JavaScriptConverters">JavaScriptConverters</a>. There are a few problems with this though: The JavaScriptConverter serializes to a dictionary, that is it takes an object and serializes to a Json dictionary. In order to make the object serialize to a string it requires a bit of hackery, see <a href="http://blog.calyptus.eu/seb/2011/12/custom-datetime-json-serialization/" rel="noreferrer" title="Custom DateTime Serialization">post</a>. This particular hack will also escape the string.</p>
+
+<pre><code>public class CustomJsonResult : JsonResult
+{
+    private const string _dateFormat = "yyyy-MM-dd HH:mm:ss";
+
+    public override void ExecuteResult(ControllerContext context)
+    {
+        if (context == null)
+        {
+            throw new ArgumentNullException("context");
+        }
+
+        HttpResponseBase response = context.HttpContext.Response;
+
+        if (!String.IsNullOrEmpty(ContentType))
+        {
+            response.ContentType = ContentType;
+        }
+        else
+        {
+            response.ContentType = "application/json";
+        }
+        if (ContentEncoding != null)
+        {
+            response.ContentEncoding = ContentEncoding;
+        }
+        if (Data != null)
+        {
+            JavaScriptSerializer serializer = new JavaScriptSerializer();
+
+            // Use your custom JavaScriptConverter subclass here.
+            serializer.RegisterConverters(new JavascriptConverter[] { new CustomConverter });
+
+            response.Write(serializer.Serialize(Data));
+        }
+    }
+}
+</code></pre>
+
+<p><strong>Approach 2 (recommended):</strong>
+The second approach is to start with the overridden JsonResult and go with another Json serializer, in my case the <a href="http://json.codeplex.com/" rel="noreferrer" title="Json.NET">Json.NET</a> serializer. This doesn't require the hackery of approach 1. Here is my implementation of the JsonResult subclass:</p>
+
+<pre><code>public class CustomJsonResult : JsonResult
+{
+    private const string _dateFormat = "yyyy-MM-dd HH:mm:ss";
+
+    public override void ExecuteResult(ControllerContext context)
+    {
+        if (context == null)
+        {
+            throw new ArgumentNullException("context");
+        }
+
+        HttpResponseBase response = context.HttpContext.Response;
+
+        if (!String.IsNullOrEmpty(ContentType))
+        {
+            response.ContentType = ContentType;
+        }
+        else
+        {
+            response.ContentType = "application/json";
+        }
+        if (ContentEncoding != null)
+        {
+            response.ContentEncoding = ContentEncoding;
+        }
+        if (Data != null)
+        {
+            // Using Json.NET serializer
+            var isoConvert = new IsoDateTimeConverter();
+            isoConvert.DateTimeFormat = _dateFormat;
+            response.Write(JsonConvert.SerializeObject(Data, isoConvert));
+        }
+    }
+}
+</code></pre>
+
+<p>Usage Example: </p>
+
+<pre><code>[HttpGet]
+public ActionResult Index() {
+    return new CustomJsonResult { Data = new { users=db.Users.ToList(); } };
+}
+</code></pre>
+
+<p><strong>Additional credits:</strong>
+<a href="http://james.newtonking.com/archive/2009/02/20/good-date-times-with-json-net.aspx" rel="noreferrer" title="James Newton-King">James Newton-King</a></p>
+</div>
+<div class="ans"><p class="meta"><b>32 votes</b> · by Eric · 2012-11-05 · <a href="https://stackoverflow.com/a/13234961">original</a></p><p>Moment.js is an extensive datetime library that also supports this. <a href="http://momentjs.com/docs/#/parsing/asp-net-json-dates/">http://momentjs.com/docs/#/parsing/asp-net-json-dates/</a></p>
+
+<p>ex: moment("/Date(1198908717056-0700)/")</p>
+
+<p>It might help. <a href="http://embed.plnkr.co/P05l1a/preview">plunker output</a></p>
+</div>
+<div class="ans"><p class="meta"><b>26 votes</b> · by dav_i · 2015-03-09 · <a href="https://stackoverflow.com/a/28939110">original</a></p><p>I found that creating a new <code>JsonResult</code> and returning that is unsatisfactory - having to replace all calls to <code>return Json(obj)</code> with <code>return new MyJsonResult { Data = obj }</code> is a pain.</p>
+
+<hr>
+
+<p>So I figured, why not just hijack the <code>JsonResult</code> using an <code>ActionFilter</code>:</p>
+
+<pre><code>public class JsonNetFilterAttribute : ActionFilterAttribute
+{
+    public override void OnActionExecuted(ActionExecutedContext filterContext)
+    {
+        if (filterContext.Result is JsonResult == false)
+        {
+            return;
+        }
+
+        filterContext.Result = new JsonNetResult(
+            (JsonResult)filterContext.Result);
+    }
+
+    private class JsonNetResult : JsonResult
+    {
+        public JsonNetResult(JsonResult jsonResult)
+        {
+            this.ContentEncoding = jsonResult.ContentEncoding;
+            this.ContentType = jsonResult.ContentType;
+            this.Data = jsonResult.Data;
+            this.JsonRequestBehavior = jsonResult.JsonRequestBehavior;
+            this.MaxJsonLength = jsonResult.MaxJsonLength;
+            this.RecursionLimit = jsonResult.RecursionLimit;
+        }
+
+        public override void ExecuteResult(ControllerContext context)
+        {
+            if (context == null)
+            {
+                throw new ArgumentNullException("context");
+            }
+
+            var isMethodGet = string.Equals(
+                context.HttpContext.Request.HttpMethod, 
+                "GET", 
+                StringComparison.OrdinalIgnoreCase);
+
+            if (this.JsonRequestBehavior == JsonRequestBehavior.DenyGet
+                &amp;&amp; isMethodGet)
+            {
+                throw new InvalidOperationException(
+                    "GET not allowed! Change JsonRequestBehavior to AllowGet.");
+            }
+
+            var response = context.HttpContext.Response;
+
+            response.ContentType = string.IsNullOrEmpty(this.ContentType) 
+                ? "application/json" 
+                : this.ContentType;
+
+            if (this.ContentEncoding != null)
+            {
+                response.ContentEncoding = this.ContentEncoding;
+            }
+
+            if (this.Data != null)
+            {
+                response.Write(JsonConvert.SerializeObject(this.Data));
+            }
+        }
+    }
+}
+</code></pre>
+
+<hr>
+
+<p>This can be applied to any method returning a <code>JsonResult</code> to use JSON.Net instead:</p>
+
+<pre><code>[JsonNetFilter]
+public ActionResult GetJson()
+{
+    return Json(new { hello = new Date(2015, 03, 09) }, JsonRequestBehavior.AllowGet)
+}
+</code></pre>
+
+<p>which will respond with</p>
+
+<pre><code>{"hello":"2015-03-09T00:00:00+00:00"}
+</code></pre>
+
+<p>as desired!</p>
+
+<hr>
+
+<p>You can, if you don't mind calling the <code>is</code> comparison at every request, add this to your <code>FilterConfig</code>:</p>
+
+<pre><code>// ...
+filters.Add(new JsonNetFilterAttribute());
+</code></pre>
+
+<p>and all of your JSON will now be serialized with JSON.Net instead of the built-in <code>JavaScriptSerializer</code>.</p>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by Robert Koritnik · 2010-12-27 · <a href="https://stackoverflow.com/a/4540007">original</a></p><h2>Using jQuery to auto-convert dates with <code>$.parseJSON</code></h2>
+
+<blockquote>
+  <p><strong><em>Note</strong>: this answer provides a jQuery extension that adds automatic ISO and .net date format support.</em></p>
+</blockquote>
+
+<p>Since you're using Asp.net MVC I suspect you're using jQuery on the client side. I suggest you read <a href="http://erraticdev.blogspot.com/2010/12/converting-dates-in-json-strings-using.html" rel="noreferrer">this blog post</a> that has code how to use <code>$.parseJSON</code> to automatically convert dates for you.</p>
+
+<p>Code supports Asp.net formatted dates like the ones you mentioned as well as ISO formatted dates. All dates will be automatically formatted for you by using <code>$.parseJSON()</code>.</p>
+</div>
+<p class="meta">Showing 6 of 24 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

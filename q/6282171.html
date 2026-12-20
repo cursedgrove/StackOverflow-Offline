@@ -1,0 +1,186 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Raphael JS : how to move/animate a path object?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Raphael JS : how to move/animate a path object?</h1>
+<p class="meta"><b>13 votes</b> · asked 2011-06-08 by Dylan · <span class="tag">javascript</span><span class="tag">animation</span><span class="tag">path</span><span class="tag">raphael</span><span class="tag">move</span> · <a href="https://stackoverflow.com/questions/6282171/raphael-js-how-to-move-animate-a-path-object">original on Stack Overflow</a></p>
+<p>Somehow this doesn't work...</p>
+
+<pre><code>var paper = Raphael("test", 500, 500);
+
+var testpath = paper.path('M100 100L190 190');
+
+var a = paper.rect(0,0,10,10);
+a.attr('fill', 'silver');
+
+a.mousedown( function() {
+  testpath.animate({x: 400}, 1000);
+});
+</code></pre>
+
+<p>I can move rects this way but not paths, why is that, and how do I move a path object then?!</p>
+
+<div class="ans acc"><p class="meta"><b>33 votes</b> · ✔ accepted answer · by TimDog · 2012-06-25 · <a href="https://stackoverflow.com/a/11193878">original</a></p><p>With the latest version of Raphael, you can do this:</p>
+
+<pre><code>var _transformedPath = Raphael.transformPath('M100 100L190 190', 'T400,0');
+testpath.animate({path: _transformedPath}, 1000);
+</code></pre>
+
+<p>This saves you from the trouble of having to <code>clone</code> a temp object.</p>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Rudu · 2011-06-08 · <a href="https://stackoverflow.com/a/6284099">original</a></p><p>It seems a <code>path</code> object doesn't get a <code>x</code>,<code>y</code> value - so your animation probably still runs, but does nothing.  Try instead animating the path function:</p>
+
+<pre><code>testpath.animate({path:'M400 100L490 190'},1000);
+</code></pre>
+
+<p>It makes it a bit trickier to write the animation, but you have the benefit of getting rotation and scaling for free!</p>
+
+<p>BTW: I'm sure this is just an example, but in your above code <code>testpath</code> gets put in the global scope because you don't initialize as <code>var testpath</code></p>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Dylan · 2011-06-08 · <a href="https://stackoverflow.com/a/6286723">original</a></p><p>Solved, with thanx to Rudu!</p>
+
+<p>You need to create a new path to animate to. You can do this with clone() and then apply the transformations to that clone.  Seems very complex for a simple move like this, but it works...</p>
+
+<pre><code>var paper = Raphael("test", 500, 500);
+
+var testpath = paper.path('M100 100L190 190');
+
+var a = paper.rect(0,0,10,10);
+a.attr('fill', 'silver');
+
+a.mousedown( function() {
+
+  var temp = testpath.clone();
+  temp.translate(400,0);
+  testpath.animate({path: temp.attr('path')}, 1000);
+  temp.remove();
+
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Deele · 2012-08-23 · <a href="https://stackoverflow.com/a/12091813">original</a></p><p>TimDog answer was best solution.</p>
+
+<p>In addition, just remember, transform string in this case means, that it will add 400 points to every path point/line X coordinate, and 0 points to every Y coordinate.</p>
+
+<p>That means, <code>M100 100L190 190</code> will turn into <code>M500 100L590 190</code>.</p>
+
+<p>So, if you need to move a path element to another position, the difference between current position and new position coordinates should be calculated. You can use first element to do that:</p>
+
+<pre><code>var newCoordinates = [300, 200],
+curPos = testpath.path[0],
+newPosX = newCoordinates[0] - curPos[1],
+newPosY = newCoordinates[1] - curPos[2];
+
+var _transformedPath = Raphael.transformPath(testpath.path, "T"+newPosX+","+newPosY);
+testpath.animate({path: _transformedPath});
+</code></pre>
+
+<p>Hope this will help someone.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by user56reinstatemonica8 · 2013-03-05 · <a href="https://stackoverflow.com/a/15232507">original</a></p><p>Here's some code that generalises the best of the above answers and gives Raphael paths a simple <strong><code>.attr({pathXY: [newXPos, newYPos]})</code></strong> attribute similar to  <code>.attr({x: newXPosition})</code>  and <code>.animate({x: newXPosition})</code> for shapes.</p>
+
+<p>This lets you move your path to a fixed, <strong>absolute position</strong> or <strong>move it by a relative amount</strong> in a standard way without hardcoding path strings or custom calculations.</p>
+
+<hr>
+
+<p><strong><em>Edit:</strong> Code below works in IE7 and IE8. An earlier version of this failed in IE8 / VML mode due to <a href="https://github.com/DmitryBaranovskiy/raphael/issues/511" rel="nofollow noreferrer">a Raphael bug that returns arrays to .attr('path') in SVG mode but strings to .attr('path') in VML mode</a>.</em></p>
+
+<hr>
+
+<h2><strong><em>Code</em></strong></h2>
+
+<p>Add this code (<a href="https://stackoverflow.com/questions/6627105/raphael-js-custom-attributes/9418963#9418963">Raphael customAttribute</a>, and helper function) after defining <code>paper</code>, use as below. </p>
+
+<pre><code>paper.customAttributes.pathXY = function( x,y ) {
+  // use with .attr({pathXY: [x,y]});
+  // call element.pathXY() before animating with .animate({pathXY: [x,y]})
+  var pathArray = Raphael.parsePathString(this.attr('path'));
+  var transformArray = ['T', x - this.pathXY('x'), y - this.pathXY('y') ];
+    return { 
+      path: Raphael.transformPath( pathArray, transformArray) 
+    };
+};
+Raphael.st.pathXY = function(xy) { 
+   // pass 'x' or 'y' to get average x or y pos of set
+   // pass nothing to initiate set for pathXY animation
+   // recursive to work for sets, sets of sets, etc
+   var sum = 0, counter = 0;
+   this.forEach( function( element ){
+     var position = ( element.pathXY(xy) );
+     if(position){
+       sum += parseFloat(position);
+       counter++;
+     }
+   });
+   return (sum / counter);
+};
+Raphael.el.pathXY = function(xy) {
+   // pass 'x' or 'y' to get x or y pos of element
+   // pass nothing to initiate element for pathXY animation
+   // can use in same way for elements and sets alike
+   if(xy == 'x' || xy == 'y'){ // to get x or y of path
+     xy = (xy == 'x') ? 1 : 2;
+     var pathPos = Raphael.parsePathString(this.attr('path'))[0][xy];
+     return pathPos;
+   } else { // to initialise a path's pathXY, for animation
+     this.attr({pathXY: [this.pathXY('x'),this.pathXY('y')]});
+   }
+};
+</code></pre>
+
+<hr>
+
+<h2><strong><em>Usage</em></strong></h2>
+
+<h2>For absolute translation (move <strong><em>to</em></strong> fixed X,Y position) - <a href="http://jsbin.com/ovahud/77/edit" rel="nofollow noreferrer">Live JSBIN demo</a></h2>
+
+<p>Works with any path or <a href="http://jsbin.com/ovahud/76/edit" rel="nofollow noreferrer">set of paths including sets of sets (demo)</a>. Note that since Raphael sets are arrays not groups, it moves each item in the set to the defined position - not the centre of the set.</p>
+
+<pre><code>// moves to x=200, y=300 regardless of previous transformations
+path.attr({pathXY: [200,300]});
+
+// moves x only, keeps current y position
+path.attr({pathXY: [200,path.pathXY('y')]});
+
+// moves y only, keeps current x position
+path.attr({pathXY: [path.pathXY('x'),300]});
+</code></pre>
+
+<p>Raphael needs to handle both x and y co-ordinates together in the same customAttribute so they can animate together and so they stay in sync with each other.</p>
+
+<h2>For relative translation (move <strong><em>by</em></strong> +/- X,Y) - <a href="http://jsbin.com/mihecumi/1/edit" rel="nofollow noreferrer">Live JSBIN demo</a></h2>
+
+<pre><code>// moves down, right by 10
+path.attr({pathXY: [ path.pathXY('x')+10, path.pathXY('y')+10 ]},500);
+</code></pre>
+
+<p>This also works with sets, but again don't forget that Raphael's sets aren't like groups - each object moves to one position relative to the average position of the set, so results may not be what are expected (<a href="http://jsbin.com/ovahud/80/edit" rel="nofollow noreferrer">example demo</a>).</p>
+
+<hr>
+
+<h2>For animation (move a path to relative or absolute positions)</h2>
+
+<p><strong>Before animating the first time</strong>, you need to set the pathXY values, due to a bug/missing feature up to Raphael 2.1.0 where all customAttributes need to be given a numeric value before they are animated (otherwise, they will turn every number into NaN and do nothing, failing silently with no errors, or not animating and jumping straight to the final position). </p>
+
+<p>Before using <code>.animate({pathXY: [newX,newY]});</code>, run this helper function:</p>
+
+<pre><code>somePath.pathXY();
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Hiroshi Ichikawa · 2016-07-16 · <a href="https://stackoverflow.com/a/38418042">original</a></p><p>Yet another way is to use "transform" attribute:</p>
+
+<pre class="lang-js prettyprint-override"><code>testpath.animate({transform: "t400,0"}, 1000);
+</code></pre>
+
+<p>to move the path to the right by 400px, relative to the original position.</p>
+
+<p>This should work for all shapes, including paths and rectangles.</p>
+
+<p>Note that:</p>
+
+<ul>
+<li>"transform" attribute is independent of x, y, cx, cy, etc. So these attributes are not updated by the animation above.</li>
+<li><p>The value of "transform" attribute is always based on the original position, not the current position. If you apply the animation below after the animation above, it will move it 800px to the left relatively, instead of moving it back to its original position.</p>
+
+<pre><code>testpath.animate({transform: "t-400,0"}, 1000);
+</code></pre></li>
+</ul>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

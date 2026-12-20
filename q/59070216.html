@@ -1,0 +1,179 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Webpack file-loader outputs [object Module]</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>Webpack file-loader outputs [object Module]</h1>
+<p class="meta"><b>113 votes</b> · asked 2019-11-27 by Bora · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">webpack</span> · <a href="https://stackoverflow.com/questions/59070216/webpack-file-loader-outputs-object-module">original on Stack Overflow</a></p>
+<p>I am using webpack with <code>HtmlWebpackPlugin</code>, <code>html-loader</code> and <code>file-loader</code>. I have a simple project structure in which I use no frameworks, but only typescript. Thus, I write my HTML code directly to <code>index.html</code>. I also use this HTML file as my template in <code>HtmlWebpackPlugin</code>.</p>
+
+<p>As all websites do I need to put an image which refers to a PNG in my assets folder. <code>file-loader</code> should load the file correctly put the new filename inside the <code>src</code> tag but that is not what is happening. Instead, as the value of <code>src</code> tag, I have <code>[object Module]</code>. I assume the <code>file-loader</code> emits some object and it is represented like this when its <code>.toString()</code> method is run. However, I can see that <code>file-loader</code> has processed the file successfully and emitted with new name to the output path. I get no errors.  Here is my webpack configuration and <code>index.html</code>.</p>
+
+<pre><code>const projectRoot = path.resolve(__dirname, '..');
+
+{
+  entry: path.resolve(projectRoot, 'src', 'app.ts'),
+  mode: 'production',
+  output: {
+    path: path.resolve(projectRoot, 'dist'),
+    filename: 'app.bundle.js'
+  },
+  resolve: {
+    extensions: ['.ts', '.js']
+  },
+  module: {
+    rules: [
+      {
+        test: /\.html$/i,
+        use: 'html-loader'
+      },
+      {
+        test: /\.(eot|ttf|woff|woff2|svg|png)$/i,
+        use: 'file-loader'
+      },
+      {
+        test: /\.scss$/i,
+        use: [
+          {
+            loader: MiniCssExtractPlugin.loader,
+            options: {
+              hmr: false
+            }
+          },
+          {
+            loader: 'css-loader',
+            options: {
+              sourceMap: false
+            }
+          },
+          {
+            loader: 'sass-loader',
+            options: {
+              sourceMap: false
+            }
+          }
+        ]
+      },
+      {
+        exclude: /node_modules/,
+        test: /\.ts$/,
+        use: 'ts-loader'
+      }
+    ]
+  },
+  plugins: [
+    new CleanWebpackPlugin(),
+    new HtmlWebpackPlugin({
+      template: path.resolve(projectRoot, 'src', 'index.html')
+    }),
+    new MiniCssExtractPlugin({
+      filename: '[name].[hash].css',
+      chunkFilename: '[id].[hash].css',
+      ignoreOrder: false
+    })
+  ]
+};
+</code></pre>
+
+<p>index.html:</p>
+
+<pre><code>&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+  &lt;head&gt;
+    &lt;meta charset="utf-8"&gt;
+    &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+    &lt;title&gt;&lt;/title&gt;
+  &lt;/head&gt;
+  &lt;body class="dark"&gt;
+    &lt;header&gt;
+      &lt;nav class="navigation"&gt;
+        &lt;div class="left"&gt;
+          &lt;img src="assets/logo.png" class="logo"&gt; &lt;!-- This logo is output as [object Module] --&gt;
+        &lt;/div&gt;
+        &lt;div class="right"&gt;
+
+        &lt;/div&gt;
+      &lt;/nav&gt;
+    &lt;/header&gt;
+  &lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+
+<p>Project structure:</p>
+
+<pre><code>config/
+    webpack.config.js
+dist/
+src/
+    styles/
+    assets/
+        logo.png
+    index.html
+    app.ts
+</code></pre>
+
+<p><strong>Edit</strong>
+My package.json dependencies:</p>
+
+<pre><code>"clean-webpack-plugin": "^3.0.0",
+"css-loader": "^3.2.0",
+"file-loader": "^5.0.2",
+"html-webpack-plugin": "^3.2.0",
+"mini-css-extract-plugin": "^0.8.0",
+"node-sass": "^4.13.0",
+"sass-loader": "^8.0.0",
+"style-loader": "^1.0.0",
+"ts-loader": "^6.2.1",
+"typescript": "^3.7.2",
+"webpack": "^4.41.2",
+"webpack-cli": "^3.3.10",
+"webpack-dev-server": "^3.9.0"
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>247 votes</b> · ✔ accepted answer · by stellr42 · 2019-11-27 · <a href="https://stackoverflow.com/a/59075858">original</a></p><p>Per the file-loader <a href="https://github.com/webpack-contrib/file-loader#esmodule" rel="noreferrer">docs</a>:</p>
+<blockquote>
+<p>By default, file-loader generates JS modules that use the ES modules syntax. There are some cases in which using ES modules is beneficial, like in the case of module concatenation and tree shaking.</p>
+</blockquote>
+<p>It seems that webpack resolves ES module <code>require()</code> calls to an object that looks like this: <code>{default: module}</code>, instead of to the flattened module itself. This behavior is somewhat controversial and is discussed in <a href="https://github.com/webpack/webpack/issues/4742" rel="noreferrer">this issue</a>.</p>
+<p>Therefore, to get your <code>src</code> attribute to resolve correctly, you need to be able to access the <code>default</code> property of the exported module. If you're using a framework, you should be able to do something like this:</p>
+<pre><code>&lt;img src={require('assets/logo.png').default}/&gt; &lt;!-- React --&gt;
+&lt;!-- OR --&gt;
+&lt;img src=&quot;require('assets/logo.png').default&quot;/&gt; &lt;!-- Vue --&gt;
+</code></pre>
+<p>Alternatively, you can enable file-loader's CommonJS module syntax, which webpack will resolve directly to the module itself. Set <code>esModule:false</code> in your webpack config.</p>
+<p>webpack.config.js:</p>
+<pre><code> {
+        test: /\.(png|jpe?g|gif)$/i,
+        use: [
+          {
+            loader: 'file-loader',
+            options: {
+              esModule: false,
+            },
+          },
+        ],
+      },
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by brindyblitz · 2019-12-18 · <a href="https://stackoverflow.com/a/59402217">original</a></p><p>@stellr42's suggested fix of <code>esModule: false</code> in your <code>file-loader</code> configuration is the best workaround at the current time.</p>
+
+<p>However, this is actually a bug in <code>html-loader</code> which is being tracked here: <a href="https://github.com/webpack-contrib/html-loader/issues/203" rel="noreferrer">https://github.com/webpack-contrib/html-loader/issues/203</a></p>
+
+<p>It looks like ES Module support was added to <code>file-loader</code>, <code>css-loader</code>, and other friends, but <code>html-loader</code> was missed.</p>
+
+<p>Once this bug is fixed, it will be better to remove <code>esModule: false</code> and simply upgrade <code>html-loader</code>, as ES Modules offer some minor benefits (as mentioned in the <a href="https://webpack.js.org/loaders/file-loader/#esmodule" rel="noreferrer">docs</a>)</p>
+
+<p>Alternatively, if (like me), you found this issue because you were having trouble loading an image <em>from CSS</em> (instead of from HTML), then the fix is just to upgrade <code>css-loader</code>, no need to disable ES Modules.</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by kerubim · 2020-01-31 · <a href="https://stackoverflow.com/a/60011218">original</a></p><p>Just updated my file-loader to ^5.0.2 minutes ago.</p>
+
+<p>I know <code>esModule: false</code> was the suggested fix but that did not work for me.</p>
+
+<p>My fix was <code>&lt;img src={require('assets/logo.png').default}/&gt;</code> which was weird. First time using <code>.default</code> but it worked.</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Jora · 2019-12-10 · <a href="https://stackoverflow.com/a/59269727">original</a></p><p>This happens on file-loader version 5.0.2 , earlier version works fine without calling <code>default</code> property</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Varun Kashyap · 2021-01-16 · <a href="https://stackoverflow.com/a/65753805">original</a></p><p>Instead of this: <code>&lt;img src=&quot;require('assets/logo.png').default&quot;/&gt;</code></p>
+<p>Use it like this: <code>&lt;img src={require('assets/logo.png').default}/&gt;</code></p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Akhil Nallamothu · 2021-06-20 · <a href="https://stackoverflow.com/a/68060031">original</a></p><p>Use &quot;default&quot; followed by require to display a dynamic image in react js</p>
+<p>src={require('../images/'+image_name+'.png').default}</p>
+</div>
+<p class="meta">Showing 6 of 11 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

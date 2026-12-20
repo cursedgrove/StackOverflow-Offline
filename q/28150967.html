@@ -1,0 +1,268 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>typescript - cloning object</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>typescript - cloning object</h1>
+<p class="meta"><b>389 votes</b> · asked 2015-01-26 by David Laberge · <span class="tag">javascript</span><span class="tag">typescript</span> · <a href="https://stackoverflow.com/questions/28150967/typescript-cloning-object">original on Stack Overflow</a></p>
+<p>I have a super class that is the parent (<code>Entity</code>) for many subclass (<code>Customer</code>, <code>Product</code>, <code>ProductCategory</code>...)</p>
+
+<p>I'm looking to clone dynamically an object that contains different sub objects in Typescript. </p>
+
+<p>In example : a <code>Customer</code> that has different <code>Product</code> who has a <code>ProductCategory</code></p>
+
+<pre><code>var cust:Customer  = new Customer ();
+
+cust.name = "someName";
+cust.products.push(new Product(someId1));
+cust.products.push(new Product(someId2));
+</code></pre>
+
+<p>In order to clone the whole tree of object I created a function in <code>Entity</code> </p>
+
+<pre><code>public clone():any {
+    var cloneObj = new this.constructor();
+    for (var attribut in this) {
+        if(typeof this[attribut] === "object"){
+           cloneObj[attribut] = this.clone();
+        } else {
+           cloneObj[attribut] = this[attribut];
+        }
+    }
+    return cloneObj;
+}
+</code></pre>
+
+<p>The <code>new</code> rises the following error when it is transpiled to javascript: <code>error TS2351: Cannot use 'new' with an expression whose type lacks a call or construct signature.</code></p>
+
+<p>Although the script works, <strong><em>I would like to get rid of the transpiled error</em></strong></p>
+
+<div class="ans acc"><p class="meta"><b>508 votes</b> · ✔ accepted answer · by Fenton · 2015-01-26 · <a href="https://stackoverflow.com/a/28152032">original</a></p><h1>Solving The Specific Issue</h1>
+<p>You can use a type assertion to tell the compiler that you know better:</p>
+<pre><code>public clone(): any {
+    var cloneObj = new (this.constructor() as any);
+    for (var attribut in this) {
+        if (typeof this[attribut] === &quot;object&quot;) {
+            cloneObj[attribut] = this[attribut].clone();
+        } else {
+            cloneObj[attribut] = this[attribut];
+        }
+    }
+    return cloneObj;
+}
+</code></pre>
+<h1>Cloning</h1>
+<p>As of 2022, there is a proposal to allow <code>structuredClone</code> to deep copy many types.</p>
+<pre><code>const copy = structuredClone(value)
+</code></pre>
+<p>There are some limitations on <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm" rel="noreferrer">what kind of thing you can use this on</a>.</p>
+<p>Bear in mind that sometimes it is better to write your own mapping - rather than being totally dynamic. However, there are a few &quot;cloning&quot; tricks you can use that give you different effects.</p>
+<p>I will use the following code for all the subsequent examples:</p>
+<pre><code>class Example {
+  constructor(public type: string) {
+
+  }
+}
+
+class Customer {
+  constructor(public name: string, public example: Example) {
+
+  }
+
+  greet() {
+    return 'Hello ' + this.name;
+  }
+}
+
+var customer = new Customer('David', new Example('DavidType'));
+</code></pre>
+<hr />
+<p>Option 1: Spread</p>
+<p>Properties: <strong>Yes</strong><br />
+Methods: No<br />
+Deep Copy: No</p>
+<pre><code>var clone = { ...customer };
+
+alert(clone.name + ' ' + clone.example.type); // David DavidType
+//alert(clone.greet()); // Not OK
+
+clone.name = 'Steve';
+clone.example.type = 'SteveType';
+
+alert(customer.name + ' ' + customer.example.type); // David SteveType
+</code></pre>
+<hr />
+<p>Option 2: Object.assign</p>
+<p>Properties: <strong>Yes</strong><br />
+Methods: No<br />
+Deep Copy: No</p>
+<pre><code>var clone = Object.assign({}, customer);
+
+alert(clone.name + ' ' + clone.example.type); // David DavidType
+alert(clone.greet()); // Not OK, although compiler won't spot it
+
+clone.name = 'Steve';
+clone.example.type = 'SteveType';
+
+alert(customer.name + ' ' + customer.example.type); // David SteveType
+</code></pre>
+<hr />
+<p>Option 3: Object.create</p>
+<p>Properties: <em>Inherited</em><br />
+Methods: <em>Inherited</em><br />
+Deep Copy: <em>Shallow Inherited</em> (deep changes affect both original and clone)</p>
+<pre><code>var clone = Object.create(customer);
+    
+alert(clone.name + ' ' + clone.example.type); // David DavidType
+alert(clone.greet()); // OK
+
+customer.name = 'Misha';
+customer.example = new Example(&quot;MishaType&quot;);
+
+// clone sees changes to original 
+alert(clone.name + ' ' + clone.example.type); // Misha MishaType
+
+clone.name = 'Steve';
+clone.example.type = 'SteveType';
+
+// original sees changes to clone
+alert(customer.name + ' ' + customer.example.type); // Misha SteveType
+</code></pre>
+<hr />
+<p>Option 4: Deep Copy Function</p>
+<p>Properties: <strong>Yes</strong><br />
+Methods: No<br />
+Deep Copy: <strong>Yes</strong></p>
+<pre><code>function deepCopy(obj) {
+    var copy;
+
+    // Handle the 3 simple types, and null or undefined
+    if (null == obj || &quot;object&quot; != typeof obj) return obj;
+
+    // Handle Date
+    if (obj instanceof Date) {
+        copy = new Date();
+        copy.setTime(obj.getTime());
+        return copy;
+    }
+
+    // Handle Array
+    if (obj instanceof Array) {
+        copy = [];
+        for (var i = 0, len = obj.length; i &lt; len; i++) {
+            copy[i] = deepCopy(obj[i]);
+        }
+        return copy;
+    }
+
+    // Handle Object
+    if (obj instanceof Object) {
+        copy = {};
+        for (var attr in obj) {
+            if (obj.hasOwnProperty(attr)) copy[attr] = deepCopy(obj[attr]);
+        }
+        return copy;
+    }
+
+    throw new Error(&quot;Unable to copy obj! Its type isn't supported.&quot;);
+}
+
+var clone = deepCopy(customer) as Customer;
+
+alert(clone.name + ' ' + clone.example.type); // David DavidType
+// alert(clone.greet()); // Not OK - not really a customer
+
+clone.name = 'Steve';
+clone.example.type = 'SteveType';
+
+alert(customer.name + ' ' + customer.example.type); // David DavidType
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>295 votes</b> · by Maciej Sikora · 2016-08-10 · <a href="https://stackoverflow.com/a/38874807">original</a></p><ol>
+<li><p>Use spread operator <code>...</code></p>
+<pre><code> const obj1 = { param: &quot;value&quot; };
+ const obj2 = { ...obj1 };
+</code></pre>
+</li>
+</ol>
+<p>Spread operator takes all fields from obj1 and spread them over obj2. In the result you get new object with new reference and the same fields as original one.</p>
+<p>Remember that it is shallow copy, it means that if object is nested then its nested composite params will exists in the new object by the same reference.</p>
+<ol start="2">
+<li><p><code>Object.assign()</code></p>
+<pre><code> const obj1={ param: &quot;value&quot; };
+ const obj2:any = Object.assign({}, obj1);
+</code></pre>
+</li>
+</ol>
+<p><strong>Object.assign</strong> create real copy, but only own properties, so properties in prototype will not exist in copied object. It is also shallow copy.</p>
+<hr />
+<ol start="3">
+<li><p><code>Object.create()</code></p>
+<pre><code> const obj1={ param: &quot;value&quot; };
+ const obj2:any = Object.create(obj1);
+</code></pre>
+</li>
+</ol>
+<p><code>Object.create</code> <strong>is not doing real cloning</strong>, it is creating object from prototype. So use it if the object should clone primary type properties, because primary type properties assignment is not done by reference.</p>
+<p>Pluses of <strong>Object.create</strong> are that any functions declared in prototype will be available in our newly created object.</p>
+<hr />
+<p><strong>Few things about shallow copy</strong></p>
+<p>Shallow copy puts into new object all fields of the old one, but it also means that if original object has composite type fields (object, arrays etc.) then those fields are put in new object with the same references. Mutation such field in original object will be reflected in new object.</p>
+<p>It maybe looks like a pitfall, but really situation when the whole complex object needs to be copied is rare. Shallow copy will re-use most of memory which means that is very cheap in comparison to deep copy.</p>
+<hr />
+<p><strong>Deep copy</strong></p>
+<p>Spread operator can be handy for deep copy.</p>
+<pre><code>const obj1 = { param: &quot;value&quot;, complex: { name: &quot;John&quot;}}
+const obj2 = { ...obj1, complex: {...obj1.complex}};
+</code></pre>
+<p>Above code created deep copy of obj1. Composite field &quot;complex&quot; was also copied into obj2. Mutation field &quot;complex&quot; will not reflect the copy.</p>
+</div>
+<div class="ans"><p class="meta"><b>94 votes</b> · by Lars · 2017-03-13 · <a href="https://stackoverflow.com/a/42758108">original</a></p><p>Try this:</p>
+
+<pre><code>let copy = (JSON.parse(JSON.stringify(objectToCopy)));
+</code></pre>
+
+<p>It is a good solution until you are using very large objects or your object has unserializable properties.</p>
+
+<p>In order to preserve type safety you could use a copy function in the class you want to make copies from:</p>
+
+<pre><code>getCopy(): YourClassName{
+    return (JSON.parse(JSON.stringify(this)));
+}
+</code></pre>
+
+<p>or in a static way:</p>
+
+<pre><code>static createCopy(objectToCopy: YourClassName): YourClassName{
+    return (JSON.parse(JSON.stringify(objectToCopy)));
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>63 votes</b> · by Luca C. · 2018-02-20 · <a href="https://stackoverflow.com/a/48883430">original</a></p><p>TypeScript/JavaScript has its own operator for shallow cloning:</p>
+<pre><code>let shallowClone = { ...original };
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>20 votes</b> · by Polv · 2019-08-07 · <a href="https://stackoverflow.com/a/57392868">original</a></p><p>For serializable deep clone, with Type Information is,</p>
+
+<pre class="lang-js prettyprint-override"><code>export function clone&lt;T&gt;(a: T): T {
+  return JSON.parse(JSON.stringify(a));
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by Homer · 2017-03-02 · <a href="https://stackoverflow.com/a/42567357">original</a></p><p>It's easy to get a shallow copy with "Object Spread" introduced in TypeScript 2.1</p>
+
+<p>this TypeScript: <code>let copy = { ...original };</code></p>
+
+<p>produces this JavaScript:</p>
+
+<pre><code>var __assign = (this &amp;&amp; this.__assign) || Object.assign || function(t) {
+    for (var s, i = 1, n = arguments.length; i &lt; n; i++) {
+        s = arguments[i];
+        for (var p in s) if (Object.prototype.hasOwnProperty.call(s, p))
+            t[p] = s[p];
+    }
+    return t;
+};
+var copy = __assign({}, original);
+</code></pre>
+
+<p><a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-2-1.html" rel="noreferrer">https://www.typescriptlang.org/docs/handbook/release-notes/typescript-2-1.html</a></p>
+</div>
+<p class="meta">Showing 6 of 29 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

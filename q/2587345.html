@@ -1,0 +1,183 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Why does Date.parse give incorrect results?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Why does Date.parse give incorrect results?</h1>
+<p class="meta"><b>407 votes</b> · asked 2010-04-06 by user121196 · <span class="tag">javascript</span><span class="tag">date</span> · <a href="https://stackoverflow.com/questions/2587345/why-does-date-parse-give-incorrect-results">original on Stack Overflow</a></p>
+<h3>Case One:</h3>
+
+<pre><code>new Date(Date.parse("Jul 8, 2005"));
+</code></pre>
+
+<h3>Output:</h3>
+
+<p>Fri Jul 08 2005 00:00:00 GMT-0700 (PST)</p>
+
+<h3>Case Two:</h3>
+
+<pre><code>new Date(Date.parse("2005-07-08"));
+</code></pre>
+
+<h3>Output:</h3>
+
+<p>Thu Jul 07 2005 17:00:00 GMT-0700 (PST)</p>
+
+<hr />
+
+<p>Why is the second parse incorrect?</p>
+
+<div class="ans acc"><p class="meta"><b>489 votes</b> · ✔ accepted answer · by Christian C. Salvadó · 2010-04-06 · <a href="https://stackoverflow.com/a/2587398">original</a></p><p>Until the 5th edition spec came out, the <a href="http://bclary.com/2004/11/07/#a-15.9.4.2" rel="noreferrer"><code>Date.parse</code></a> method was completely <em>implementation dependent</em> (<code>new Date(string)</code> is equivalent to <a href="http://bclary.com/2004/11/07/#a-15.9.4.2" rel="noreferrer"><code>Date.parse(string)</code></a> except the latter returns a number rather than a <code>Date</code>). In the 5th edition spec the requirement was added to support a <a href="http://www.ecma-international.org/ecma-262/5.1/#sec-15.9.1.15" rel="noreferrer">simplified <em>(and slightly incorrect)</em> ISO-8601</a> (also see <a href="https://stackoverflow.com/questions/51715259/what-are-valid-date-time-strings-in-javascript/">What are valid Date Time Strings in JavaScript?</a>). But other than that, there was <em>no</em> requirement for what <code>Date.parse</code> / <code>new Date(string)</code> should accept other than that they had to accept whatever <code>Date#toString</code> output (without saying what that was).</p>
+
+<p>As of ECMAScript 2017 (edition 8), implementations were required to parse their output for <code>Date#toString</code> and <code>Date#toUTCString</code>, but the format of those strings was not specified.</p>
+
+<p>As of ECMAScript 2019 (edition 9) the format for <a href="http://ecma-international.org/ecma-262/9.0/#sec-date.prototype.tostring" rel="noreferrer"><code>Date#toString</code></a> and <a href="http://ecma-international.org/ecma-262/9.0/#sec-date.prototype.toutcstring" rel="noreferrer"><code>Date#toUTCString</code></a>, have been specified as (respectively):</p>
+
+<ol>
+<li>ddd MMM DD YYYY HH:mm:ss ZZ [(timezone name)]<br>e.g. Tue Jul 10 2018 18:39:58 GMT+0530 (IST)</li>
+<li>ddd, DD MMM YYYY HH:mm:ss Z<br>e.g. Tue 10 Jul 2018 13:09:58 GMT</li>
+</ol>
+
+<p>providing 2 more formats that <code>Date.parse</code> should parse reliably in new implementations (noting that support is not ubiquitous and non–compliant implementations will remain in use for some time).</p>
+
+<p>I would recommend that date strings are parsed manually and the <a href="http://bclary.com/2004/11/07/#a-15.9.3.1" rel="noreferrer">Date constructor</a> used with year, month and day arguments to avoid ambiguity:</p>
+
+<pre class="lang-js prettyprint-override"><code>// parse a date in yyyy-mm-dd format
+function parseDate(input) {
+
+  let parts = input.split('-');
+
+  // new Date(year, month [, day [, hours[, minutes[, seconds[, ms]]]]])
+  return new Date(parts[0], parts[1]-1, parts[2]); // Note: months are 0-based
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>236 votes</b> · by drankin2112 · 2013-12-08 · <a href="https://stackoverflow.com/a/20463521">original</a></p><p>During recent experience writing a JS interpreter I wrestled plenty with the inner workings of ECMA/JS dates. So, I figure I'll throw in my 2 cents here. Hopefully sharing this stuff will help others with any questions about the differences among browsers in how they handle dates.</p>
+<h1>The Input Side</h1>
+<p>All implementations store their date values internally as 64-bit numbers that represent the number of milliseconds (ms) since 1970-01-01 UTC (GMT is the same thing as UTC). This date is the ECMAScript epoch that is also used by other languages such as Java and POSIX systems such as UNIX. Dates occurring after the epoch are positive numbers and dates prior are negative.</p>
+<p>The following code is interpreted as the same date in all current browsers, but with the local timezone offset:</p>
+<pre><code>Date.parse('1/1/1970'); // 1 January, 1970
+</code></pre>
+<p>In my timezone (EST, which is -05:00), the result is 18000000 because that's how many ms are in 5 hours (it's only 4 hours during daylight savings months). The value will be different in different time zones. This behaviour is specified in ECMA-262 so all browsers do it the same way.</p>
+<p>While there is some variance in the input string formats that the major browsers will parse as dates, they essentially interpret them the same as far as time zones and daylight saving is concerned even though parsing is largely implementation dependent.</p>
+<p>However, the ISO 8601 format is different. It's one of only two formats outlined in ECMAScript 2015 (ed 6) specifically that must be parsed the same way by all implementations (the other is the format specified for <a href="http://ecma-international.org/ecma-262/6.0/index.html#sec-date.prototype.tostring" rel="noreferrer">Date.prototype.toString</a>).</p>
+<p>But, even for ISO 8601 format strings, some implementations get it wrong. Here is a comparison output of Chrome and Firefox when this answer was originally written for 1/1/1970 (the epoch) on my machine using ISO 8601 format strings that <em>should</em> be parsed to exactly the same value in all implementations:</p>
+<pre><code>Date.parse('1970-01-01T00:00:00Z');       // Chrome: 0         FF: 0
+Date.parse('1970-01-01T00:00:00-0500');   // Chrome: 18000000  FF: 18000000
+Date.parse('1970-01-01T00:00:00');        // Chrome: 0         FF: 18000000
+</code></pre>
+<ul>
+<li>In the first case, the &quot;Z&quot; specifier indicates that the input is in UTC time so is not offset from the epoch and the result is 0</li>
+<li>In the second case, the &quot;-0500&quot; specifier indicates that the input is in GMT-05:00 and both browsers interpret the input as being in the -05:00 timezone. That means that the UTC value is offset from the epoch, which means adding 18000000ms to the date's internal time value.</li>
+<li>The third case, where there is no specifier, <em>should</em> be treated as local for the host system. FF correctly treats the input as local time while Chrome treats it as UTC, so producing different time values. For me this creates a 5 hour difference in the stored value, which is problematic. Other systems with different offsets will get different results.</li>
+</ul>
+<p>This difference has been fixed as of 2020, but other quirks exist between browsers when parsing ISO 8601 format strings.</p>
+<p>But it gets worse. A quirk of ECMA-262 is that the ISO 8601 date–only format (YYYY-MM-DD) is required to be parsed as UTC, whereas ISO 8601 requires it to be parsed as local. Here is the output from FF with the long and short ISO date formats with no time zone specifier.</p>
+<pre><code>Date.parse('1970-01-01T00:00:00');       // 18000000
+Date.parse('1970-01-01');                // 0
+</code></pre>
+<p>So the first is parsed as local because it's ISO 8601 date and time with no timezone, and the second is parsed as UTC because it's ISO 8601 date only.</p>
+<p>So, to answer the original question directly, <code>&quot;YYYY-MM-DD&quot;</code> is required by ECMA-262 to be interpreted as UTC, while the other is interpreted as local. That's why:</p>
+<h3>This doesn't produce equivalent results:</h3>
+<pre><code>console.log(new Date(Date.parse(&quot;Jul 8, 2005&quot;)).toString()); // Local
+console.log(new Date(Date.parse(&quot;2005-07-08&quot;)).toString());  // UTC
+</code></pre>
+<h3>This does:</h3>
+<pre><code>console.log(new Date(Date.parse(&quot;Jul 8, 2005&quot;)).toString());
+console.log(new Date(Date.parse(&quot;2005-07-08T00:00:00&quot;)).toString());
+</code></pre>
+<p>The bottom line is this for parsing date strings. The ONLY ISO 8601 string that you can safely parse across browsers is the long form <strong>with an offset</strong> (either ±HH:mm or &quot;Z&quot;). If you do that you can safely go back and forth between local and UTC time.</p>
+<h3>This works across browsers (after IE9):</h3>
+<pre><code>console.log(new Date(Date.parse(&quot;2005-07-08T00:00:00Z&quot;)).toString());
+</code></pre>
+<p>Most current browsers do treat the other input formats equally, including the frequently used '1/1/1970' (M/D/YYYY) and '1/1/1970 00:00:00 AM' (M/D/YYYY hh:mm:ss ap) formats. All of the following formats (except the last) are treated as local time input in all browsers. The output of this code is the same in all browsers in my timezone. The last one is treated as -05:00 regardless of the host timezone because the offset is set in the timestamp:</p>
+<pre><code>console.log(Date.parse(&quot;1/1/1970&quot;));
+console.log(Date.parse(&quot;1/1/1970 12:00:00 AM&quot;));
+console.log(Date.parse(&quot;Thu Jan 01 1970&quot;));
+console.log(Date.parse(&quot;Thu Jan 01 1970 00:00:00&quot;));
+console.log(Date.parse(&quot;Thu Jan 01 1970 00:00:00 GMT-0500&quot;));
+</code></pre>
+<p>However, since parsing of even the formats specified in ECMA-262 is not consistent, it is recommended to never rely on the built–in parser and to always manually parse strings, say using a library and provide the format to the parser.</p>
+<p>E.g. in moment.js you might write:</p>
+<pre><code>let m = moment('1/1/1970', 'M/D/YYYY'); 
+</code></pre>
+<h1>The Output Side</h1>
+<p>On the output side, all browsers translate time zones the same way but they handle the string formats differently. Here are the <code>toString</code> functions and what they output. Notice the <code>toUTCString</code> and <code>toISOString</code> functions output 5:00 AM on my machine. Also, the timezone name may be an abbreviation and may be different in different implementations.</p>
+<p><b>Converts from UTC to Local time before printing</b></p>
+<pre><code> - toString
+ - toDateString
+ - toTimeString
+ - toLocaleString
+ - toLocaleDateString
+ - toLocaleTimeString
+</code></pre>
+<p><b>Prints the stored UTC time directly</b></p>
+<pre><code> - toUTCString
+ - toISOString 
+</code></pre>
+<p><b>In Chrome</b></p>
+<pre><code>    toString            Thu Jan 01 1970 00:00:00 GMT-05:00 (Eastern Standard Time)
+    toDateString        Thu Jan 01 1970
+    toTimeString        00:00:00 GMT-05:00 (Eastern Standard Time)
+    toLocaleString      1/1/1970 12:00:00 AM
+    toLocaleDateString  1/1/1970
+    toLocaleTimeString  00:00:00 AM
+
+    toUTCString         Thu, 01 Jan 1970 05:00:00 GMT
+    toISOString         1970-01-01T05:00:00.000Z
+</code></pre>
+<p><b>In Firefox</b></p>
+<pre><code>    toString            Thu Jan 01 1970 00:00:00 GMT-05:00 (Eastern Standard Time)
+    toDateString        Thu Jan 01 1970
+    toTimeString        00:00:00 GMT-0500 (Eastern Standard Time)
+    toLocaleString      Thursday, January 01, 1970 12:00:00 AM
+    toLocaleDateString  Thursday, January 01, 1970
+    toLocaleTimeString  12:00:00 AM
+
+    toUTCString         Thu, 01 Jan 1970 05:00:00 GMT
+    toISOString         1970-01-01T05:00:00.000Z
+</code></pre>
+<p>I normally don't use the ISO format for string input. The only time that using that format is beneficial to me is when dates need to be sorted as strings. The ISO format is sortable as-is while the others are not. If you have to have cross-browser compatibility, either specify the timezone or use a compatible string format.</p>
+<p>The code <code>new Date('12/4/2013').toString()</code> goes through the following internal pseudo-transformation:</p>
+<pre><code>  &quot;12/4/2013&quot; -&gt; toUTC -&gt; [storage] -&gt; toLocal -&gt; print &quot;12/4/2013&quot;
+</code></pre>
+<p>I hope this answer was helpful.</p>
+</div>
+<div class="ans"><p class="meta"><b>75 votes</b> · by danvk · 2012-03-14 · <a href="https://stackoverflow.com/a/9709060">original</a></p><p>There is some method to the madness. As a general rule, if a browser can interpret a date as an ISO-8601, it will. "2005-07-08" falls into this camp, and so it is parsed as UTC. "Jul 8, 2005" cannot, and so it is parsed in the local time.</p>
+
+<p>See <a href="http://blog.dygraphs.com/2012/03/javascript-and-dates-what-mess.html">JavaScript and Dates, What a Mess!</a> for more.</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by guido rizzi · 2013-02-28 · <a href="https://stackoverflow.com/a/15152292">original</a></p><p>Another solution is to build an associative array with date format and then reformat data.</p>
+
+<p>This method is useful for date formatted in an unussual way.</p>
+
+<p>An example:</p>
+
+<pre><code>    mydate='01.02.12 10:20:43':
+    myformat='dd/mm/yy HH:MM:ss';
+
+
+    dtsplit=mydate.split(/[\/ .:]/);
+    dfsplit=myformat.split(/[\/ .:]/);
+
+    // creates assoc array for date
+    df = new Array();
+    for(dc=0;dc&lt;6;dc++) {
+            df[dfsplit[dc]]=dtsplit[dc];
+            }
+
+    // uses assc array for standard mysql format
+    dstring[r] = '20'+df['yy']+'-'+df['mm']+'-'+df['dd'];
+    dstring[r] += ' '+df['HH']+':'+df['MM']+':'+df['ss'];
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Lukasz Wiktor · 2017-07-20 · <a href="https://stackoverflow.com/a/45229737">original</a></p><p>Use <a href="https://momentjs.com/docs/#/parsing/string-format/" rel="noreferrer">moment.js</a> to parse dates:</p>
+
+<pre><code>var caseOne = moment("Jul 8, 2005", "MMM D, YYYY", true).toDate();
+var caseTwo = moment("2005-07-08", "YYYY-MM-DD", true).toDate();
+</code></pre>
+
+<p>The 3rd argument determines strict parsing (available as of 2.3.0). Without it moment.js may also give incorrect results.</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by peller · 2010-04-06 · <a href="https://stackoverflow.com/a/2590151">original</a></p><p>While <a href="https://stackoverflow.com/a/2587398">CMS is correct</a> that passing strings into the parse method is generally unsafe, the new <a href="http://www.ecma-international.org/publications/files/ECMA-ST/ECMA-262.pdf" rel="nofollow noreferrer">ECMA-262 5th Edition</a> (aka ES5) specification in section 15.9.4.2 suggests that <code>Date.parse()</code> actually should handle ISO-formatted dates.  The old specification made no such claim.  Of course, old browsers and some current browsers still do not provide this ES5 functionality.</p>
+
+<p>Your second example isn't wrong.  It is the specified date in UTC, as implied by <code>Date.prototype.toISOString()</code>, but is represented in your local timezone.</p>
+</div>
+<p class="meta">Showing 6 of 11 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

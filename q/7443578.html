@@ -1,0 +1,342 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>YouTube iframe API: how do I control an iframe player that&#x27;s already in the HTML?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>YouTube iframe API: how do I control an iframe player that&#x27;s already in the HTML?</h1>
+<p class="meta"><b>167 votes</b> · asked 2011-09-16 by agente_secreto · <span class="tag">javascript</span><span class="tag">youtube-api</span><span class="tag">youtube-javascript-api</span> · <a href="https://stackoverflow.com/questions/7443578/youtube-iframe-api-how-do-i-control-an-iframe-player-thats-already-in-the-html">original on Stack Overflow</a></p>
+<p>I want to be able to control iframe based YouTube players. This players will be already in the HTML, but I want to control them via the JavaScript API.</p>
+
+<p>I've been reading the <a href="http://code.google.com/apis/youtube/iframe_api_reference.html">documentation for the iframe API</a> which explain how to add a new video to the page with the API, and then control it with the YouTube player functions:</p>
+
+<pre><code>var player;
+function onYouTubePlayerAPIReady() {
+    player = new YT.Player('container', {
+        height: '390',
+        width: '640',
+        videoId: 'u1zgFlCw8Aw',
+        events: {
+            'onReady': onPlayerReady,
+            'onStateChange': onPlayerStateChange
+        }
+    });
+}
+</code></pre>
+
+<p>That code creates a new player object and assigns it to 'player', then inserts it inside the #container div. Then I can operate on 'player' and call <code>playVideo()</code>, <code>pauseVideo()</code>, etc. on it.</p>
+
+<p><strong>But I want to be able to operate on iframe players which are already on the page.</strong></p>
+
+<p>I could do this very easily with the old embed method, with something like:</p>
+
+<pre><code>player = getElementById('whateverID');
+player.playVideo();
+</code></pre>
+
+<p>But this doesn't work with the new iframes. How can I assign a iframe object already on the page and then use the API functions on it?</p>
+
+<div class="ans acc"><p class="meta"><b>337 votes</b> · ✔ accepted answer · by Rob W · 2011-09-22 · <a href="https://stackoverflow.com/a/7513356">original</a></p><p><strong><em>Fiddle Links: <a href="https://jsfiddle.net/hua2ge7b/1/" rel="noreferrer">Source code</a> - <a href="https://jsfiddle.net/hua2ge7b/1/show/" rel="noreferrer">Preview</a> - <a href="http://jsfiddle.net/8R5y6/" rel="noreferrer" title="Note: The small version does NOT take care of the player&#39;s state!">Small version</a></em></strong><br/>
+Update: This small function will only execute code in a single direction. If you want full support (eg event listeners / getters), have a look <strong>at <a href="https://stackoverflow.com/a/7988536/938089?listening-for-youtube-event-in-javascript-or-jquery)">Listening for Youtube Event in jQuery</a></strong></p>
+
+<p>As a result of a deep code analysis, I've created a function: <code>function callPlayer</code> requests a function call on any framed YouTube video. See the <a href="https://developers.google.com/youtube/js_api_reference#Operations" rel="noreferrer">YouTube Api reference</a> to get a full list of possible function calls. Read the comments at the source code for an explanation.</p>
+
+<p>On 17 may 2012, the code size was doubled in order to take care of the player's ready state. If you need a compact function which does not deal with the player's ready state, see <a href="http://jsfiddle.net/8R5y6/" rel="noreferrer">http://jsfiddle.net/8R5y6/</a>.</p>
+
+<pre><code>/**
+ * @author       Rob W &lt;gwnRob@gmail.com&gt;
+ * @website      https://stackoverflow.com/a/7513356/938089
+ * @version      20190409
+ * @description  Executes function on a framed YouTube video (see website link)
+ *               For a full list of possible functions, see:
+ *               https://developers.google.com/youtube/js_api_reference
+ * @param String frame_id The id of (the div containing) the frame
+ * @param String func     Desired function to call, eg. "playVideo"
+ *        (Function)      Function to call when the player is ready.
+ * @param Array  args     (optional) List of arguments to pass to function func*/
+function callPlayer(frame_id, func, args) {
+    if (window.jQuery &amp;&amp; frame_id instanceof jQuery) frame_id = frame_id.get(0).id;
+    var iframe = document.getElementById(frame_id);
+    if (iframe &amp;&amp; iframe.tagName.toUpperCase() != 'IFRAME') {
+        iframe = iframe.getElementsByTagName('iframe')[0];
+    }
+
+    // When the player is not ready yet, add the event to a queue
+    // Each frame_id is associated with an own queue.
+    // Each queue has three possible states:
+    //  undefined = uninitialised / array = queue / .ready=true = ready
+    if (!callPlayer.queue) callPlayer.queue = {};
+    var queue = callPlayer.queue[frame_id],
+        domReady = document.readyState == 'complete';
+
+    if (domReady &amp;&amp; !iframe) {
+        // DOM is ready and iframe does not exist. Log a message
+        window.console &amp;&amp; console.log('callPlayer: Frame not found; id=' + frame_id);
+        if (queue) clearInterval(queue.poller);
+    } else if (func === 'listening') {
+        // Sending the "listener" message to the frame, to request status updates
+        if (iframe &amp;&amp; iframe.contentWindow) {
+            func = '{"event":"listening","id":' + JSON.stringify(''+frame_id) + '}';
+            iframe.contentWindow.postMessage(func, '*');
+        }
+    } else if ((!queue || !queue.ready) &amp;&amp; (
+               !domReady ||
+               iframe &amp;&amp; !iframe.contentWindow ||
+               typeof func === 'function')) {
+        if (!queue) queue = callPlayer.queue[frame_id] = [];
+        queue.push([func, args]);
+        if (!('poller' in queue)) {
+            // keep polling until the document and frame is ready
+            queue.poller = setInterval(function() {
+                callPlayer(frame_id, 'listening');
+            }, 250);
+            // Add a global "message" event listener, to catch status updates:
+            messageEvent(1, function runOnceReady(e) {
+                if (!iframe) {
+                    iframe = document.getElementById(frame_id);
+                    if (!iframe) return;
+                    if (iframe.tagName.toUpperCase() != 'IFRAME') {
+                        iframe = iframe.getElementsByTagName('iframe')[0];
+                        if (!iframe) return;
+                    }
+                }
+                if (e.source === iframe.contentWindow) {
+                    // Assume that the player is ready if we receive a
+                    // message from the iframe
+                    clearInterval(queue.poller);
+                    queue.ready = true;
+                    messageEvent(0, runOnceReady);
+                    // .. and release the queue:
+                    while (tmp = queue.shift()) {
+                        callPlayer(frame_id, tmp[0], tmp[1]);
+                    }
+                }
+            }, false);
+        }
+    } else if (iframe &amp;&amp; iframe.contentWindow) {
+        // When a function is supplied, just call it (like "onYouTubePlayerReady")
+        if (func.call) return func();
+        // Frame exists, send message
+        iframe.contentWindow.postMessage(JSON.stringify({
+            "event": "command",
+            "func": func,
+            "args": args || [],
+            "id": frame_id
+        }), "*");
+    }
+    /* IE8 does not support addEventListener... */
+    function messageEvent(add, listener) {
+        var w3 = add ? window.addEventListener : window.removeEventListener;
+        w3 ?
+            w3('message', listener, !1)
+        :
+            (add ? window.attachEvent : window.detachEvent)('onmessage', listener);
+    }
+}
+</code></pre>
+
+<p>Usage:</p>
+
+<pre><code>callPlayer("whateverID", function() {
+    // This function runs once the player is ready ("onYouTubePlayerReady")
+    callPlayer("whateverID", "playVideo");
+});
+// When the player is not ready yet, the function will be queued.
+// When the iframe cannot be found, a message is logged in the console.
+callPlayer("whateverID", "playVideo");
+</code></pre>
+
+<h2>Possible questions (&amp; answers):</h2>
+
+<p><strong>Q</strong>: It doesn't work!<br>
+<strong>A</strong>: "Doesn't work" is not a clear description. Do you get any error messages? Please show the relevant code.</p>
+
+<p><strong>Q</strong>: <code>playVideo</code> does not play the video.<br>
+<strong>A</strong>: Playback requires user interaction, and the presence of <code>allow="autoplay"</code> on the iframe. See <a href="https://developers.google.com/web/updates/2017/09/autoplay-policy-changes" rel="noreferrer">https://developers.google.com/web/updates/2017/09/autoplay-policy-changes</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/Media/Autoplay_guide" rel="noreferrer">https://developer.mozilla.org/en-US/docs/Web/Media/Autoplay_guide</a></p>
+
+<p><strong>Q</strong>: I have embedded a YouTube video using <code>&lt;iframe src="http://www.youtube.com/embed/As2rZGPGKDY" /&gt;</code>but the function doesn't execute any function!<br>
+<strong>A</strong>: You have to add <code>?enablejsapi=1</code> at the end of your URL: <code>/embed/vid_id?enablejsapi=1</code>.</p>
+
+<p><strong>Q</strong>: I get error message "An invalid or illegal string was specified". Why?<br>
+<strong>A</strong>: The API doesn't function properly at a local host (<code>file://</code>). Host your (test) page online, or use <a href="http://jsfiddle.net" rel="noreferrer">JSFiddle</a>. Examples: See the links at the top of this answer.</p>
+
+<p><strong>Q</strong>: How did you know this?<br>
+<strong>A</strong>: I have spent some time to manually interpret the API's source. I concluded that I had to use the <a href="https://developer.mozilla.org/en/DOM/window.postMessage" rel="noreferrer"><code>postMessage</code></a> method. To know which arguments to pass, I created a Chrome extension which intercepts messages. The source code for the extension can be downloaded <a href="https://robwu.nl/postMessage-debugging.zip" rel="noreferrer">here</a>.</p>
+
+<p><strong>Q</strong>: What browsers are supported?<br>
+<strong>A</strong>: Every browser which supports <a href="http://caniuse.com/#feat=json" rel="noreferrer">JSON</a> and <a href="http://caniuse.com/#feat=x-doc-messaging" rel="noreferrer"><code>postMessage</code></a>.  </p>
+
+<ul>
+<li>IE 8+</li>
+<li>Firefox 3.6+ (actually 3.5, but <code>document.readyState</code> was implemented in 3.6)</li>
+<li>Opera 10.50+</li>
+<li>Safari 4+</li>
+<li>Chrome 3+</li>
+</ul>
+
+<p>Related answer / implementation: <a href="https://stackoverflow.com/a/7866323/938089/jquery-fade-in-youtube-iframe-embed">Fade-in a framed video using jQuery</a><br>
+Full API support: <a href="https://stackoverflow.com/a/7988536/938089?listening-for-youtube-event-in-javascript-or-jquery)">Listening for Youtube Event in jQuery</a><br>
+Official API: <a href="https://developers.google.com/youtube/iframe_api_reference" rel="noreferrer">https://developers.google.com/youtube/iframe_api_reference</a>  </p>
+
+<h3>Revision history</h3>
+
+<ul>
+<li>17 may 2012<br>
+Implemented <code>onYouTubePlayerReady</code>: <code>callPlayer('frame_id', function() { ... })</code>.<br>
+Functions are automatically queued when the player is not ready yet.</li>
+<li>24 july 2012<br>
+Updated and successully tested in the supported browsers (look ahead).</li>
+<li>10 october 2013
+When a function is passed as an argument, <code>callPlayer</code> forces a check of readiness. This is needed, because when <code>callPlayer</code> is called right after the insertion of the iframe while the document is ready, it can't know for sure that the iframe is fully ready. In Internet Explorer and Firefox, this scenario resulted in a too early invocation of <code>postMessage</code>, which was ignored.</li>
+<li>12 Dec 2013, recommended to add <code>&amp;origin=*</code> in the URL.</li>
+<li>2 Mar 2014, retracted recommendation to remove <code>&amp;origin=*</code> to the URL.</li>
+<li>9 april 2019, fix bug that resulted in infinite recursion when YouTube loads before the page was ready. Add note about autoplay.</li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>39 votes</b> · by CletusW · 2013-07-29 · <a href="https://stackoverflow.com/a/17934692">original</a></p><p>Looks like YouTube has updated their JS API so this is available by default! You can use an existing YouTube iframe's ID...</p>
+
+<pre><code>&lt;iframe id="player" src="http://www.youtube.com/embed/M7lc1UVf-VE?enablejsapi=1&amp;origin=http://example.com" frameborder="0"&gt;&lt;/iframe&gt;
+</code></pre>
+
+<p>...in your JS...</p>
+
+<pre><code>var player;
+function onYouTubeIframeAPIReady() {
+  player = new YT.Player('player', {
+    events: {
+      'onStateChange': onPlayerStateChange
+    }
+  });
+}
+
+function onPlayerStateChange() {
+  //...
+}
+</code></pre>
+
+<p>...and the constructor will use your existing iframe instead of replacing it with a new one. This also means you don't have to specify the videoId to the constructor.</p>
+
+<p>See <a href="https://developers.google.com/youtube/iframe_api_reference#Loading_a_Video_Player">Loading a video player</a></p>
+</div>
+<div class="ans"><p class="meta"><b>25 votes</b> · by Kim T · 2014-12-10 · <a href="https://stackoverflow.com/a/27410439">original</a></p><p>You can do this with far less code:</p>
+
+<pre><code>function callPlayer(func, args) {
+    var i = 0,
+        iframes = document.getElementsByTagName('iframe'),
+        src = '';
+    for (i = 0; i &lt; iframes.length; i += 1) {
+        src = iframes[i].getAttribute('src');
+        if (src &amp;&amp; src.indexOf('youtube.com/embed') !== -1) {
+            iframes[i].contentWindow.postMessage(JSON.stringify({
+                'event': 'command',
+                'func': func,
+                'args': args || []
+            }), '*');
+        }
+    }
+}
+</code></pre>
+
+<p>Working example:
+<a href="http://jsfiddle.net/kmturley/g6P5H/296/" rel="noreferrer">http://jsfiddle.net/kmturley/g6P5H/296/</a></p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by adamj · 2015-07-24 · <a href="https://stackoverflow.com/a/31610900">original</a></p><p>My own version of Kim T's code above which combines with some jQuery and allows for targeting of specific iframes.</p>
+
+<pre><code>$(function() {
+    callPlayer($('#iframe')[0], 'unMute');
+});
+
+function callPlayer(iframe, func, args) {
+    if ( iframe.src.indexOf('youtube.com/embed') !== -1) {
+        iframe.contentWindow.postMessage( JSON.stringify({
+            'event': 'command',
+            'func': func,
+            'args': args || []
+        } ), '*');
+    }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Danbardo · 2020-05-04 · <a href="https://stackoverflow.com/a/61591715">original</a></p><p>Thank you Rob W for your answer.</p>
+
+<p>I have been using this within a Cordova application to avoid having to load the API and so that I can easily control iframes which are loaded dynamically.</p>
+
+<p>I always wanted the ability to be able to extract information from the iframe, such as the state (getPlayerState) and the time (getCurrentTime).</p>
+
+<p>Rob W helped highlight how the API works using postMessage, but of course this only sends information in one direction, from our web page into the iframe. Accessing the getters requires us to listen for messages posted back to us from the iframe.</p>
+
+<p>It took me some time to figure out how to tweak Rob W's answer to activate and listen to the messages returned by the iframe. I basically searched through the source code within the YouTube iframe until I found the code responsible for sending and receiving messages.</p>
+
+<p>The key was changing the 'event' to 'listening', this basically gave access to all the methods which were designed to return values.</p>
+
+<p>Below is my solution, please note that I have switched to 'listening' only when getters are requested, you can tweak the condition to include extra methods.</p>
+
+<p>Note further that you can view all messages sent from the iframe by adding a console.log(e) to the window.onmessage. You will notice that once listening is activated you will receive constant updates which include the current time of the video. Calling getters such as getPlayerState will activate these constant updates but will only send a message involving the video state when the state has changed.</p>
+
+<pre><code>function callPlayer(iframe, func, args) {
+    iframe=document.getElementById(iframe);
+    var event = "command";
+    if(func.indexOf('get')&gt;-1){
+        event = "listening";
+    }
+
+    if ( iframe&amp;&amp;iframe.src.indexOf('youtube.com/embed') !== -1) {
+      iframe.contentWindow.postMessage( JSON.stringify({
+          'event': event,
+          'func': func,
+          'args': args || []
+      }), '*');
+    }
+}
+window.onmessage = function(e){
+    var data = JSON.parse(e.data);
+    data = data.info;
+    if(data.currentTime){
+        console.log("The current time is "+data.currentTime);
+    }
+    if(data.playerState){
+        console.log("The player state is "+data.playerState);
+    }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Brady Edgar · 2021-05-16 · <a href="https://stackoverflow.com/a/67562443">original</a></p><p>I was having issues with the above examples so instead, I just inserted the iframe on click in with JS with autoplay in the source and it works fine for me. I also had the possibility for Vimeo or YouTube so I needed to be able to handle that.</p>
+<p>This solution isn't amazing and could be cleaned up but this worked for me. I also don't like jQuery but the project was already using it and I was just refactoring existing code, feel free to clean up or convert to vanilla JS :)</p>
+<pre><code>&lt;!-- HTML --&gt;
+&lt;div class=&quot;iframe&quot; data-player=&quot;viemo&quot; data-src=&quot;$PageComponentVideo.VideoId&quot;&gt;&lt;/div&gt;
+
+
+&lt;!-- jQuery --&gt;
+$(&quot;.btnVideoPlay&quot;).on(&quot;click&quot;, function (e) {
+        var iframe = $(this).parents(&quot;.video-play&quot;).siblings(&quot;.iframe&quot;);
+        iframe.show();
+
+        if (iframe.data(&quot;player&quot;) === &quot;youtube&quot;) {
+            autoPlayVideo(iframe, iframe.data(&quot;src&quot;), &quot;100%&quot;, &quot;100%&quot;);
+        } else {
+            autoPlayVideo(iframe, iframe.data(&quot;src&quot;), &quot;100%&quot;, &quot;100%&quot;, true);
+        }
+    });
+
+    function autoPlayVideo(iframe, vcode, width, height, isVimeo) {
+        if (isVimeo) {
+            iframe.html(
+                '&lt;iframe width=&quot;' +
+                    width +
+                    '&quot; height=&quot;' +
+                    height +
+                    '&quot; src=&quot;https://player.vimeo.com/video/' +
+                    vcode +
+                    '?color=ff9933&amp;portrait=0&amp;autoplay=1&quot; frameborder=&quot;0&quot; allowfullscreen wmode=&quot;Opaque&quot;&gt;&lt;/iframe&gt;'
+            );
+        } else {
+            iframe.html(
+                '&lt;iframe width=&quot;' +
+                    width +
+                    '&quot; height=&quot;' +
+                    height +
+                    '&quot; src=&quot;https://www.youtube.com/embed/' +
+                    vcode +
+                    '?autoplay=1&amp;loop=1&amp;rel=0&amp;wmode=transparent&quot; frameborder=&quot;0&quot; allowfullscreen wmode=&quot;Opaque&quot;&gt;&lt;/iframe&gt;'
+            );
+        }
+    }
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 7 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

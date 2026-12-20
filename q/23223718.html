@@ -1,0 +1,401 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Failed to execute &#x27;btoa&#x27; on &#x27;Window&#x27;: The string to be encoded contains characters outside of the Latin1 range.</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Failed to execute &#x27;btoa&#x27; on &#x27;Window&#x27;: The string to be encoded contains characters outside of the Latin1 range.</h1>
+<p class="meta"><b>264 votes</b> · asked 2014-04-22 by Tomáš Zato · <span class="tag">javascript</span><span class="tag">google-chrome</span> · <a href="https://stackoverflow.com/questions/23223718/failed-to-execute-btoa-on-window-the-string-to-be-encoded-contains-characte">original on Stack Overflow</a></p>
+<p>The error in the title is thrown only in Google Chrome, according to my tests. I'm base64 encoding a big XML file so that it can be downloaded:</p>
+
+<pre><code>this.loader.src = "data:application/x-forcedownload;base64,"+
+                  btoa("&lt;?xml version=\"1.0\" encoding=\"utf-8\"?&gt;"
+                  +"&lt;"+this.gamesave.tagName+"&gt;"
+                  +this.xml.firstChild.innerHTML
+                  +"&lt;/"+this.gamesave.tagName+"&gt;");
+</code></pre>
+
+<p><code>this.loader</code> is hidden iframe.</p>
+
+<p>This error is actually quite a change because normally, Google Chrome would crash upon <code>btoa</code> call. Mozilla Firefox has no problems here, so the issue is browser related.
+I'm not aware of any strange characters in file. Actually I do believe there are no non-ascii characters.</p>
+
+<p><strong>Q:</strong>
+How do I find the problematic characters and replace them so that Chrome stops complaining?</p>
+
+<p><sub>I have tried to use Downloadify to initiate the download, but it does not work. It's unreliable and throws no errors to allow debug.</sub></p>
+
+<div class="ans acc"><p class="meta"><b>395 votes</b> · ✔ accepted answer · by Stefan Steiger · 2014-10-28 · <a href="https://stackoverflow.com/a/26603875">original</a></p><p><strong>2025 Update:</strong><br />
+Use TextEncoder:</p>
+<pre><code>function toBase64(txt)
+{
+    // TextEncoder: Always UTF8
+    const uint8Array = new TextEncoder().encode(txt);
+    let binary = '';
+
+    for (let i = 0; i &lt; uint8Array.length; ++i)
+        binary += String.fromCharCode(uint8Array[i]);
+
+    return btoa(binary);
+}
+
+console.log(&quot;Base64:&quot;, toBase64(&quot;&lt;svg&gt;&lt;line&gt;&lt;/line&gt;&lt;/svg&gt;&quot;));
+</code></pre>
+<p>Also, when embedding an SVG as image, always specify UTF-8:</p>
+<pre><code>const markup = '&lt;svg&gt;&lt;line&gt;&lt;/line&gt;&lt;/svg&gt;';
+const imgsrc = 'data:image/svg+xml;charset=utf-8;base64,' + toBase64(markup);
+const img = new Image();
+img.src = imgsrc;
+document.body.appendChild(img);
+</code></pre>
+<p>Also, note that this is for the browser. <br />NodeJS users should use</p>
+<pre><code>Buffer.from(myString, 'utf8').toString('base64');
+</code></pre>
+<p>, which is not available in the browser.</p>
+<p>In very modern browsers, you can also do this more efficiently like this:</p>
+<pre><code>function toBase64(str) 
+{
+    const uint8Array = new TextEncoder().encode(str);
+    return btoa(String.fromCharCode(...uint8Array));
+}
+</code></pre>
+<hr />
+<h3>Ancient Info:</h3>
+<p>If you have UTF8, use this (actually works with SVG source), like:</p>
+<pre><code>btoa(unescape(encodeURIComponent(str)))
+</code></pre>
+<p>example:</p>
+<pre><code> var imgsrc = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(markup)));
+ var img = new Image(1, 1); // width, height values are optional params 
+ img.src = imgsrc;
+</code></pre>
+<p>If you need to decode that base64, use this:</p>
+<pre><code>var str2 = decodeURIComponent(escape(window.atob(b64)));
+console.log(str2);
+</code></pre>
+<p>Example:</p>
+<pre><code>var str = &quot;äöüÄÖÜçéèñ&quot;;
+var b64 = window.btoa(unescape(encodeURIComponent(str)))
+console.log(b64);
+
+var str2 = decodeURIComponent(escape(window.atob(b64)));
+console.log(str2);
+</code></pre>
+<p><strong>Note:</strong> if you need to get this to work in mobile-safari, you might need to strip all the white-space from the base64 data...</p>
+<pre><code>function b64_to_utf8( str ) {
+    str = str.replace(/\s/g, '');    
+    return decodeURIComponent(escape(window.atob( str )));
+}
+</code></pre>
+<hr />
+<p><strong>2017 Update</strong></p>
+<p>This problem has been bugging me again. <br />
+The simple truth is, atob doesn't really handle UTF8-strings - it's ASCII only. <br />
+Also, I wouldn't use bloatware like js-base64. <br />
+But <a href="http://www.webtoolkit.info" rel="nofollow noreferrer">webtoolkit</a> does have a small, nice and very maintainable implementation:</p>
+<pre><code>/**
+*
+*  Base64 encode / decode
+*  http://www.webtoolkit.info
+*
+**/
+var Base64 = {
+
+    // private property
+    _keyStr: &quot;ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=&quot;
+
+    // public method for encoding
+    , encode: function (input)
+    {
+        var output = &quot;&quot;;
+        var chr1, chr2, chr3, enc1, enc2, enc3, enc4;
+        var i = 0;
+
+        input = Base64._utf8_encode(input);
+
+        while (i &lt; input.length)
+        {
+            chr1 = input.charCodeAt(i++);
+            chr2 = input.charCodeAt(i++);
+            chr3 = input.charCodeAt(i++);
+
+            enc1 = chr1 &gt;&gt; 2;
+            enc2 = ((chr1 &amp; 3) &lt;&lt; 4) | (chr2 &gt;&gt; 4);
+            enc3 = ((chr2 &amp; 15) &lt;&lt; 2) | (chr3 &gt;&gt; 6);
+            enc4 = chr3 &amp; 63;
+
+            if (isNaN(chr2))
+            {
+                enc3 = enc4 = 64;
+            }
+            else if (isNaN(chr3))
+            {
+                enc4 = 64;
+            }
+
+            output = output +
+                this._keyStr.charAt(enc1) + this._keyStr.charAt(enc2) +
+                this._keyStr.charAt(enc3) + this._keyStr.charAt(enc4);
+        } // Whend 
+
+        return output;
+    } // End Function encode 
+
+
+    // public method for decoding
+    ,decode: function (input)
+    {
+        var output = &quot;&quot;;
+        var chr1, chr2, chr3;
+        var enc1, enc2, enc3, enc4;
+        var i = 0;
+
+        input = input.replace(/[^A-Za-z0-9\+\/\=]/g, &quot;&quot;);
+        while (i &lt; input.length)
+        {
+            enc1 = this._keyStr.indexOf(input.charAt(i++));
+            enc2 = this._keyStr.indexOf(input.charAt(i++));
+            enc3 = this._keyStr.indexOf(input.charAt(i++));
+            enc4 = this._keyStr.indexOf(input.charAt(i++));
+
+            chr1 = (enc1 &lt;&lt; 2) | (enc2 &gt;&gt; 4);
+            chr2 = ((enc2 &amp; 15) &lt;&lt; 4) | (enc3 &gt;&gt; 2);
+            chr3 = ((enc3 &amp; 3) &lt;&lt; 6) | enc4;
+
+            output = output + String.fromCharCode(chr1);
+
+            if (enc3 != 64)
+            {
+                output = output + String.fromCharCode(chr2);
+            }
+
+            if (enc4 != 64)
+            {
+                output = output + String.fromCharCode(chr3);
+            }
+
+        } // Whend 
+
+        output = Base64._utf8_decode(output);
+
+        return output;
+    } // End Function decode 
+
+
+    // private method for UTF-8 encoding
+    ,_utf8_encode: function (string)
+    {
+        var utftext = &quot;&quot;;
+        string = string.replace(/\r\n/g, &quot;\n&quot;);
+
+        for (var n = 0; n &lt; string.length; n++)
+        {
+            var c = string.charCodeAt(n);
+
+            if (c &lt; 128)
+            {
+                utftext += String.fromCharCode(c);
+            }
+            else if ((c &gt; 127) &amp;&amp; (c &lt; 2048))
+            {
+                utftext += String.fromCharCode((c &gt;&gt; 6) | 192);
+                utftext += String.fromCharCode((c &amp; 63) | 128);
+            }
+            else
+            {
+                utftext += String.fromCharCode((c &gt;&gt; 12) | 224);
+                utftext += String.fromCharCode(((c &gt;&gt; 6) &amp; 63) | 128);
+                utftext += String.fromCharCode((c &amp; 63) | 128);
+            }
+
+        } // Next n 
+
+        return utftext;
+    } // End Function _utf8_encode 
+
+    // private method for UTF-8 decoding
+    ,_utf8_decode: function (utftext)
+    {
+        var string = &quot;&quot;;
+        var i = 0;
+        var c, c1, c2, c3;
+        c = c1 = c2 = 0;
+
+        while (i &lt; utftext.length)
+        {
+            c = utftext.charCodeAt(i);
+
+            if (c &lt; 128)
+            {
+                string += String.fromCharCode(c);
+                i++;
+            }
+            else if ((c &gt; 191) &amp;&amp; (c &lt; 224))
+            {
+                c2 = utftext.charCodeAt(i + 1);
+                string += String.fromCharCode(((c &amp; 31) &lt;&lt; 6) | (c2 &amp; 63));
+                i += 2;
+            }
+            else
+            {
+                c2 = utftext.charCodeAt(i + 1);
+                c3 = utftext.charCodeAt(i + 2);
+                string += String.fromCharCode(((c &amp; 15) &lt;&lt; 12) | ((c2 &amp; 63) &lt;&lt; 6) | (c3 &amp; 63));
+                i += 3;
+            }
+
+        } // Whend 
+
+        return string;
+    } // End Function _utf8_decode 
+
+}
+</code></pre>
+<p><a href="https://www.fileformat.info/info/unicode/utf8.htm" rel="nofollow noreferrer">https://www.fileformat.info/info/unicode/utf8.htm</a></p>
+<blockquote>
+<ul>
+<li><p>For any character equal to or below 127 (hex 0x7F), the UTF-8
+representation is one byte. It is just the lowest 7 bits of the full
+unicode value. This is also the same as the ASCII value.</p>
+</li>
+<li><p>For characters equal to or below 2047 (hex 0x07FF), the UTF-8
+representation is spread across two bytes. The first byte will have
+the two high bits set and the third bit clear (i.e. 0xC2 to 0xDF). The
+second byte will have the top bit set and the second bit clear (i.e.
+0x80 to 0xBF).</p>
+</li>
+<li><p>For all characters equal to or greater than 2048 but less than 65535
+(0xFFFF), the UTF-8 representation is spread across three bytes.</p>
+</li>
+</ul>
+</blockquote>
+<p><strong>2023 Update:</strong><br />
+Principal cause in my case is not adding charset into the data-image url.<br />
+It should start with</p>
+<pre><code>data:image/svg+xml;charset=utf-8,&amp;lt;svg…
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>48 votes</b> · by Tyler Liu · 2017-08-16 · <a href="https://stackoverflow.com/a/45725439">original</a></p><h1>Use a library instead</h1>
+
+<p>We don't have to reinvent the wheel. Just use a library to save the time and headache.</p>
+
+<h2>js-base64</h2>
+
+<p><a href="https://github.com/dankogai/js-base64" rel="noreferrer">https://github.com/dankogai/js-base64</a> is good and I confirm it supports unicode very well.</p>
+
+<pre><code>Base64.encode('dankogai');  // ZGFua29nYWk=
+Base64.encode('小飼弾');    // 5bCP6aO85by+
+Base64.encodeURI('小飼弾'); // 5bCP6aO85by-
+
+Base64.decode('ZGFua29nYWk=');  // dankogai
+Base64.decode('5bCP6aO85by+');  // 小飼弾
+// note .decodeURI() is unnecessary since it accepts both flavors
+Base64.decode('5bCP6aO85by-');  // 小飼弾
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>36 votes</b> · by Italo Borssatto · 2015-10-14 · <a href="https://stackoverflow.com/a/33140101">original</a></p><p>Using <code>btoa</code> with <code>unescape</code> and <code>encodeURIComponent</code> didn't work for me. Replacing all the special characters with XML/HTML entities and then converting to the base64 representation was the only way to solve this issue for me. Some code:</p>
+
+<pre><code>base64 = btoa(str.replace(/[\u00A0-\u2666]/g, function(c) {
+    return '&amp;#' + c.charCodeAt(0) + ';';
+}));
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Tomáš Zato · 2015-10-15 · <a href="https://stackoverflow.com/a/33142836">original</a></p><p>I just thought I should share how I actually solved the problem and why I think this is the <strong>right</strong> solution (provided you don't optimize for old browser).</p>
+
+<h2>Converting data to dataURL (<code>data: ...</code>)</h2>
+
+<pre><code>var blob = new Blob(
+              // I'm using page innerHTML as data
+              // note that you can use the array
+              // to concatenate many long strings EFFICIENTLY
+              [document.body.innerHTML],
+              // Mime type is important for data url
+              {type : 'text/html'}
+); 
+// This FileReader works asynchronously, so it doesn't lag
+// the web application
+var a = new FileReader();
+a.onload = function(e) {
+     // Capture result here
+     console.log(e.target.result);
+};
+a.readAsDataURL(blob);
+</code></pre>
+
+<h2>Allowing user to save data</h2>
+
+<p>Apart from obvious solution - opening new window with your dataURL as URL you can do two other things.</p>
+
+<h3>1. Use <a href="https://github.com/eligrey/FileSaver.js/" rel="noreferrer">fileSaver.js</a></h3>
+
+<p>File saver can create actual fileSave dialog with predefined filename. It can also fallback to normal dataURL approach.</p>
+
+<h3>2. Use (experimental) <a href="https://developer.mozilla.org/en-US/docs/Web/API/URL/createObjectURL" rel="noreferrer"><code>URL.createObjectURL</code></a></h3>
+
+<p>This is great for reusing base64 encoded data. It creates a short URL for your dataURL:</p>
+
+<pre><code>console.log(URL.createObjectURL(blob));
+//Prints: blob:http://stackoverflow.com/7c18953f-f5f8-41d2-abf5-e9cbced9bc42
+</code></pre>
+
+<p>Don't forget to use the URL including the leading <code>blob</code> prefix. I used <code>document.body</code> again:</p>
+
+<p><img src="https://i.sstatic.net/MK26W.png" alt="image description"></p>
+
+<p>You can use this short URL as AJAX target, <code>&lt;script&gt;</code> source or <code>&lt;a&gt;</code> href location. You're responsible for destroying the URL though:</p>
+
+<pre><code>URL.revokeObjectURL('blob:http://stackoverflow.com/7c18953f-f5f8-41d2-abf5-e9cbced9bc42')
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by lepe · 2015-11-10 · <a href="https://stackoverflow.com/a/33626659">original</a></p><p>As an complement to Stefan Steiger answer: (as it doesn't look nice as a comment)</p>
+
+<p><strong>Extending String prototype:</strong> </p>
+
+<pre><code>String.prototype.b64encode = function() { 
+    return btoa(unescape(encodeURIComponent(this))); 
+};
+String.prototype.b64decode = function() { 
+    return decodeURIComponent(escape(atob(this))); 
+};
+</code></pre>
+
+<p><strong>Usage:</strong></p>
+
+<pre><code>var str = "äöüÄÖÜçéèñ";
+var encoded = str.b64encode();
+console.log( encoded.b64decode() );
+</code></pre>
+
+<p><strong>NOTE:</strong></p>
+
+<p>As stated in the comments, using <code>unescape</code> is not recommended as it may be removed in the future:</p>
+
+<blockquote>
+  <p><strong>Warning</strong>: Although unescape() is not strictly deprecated (as in "removed from the Web standards"), it is defined in Annex B of the ECMA-262 standard, whose introduction states:
+  … <em>All of the language features and behaviours specified in this annex have one or more undesirable characteristics and in the absence of legacy usage would be removed from this specification.</em></p>
+  
+  <p>Note: Do not use unescape to decode URIs, use <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/decodeURI" rel="noreferrer">decodeURI</a> or <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/decodeURIComponent" rel="noreferrer">decodeURIComponent</a> instead.</p>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by mousetail · 2023-01-17 · <a href="https://stackoverflow.com/a/75155959">original</a></p><p>A solution that converts the string to <code>utf-8</code>, which is slightly shorter than the <code>utf-16</code> or URLEncoded versions many of the other answers suggest. It's also more compatible with how other languages like python and PHP would decode the strings:</p>
+<h3>Encode</h3>
+<pre><code>function btoa_utf8(value) {
+    return btoa(
+        String.fromCharCode(
+            ...new TextEncoder('utf-8')
+                   .encode(value)
+        )
+    );
+}
+</code></pre>
+<h3>Decode</h3>
+<pre><code>function atob_utf8(value) {
+    const value_latin1 = atob(value);
+    return new TextDecoder('utf-8').decode(
+        Uint8Array.from(
+            { length: value_latin1.length },
+            (element, index) =&gt; value_latin1.charCodeAt(index)
+        )
+    )
+}
+</code></pre>
+<p>You can replace the <code>'utf-8'</code> string in either of these with a different character encoding if you prefer.</p>
+<p><strong>Note</strong> This depends on the <code>TextEncoder</code> class. This is supported in most browsers nowadays but if you need to target older browsers check if it's available.</p>
+</div>
+<p class="meta">Showing 6 of 9 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,152 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Set-Cookie in HTTP header is ignored with AngularJS</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Set-Cookie in HTTP header is ignored with AngularJS</h1>
+<p class="meta"><b>68 votes</b> · asked 2013-02-22 by Romain Lefrancois · <span class="tag">javascript</span><span class="tag">angularjs</span><span class="tag">cookies</span><span class="tag">setcookie</span> · <a href="https://stackoverflow.com/questions/15026016/set-cookie-in-http-header-is-ignored-with-angularjs">original on Stack Overflow</a></p>
+<p>I'm working on an application based on AngularJS on client side and Java for my API (Tomcat + Jersey for WS) on server side.</p>
+
+<p>Some path of my API are restricted, if the user doesn't have a session the response status returned is 401. On the client side, 401 http status are intercepted to redirect the user to the login page.</p>
+
+<p>Once the user is authenticated, I create a session on the server side <pre>httpRequest.getSession(true);</pre>
+and the response send to the client does have the Set-cookie instruction in its header :</p>
+
+<pre>
+Set-Cookie:JSESSIONID=XXXXXXXXXXXXXXXXXXXXX; Domain=localhost; Path=/api/; HttpOnly
+</pre>
+
+<p>The problem is that the cookie is never put on the client side. When I inspect cookie for localhost domain it's empty, so the next requests don't have this cookie in their header and client side still couldn't access to the restricted path of my API.</p>
+
+<p>The client and the server are on the same domain but they don't have the same path and the same port number :</p>
+
+<p>Client : <code>http://localhost:8000/app/index.html</code></p>
+
+<p>Server : <code>http://localhost:8080/api/restricted/</code></p>
+
+<p>Additional info : CORS is enabled on the both side :</p>
+
+<pre>"Access-Control-Allow-Methods", "GET, POST, OPTIONS"
+"Access-Control-Allow-Origin", "*"
+"Access-Control-Allow-Credentials", true</pre>
+
+<p>Any idea for making the Set-cookie works properly ?
+Is it an AngularJS related issue ? </p>
+
+<div class="ans"><p class="meta"><b>21 votes</b> · by Romain Lefrancois · 2013-02-25 · <a href="https://stackoverflow.com/a/15071911">original</a></p><p>I found an <a href="https://github.com/angular/angular.js/pull/1209" rel="noreferrer">issue in AngularJS</a> that help me to move forward.</p>
+
+<p>It seems that <code>"Access-Control-Allow-Credentials" : true</code> was not set on the client side.
+Instruction <code>$httpProvider.defaults.withCredentials = true</code>  was ignored.</p>
+
+<p>I replace $resource call by a simple $http call with {withCredentials:true} in the config parameter.</p>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by domokun · 2013-10-31 · <a href="https://stackoverflow.com/a/19704574">original</a></p><p>I've managed to solve an issue very similar to yours.
+My Play! backend tried to set a session Cookie which I could not catch in Angular or store via browser.</p>
+
+<p>Actually the solution involved a bit of this and a bit of that.<br>
+<br></p>
+
+<p>Assuming you've solved the initial issue, which can be solved only by adding a specific domain to the Access-Control-Allow-Origin and removing the wildcard, the next steps are:</p>
+
+<ol>
+<li><p>You have to remove the HTTP-Only from the <code>Set-Cookie</code> header, otherwise you will never be able to receive a cookie "generated" by your angular code<br>
+<strong>This setup will already work in Firefox, though not in Chrome</strong></p></li>
+<li><p>To make it work for Chrome too, you need to: </p>
+
+<p>a) send a different domain from localhost in the cookie, using the domain your WS are "hosted". You can even use wildcards like <code>.domain.com</code> instead of <code>ws.domain.com</code></p>
+
+<p>b) then you'll need to make a call to the domain you specified in the cookie, otherwise Chrome won't store your cookie</p>
+
+<p>[optional] I would remove that <code>/api</code> path in favor of a <code>/</code></p></li>
+</ol>
+
+<p><br>
+And that should to the trick.<br>
+Hope to have been of some help</p>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by Teliov · 2015-11-19 · <a href="https://stackoverflow.com/a/33806776">original</a></p><p>In your post request on the client side, make sure to add the following:</p>
+
+<p>For jquery ajax requests:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>$.ajax({
+  url: "http://yoururlgoeshere",
+  type: "post",
+  data: "somedata",
+  xhrFields: {
+    withCredentials: true
+  }
+});</code></pre>
+</div>
+</div>
+</p>
+
+<p>With Angular's $http service :</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>$http.post("http://yoururlgoeshere", "somedata", {
+  withCredentials: true
+});</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Edmond Chui · 2015-06-02 · <a href="https://stackoverflow.com/a/30602940">original</a></p><p>You need work on both the server and client side.</p>
+
+<p><strong>Client</strong></p>
+
+<p>Set <code>$http</code> config <code>withCredentials</code> to <code>true</code> in one of the following ways:</p>
+
+<ol>
+<li><p>Per request</p>
+
+<pre><code>var config = {withCredentials: true};
+$http.post(url, config);
+</code></pre></li>
+<li><p>For all requests</p>
+
+<pre><code>angular.module("your_module_name").config(['$httpProvider',
+  function($httpProvider) {
+    $httpProvider.interceptors.push(['$q',
+      function($q) {
+        return {
+          request: function(config) {
+            config.withCredentials = true;
+            return config;
+          }
+        };
+      }
+    ]);
+  }
+]);
+</code></pre></li>
+</ol>
+
+<p><strong>Server</strong></p>
+
+<p>Set the response header <code>Access-Control-Allow-Credentials</code> to <code>true</code>.</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Joop Eggen · 2013-02-22 · <a href="https://stackoverflow.com/a/15026279">original</a></p><p>The addition <a href="http://en.wikipedia.org/wiki/HTTP_cookie#HttpOnly_cookie" rel="noreferrer"><strong>HttpOnly</strong></a> means that the browser should not let plugins and JavaScript see the cookie. This is a recent convention for securer browsing. Should be used for J_SESSIONID but maybe not here.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Nicolas Mastromarino · 2016-05-20 · <a href="https://stackoverflow.com/a/37355121">original</a></p><p>Just solved a problem like this.</p>
+
+<p>I was doing this and not working...:</p>
+
+<pre><code>  $cookies.put('JSESSIONID', response.data);
+</code></pre>
+
+<p>Cookies are saved in the browser, but when I sent a new request, all the cookies were sent exept mine. (my cookie is JSESSIONID)</p>
+
+<p>then i look in the chrome inspector and i found this:
+<a href="https://i.sstatic.net/eYaiC.png" rel="nofollow noreferrer"><img src="https://i.sstatic.net/eYaiC.png" alt="My session are the JsessionID"></a></p>
+
+<p>THE PROBLEM IS THAT WAS NOT THE CORRECT PATH!!!</p>
+
+<p>then I tried this and my cookies were sent. yay! :</p>
+
+<pre><code>$cookies.put('JSESSIONID', response.data, {'path':'/'});
+</code></pre>
+
+<p>I do not know if this is your case, but this worked for me.</p>
+
+<p>regards!</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

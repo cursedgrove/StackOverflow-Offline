@@ -1,0 +1,231 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Add custom header to apollo client polling request</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Add custom header to apollo client polling request</h1>
+<p class="meta"><b>36 votes</b> · asked 2018-02-01 by Ron Badur · <span class="tag">javascript</span><span class="tag">graphql</span><span class="tag">apollo</span><span class="tag">apollo-client</span><span class="tag">graphql-js</span> · <a href="https://stackoverflow.com/questions/48558681/add-custom-header-to-apollo-client-polling-request">original on Stack Overflow</a></p>
+<p>I am using the <code>apollo-client</code> library to query data from my <code>Graphql</code> server.  Some of the queries are sent to the server every 5 seconds through apollo polling ability.</p>
+
+<p>Is there a generic way to add a custom header to all requests that are sent by my polling client?</p>
+
+<div class="ans acc"><p class="meta"><b>74 votes</b> · ✔ accepted answer · by Tal Z · 2018-02-02 · <a href="https://stackoverflow.com/a/48578567">original</a></p><h1>Two Solutions</h1>
+
+<p>There are two ways to do that. One is <strong>quick and easy</strong> and will work for a specific query with some limitation, and the other is a <strong>general solution</strong> that is safer and can work for multiple queries.</p>
+
+<h2>Quick and Easy Solution</h2>
+
+<p><strong>Advantages</strong></p>
+
+<ul>
+<li>it's quick</li>
+<li>and... easy</li>
+</ul>
+
+<p>When you configure your query you can configure it using its <code>options</code> field, that has a <code>context</code> field. The value of <code>context</code> will be processed by the network chain. The <code>context</code> itself is not sent to the server, but if you add a <code>headers</code> field to it, it will be used in the HTTP request.</p>
+
+<p><strong>Example</strong>:</p>
+
+<pre><code>const someQuery = graphql(gql`query { ... }`, {
+  options: { 
+    context: { 
+      headers: { 
+        "x-custom-header": "pancakes"  // this header will reach the server
+      } 
+    },
+    // ... other options  
+  }
+})
+</code></pre>
+
+<h2>General Solution using a Network Link middleware</h2>
+
+<p>With Apollo you can add an Apollo Link that will act as a middleware and add a custom header to the request based on the <code>context</code> that was set by your query operation.</p>
+
+<p>From the docs:</p>
+
+<blockquote>
+  <p>Apollo Client has a pluggable network interface layer, which can let
+  you configure how queries are sent over HTTP</p>
+</blockquote>
+
+<p>Read more about <a href="https://www.apollographql.com/docs/react/networking/network-layer/" rel="noreferrer" title="Apollo GraphQL - Network layer (Apollo Link)">Apollo Link, the network link and Middleware concepts</a>.</p>
+
+<p><strong>Advantages</strong>:</p>
+
+<ul>
+<li>The middleware's logic can be used by any graphql operation (you set the condition)</li>
+<li>Your queries don't need to "care" or know about HTTP headers</li>
+<li>You can do more processing before deciding if and what headers to add to the request.</li>
+<li>and more..</li>
+</ul>
+
+<p><strong>Setting the context</strong></p>
+
+<p>Same as the quick and easy solution, only this time we don't set the <code>headers</code> directly:</p>
+
+<pre><code> {
+   options: { 
+     context: { 
+       canHazPancakes: true //this will not reach the server
+     }
+   }
+ }
+</code></pre>
+
+<p><strong>Adding the middleware</strong></p>
+
+<p>Apollo has a specific middleware for setting the context <code>apollo-link-context</code> (the same can be achieved with a more general middleware).</p>
+
+<pre><code>import {setContext} from 'apollo-link-context'
+
+//... 
+
+const pancakesLink = setContext((operation, previousContext) =&gt; { 
+  const { headers, canHazPancakes } = previousContext
+  if (!canHazPancakes) { 
+    return previousContext
+  }
+
+  return {
+    ...previousContext,
+    headers: {    
+      ...headers,
+      "x-with-pancakes": "yes" //your custom header
+    }
+  }
+})
+</code></pre>
+
+<p>Don't forget to concat it to the network chain somewhere before your http link</p>
+
+<pre><code>const client = new ApolloClient({
+  // ...
+  link: ApolloLink.from([
+    pancakesLink,
+    &lt;yourHttpLink&gt;
+  ])
+})
+</code></pre>
+
+<p>There is another useful example in the docs: <a href="https://www.apollographql.com/docs/react/networking/network-layer/#middleware" rel="noreferrer">using a middleware for authentication</a>.</p>
+
+<p><strong>That's it!</strong> You should get some pancakes from the server now. Hope this helps.</p>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by Diskdrive · 2019-08-08 · <a href="https://stackoverflow.com/a/57411757">original</a></p><p>Tal Z's answer is very good. However, I thought I'd just paste how to implement the two methods he's listed for those using Angular.</p>
+
+<p><strong>Adding the header for each individual apollo call</strong></p>
+
+<pre><code>import { Component, OnInit } from '@angular/core';
+import { LocalStorageService } from 'angular-2-local-storage';
+import { Apollo } from 'apollo-angular';
+import gql from 'graphql-tag';
+import { Pineapples, Pineapple } from './models/pineapples';
+
+export class AppComponent {
+
+  constructor(private apollo: Apollo,
+    private localStorageService: LocalStorageService) {
+  }
+
+  callGraphQLQuery() {
+
+    const token = this.localStorageService.get('loginToken');
+    this.apollo
+      .watchQuery&lt;Pineapples&gt;({
+
+        query: gql`
+        {
+          pineapples{
+            id
+            name
+          }
+        }
+      `, 
+       context: {
+           headers: new HttpHeaders().set("Authorization", "Bearer " + token),
+         }
+      })
+      .valueChanges.subscribe(result =&gt; {
+        // handle results here
+      });
+
+
+  }
+
+}
+</code></pre>
+
+<p><strong>Adding the header in the middleware</strong></p>
+
+<pre><code>const uri = 'https://localhost:5001/graphql'; 
+
+export function createApollo(httpLink: HttpLink, localStorage: LocalStorageService) {
+
+  const http = httpLink.create({ uri });
+
+  const authLink = new ApolloLink((operation, forward) =&gt; {
+    // Get the authentication token from local storage if it exists
+    const token = localStorage.get('loginToken');
+
+    // Use the setContext method to set the HTTP headers.
+    operation.setContext({
+      headers: {
+        'Authorization': token ? `Bearer ${token}` : ''
+      }
+    });
+
+    // Call the next link in the middleware chain.
+    return forward(operation);
+  });
+
+  return {
+    link: authLink.concat(http),
+    cache: new InMemoryCache()
+  };
+}
+
+@NgModule({
+  exports: [ApolloModule, HttpLinkModule],
+  providers: [
+    {
+      provide: APOLLO_OPTIONS,
+      useFactory: createApollo,
+      deps: [HttpLink, LocalStorageService],
+    },
+  ],
+})
+export class GraphQLModule {}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Chikwado  · 2022-02-28 · <a href="https://stackoverflow.com/a/71301825">original</a></p><p>Following Diskdrive's step, I will do same for getServerSideProps of nextjs</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>export async function getServerSideProps(context) {
+  const cookies = context.req.headers.cookie;
+  const token = getCookie("tokenId", cookies);
+
+  const { data } = await client2.query({
+    query: gql`
+      query {
+        me {
+          firstName
+          sureName
+        }
+      }
+    `,
+      context: {
+        headers: {
+          authorization: token,
+        },
+      },
+  });
+
+ 
+  return {
+    props: {
+      dataFromServer: data,
+    },
+  };
+}</code></pre>
+</div>
+</div>
+</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

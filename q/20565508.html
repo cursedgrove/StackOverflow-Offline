@@ -1,0 +1,94 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to work around IE11 localStorage events firing twice or not at all in iframes?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to work around IE11 localStorage events firing twice or not at all in iframes?</h1>
+<p class="meta"><b>41 votes</b> · asked 2013-12-13 by Hans · <span class="tag">javascript</span><span class="tag">events</span><span class="tag">iframe</span><span class="tag">local-storage</span><span class="tag">internet-explorer-11</span> · <a href="https://stackoverflow.com/questions/20565508/how-to-work-around-ie11-localstorage-events-firing-twice-or-not-at-all-in-iframe">original on Stack Overflow</a></p>
+<p>I'm guessing it's a bug, but I haven't been able to find any discussion about this.</p>
+
+<p>It's known that IE10 will (against spec) fire storage events locally (ie, within the same global execution context from which the event was triggered), but IE11 seems to stray even further from the spec (<a href="http://www.w3.org/TR/webstorage/" rel="nofollow">http://www.w3.org/TR/webstorage/</a>) when it comes to same-domain iframes: </p>
+
+<ul>
+<li>if the iframe is embedded in the page that triggered the storage event, the event will fire TWICE within that iframe.</li>
+<li>if the iframe is embedded in a page that is different from that which triggered the storage event, the event will not fire at all within that iframe.</li>
+<li>if the event is triggered <em>from an iframe</em>, it will fire TWICE locally and TWICE in any other iframe embedded in the same page, but not at all in iframes of other pages.</li>
+</ul>
+
+<p>You can test this by opening the following link in two separate tabs: <a href="http://hansifer.com/main.html" rel="nofollow">http://hansifer.com/main.html</a></p>
+
+<p>Anyone have any insight on this quirkiness?</p>
+
+<p><strong>Last tested version:</strong> IE v11.0.9600.16476 <em>(update 2016-08-13: apparently it's the "Update Version" that's relevant, not the "Version" as reported in IE's About dialog)</em></p>
+
+<p><strong>Link to bug report:</strong> <a href="https://connect.microsoft.com/IE/feedback/details/811546/ie11-localstorage-events-fire-twice-or-not-at-all-in-iframes" rel="nofollow">https://connect.microsoft.com/IE/feedback/details/811546/ie11-localstorage-events-fire-twice-or-not-at-all-in-iframes</a></p>
+
+<p><strong>UPDATE 2015-10-26</strong></p>
+
+<p>I just noticed that this seems to be fixed in v11.0.9600.18059, although I can't tell when the fix dropped since it doesn't seem to be referenced in any recent KB. </p>
+
+<p>Unfortunately, IE11 localStorage events are still aberrant in other ways (although these are separate beefs from the issue set forth in this post):</p>
+
+<ul>
+<li><p>IE raises localStorage events in the window context from which the localStorage set or remove that triggered the event was called. localStorage events should only be raised in <em>foreign</em> window contexts of the same origin. (update: working in EdgeHTML 13.10586)</p></li>
+<li><p>IE uses empty string instead of <code>null</code> for <code>e.oldValue/e.newValue</code> when storage items are added/removed. (update: still a problem in EdgeHTML 13.10586)</p></li>
+<li><p>IE calls localStorage event handler nondeterministically either BEFORE or AFTER set/remove takes effect instead of consistently AFTER.</p></li>
+</ul>
+
+<p><strong>UPDATE 2015-12-24</strong></p>
+
+<p>It appears this bug was carried over to Edge (tested EdgeHTML 13.10586)</p>
+
+<p><strong>UPDATE 2016-02-02</strong></p>
+
+<p>Welp, never mind. This bug is once again being observed in IE v11.63.10586.0 <em>(update 2016-08-13: apparently it's the "Update Version" that's relevant, not the "Version" as reported in IE's About dialog)</em></p>
+
+<p><strong>UPDATE 2016-08-13</strong></p>
+
+<p>This now appears to be fixed in IE (Update Version 11.0.34), although storage events are still fired in the originating window, against spec (a known long-standing issue as mentioned above).</p>
+
+<p>I found <a href="https://support.microsoft.com/en-us/kb/3168674" rel="nofollow">this KB</a> that was included in the <a href="https://support.microsoft.com/en-us/kb/3160005" rel="nofollow">IE June 14, 2016 Security Update</a>, although according to its description it only addresses the second bullet above.</p>
+
+<p>As for Edge (tested EdgeHTML 14.14393), it seems also that this issue is now fixed, but there's a new problem: storage events are not firing across same-origin frames of the same page.</p>
+
+<p>I reported it separately to MS <a href="https://developer.microsoft.com/en-us/microsoft-edge/platform/issues/8486073/" rel="nofollow">here</a>.</p>
+
+<div class="ans"><p class="meta"><b>3 votes</b> · by Schien · 2014-01-18 · <a href="https://stackoverflow.com/a/21213474">original</a></p><p>If you ever want to throttle an event from being called multiple times, regardless the cause for invocation, use a flag to block subsequent events. There are several strategies:</p>
+
+<p>.1. time-based throttling. suppose you have a function "func", and you'd like it to be called only once within 200ms:</p>
+
+<pre><code>function func(){
+  if (document.func_lock) return;
+  document.func_lock=true; // block future calls
+  setTimeout(function(){document.func_lock=null;},300);
+}
+</code></pre>
+
+<p>When multiple events are fired at the same time, you can expect all of them arrive within the 300ms window. The above code can be simplified by taking advantage of the timer handle:</p>
+
+<pre><code>function func(){
+  if (document.func_lock) return;
+  document.func_lock=setTimeout(function(){return;},300);
+}
+</code></pre>
+
+<p>When the timer expires, the lock is automatically removed.</p>
+
+<p>.2. Remove the flag by using a callback. The process is trivial so I won't post sample code here.</p>
+
+<p>In terms of flag placement, you can use any unique DOM object. Since I don't know the context of your application, I'll just use "document" here. You can also use hash keys that are particular to your application since you are already dealing with local storage. The concept is the same.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Dxxx · 2014-01-20 · <a href="https://stackoverflow.com/a/21241561">original</a></p><p>I was able to work around the issue by using <code>window.parent</code>  to register the event in the iframe in this way:</p>
+
+<p><strong>Iframe page</strong>  </p>
+
+<pre><code>var win = window.parent || window.opener || window;
+win.addEventListener('storage', handleLocalStorageEvent, false);
+
+function handleLocalStorageEvent(e) {
+    console.log('IFRAME local storage event', e);
+
+    var sdf = document.getElementById('sdf');
+    sdf.innerHTML = sdf.innerHTML + 'Storage Event =&gt; (' + e.newValue + ')&lt;br&gt;';
+}
+</code></pre>
+
+<p><strong>Disclaimer:</strong> Please note that this solution is meant to fix(work around) IE11 issue. By any means it is intended or suggested that this applies to all browser.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

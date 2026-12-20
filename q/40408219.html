@@ -1,0 +1,246 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to get Readable error response from JavaScript Fetch API?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to get Readable error response from JavaScript Fetch API?</h1>
+<p class="meta"><b>72 votes</b> · asked 2016-11-03 by Varis Darasirikul · <span class="tag">javascript</span><span class="tag">fetch-api</span> · <a href="https://stackoverflow.com/questions/40408219/how-to-get-readable-error-response-from-javascript-fetch-api">original on Stack Overflow</a></p>
+<p>I am working on Reactjs redux on front-end and Rails API as a back-end.</p>
+<p>So now I call API with Fetch API method but the problem is I cannot get readable error message like what I got inside the network tabs</p>
+<p>this is my function</p>
+<pre><code>export function create_user(user,userInfoParams={}) {
+
+    return function (dispatch) {
+        dispatch(update_user(user));
+
+        return fetch(deafaultUrl + '/v1/users/',
+            {
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json'
+                },
+                method: &quot;POST&quot;,
+                body: JSON.stringify(userInfoParams)
+            })
+            .then(function(response) {
+                console.log(response);
+                console.log(response.body);
+                console.log(response.message);
+                console.log(response.errors);
+                console.log(response.json());
+                dispatch(update_errors(response));
+
+                if (response.status &gt;= 400) {
+                    throw new Error(&quot;Bad response from server&quot;);
+                }
+         
+            })
+            .then(function(json){
+                console.log(&quot;succeed json re&quot;);
+                // We can dispatch many times!
+                // Here, we update the app state with the results of the API call.
+
+                dispatch(update_user(json));
+
+            });
+
+
+    }
+}
+</code></pre>
+<p>But when errors came I cannot figure out how to get readable response message like I got when I check on my browser network tabs</p>
+<p>So this is what I got from the network tabs when I got errors.</p>
+<p><a href="https://i.sstatic.net/u4Snr.png" rel="noreferrer"><img src="https://i.sstatic.net/u4Snr.png" alt="enter image description here" /></a></p>
+<p>My console</p>
+<p><a href="https://i.sstatic.net/n1cwU.png" rel="noreferrer"><img src="https://i.sstatic.net/n1cwU.png" alt="enter image description here" /></a></p>
+<p>This is my rails code</p>
+<pre><code>def create
+    user = User.new(user_params)
+    if user.save
+      #UserMailer.account_activation(user).deliver_now
+      render json: user, status: 201
+    else
+      render json: { errors: user.errors }, status: 422
+    end
+  end
+</code></pre>
+<p>But I cannot find out how can I get that inside my function</p>
+
+<div class="ans"><p class="meta"><b>96 votes</b> · by Martins Untals · 2017-06-15 · <a href="https://stackoverflow.com/a/44576265">original</a></p><p>Since the text is hidden inside promise within response object, it needs to be handled like a promise to see it.</p>
+<pre><code>fetch(bla)
+    .then(res =&gt; {
+      if(!res.ok) {
+        return res.text().then(text =&gt; { throw new Error(text) })
+       }
+      else {
+       return res.json();
+     }    
+    })
+    .catch(err =&gt; {
+       console.log('caught it!',err);
+    });
+    
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by Marek Štefanec · 2021-02-13 · <a href="https://stackoverflow.com/a/66189808">original</a></p><p>even though this is a bit old question I'm going to chime in.</p>
+<p>In the comments above there was this answer:</p>
+<pre><code>const fetchJSON = (...args) =&gt; {
+  return fetch(...args)
+    .then(res =&gt; {
+      if(res.ok) {
+        return res.json()
+      }
+      return res.text().then(text =&gt; {throw new Error(text)})
+    })
+}
+</code></pre>
+<p>Sure, you can use it, but there is one important thing to bare in mind. If you return json from the rest api looking as <code>{error: 'Something went wrong'}</code>, the code <code>return res.text().then(text =&gt; {throw new Error(text)})</code> displayed above will certainly work, but the <code>res.text()</code> actually returns the string. Yeah, you guessed it! Not only will the string contain the value but also the key merged together! This leaves you with nothing but to separate it somehow. Yuck!</p>
+<p>Therefore, I propose a different solution.</p>
+<pre><code>fetch(`backend.com/login`, {
+   method: 'POST',
+   body: JSON.stringify({ email, password })
+ })
+ .then(response =&gt; {
+   if (response.ok) return response.json();
+   return response.json().then(response =&gt; {throw new Error(response.error)})
+ })
+ .then(response =&gt; { ...someAdditional code })
+ .catch(error =&gt; reject(error.message))
+</code></pre>
+<p>So let's break the code, the first <code>then</code> in particular.</p>
+<pre><code>.then(response =&gt; {
+       if (response.ok) return response.json();
+       return response.json().then(response =&gt; {throw new Error(response.error)})
+})
+</code></pre>
+<p>If the response is okay (i.e. the server returns 2xx response), it returns another promise <code>response.json()</code> which is processed subsequently in the next <code>then</code> block.</p>
+<p>Otherwise, I will AGAIN invoke <code>response.json()</code> method, but will also provide it with its own <code>then</code> block of code. There I will throw a new error. In this case, the response in the brackets <code>throw new Error(response.error)</code> is a standard javascript object and therefore I'll take the error from it.</p>
+<p>As you can see, there is also the <code>catch</code> block of code at the very end, where you process the newly thrown error. (<code>error.message</code> &lt;-- the error is an object consisting of many fields such as name or message. I am not using name in this particular instance. You are bound to have this knowledge anyway)</p>
+<p>Tadaaa! Hope it helps!</p>
+<p>I've been looking around this problem and has come across this post so thought that my answer would benefit someone in the future.</p>
+<p>Have a lovely day!</p>
+<p>Marek</p>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Sia · 2018-03-07 · <a href="https://stackoverflow.com/a/49160068">original</a></p><p>Similar to your answer, but with a bit more explanation... I first check if the response is ok, and then generate the error from the <code>response.text()</code> only for the cases that we have a successful response. Thus, network errors (which are not <code>ok</code>) would still generate their own error without being converted to text. Then those errors are caught in the downstream <code>catch</code>. </p>
+
+<p>Here is my solution - I pulled the core fetch function into a wrapper function: </p>
+
+<pre><code>const fetchJSON = (...args) =&gt; {
+  return fetch(...args)
+    .then(res =&gt; {
+      if(res.ok) {
+        return res.json()
+      }
+      return res.text().then(text =&gt; {throw new Error(text)})
+    })
+}
+</code></pre>
+
+<p>Then when I use it, I define how to handle my response and errors as needed at that time:</p>
+
+<pre><code>fetchJSON(url, options)
+  .then((json) =&gt; {
+    // do things with the response, like setting state:
+    this.setState({ something: json })
+  })
+  .catch(error =&gt; {
+    // do things with the error, like logging them:
+    console.error(error)
+  })
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by Computer&#x27;s Guy · 2022-04-02 · <a href="https://stackoverflow.com/a/71721874">original</a></p><p>If you came to this question while trying to find the issue because <code>response.json()</code> throws <code>&quot;Unexpected token at position...&quot;</code> and you can't find the issue with the JSON, then you can try this, basically getting the text and then parsing it</p>
+<pre><code>fetch(URL)
+  .then(async (response) =&gt; {
+    if (!response.ok) {
+      const text = await response.text()
+      throw new Error(text)
+    }
+    // Here first we convert the body to text
+    const text = await response.text()
+    // You can add a console.log(text), to see the response
+    // Return the JSON
+    return JSON.parse(text)
+  })
+  .catch((error) =&gt; console.log('Error:', error))
+  .then((response) =&gt; console.log(response))
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Neeraj Kumar · 2019-10-02 · <a href="https://stackoverflow.com/a/58207233">original</a></p><p>I think you need to do something like this</p>
+
+<pre><code>export function create_user(user,userInfoParams={}) {
+
+  return function (dispatch) {
+    dispatch(update_user(user));
+
+    return fetch(deafaultUrl + '/v1/users/',
+        {
+            headers: {
+                'Accept': 'application/json',
+                'Content-Type': 'application/json'
+            },
+            method: "POST",
+            body: JSON.stringify(userInfoParams)
+        })
+        .then(function(response) {
+            console.log(response);
+            console.log(response.body);
+            console.log(response.message);
+            console.log(response.errors);
+            console.log(response.json());
+            return response.json();
+        })
+        .then(function(object){
+          if (object.errors) {
+            dispatch(update_errors(response));
+            throw new Error(object.errors);
+          } else {
+            console.log("succeed json re");
+            dispatch(update_user(json));
+          }
+        })
+        .catch(function(error){
+          this.setState({ error })
+        })
+       }
+     }
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Mochamad Faishal Amir · 2021-09-22 · <a href="https://stackoverflow.com/a/69282096">original</a></p><p>You can access the error message with this way:</p>
+<pre><code>return fetch(deafaultUrl + '/v1/users/',
+            {
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json'
+                },
+                method: &quot;POST&quot;,
+                body: JSON.stringify(userInfoParams)
+            })
+            .then(function(response) {
+                console.log(response);
+                console.log(response.body);
+                console.log(response.message);
+                console.log(response.errors);
+                console.log(response.json());
+                dispatch(update_errors(response));
+
+                if (response.status &gt;= 400) {
+                    throw new Error(&quot;Bad response from server&quot;);
+                }
+
+            })
+            .then(function(json){
+                console.log(&quot;succeed json re&quot;);
+                // We can dispatch many times!
+                // Here, we update the app state with the results of the API call.
+
+                dispatch(update_user(json));
+
+            })
+            // here's the way to access the error message
+            .catch(function(error) {
+              console.log(error.response.data.message)
+            })
+
+;
+
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 11 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

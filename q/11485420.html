@@ -1,0 +1,177 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to mock localStorage in JavaScript unit tests?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to mock localStorage in JavaScript unit tests?</h1>
+<p class="meta"><b>149 votes</b> · asked 2012-07-14 by anthony sottile · <span class="tag">javascript</span><span class="tag">unit-testing</span><span class="tag">mocking</span><span class="tag">local-storage</span><span class="tag">sinon</span> · <a href="https://stackoverflow.com/questions/11485420/how-to-mock-localstorage-in-javascript-unit-tests">original on Stack Overflow</a></p>
+<p>Are there any libraries out there to mock <code>localStorage</code>?</p>
+
+<p>I've been using <a href="http://sinonjs.org/" rel="noreferrer" title="Sinon.JS">Sinon.JS</a> for most of my other javascript mocking and have found it is really great.</p>
+
+<p>My initial testing shows that localStorage refuses to be assignable in firefox (sadface) so I'll probably need some sort of hack around this :/</p>
+
+<p>My options as of now (as I see) are as follows:</p>
+
+<ol>
+<li>Create wrapping functions that all my code uses and mock those</li>
+<li>Create some sort of (might be complicated) state management (snapshot localStorage before test, in cleanup restore snapshot) for localStorage.</li>
+<li><code>??????</code></li>
+</ol>
+
+<p>What do you think of these approaches and do you think there are any other better ways to go about this?  Either way I'll put the resulting "library" that I end up making on github for open source goodness.</p>
+
+<div class="ans"><p class="meta"><b>171 votes</b> · by Andreas Köberle · 2013-01-17 · <a href="https://stackoverflow.com/a/14381941">original</a></p><p>Here is a simple way to mock it with Jasmine:</p>
+<pre><code>let localStore;
+
+beforeEach(() =&gt; {
+  localStore = {};
+
+  spyOn(window.localStorage, 'getItem').and.callFake((key) =&gt;
+    key in localStore ? localStore[key] : null
+  );
+  spyOn(window.localStorage, 'setItem').and.callFake(
+    (key, value) =&gt; (localStore[key] = value + '')
+  );
+  spyOn(window.localStorage, 'clear').and.callFake(() =&gt; (localStore = {}));
+});
+</code></pre>
+<p>If you want to mock the local storage in all your tests, declare the <code>beforeEach()</code> function shown above in the global scope of your tests (the usual place is a <em>specHelper.js</em> script).</p>
+</div>
+<div class="ans"><p class="meta"><b>61 votes</b> · by a8m · 2014-10-03 · <a href="https://stackoverflow.com/a/26177872">original</a></p><p>just mock the global localStorage / sessionStorage (they have the same API) for your needs.<br/>
+For example:</p>
+
+<pre><code> // Storage Mock
+  function storageMock() {
+    let storage = {};
+
+    return {
+      setItem: function(key, value) {
+        storage[key] = value || '';
+      },
+      getItem: function(key) {
+        return key in storage ? storage[key] : null;
+      },
+      removeItem: function(key) {
+        delete storage[key];
+      },
+      get length() {
+        return Object.keys(storage).length;
+      },
+      key: function(i) {
+        const keys = Object.keys(storage);
+        return keys[i] || null;
+      }
+    };
+  }
+</code></pre>
+
+<p>And then what you actually do, is something like that:</p>
+
+<pre><code>// mock the localStorage
+window.localStorage = storageMock();
+// mock the sessionStorage
+window.sessionStorage = storageMock();
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>37 votes</b> · by roo2 · 2019-01-03 · <a href="https://stackoverflow.com/a/54031896">original</a></p><p>The current solutions will not work in Firefox. This is because localStorage is defined by the html spec as being not modifiable. You can however get around this by accessing localStorage's prototype directly.</p>
+
+<p>The cross browser solution is to mock the objects on <code>Storage.prototype</code> e.g.</p>
+
+<p>instead of <em>spyOn(localStorage, 'setItem')</em> use </p>
+
+<pre><code>spyOn(Storage.prototype, 'setItem')
+spyOn(Storage.prototype, 'getItem')
+</code></pre>
+
+<p>taken from <em>bzbarsky</em> and  <em>teogeos</em>'s replies here <a href="https://github.com/jasmine/jasmine/issues/299" rel="noreferrer">https://github.com/jasmine/jasmine/issues/299</a></p>
+</div>
+<div class="ans"><p class="meta"><b>23 votes</b> · by Claudijo · 2013-11-22 · <a href="https://stackoverflow.com/a/20153543">original</a></p><p>Also consider the option to inject dependencies in an object's constructor function.</p>
+
+<pre><code>var SomeObject(storage) {
+  this.storge = storage || window.localStorage;
+  // ...
+}
+
+SomeObject.prototype.doSomeStorageRelatedStuff = function() {
+  var myValue = this.storage.getItem('myKey');
+  // ...
+}
+
+// In src
+var myObj = new SomeObject();
+
+// In test
+var myObj = new SomeObject(mockStorage)
+</code></pre>
+
+<p>In line with mocking and unit testing, I like to avoid testing the storage implementation. For instance no point in checking if length of storage increased after you set an item, etc. </p>
+
+<p>Since it is obviously unreliable to replace methods on the real localStorage object, use a "dumb" mockStorage and stub the individual methods as desired, such as:</p>
+
+<pre><code>var mockStorage = {
+  setItem: function() {},
+  removeItem: function() {},
+  key: function() {},
+  getItem: function() {},
+  removeItem: function() {},
+  length: 0
+};
+
+// Then in test that needs to know if and how setItem was called
+sinon.stub(mockStorage, 'setItem');
+var myObj = new SomeObject(mockStorage);
+
+myObj.doSomeStorageRelatedStuff();
+expect(mockStorage.setItem).toHaveBeenCalledWith('myKey');
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by ChuckJHardy · 2016-03-03 · <a href="https://stackoverflow.com/a/35769110">original</a></p><p>This is what I do...</p>
+
+<pre><code>var mock = (function() {
+  var store = {};
+  return {
+    getItem: function(key) {
+      return store[key];
+    },
+    setItem: function(key, value) {
+      store[key] = value.toString();
+    },
+    clear: function() {
+      store = {};
+    }
+  };
+})();
+
+Object.defineProperty(window, 'localStorage', { 
+  value: mock,
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by user123444555621 · 2012-07-14 · <a href="https://stackoverflow.com/a/11486338">original</a></p><blockquote>
+  <p>Are there any libraries out there to mock <code>localStorage</code>?</p>
+</blockquote>
+
+<p>I just wrote one:</p>
+
+<pre><code>(function () {
+    var localStorage = {};
+    localStorage.setItem = function (key, val) {
+         this[key] = val + '';
+    }
+    localStorage.getItem = function (key) {
+        return this[key];
+    }
+    Object.defineProperty(localStorage, 'length', {
+        get: function () { return Object.keys(this).length - 2; }
+    });
+
+    // Your tests here
+
+})();
+</code></pre>
+
+<blockquote>
+  <p>My initial testing shows that localStorage refuses to be assignable in firefox</p>
+</blockquote>
+
+<p>Only in global context. With a wrapper function as above, it works just fine.</p>
+</div>
+<p class="meta">Showing 6 of 18 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

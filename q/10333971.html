@@ -1,0 +1,341 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HTML5 Pre-resize images before uploading</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/images-and-galleries.html">Images and galleries</a> · <a href="../html.html">HTML</a></p>
+<h1>HTML5 Pre-resize images before uploading</h1>
+<p class="meta"><b>198 votes</b> · asked 2012-04-26 by Jimmyt1988 · <span class="tag">image</span><span class="tag">html</span><span class="tag">upload</span><span class="tag">xmlhttprequest</span><span class="tag">local-storage</span> · <a href="https://stackoverflow.com/questions/10333971/html5-pre-resize-images-before-uploading">original on Stack Overflow</a></p>
+<p><strong>Here's a noodle scratcher.</strong></p>
+
+<p><strong>Bearing in mind we have HTML5 local storage and xhr v2 and what not. I was wondering if anyone could find a working example or even just give me a yes or no for this question:</strong></p>
+
+<p>Is it possible to Pre-size an image using the new local storage (or whatever), so that a user who does not have a clue about resizing an image can drag their 10mb image into my website, it resize it using the new localstorage and THEN upload it at the smaller size.</p>
+
+<p>I know full well you can do it with Flash, Java applets, active X... The question is if you can do with Javascript + Html5.</p>
+
+<p>Looking forward to the response on this one.</p>
+
+<p>Ta for now.</p>
+
+<div class="ans acc"><p class="meta"><b>197 votes</b> · ✔ accepted answer · by robertc · 2012-04-26 · <a href="https://stackoverflow.com/a/10334170">original</a></p><p>Yes, use the <a href="https://developer.mozilla.org/en/Using_files_from_web_applications">File API</a>, then you can process the images with the <a href="https://developer.mozilla.org/en-US/docs/Web/Guide/HTML/Canvas_tutorial/Using_images">canvas element</a>.</p>
+
+<p><a href="http://hacks.mozilla.org/2011/01/how-to-develop-a-html5-image-uploader/">This Mozilla Hacks blog post</a> walks you through most of the process.  For reference here's the assembled source code from the blog post:</p>
+
+<pre><code>// from an input element
+var filesToUpload = input.files;
+var file = filesToUpload[0];
+
+var img = document.createElement("img");
+var reader = new FileReader();  
+reader.onload = function(e) {img.src = e.target.result}
+reader.readAsDataURL(file);
+
+var ctx = canvas.getContext("2d");
+ctx.drawImage(img, 0, 0);
+
+var MAX_WIDTH = 800;
+var MAX_HEIGHT = 600;
+var width = img.width;
+var height = img.height;
+
+if (width &gt; height) {
+  if (width &gt; MAX_WIDTH) {
+    height *= MAX_WIDTH / width;
+    width = MAX_WIDTH;
+  }
+} else {
+  if (height &gt; MAX_HEIGHT) {
+    width *= MAX_HEIGHT / height;
+    height = MAX_HEIGHT;
+  }
+}
+canvas.width = width;
+canvas.height = height;
+var ctx = canvas.getContext("2d");
+ctx.drawImage(img, 0, 0, width, height);
+
+var dataurl = canvas.toDataURL("image/png");
+
+//Post dataurl to the server with AJAX
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>118 votes</b> · by Ross Taylor-Turner · 2014-07-16 · <a href="https://stackoverflow.com/a/24775332">original</a></p><p>I tackled this problem a few years ago and uploaded my solution to github as <a href="https://github.com/rossturner/HTML5-ImageUploader" rel="noreferrer">https://github.com/rossturner/HTML5-ImageUploader</a></p>
+
+<p>robertc's answer uses the solution proposed in the <a href="http://hacks.mozilla.org/2011/01/how-to-develop-a-html5-image-uploader/" rel="noreferrer">Mozilla Hacks blog post</a>, however I found this gave really poor image quality when resizing to a scale that was not 2:1 (or a multiple thereof). I started experimenting with different image resizing algorithms, although most ended up being quite slow or else were not great in quality either. </p>
+
+<p>Finally I came up with a solution which I believe executes quickly and has pretty good performance too - as the Mozilla solution of copying from 1 canvas to another works quickly and without loss of image quality at a 2:1 ratio, given a target of <em>x</em> pixels wide and <em>y</em> pixels tall, I use this canvas resizing method until the image is between <em>x</em> and 2 <em>x</em>, and <em>y</em> and 2 <em>y</em>. At this point I then turn to algorithmic image resizing for the final "step" of resizing down to the target size. After trying several different algorithms I settled on bilinear interpolation taken from a blog which is not online anymore but <a href="http://web.archive.org/web/20120123142531/http://www.philou.ch/js-bilinear-interpolation.html" rel="noreferrer">accessible via the Internet Archive</a>, which gives good results, here's the applicable code:</p>
+
+
+
+<pre><code>ImageUploader.prototype.scaleImage = function(img, completionCallback) {
+    var canvas = document.createElement('canvas');
+    canvas.width = img.width;
+    canvas.height = img.height;
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    while (canvas.width &gt;= (2 * this.config.maxWidth)) {
+        canvas = this.getHalfScaleCanvas(canvas);
+    }
+
+    if (canvas.width &gt; this.config.maxWidth) {
+        canvas = this.scaleCanvasWithAlgorithm(canvas);
+    }
+
+    var imageData = canvas.toDataURL('image/jpeg', this.config.quality);
+    this.performUpload(imageData, completionCallback);
+};
+
+ImageUploader.prototype.scaleCanvasWithAlgorithm = function(canvas) {
+    var scaledCanvas = document.createElement('canvas');
+
+    var scale = this.config.maxWidth / canvas.width;
+
+    scaledCanvas.width = canvas.width * scale;
+    scaledCanvas.height = canvas.height * scale;
+
+    var srcImgData = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+    var destImgData = scaledCanvas.getContext('2d').createImageData(scaledCanvas.width, scaledCanvas.height);
+
+    this.applyBilinearInterpolation(srcImgData, destImgData, scale);
+
+    scaledCanvas.getContext('2d').putImageData(destImgData, 0, 0);
+
+    return scaledCanvas;
+};
+
+ImageUploader.prototype.getHalfScaleCanvas = function(canvas) {
+    var halfCanvas = document.createElement('canvas');
+    halfCanvas.width = canvas.width / 2;
+    halfCanvas.height = canvas.height / 2;
+
+    halfCanvas.getContext('2d').drawImage(canvas, 0, 0, halfCanvas.width, halfCanvas.height);
+
+    return halfCanvas;
+};
+
+ImageUploader.prototype.applyBilinearInterpolation = function(srcCanvasData, destCanvasData, scale) {
+    function inner(f00, f10, f01, f11, x, y) {
+        var un_x = 1.0 - x;
+        var un_y = 1.0 - y;
+        return (f00 * un_x * un_y + f10 * x * un_y + f01 * un_x * y + f11 * x * y);
+    }
+    var i, j;
+    var iyv, iy0, iy1, ixv, ix0, ix1;
+    var idxD, idxS00, idxS10, idxS01, idxS11;
+    var dx, dy;
+    var r, g, b, a;
+    for (i = 0; i &lt; destCanvasData.height; ++i) {
+        iyv = i / scale;
+        iy0 = Math.floor(iyv);
+        // Math.ceil can go over bounds
+        iy1 = (Math.ceil(iyv) &gt; (srcCanvasData.height - 1) ? (srcCanvasData.height - 1) : Math.ceil(iyv));
+        for (j = 0; j &lt; destCanvasData.width; ++j) {
+            ixv = j / scale;
+            ix0 = Math.floor(ixv);
+            // Math.ceil can go over bounds
+            ix1 = (Math.ceil(ixv) &gt; (srcCanvasData.width - 1) ? (srcCanvasData.width - 1) : Math.ceil(ixv));
+            idxD = (j + destCanvasData.width * i) * 4;
+            // matrix to vector indices
+            idxS00 = (ix0 + srcCanvasData.width * iy0) * 4;
+            idxS10 = (ix1 + srcCanvasData.width * iy0) * 4;
+            idxS01 = (ix0 + srcCanvasData.width * iy1) * 4;
+            idxS11 = (ix1 + srcCanvasData.width * iy1) * 4;
+            // overall coordinates to unit square
+            dx = ixv - ix0;
+            dy = iyv - iy0;
+            // I let the r, g, b, a on purpose for debugging
+            r = inner(srcCanvasData.data[idxS00], srcCanvasData.data[idxS10], srcCanvasData.data[idxS01], srcCanvasData.data[idxS11], dx, dy);
+            destCanvasData.data[idxD] = r;
+
+            g = inner(srcCanvasData.data[idxS00 + 1], srcCanvasData.data[idxS10 + 1], srcCanvasData.data[idxS01 + 1], srcCanvasData.data[idxS11 + 1], dx, dy);
+            destCanvasData.data[idxD + 1] = g;
+
+            b = inner(srcCanvasData.data[idxS00 + 2], srcCanvasData.data[idxS10 + 2], srcCanvasData.data[idxS01 + 2], srcCanvasData.data[idxS11 + 2], dx, dy);
+            destCanvasData.data[idxD + 2] = b;
+
+            a = inner(srcCanvasData.data[idxS00 + 3], srcCanvasData.data[idxS10 + 3], srcCanvasData.data[idxS01 + 3], srcCanvasData.data[idxS11 + 3], dx, dy);
+            destCanvasData.data[idxD + 3] = a;
+        }
+    }
+};
+</code></pre>
+
+<p>This scales an image down to a width of <code>config.maxWidth</code>, maintaining the original aspect ratio. At the time of development this worked on iPad/iPhone Safari in addition to major desktop browsers (IE9+, Firefox, Chrome) so I expect it will still be compatible given the broader uptake of HTML5 today. Note that the canvas.toDataURL() call takes a mime type and image quality which will allow you to control the quality and output file format (potentially different to input if you wish).</p>
+
+<p>The only point this doesn't cover is maintaining the orientation information, without knowledge of this metadata the image is resized and saved as-is, losing any metadata within the image for orientation meaning that images taken on a tablet device "upside down" were rendered as such, although they would have been flipped in the device's camera viewfinder. If this is a concern, <a href="http://chariotsolutions.com/blog/post/take-and-manipulate-photo-with-web-page/" rel="noreferrer">this blog post</a> has a good guide and code examples on how to accomplish this, which I'm sure could be integrated to the above code.</p>
+</div>
+<div class="ans"><p class="meta"><b>30 votes</b> · by Justin Levene · 2014-07-15 · <a href="https://stackoverflow.com/a/24756889">original</a></p><p>Correction to above:</p>
+
+<pre><code>&lt;img src="" id="image"&gt;
+&lt;input id="input" type="file" onchange="handleFiles()"&gt;
+&lt;script&gt;
+
+function handleFiles()
+{
+    var filesToUpload = document.getElementById('input').files;
+    var file = filesToUpload[0];
+
+    // Create an image
+    var img = document.createElement("img");
+    // Create a file reader
+    var reader = new FileReader();
+    // Set the image once loaded into file reader
+    reader.onload = function(e)
+    {
+        img.src = e.target.result;
+
+        var canvas = document.createElement("canvas");
+        //var canvas = $("&lt;canvas&gt;", {"id":"testing"})[0];
+        var ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+
+        var MAX_WIDTH = 400;
+        var MAX_HEIGHT = 300;
+        var width = img.width;
+        var height = img.height;
+
+        if (width &gt; height) {
+          if (width &gt; MAX_WIDTH) {
+            height *= MAX_WIDTH / width;
+            width = MAX_WIDTH;
+          }
+        } else {
+          if (height &gt; MAX_HEIGHT) {
+            width *= MAX_HEIGHT / height;
+            height = MAX_HEIGHT;
+          }
+        }
+        canvas.width = width;
+        canvas.height = height;
+        var ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, width, height);
+
+        var dataurl = canvas.toDataURL("image/png");
+        document.getElementById('image').src = dataurl;     
+    }
+    // Load files into file reader
+    reader.readAsDataURL(file);
+
+
+    // Post the data
+    /*
+    var fd = new FormData();
+    fd.append("name", "some_filename.jpg");
+    fd.append("image", dataurl);
+    fd.append("info", "lah_de_dah");
+    */
+}&lt;/script&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by Will · 2015-09-16 · <a href="https://stackoverflow.com/a/32615126">original</a></p><p>Modification to the <a href="https://stackoverflow.com/a/24756889/3536236">answer by Justin</a> that works for me:</p>
+
+<ol>
+<li>Added img.onload</li>
+<li>Expand the POST request with a real example</li>
+</ol>
+
+<pre><code>
+function handleFiles()
+{
+    var dataurl = null;
+    var filesToUpload = document.getElementById('photo').files;
+    var file = filesToUpload[0];
+
+    // Create an image
+    var img = document.createElement("img");
+    // Create a file reader
+    var reader = new FileReader();
+    // Set the image once loaded into file reader
+    reader.onload = function(e)
+    {
+        img.src = e.target.result;
+
+        img.onload = function () {
+            var canvas = document.createElement("canvas");
+            var ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0);
+
+            var MAX_WIDTH = 800;
+            var MAX_HEIGHT = 600;
+            var width = img.width;
+            var height = img.height;
+
+            if (width > height) {
+              if (width > MAX_WIDTH) {
+                height *= MAX_WIDTH / width;
+                width = MAX_WIDTH;
+              }
+            } else {
+              if (height > MAX_HEIGHT) {
+                width *= MAX_HEIGHT / height;
+                height = MAX_HEIGHT;
+              }
+            }
+            canvas.width = width;
+            canvas.height = height;
+            var ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0, width, height);
+
+            dataurl = canvas.toDataURL("image/jpeg");
+
+            // Post the data
+            var fd = new FormData();
+            fd.append("name", "some_filename.jpg");
+            fd.append("image", dataurl);
+            fd.append("info", "lah_de_dah");
+            $.ajax({
+                url: '/ajax_photo',
+                data: fd,
+                cache: false,
+                contentType: false,
+                processData: false,
+                type: 'POST',
+                success: function(data){
+                    $('#form_photo')[0].reset();
+                    location.reload();
+                }
+            });
+        } // img.onload
+    }
+    // Load files into file reader
+    reader.readAsDataURL(file);
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by nanospeck · 2012-12-14 · <a href="https://stackoverflow.com/a/13889645">original</a></p><p>If you don't want to reinvent the wheel you may try <a href="http://www.plupload.com">plupload.com</a></p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by jales cardoso · 2018-08-13 · <a href="https://stackoverflow.com/a/51828753">original</a></p><p>Typescript</p>
+
+<pre><code>async resizeImg(file: Blob): Promise&lt;Blob&gt; {
+    let img = document.createElement("img");
+    img.src = await new Promise&lt;any&gt;(resolve =&gt; {
+        let reader = new FileReader();
+        reader.onload = (e: any) =&gt; resolve(e.target.result);
+        reader.readAsDataURL(file);
+    });
+    await new Promise(resolve =&gt; img.onload = resolve)
+    let canvas = document.createElement("canvas");
+    let ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    let MAX_WIDTH = 1000;
+    let MAX_HEIGHT = 1000;
+    let width = img.naturalWidth;
+    let height = img.naturalHeight;
+    if (width &gt; height) {
+        if (width &gt; MAX_WIDTH) {
+            height *= MAX_WIDTH / width;
+            width = MAX_WIDTH;
+        }
+    } else {
+        if (height &gt; MAX_HEIGHT) {
+            width *= MAX_HEIGHT / height;
+            height = MAX_HEIGHT;
+        }
+    }
+    canvas.width = width;
+    canvas.height = height;
+    ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0, width, height);
+    let result = await new Promise&lt;Blob&gt;(resolve =&gt; { canvas.toBlob(resolve, 'image/jpeg', 0.95); });
+    return result;
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 10 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

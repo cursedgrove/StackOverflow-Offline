@@ -1,0 +1,129 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How is Node.js inherently faster when it still relies on Threads internally?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How is Node.js inherently faster when it still relies on Threads internally?</h1>
+<p class="meta"><b>297 votes</b> · asked 2010-09-02 by Ralph Caraveo · <span class="tag">javascript</span><span class="tag">architecture</span><span class="tag">concurrency</span><span class="tag">node.js</span> · <a href="https://stackoverflow.com/questions/3629784/how-is-node-js-inherently-faster-when-it-still-relies-on-threads-internally">original on Stack Overflow</a></p>
+<p>I just watched the following video: <a href="http://www.yuiblog.com/blog/2010/05/20/video-dahl/" rel="noreferrer">Introduction to Node.js</a> and still don't understand how you get the speed benefits.</p>
+
+<p>Mainly, at one point Ryan Dahl (Node.js' creator) says that Node.js is event-loop based instead of thread-based.  Threads are expensive and should only be left to the experts of concurrent programming to be utilized.  </p>
+
+<p>Later, he then shows the architecture stack of Node.js which has an underlying C implementation which has its own Thread pool internally.  So obviously Node.js developers would never kick off their own threads or use the thread pool directly...they use async call-backs.  That much I understand.</p>
+
+<p>What I don't understand is the point that Node.js still is using threads...it's just hiding the implementation so how is this faster if 50 people request 50 files (not currently in memory) well then aren't 50 threads required?</p>
+
+<p>The only difference being that since it's managed internally the Node.js developer doesn't have to code the threaded details but underneath it's still using the threads to process the IO (blocking) file requests.</p>
+
+<p>So aren't you really just taking one problem (threading) and hiding it while that problem still exists: mainly multiple threads, context switching, dead-locks...etc?  </p>
+
+<p>There must be some detail I still do not understand here.</p>
+
+<div class="ans acc"><p class="meta"><b>148 votes</b> · ✔ accepted answer · by jrtipton · 2010-09-02 · <a href="https://stackoverflow.com/a/3630802">original</a></p><p>There are actually a few different things being conflated here.  But it starts with the meme that threads are just really hard.  So if they're hard, you are more likely, when using threads to 1) break due to bugs and 2) not use them as efficiently as possible.  (2) is the one you're asking about.</p>
+
+<p>Think about one of the examples he gives, where a request comes in and you run some query, and then do something with the results of that.  If you write it in a standard procedural way, the code might look like this:</p>
+
+<pre><code>result = query( "select smurfs from some_mushroom" );
+// twiddle fingers
+go_do_something_with_result( result );
+</code></pre>
+
+<p>If the request coming in caused you to create a new thread that ran the above code, you'll have a thread sitting there, doing nothing at all while while <code>query()</code> is running.  (Apache, according to Ryan, is using a single thread to satisfy the original request whereas nginx is outperforming it in the cases he's talking about because it's not.)</p>
+
+<p>Now, if you were really clever, you would express the code above in a way where the environment could go off and do something else while you're running the query:</p>
+
+<pre><code>query( statement: "select smurfs from some_mushroom", callback: go_do_something_with_result() );
+</code></pre>
+
+<p>This is basically what node.js is doing.  You're basically decorating -- in a way that is convenient because of the language and environment, hence the points about closures -- your code in such a way that the environment can be clever about what runs, and when.  In that way, node.js isn't <em>new</em> in the sense that it invented asynchronous I/O (not that anyone claimed anything like this), but it's new in that the way it's expressed is a little different.  </p>
+
+<p>Note: when I say that the environment can be clever about what runs and when, specifically what I mean is that the thread it used to start some I/O can now be used to handle some other request, or some computation that can be done in parallel, or start some other parallel I/O.  (I'm not certain node is sophisticated enough to start more work for the same request, but you get the idea.)</p>
+</div>
+<div class="ans"><p class="meta"><b>32 votes</b> · by nalply · 2010-09-07 · <a href="https://stackoverflow.com/a/3657155">original</a></p><p><strong>Note!</strong> This is an old answer. While it's still true in the rough outline, some details might have changed because of Node's rapid development in the last few years.</p>
+
+<p>It is using threads because:</p>
+
+<ol>
+<li>The <a href="http://fixunix.com/linux/401454-aio_read-write-versus-o_nonblock-linux-context.html" rel="noreferrer">O_NONBLOCK option of open() does not work on files</a>. </li>
+<li>There are third-party libraries which don't offer non-blocking IO.</li>
+</ol>
+
+<p>To fake non-blocking IO, threads are neccessary: do blocking IO in a separate thread. It is an ugly solution and causes much overhead.</p>
+
+<p>It's even worse on the hardware level:</p>
+
+<ul>
+<li>With <a href="http://en.wikipedia.org/wiki/Direct_memory_access" rel="noreferrer">DMA</a> the CPU asynchronously offloads IO.</li>
+<li>Data is transferred directly between the IO device and the memory.</li>
+<li>The kernel wraps this in a synchronous, blocking system call.</li>
+<li>Node.js wraps the blocking system call in a thread.</li>
+</ul>
+
+<p>This is just plain stupid and inefficient. But it works at least! We can enjoy Node.js because it hides the ugly and cumbersome details behind an event-driven asynchronous architecture.</p>
+
+<p>Maybe someone will implement O_NONBLOCK for files in the future?...</p>
+
+<p><strong>Edit:</strong> I discussed this with a friend and he told me that an alternative to threads is polling with <a href="http://linux.die.net/man/2/select" rel="noreferrer">select</a>: specify a timeout of 0 and do IO on the returned file descriptors (now that they are guaranteed not to block).</p>
+</div>
+<div class="ans"><p class="meta"><b>29 votes</b> · by Toby Eggitt · 2013-01-27 · <a href="https://stackoverflow.com/a/14550538">original</a></p><p>I fear I'm "doing the wrong thing" here, if so delete me and I apologize. In particular, I fail to see how I create the neat little annotations that some folks have created. However, I have many concerns/observations to make on this thread.</p>
+
+<p>1) The commented element in the pseudo-code in one of the popular answers </p>
+
+<pre><code>result = query( "select smurfs from some_mushroom" );
+// twiddle fingers
+go_do_something_with_result( result );
+</code></pre>
+
+<p>is essentially bogus. If the thread is computing, then it's not twiddling thumbs, it's doing necessary work. If, on the other hand, it's simply waiting for the completion of IO, then it's <em>not</em> using CPU time, the whole point of the thread control infrastructure in the kernel is that the CPU will find something useful to do. The only way to "twiddle your thumbs" as suggested here would be to create a polling loop, and nobody who has coded a real webserver is inept enough to do that.</p>
+
+<p>2) "Threads are hard", only makes sense in the context of data sharing. If you have essentially independent threads such as is the case when handling independent web requests, then threading is trivially simple, you just code up the linear flow of how to handle one job, and sit pretty knowing that it will handle multiple requests, and each will be effectively independent. Personally, I would venture that for most programmers, learning the closure/callback mechanism is more complex than simply coding the top-to-bottom thread version. (But yes, if you have to communicate between the threads, life gets really hard really fast, but then I'm unconvinced that the closure/callback mechanism really changes that, it just restricts your options, because this approach is still achievable with threads. Anyway, that's a whole other discussion that's really not relevant here).</p>
+
+<p>3) So far, nobody has presented any real evidence as to why one particular type of context switch would be more or less time consuming than any other type. My experience in creating multi-tasking kernels (on a small scale for embedded controllers, nothing so fancy as a "real" OS) suggests that this would not be the case.</p>
+
+<p>4) All the illustrations that I have seen to date that purport to show how much faster Node is than other webservers are horribly flawed, however, they're flawed in a way that does indirectly illustrate one advantage I would definitely accept for Node (and it's by no means insignificant). Node doesn't look like it needs (nor even permits, actually) tuning. If you have a threaded model, you need to create sufficient threads to handle the expected load. Do this badly, and you'll end up with poor performance. If there are too few threads, then the CPU is idle, but unable to accept more requests, create too many threads, and you will waste kernel memory, and in the case of a Java environment, you'll also be wasting main heap memory. Now, for Java, wasting heap is the first, best, way to screw up the system's performance, because efficient garbage collection (currently, this might change with G1, but it seems that the jury is still out on that point as of early 2013 at least) depends on having lots of spare heap. So, there's the issue, tune it with too few threads, you have idle CPUs and poor throughput, tune it with too many, and it bogs down in other ways.</p>
+
+<p>5) There is another way in which I accept the logic of the claim that Node's approach "is faster by design", and that is this. Most thread models use a time-sliced context switch model, layered on top of the more appropriate (value judgement alert :) and more efficient (not a value judgement) preemptive model. This happens for two reasons, first, most programmers don't seem to understand priority preemption, and second, if you learn threading in a windows environment, the timeslicing is there whether you like it or not (of course, this reinforces the first point; notably, the first versions of Java used priority preemption on Solaris implementations, and timeslicing in Windows. Because most programmers didn't understand and complained that "threading doesn't work in Solaris" they changed the model to timeslice everywhere). Anyway, the bottom line is that timeslicing creates additional (and potentially unnecessary) context switches. Every context switch takes CPU time, and that time is effectively removed from the work that can be done on the real job at hand. However, the amount of time invested in context switching because of timeslicing should not be more than a very small percentage of the overall time, unless something pretty outlandish is happening, and there's no reason I can see to expect that to be the case in a simple webserver). So, yes, the excess context switches involved in timeslicing are inefficient (and these don't happen in <em>kernel</em> threads as a rule, btw) but the difference will be a few percent of throughput, not the kind of whole number factors that are implied in the performance claims that are often implied for Node.</p>
+
+<p>Anyway, apologies for that all being long and rambly, but I really feel that so far, the discussion hasn't proved anything, and I would be pleased to hear from someone in either of these situations:</p>
+
+<p>a) a real explanation of why Node should be better (beyond the two scenarios I've outlined above, the first of which (poor tuning) I believe is the real explanation for all the tests I've seen so far. ([edit], actually, the more I think about it, the more I'm wondering if the memory used by vast numbers of stacks might be significant here. The default stack sizes for modern threads tend to be pretty huge, but the memory allocated by a closure-based event system would be only what's needed)</p>
+
+<p>b) a real benchmark that actually gives a fair chance to the threaded server of choice. At least that way, I'd have to stop believing that the claims are essentially false ;> ([edit] that's probably rather stronger than I intended, but I do feel that the explanations given for performance benefits are incomplete at best, and the benchmarks shown are unreasonable).</p>
+
+<p>Cheers,
+Toby</p>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by Alfred · 2010-09-02 · <a href="https://stackoverflow.com/a/3630794">original</a></p><blockquote>
+  <p>What I don't understand is the point
+  that Node.js still is using threads.</p>
+</blockquote>
+
+<p>Ryan uses threads for that parts that are blocking(Most of node.js uses non-blocking IO) because some parts are insane hard to write non blocking. But I believe Ryan wish is to have everything non-blocking.
+On <a href="http://s3.amazonaws.com/four.livejournal/20091117/jsconf.pdf" rel="noreferrer">slide 63(internal design)</a> you see Ryan uses <a href="http://software.schmorp.de/pkg/libev.html" rel="noreferrer">libev</a>(library that abstracts asynchronous event notification) for the non-blocking <a href="http://en.wikipedia.org/wiki/Event_loop" rel="noreferrer">eventloop</a>. Because of the event-loop node.js needs lesser threads which reduces context switching, memory consumption etc. </p>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by gawi · 2010-09-18 · <a href="https://stackoverflow.com/a/3744142">original</a></p><p>Threads are used only to deal with functions having no asynchronous facility, like <code>stat()</code>.  </p>
+
+<p>The <code>stat()</code> function is always blocking, so node.js needs to use a thread to perform the actual call without blocking the main thread (event loop).  Potentially, no thread from the thread pool will ever be used if you don't need to call those kind of functions.</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by BGerrissen · 2010-09-02 · <a href="https://stackoverflow.com/a/3630504">original</a></p><p>I know nothing about the internal workings of node.js, but I can see how using an event loop can outperform threaded I/O handling. Imagine a disc request, give me staticFile.x, make it 100 requests for that file. Each request normally takes up a thread retreiving that file, thats 100 threads.</p>
+
+<p>Now imagine the first request creating one thread that becomes a publisher object, all 99 other requests first look if there's a publisher object for staticFile.x, if so, listen to it while it's doing it's work, otherwise start a new thread and thus a new publisher object.</p>
+
+<p>Once the single thread is done, it passes staticFile.x to all 100 listeners and destroys itself, so the next request creates a fresh new thread and publisher object.</p>
+
+<p>So it's 100 threads vs 1 thread in the above example, but also 1 disc lookup instead of 100 disc lookups, the gain can be quite phenominal. Ryan is a smart guy!</p>
+
+<p>Another way to look at is is one of his examples at the start of the movie. Instead of:</p>
+
+<pre><code>pseudo code:
+result = query('select * from ...');
+</code></pre>
+
+<p>Again, 100 seperate queries to a database versus...:</p>
+
+<pre><code>pseudo code:
+query('select * from ...', function(result){
+    // do stuff with result
+});
+</code></pre>
+
+<p>If a query was already going, other equal queries would simply jump on the bandwagon, so you can have 100 queries in a single database roundtrip.</p>
+</div>
+<p class="meta">Showing 6 of 7 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

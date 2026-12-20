@@ -1,0 +1,347 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Should CSS always precede JavaScript?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../css.html">CSS</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Should CSS always precede JavaScript?</h1>
+<p class="meta"><b>973 votes</b> · asked 2012-02-13 by Sam Saffron · <span class="tag">javascript</span><span class="tag">css</span><span class="tag">performance</span> · <a href="https://stackoverflow.com/questions/9271276/should-css-always-precede-javascript">original on Stack Overflow</a></p>
+<p>In countless places online I have seen the recommendation to include CSS prior to JavaScript. The reasoning is generally, <a href="https://stackoverflow.com/questions/6005827/what-can-i-do-to-decrease-load-times-of-html-pages/6005832#6005832">of this form</a>:</p>
+<blockquote>
+<p>When it comes to ordering your CSS and JavaScript, you want your CSS
+to come first. The reason is that the rendering thread has all the
+style information it needs to render the page. If the JavaScript
+includes come first, the JavaScript engine has to parse it all before
+continuing on to the next set of resources. This means the rendering
+thread can't completely show the page, since it doesn't have all the
+styles it needs.</p>
+</blockquote>
+<p>My actual testing reveals something quite different:</p>
+<h3>My test harness</h3>
+<p>I use the following <a href="https://en.wikipedia.org/wiki/Ruby_%28programming_language%29" rel="noreferrer">Ruby</a> script to generate specific delays for various resources:</p>
+<pre><code>require 'rubygems'
+require 'eventmachine'
+require 'evma_httpserver'
+require 'date'
+
+class Handler  &lt; EventMachine::Connection
+  include EventMachine::HttpServer
+
+  def process_http_request
+    resp = EventMachine::DelegatedHttpResponse.new( self )
+
+    return unless @http_query_string
+
+    path = @http_path_info
+    array = @http_query_string.split(&quot;&amp;&quot;).map{|s| s.split(&quot;=&quot;)}.flatten
+    parsed = Hash[*array]
+
+    delay = parsed[&quot;delay&quot;].to_i / 1000.0
+    jsdelay = parsed[&quot;jsdelay&quot;].to_i
+
+    delay = 5 if (delay &gt; 5)
+    jsdelay = 5000 if (jsdelay &gt; 5000)
+
+    delay = 0 if (delay &lt; 0)
+    jsdelay = 0 if (jsdelay &lt; 0)
+
+    # Block which fulfills the request
+    operation = proc do
+      sleep delay
+
+      if path.match(/.js$/)
+        resp.status = 200
+        resp.headers[&quot;Content-Type&quot;] = &quot;text/javascript&quot;
+        resp.content = &quot;(function(){
+            var start = new Date();
+            while(new Date() - start &lt; #{jsdelay}){}
+          })();&quot;
+      end
+      if path.match(/.css$/)
+        resp.status = 200
+        resp.headers[&quot;Content-Type&quot;] = &quot;text/css&quot;
+        resp.content = &quot;body {font-size: 50px;}&quot;
+      end
+    end
+
+    # Callback block to execute once the request is fulfilled
+    callback = proc do |res|
+        resp.send_response
+    end
+
+    # Let the thread pool (20 Ruby threads) handle request
+    EM.defer(operation, callback)
+  end
+end
+
+EventMachine::run {
+  EventMachine::start_server(&quot;0.0.0.0&quot;, 8081, Handler)
+  puts &quot;Listening...&quot;
+}
+</code></pre>
+<p>The above mini server allows me to set arbitrary delays for JavaScript files (both server and client) and arbitrary CSS delays. For example, <code>http://10.0.0.50:8081/test.css?delay=500</code> gives me a 500 ms delay transferring the CSS.</p>
+<p>I use the following page to test.</p>
+<pre><code>&lt;!DOCTYPE html&gt;
+&lt;html&gt;
+  &lt;head&gt;
+      &lt;title&gt;test&lt;/title&gt;
+      &lt;script type='text/javascript'&gt;
+          var startTime = new Date();
+      &lt;/script&gt;
+      &lt;link href=&quot;http://10.0.0.50:8081/test.css?delay=500&quot; type=&quot;text/css&quot; rel=&quot;stylesheet&quot;&gt;
+      &lt;script type=&quot;text/javascript&quot; src=&quot;http://10.0.0.50:8081/test2.js?delay=400&amp;amp;jsdelay=1000&quot;&gt;&lt;/script&gt;
+  &lt;/head&gt;
+  &lt;body&gt;
+    &lt;p&gt;
+      Elapsed time is:
+      &lt;script type='text/javascript'&gt;
+        document.write(new Date() - startTime);
+      &lt;/script&gt;
+    &lt;/p&gt;
+  &lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+<p>When I include the CSS first, the page takes 1.5 seconds to render:</p>
+<p><img src="https://i.sstatic.net/ZDgrs.png" alt="CSS first" /></p>
+<p>When I include the JavaScript first, the page takes 1.4 seconds to render:</p>
+<p><img src="https://i.sstatic.net/5o5SG.png" alt="JavaScript first" /></p>
+<p>I get similar results in Chrome, Firefox and Internet Explorer. In <a href="https://en.wikipedia.org/wiki/Opera_%28web_browser%29" rel="noreferrer">Opera</a>, however, the ordering simply does not matter.</p>
+<p>What appears to be happening is that the JavaScript interpreter refuses to start until all the CSS is downloaded. So, it seems that having JavaScript includes first is more efficient as the JavaScript thread gets more run time.</p>
+<p>Am I missing something? Is the recommendation to place CSS includes prior to JavaScript includes not correct?</p>
+<p><sub>It is clear that we could add async or use setTimeout to free up the render thread or put the JavaScript code in the footer, or use a JavaScript loader. The point here is about ordering of essential JavaScript bits and CSS bits in the head.</sub></p>
+
+<div class="ans acc"><p class="meta"><b>755 votes</b> · ✔ accepted answer · by josh3736 · 2012-02-13 · <a href="https://stackoverflow.com/a/9272730">original</a></p><p>This is a very interesting question.  I've always put my CSS <code>&lt;link href=&quot;...&quot;&gt;</code>s before my JavaScript <code>&lt;script src=&quot;...&quot;&gt;</code>s because &quot;I read one time that it's better.&quot;  So, you're right; it's high time we do some actual research!</p>
+<p>I set up my own test harness in <a href="https://en.wikipedia.org/wiki/Node.js" rel="noreferrer">Node.js</a> (code below).  Basically, I:</p>
+<ul>
+<li>Made sure there was no HTTP caching so the browser would have to do a full download each time a page is loaded.</li>
+<li>To simulate reality, I included jQuery and the <a href="http://html5boilerplate.com/" rel="noreferrer">H5BP</a> CSS (so there's a decent amount of script/CSS to parse)</li>
+<li>Set up two pages - one with CSS before script, one with CSS after script.</li>
+<li>Recorded how long it took for the external script in the <strong><code>&lt;head&gt;</code></strong> to execute</li>
+<li>Recorded how long it took for the inline script in the <strong><code>&lt;body&gt;</code></strong> to execute, which is analogous to <code>DOMReady</code>.</li>
+<li>Delayed sending CSS and/or script to the browser by 500 ms.</li>
+<li>Ran the test 20 times in the three major browsers.</li>
+</ul>
+<h1>Results</h1>
+<p>First, with the CSS file delayed by 500 ms (the unit is milliseconds):</p>
+<pre class="lang-none prettyprint-override"><code>     Browser: Chrome 18    | IE 9         | Firefox 9
+         CSS: first  last  | first  last  | first last
+=======================================================
+Header Exec |              |              |
+Average     | 583    36    | 559    42    | 565   49
+St Dev      |  15    12    |   9     7    |  13    6
+------------|--------------|--------------|------------
+Body Exec   |              |              |
+Average     | 584    521   | 559    513   | 565   519
+St Dev      |  15      9   |   9      5   |  13     7
+</code></pre>
+<p>Next, I set jQuery to delay by 500 ms instead of the CSS:</p>
+<pre class="lang-none prettyprint-override"><code>     Browser: Chrome 18    | IE 9         | Firefox 9
+         CSS: first  last  | first  last  | first last
+=======================================================
+Header Exec |              |              |
+Average     | 597    556   | 562    559   | 564   564
+St Dev      |  14     12   |  11      7   |   8     8
+------------|--------------|--------------|------------
+Body Exec   |              |              |
+Average     | 598    557   | 563    560   | 564   565
+St Dev      |  14     12   |  10      7   |   8     8
+</code></pre>
+<p>Finally, I set <strong>both</strong> jQuery and the CSS to delay by 500 ms:</p>
+<pre class="lang-none prettyprint-override"><code>     Browser: Chrome 18    | IE 9         | Firefox 9
+         CSS: first  last  | first  last  | first last
+=======================================================
+Header Exec |              |              |
+Average     | 620    560   | 577    577   | 571   567
+St Dev      |  16     11   |  19      9   |   9    10
+------------|--------------|--------------|------------
+Body Exec   |              |              |
+Average     | 623    561   | 578    580   | 571   568
+St Dev      |  18     11   |  19      9   |   9    10
+</code></pre>
+<h1>Conclusions</h1>
+<p>First, it's important to note that I'm operating under the assumption that you have scripts located in the <code>&lt;head&gt;</code> of your document (as opposed to the end of the <code>&lt;body&gt;</code>).  There are various arguments regarding why you might link to your scripts in the <code>&lt;head&gt;</code> versus the end of the document, but that's outside the scope of this answer.  This is strictly about whether <code>&lt;script&gt;</code>s should go before <code>&lt;link&gt;</code>s in the <code>&lt;head&gt;</code>.</p>
+<p><strong>In modern DESKTOP browsers,</strong> it looks like linking to CSS first <strong>never</strong> provides a performance gain.  Putting CSS after script gets you a trivial amount of gain when both CSS and script are delayed, but gives you large gains when CSS is delayed.  (Shown by the <code>last</code> columns in the first set of results.)</p>
+<p>Given that linking to CSS last does not seem to hurt performance but <em>can</em> provide gains under certain circumstances, <strong>you should link to external style sheets <em>after</em> you link to external scripts <em>only on desktop browsers</em></strong> if the performance of old browsers is not a concern.  <strong>Read on for the mobile situation.</strong></p>
+<h1>Why?</h1>
+<p>Historically, when a browser encountered a <code>&lt;script&gt;</code> tag pointing to an external resource, the browser would <strong>stop</strong> parsing the HTML, retrieve the script, execute it, then continue parsing the HTML.  In contrast, if the browser encountered a <code>&lt;link&gt;</code> for an external style sheet, it would <em>continue</em> parsing the HTML while it fetched the CSS file (in parallel).</p>
+<p>Hence, the widely-repeated advice to put style sheets first – they would download first, and the first script to download could be loaded in parallel.</p>
+<p>However, modern browsers (including all of the browsers I tested with above) have implemented <a href="https://www.google.com/search?q=speculative+parsing" rel="noreferrer"><em>speculative parsing</em></a>, where the browser &quot;looks ahead&quot; in the HTML and begins downloading resources <em>before</em> scripts download and execute.</p>
+<p>In old browsers without speculative parsing, putting scripts first will affect performance since they will not download in parallel.</p>
+<h2>Browser Support</h2>
+<p>Speculative parsing was first implemented in: (along with the percentage of worldwide desktop browser users using this version or greater as of Jan 2012)</p>
+<ul>
+<li>Chrome 1 (<a href="https://en.wikipedia.org/wiki/WebKit" rel="noreferrer">WebKit</a> 525) (100%)</li>
+<li><a href="https://en.wikipedia.org/wiki/Internet_Explorer_8" rel="noreferrer">Internet Explorer 8</a> (75%)</li>
+<li>Firefox 3.5 (96%)</li>
+<li><a href="https://en.wikipedia.org/wiki/Safari_%28web_browser%29" rel="noreferrer">Safari</a> 4 (99%)</li>
+<li><a href="https://en.wikipedia.org/wiki/Opera_%28web_browser%29" rel="noreferrer">Opera</a> 11.60 (85%)</li>
+</ul>
+<p>In total, roughly 85% of desktop browsers in use today support speculative loading.  Putting scripts before CSS will have a performance penalty on 15% of users <em>globally</em>; your mileage may vary based on your site's specific audience.  (And remember that number is shrinking.)</p>
+<p>On mobile browsers, it's a little harder to get definitive numbers simply due to how heterogeneous the mobile browser and OS landscape is.  Since speculative rendering was implemented in WebKit 525 (released Mar 2008), and just about every worthwhile mobile browser is based on WebKit, we can conclude that &quot;most&quot; mobile browsers <em>should</em> support it.  According to <a href="http://www.quirksmode.org/webkit.html" rel="noreferrer">quirksmode</a>, iOS 2.2/Android 1.0 use WebKit 525.  I have no idea what Windows Phone looks like.</p>
+<p><strong>However,</strong> I ran the test on my Android 4 device, and while I saw numbers similar to the desktop results, I hooked it up to the fantastic new <a href="http://code.google.com/chrome/mobile/docs/debugging.html" rel="noreferrer">remote debugger</a> in Chrome for Android, and <em>Network</em> tab showed that the browser was actually waiting to download the CSS until the JavaScript code completely loaded – in other words, <strong>even the newest version of WebKit for Android does not appear to support speculative parsing.</strong>  I suspect it might be turned off due to the CPU, memory, and/or network constraints inherent to mobile devices.</p>
+<h1>Code</h1>
+<p>Forgive the sloppiness – this was Q&amp;D.</p>
+<h3>File <em>app.js</em></h3>
+<pre><code>var express = require('express')
+, app = express.createServer()
+, fs = require('fs');
+
+app.listen(90);
+
+var file={};
+fs.readdirSync('.').forEach(function(f) {
+    console.log(f)
+    file[f] = fs.readFileSync(f);
+    if (f != 'jquery.js' &amp;&amp; f != 'style.css') app.get('/' + f, function(req,res) {
+        res.contentType(f);
+        res.send(file[f]);
+    });
+});
+
+
+app.get('/jquery.js', function(req,res) {
+    setTimeout(function() {
+        res.contentType('text/javascript');
+        res.send(file['jquery.js']);
+    }, 500);
+});
+
+app.get('/style.css', function(req,res) {
+    setTimeout(function() {
+        res.contentType('text/css');
+        res.send(file['style.css']);
+    }, 500);
+});
+
+
+var headresults={
+    css: [],
+    js: []
+}, bodyresults={
+    css: [],
+    js: []
+}
+app.post('/result/:type/:time/:exec', function(req,res) {
+    headresults[req.params.type].push(parseInt(req.params.time, 10));
+    bodyresults[req.params.type].push(parseInt(req.params.exec, 10));
+    res.end();
+});
+
+app.get('/result/:type', function(req,res) {
+    var o = '';
+    headresults[req.params.type].forEach(function(i) {
+        o+='\n' + i;
+    });
+    o+='\n';
+    bodyresults[req.params.type].forEach(function(i) {
+        o+='\n' + i;
+    });
+    res.send(o);
+});
+</code></pre>
+<h3>File <em>css.html</em></h3>
+<pre><code>&lt;!DOCTYPE html&gt;
+&lt;html&gt;
+    &lt;head&gt;
+        &lt;title&gt;CSS first&lt;/title&gt;
+        &lt;script&gt;var start = Date.now();&lt;/script&gt;
+        &lt;link rel=&quot;stylesheet&quot; href=&quot;style.css&quot;&gt;
+        &lt;script src=&quot;jquery.js&quot;&gt;&lt;/script&gt;
+        &lt;script src=&quot;test.js&quot;&gt;&lt;/script&gt;
+    &lt;/head&gt;
+    &lt;body&gt;
+        &lt;script&gt;document.write(jsload - start);bodyexec=Date.now()&lt;/script&gt;
+    &lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+<h3>File <em>js.html</em></h3>
+<pre><code>&lt;!DOCTYPE html&gt;
+&lt;html&gt;
+    &lt;head&gt;
+        &lt;title&gt;CSS first&lt;/title&gt;
+        &lt;script&gt;var start = Date.now();&lt;/script&gt;
+        &lt;script src=&quot;jquery.js&quot;&gt;&lt;/script&gt;
+        &lt;script src=&quot;test.js&quot;&gt;&lt;/script&gt;
+        &lt;link rel=&quot;stylesheet&quot; href=&quot;style.css&quot;&gt;
+    &lt;/head&gt;
+    &lt;body&gt;
+        &lt;script&gt;document.write(jsload - start);bodyexec=Date.now()&lt;/script&gt;
+    &lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+<h3>File <em>test.js</em></h3>
+<pre><code>var jsload = Date.now();
+
+
+$(function() {
+    $.post('/result' + location.pathname.replace('.html','') + '/' + (jsload - start) + '/' + (bodyexec - start));
+});
+</code></pre>
+<p><a href="https://en.wikipedia.org/wiki/JQuery" rel="noreferrer">jQuery</a> was <a href="http://code.jquery.com/jquery-1.7.1.min.js" rel="noreferrer">jquery-1.7.1.min.js</a></p>
+</div>
+<div class="ans"><p class="meta"><b>312 votes</b> · by Steve Souders · 2012-02-13 · <a href="https://stackoverflow.com/a/9272629">original</a></p><p>There are two main reasons to put CSS before JavaScript.</p>
+
+<ol>
+<li><p>Old browsers (Internet&nbsp;Explorer 6-7, Firefox 2, etc.) would block all subsequent downloads when they started downloading a script. So if you have <code>a.js</code> followed by <code>b.css</code> they get downloaded sequentially: first a then b. If you have <code>b.css</code> followed by <code>a.js</code> they get downloaded in parallel so the page loads more quickly.</p></li>
+<li><p>Nothing is rendered until all stylesheets are downloaded - this is true in all browsers. Scripts are different - they block rendering of all DOM elements that are <em>below the script tag</em> in the page. If you put your scripts in the HEAD then it means the entire page is blocked from rendering until all stylesheets and all scripts are downloaded. While it makes sense to block all rendering for stylesheets (so you get the correct styling the first time and avoid the flash of unstyled content FOUC), it doesn't make sense to block rendering of the entire page for scripts. Often scripts don't affect any DOM elements or just a portion of DOM elements. <strong>It's best to load scripts as low in the page as possible, or even better load them asynchronously.</strong></p></li>
+</ol>
+
+<p>It's fun to create examples with <a href="http://cuzillion.com/" rel="noreferrer">Cuzillion</a>. For example, <a href="http://stevesouders.com/cuzillion/?c0=hj1hfff2_0_f" rel="noreferrer">this page</a> has a script in the HEAD so the entire page is blank until it's done downloading. However, if we move the script to the end of the BODY block the page header renders since those DOM elements occur above the SCRIPT tag, as you can see on <a href="http://stevesouders.com/cuzillion/?c0=bj1hfff2_0_f" rel="noreferrer">this page</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>48 votes</b> · by defau1t · 2012-02-13 · <a href="https://stackoverflow.com/a/9273445">original</a></p><p>I would not emphasize too much on the results that you have got. I believe that it is subjective, but I have a reason to explain you that it is better to put in CSS before JavaScript.</p>
+<p>During the loading of your website, there are two scenarios that you would see:</p>
+<p><em><strong>Case 1</strong></em>:    white screen → unstyled website → styled website → interaction → styled and interactive website</p>
+<p><em><strong>Case 2</strong></em>:    white screen → unstyled website → interaction → styled website → styled and interactive website</p>
+<p>I honestly can't imagine anyone choosing Case 2. This would mean that visitors using slow Internet connections will be faced with an unstyled website, that allows them to interact with it using JavaScript (since that is already loaded). Furthermore, the amount of time spend looking at an unstyled website would be maximized this way. Why would anyone want that?</p>
+<p>It also works better, as <a href="http://api.jquery.com/ready/" rel="nofollow noreferrer">jQuery states</a>:</p>
+<blockquote>
+<p>&quot;When using scripts that rely on the value of CSS style properties,
+it's important to reference external stylesheets or embed style
+elements before referencing the scripts&quot;.</p>
+</blockquote>
+<p>When the files are loaded in the wrong order (first JavaScript, then CSS), any JavaScript code relying on properties set in CSS files (for example, the width or height of a <em>div</em>) won't be loaded correctly. It seems that with the wrong loading order, the correct properties are 'sometimes' known to JavaScript (perhaps this is caused by a race condition?). This effect seems bigger or smaller depending on the browser used.</p>
+</div>
+<div class="ans"><p class="meta"><b>30 votes</b> · by skippr · 2012-02-13 · <a href="https://stackoverflow.com/a/9271660">original</a></p><p>Were your tests performed on your personal computer, or on a web server? It is a blank page, or is it a complex online system with images, databases, etc.? Are your scripts performing a simple hover event action, or are they a core component to how your website renders and interacts with the user? There are several things to consider here, and the relevance of these recommendations almost always become rules when you venture into high-caliber web development.</p>
+
+<p><strong>The purpose of the "put stylesheets at the top and scripts at the bottom" rule is that, in general, it's the best way to achieve optimal <em>progressive rendering</em>,</strong> which is critical to the user experience.</p>
+
+<p>All else aside: assuming your test is valid, and you really are producing results contrary to the popular rules, it'd come as no surprise, really. Every website (and everything it takes to make the whole thing appear on a user's screen) is different and the Internet is constantly evolving. </p>
+</div>
+<div class="ans"><p class="meta"><b>24 votes</b> · by hugomg · 2012-02-14 · <a href="https://stackoverflow.com/a/9277745">original</a></p><p>I include CSS files before JavaScript for a different reason.</p>
+<p>If my JavaScript code needs to do dynamic sizing of some page element (for those corner cases where CSS is really a main in the back) then loading the CSS after the JS is russing can lead to race conditions, where the element is resized before CSS styles are applied and thus looks weird when the styles finally kick in. If I load the CSS beforehand I can guarantee that things run in the intended order and that the final layout is what I want it to be.</p>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by Salman Arshad · 2012-04-27 · <a href="https://stackoverflow.com/a/10350462">original</a></p><p><strong>Updated 2017-12-16</strong></p>
+<p>I was not sure about the tests in OP. I decided to experiment a little and ended up busting some of the myths.</p>
+<blockquote>
+<p>Synchronous <code>&lt;script src...&gt;</code> will block downloading of the resources
+below it until it is downloaded and executed</p>
+</blockquote>
+<p><strong>This is no longer true</strong>. Have a look at the waterfall generated by Chrome 63:</p>
+<pre class="lang-html prettyprint-override"><code>&lt;head&gt;
+    &lt;script src=&quot;//alias-0.redacted.com/payload.php?type=js&amp;amp;delay=333&amp;amp;rand=1&quot;&gt;&lt;/script&gt;
+    &lt;script src=&quot;//alias-1.redacted.com/payload.php?type=js&amp;amp;delay=333&amp;amp;rand=2&quot;&gt;&lt;/script&gt;
+    &lt;script src=&quot;//alias-2.redacted.com/payload.php?type=js&amp;amp;delay=333&amp;amp;rand=3&quot;&gt;&lt;/script&gt;
+&lt;/head&gt;
+</code></pre>
+<p><a href="https://i.sstatic.net/tfqPO.png" rel="nofollow noreferrer"><img src="https://i.sstatic.net/tfqPO.png" alt="Chrome net inspector -&gt; waterfall" /></a></p>
+<blockquote>
+<p><code>&lt;link rel=stylesheet&gt;</code> will not block download and execution of
+scripts below it</p>
+</blockquote>
+<p><strong>This is incorrect</strong>. The style sheet will not block download but it <em>will</em> block execution of the script (<a href="https://javascript.info/onload-ondomcontentloaded#domcontentloaded" rel="nofollow noreferrer">little explanation here</a>). Have a look at performance chart generated by Chrome 63:</p>
+<pre class="lang-html prettyprint-override"><code>&lt;link href=&quot;//alias-0.redacted.com/payload.php?type=css&amp;amp;delay=666&quot; rel=&quot;stylesheet&quot;&gt;
+&lt;script src=&quot;//alias-1.redacted.com/payload.php?type=js&amp;amp;delay=333&amp;amp;block=1000&quot;&gt;&lt;/script&gt;
+</code></pre>
+<p><a href="https://i.sstatic.net/wWLJH.png" rel="nofollow noreferrer"><img src="https://i.sstatic.net/wWLJH.png" alt="Chrome dev tools -&gt; performance" /></a></p>
+<hr />
+<p>Keeping the above in mind, the results in OP can be explained as follows:</p>
+<p>CSS First:</p>
+<pre class="lang-none prettyprint-override"><code>CSS Download  500 ms:&lt;------------------------------------------------&gt;
+JS Download   400 ms:&lt;--------------------------------------&gt;
+JS Execution 1000 ms:                                                  &lt;--------------------------------------------------------------------------------------------------&gt;
+DOM Ready   @1500 ms:                                                                                                                                                      ◆
+</code></pre>
+<p>JavaScript First:</p>
+<pre class="lang-none prettyprint-override"><code>JS Download   400 ms:&lt;--------------------------------------&gt;
+CSS Download  500 ms:&lt;------------------------------------------------&gt;
+JS Execution 1000 ms:                                        &lt;--------------------------------------------------------------------------------------------------&gt;
+DOM Ready   @1400 ms:                                                                                                                                            ◆
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 14 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,136 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Node.js create folder or use existing</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Node.js create folder or use existing</h1>
+<p class="meta"><b>237 votes</b> · asked 2012-12-03 by Joseph · <span class="tag">javascript</span><span class="tag">node.js</span> · <a href="https://stackoverflow.com/questions/13696148/node-js-create-folder-or-use-existing">original on Stack Overflow</a></p>
+<p>I already have read the documentation of Node.js and, unless if I missed something, it does not tell what the parameters contain in certain operations, in particular <a href="http://nodejs.org/api/fs.html#fs_fs_mkdir_path_mode_callback" rel="noreferrer"><code>fs.mkdir()</code></a>. As you can see in the documentation, it's not very much.</p>
+
+<p>Currently, I have this code, which tries to create a folder or use an existing one instead:</p>
+
+<pre><code>fs.mkdir(path,function(e){
+    if(!e || (e &amp;&amp; e.code === 'EEXIST')){
+        //do something with contents
+    } else {
+        //debug
+        console.log(e);
+    }
+});
+</code></pre>
+
+<p>But I wonder is this the right way to do it? Is checking for the code <code>EEXIST</code> the right way to know that the folder already exists? I know I can do <code>fs.stat()</code> before making the directory, but that would already be two hits to the filesystem.</p>
+
+<p>Secondly, is there a complete or at least a more detailed documentation of Node.js that contains details as to what error objects contain, what parameters signify etc.</p>
+
+<div class="ans acc"><p class="meta"><b>244 votes</b> · ✔ accepted answer · by Teemu Ikonen · 2012-12-03 · <a href="https://stackoverflow.com/a/13696975">original</a></p><p>Good way to do this is to use <a href="https://github.com/substack/node-mkdirp">mkdirp</a> module.</p>
+
+<pre><code>$ npm install mkdirp
+</code></pre>
+
+<p>Use it to run function that requires the directory. Callback is called after path is created or if path did already exists. Error <code>err</code> is set if mkdirp failed to create directory path.</p>
+
+<pre><code>var mkdirp = require('mkdirp');
+mkdirp('/tmp/some/path/foo', function(err) { 
+
+    // path exists unless there was an error
+
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>284 votes</b> · by Christophe Marois · 2014-06-19 · <a href="https://stackoverflow.com/a/24311711">original</a></p><p><strong>Edit:</strong> <em>Because this answer is very popular, I have updated it to reflect up-to-date practices.</em></p>
+
+<h3>Node >=10</h3>
+
+<p>The new <code>{ recursive: true }</code> option of Node's <code>fs</code> now allows this natively. This option mimics the behaviour of UNIX's <code>mkdir -p</code>. It will recursively make sure every part of the path exist, and will not throw an error if any of them do.</p>
+
+<p>(Note: it might still throw errors such as <code>EPERM</code> or <code>EACCESS</code>, so better still wrap it in a <code>try {} catch (e) {}</code> if your implementation is susceptible to it.)</p>
+
+<p>Synchronous version.</p>
+
+<pre class="lang-js prettyprint-override"><code>fs.mkdirSync(dirpath, { recursive: true })
+</code></pre>
+
+<p>Async version</p>
+
+<pre class="lang-js prettyprint-override"><code>await fs.promises.mkdir(dirpath, { recursive: true })
+</code></pre>
+
+<h3>Older Node versions</h3>
+
+<p>Using a <code>try {} catch (err) {}</code>, you can achieve this very gracefully without encountering a race condition.</p>
+
+<p>In order to prevent dead time between checking for existence and creating the directory, we simply try to create it straight up, and disregard the error if it is <code>EEXIST</code> (directory already exists).</p>
+
+<p>If the error is not <code>EEXIST</code>, however, we ought to throw an error, because we could be dealing with something like an <code>EPERM</code> or <code>EACCES</code></p>
+
+<pre class="lang-js prettyprint-override"><code>function ensureDirSync (dirpath) {
+  try {
+    return fs.mkdirSync(dirpath)
+  } catch (err) {
+    if (err.code !== 'EEXIST') throw err
+  }
+}
+</code></pre>
+
+<p>For <code>mkdir -p</code>-like recursive behaviour, e.g. <code>./a/b/c</code>, you'd have to call it on every part of the dirpath, e.g. <code>./a</code>, <code>./a/b</code>, <code>.a/b/c</code></p>
+</div>
+<div class="ans"><p class="meta"><b>76 votes</b> · by marekventur · 2015-10-21 · <a href="https://stackoverflow.com/a/33259007">original</a></p><p>If you want a quick-and-dirty one liner, use this:</p>
+
+<pre><code>fs.existsSync("directory") || fs.mkdirSync("directory");
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>27 votes</b> · by JohnnyHK · 2012-12-03 · <a href="https://stackoverflow.com/a/13696839">original</a></p><p>The node.js docs for <code>fs.mkdir</code> basically defer to the Linux man page for <a href="http://linux.die.net/man/2/mkdir" rel="noreferrer"><code>mkdir(2)</code></a>.  That indicates that <code>EEXIST</code> will also be indicated if the path exists but isn't a directory which creates an awkward corner case if you go this route.</p>
+
+<p>You may be better off calling <a href="http://nodejs.org/api/fs.html#fs_fs_stat_path_callback" rel="noreferrer"><code>fs.stat</code></a> which will tell you whether the path exists and if it's a directory in a single call.  For (what I'm assuming is) the normal case where the directory already exists, it's only a single filesystem hit.</p>
+
+<p>These <code>fs</code> module methods are thin wrappers around the native C APIs so you've got to check the man pages referenced in the node.js docs for the details.</p>
+</div>
+<div class="ans"><p class="meta"><b>26 votes</b> · by Raugaral · 2014-03-02 · <a href="https://stackoverflow.com/a/22129318">original</a></p><p>You can use this:</p>
+
+<pre><code>if(!fs.existsSync("directory")){
+    fs.mkdirSync("directory", 0766, function(err){
+        if(err){
+            console.log(err);
+            // echo the result back
+            response.send("ERROR! Can't make the directory! \n");
+        }
+    });
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by Liberateur · 2017-07-07 · <a href="https://stackoverflow.com/a/44974886">original</a></p><p>I propose a solution without modules (accumulate modules is never recommended for maintainability especially for small functions that can be written in a few lines...) :</p>
+
+<p><strong>LAST UPDATE :</strong></p>
+
+<p>In v10.12.0, NodeJS impletement recursive options :</p>
+
+<pre><code>// Create recursive folder
+fs.mkdir('my/new/folder/create', { recursive: true }, (err) =&gt; { if (err) throw err; });
+</code></pre>
+
+<p><strong>UPDATE :</strong></p>
+
+<pre><code>// Get modules node
+const fs   = require('fs');
+const path = require('path');
+
+// Create 
+function mkdirpath(dirPath)
+{
+    if(!fs.accessSync(dirPath, fs.constants.R_OK | fs.constants.W_OK))
+    {
+        try
+        {
+            fs.mkdirSync(dirPath);
+        }
+        catch(e)
+        {
+            mkdirpath(path.dirname(dirPath));
+            mkdirpath(dirPath);
+        }
+    }
+}
+
+// Create folder path
+mkdirpath('my/new/folder/create');
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 15 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

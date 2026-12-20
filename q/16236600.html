@@ -1,0 +1,153 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>d3.js force layout auto zoom/scale after loading</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>d3.js force layout auto zoom/scale after loading</h1>
+<p class="meta"><b>24 votes</b> · asked 2013-04-26 by DaFrenk · <span class="tag">javascript</span><span class="tag">d3.js</span><span class="tag">force-layout</span> · <a href="https://stackoverflow.com/questions/16236600/d3-js-force-layout-auto-zoom-scale-after-loading">original on Stack Overflow</a></p>
+<p>I'm using <a href="http://flowingdata.com/2012/08/02/how-to-make-an-interactive-network-visualization/" rel="nofollow noreferrer">this nice force layout</a> from Flowingdata.com to create a network diagram.</p>
+<p><img src="https://i.sstatic.net/5jiXv.png" alt="enter image description here" /></p>
+<p><img src="https://i.sstatic.net/Ed8Bi.png" alt="enter image description here" /></p>
+<p><img src="https://i.sstatic.net/qupSX.png" alt="enter image description here" /></p>
+<p>My diagram currently shows between 5 and 750 nodes with their relations. It works great with some custom changes to fit my needs. However one thing I can't get to work. I have a <code>viewBox</code> with <code>preserveAspectRatio</code> to auto-fit the container it is in. But depending on the number of nodes there are always some nodes around the edges (mainly top and bottom) that get cut off. And if there are very few nodes, it shows them in the middle with huge empty space around it (it's a big container it's in).</p>
+<p>Is there any way to auto-zoom or scale the layout to auto-fit? So that a big layout gets somewhat zoomed out and a small layout zoomed in. I have a zoom event setup so scrolling and panning work like a charm. But can it automatically do that to fit the contents?</p>
+<p>The d3.js startup code:</p>
+<pre><code>vis = d3.select(selection)
+  .append(&quot;svg&quot;)
+  .attr(&quot;viewBox&quot;, &quot;0 0 &quot; + width + &quot; &quot; + height )
+  .attr(&quot;preserveAspectRatio&quot;, &quot;xMidYMid meet&quot;)
+  .attr(&quot;pointer-events&quot;, &quot;all&quot;)
+  .call(d3.behavior.zoom().scaleExtent([.1, 3])
+    .on(&quot;zoom&quot;, redraw)).append('g');
+</code></pre>
+
+<div class="ans"><p class="meta"><b>29 votes</b> · by TWiStErRob · 2015-07-05 · <a href="https://stackoverflow.com/a/31236280">original</a></p><p>All the other answers to date require access to data, and iterates through it so the complexity is at least <code>O(nodes)</code>. I kept looking and found a way that is solely based on already rendered visual size, <code>getBBox()</code> which is hopefully <code>O(1)</code>. It doesn't matter what's in it or how it's laid out, just its size and the parent container's size. I managed to whip up this based on <a href="http://bl.ocks.org/mbostock/9656675" rel="nofollow noreferrer">http://bl.ocks.org/mbostock/9656675</a>:</p>
+<pre><code>var root = // any svg.select(...) that has a single node like a container group by #id
+
+function lapsedZoomFit(ticks, transitionDuration) {
+    for (var i = ticks || 100; i &gt; 0; --i) force.tick();
+    force.stop();
+    zoomFit(transitionDuration);
+}
+
+function zoomFit(transitionDuration) {
+    var bounds = root.node().getBBox();
+    var parent = root.node().parentElement;
+    var fullWidth  = parent.clientWidth  || parent.parentNode.clientWidth,
+        fullHeight = parent.clientHeight || parent.parentNode.clientHeight;
+    var width  = bounds.width,
+        height = bounds.height;
+    var midX = bounds.x + width / 2,
+        midY = bounds.y + height / 2;
+    if (width == 0 || height == 0) return; // nothing to fit
+    var scale = 0.85 / Math.max(width / fullWidth, height / fullHeight);
+    var translate = [
+        fullWidth  / 2 - scale * midX,
+        fullHeight / 2 - scale * midY
+    ];
+
+    console.trace(&quot;zoomFit&quot;, translate, scale);
+
+    root
+        .transition()
+        .duration(transitionDuration || 0) // milliseconds
+        .call(zoom.translate(translate).scale(scale).event);
+}
+</code></pre>
+<p>EDIT: The above works in D3 v3. Zoom is changed in D3 v4 and v5, so you have to make some minor changes to the last portion (the code below <code>console.trace</code>):</p>
+<pre><code>var transform = d3.zoomIdentity
+  .translate(translate[0], translate[1])
+  .scale(scale);
+
+root
+  .transition()
+  .duration(transitionDuration || 0) // milliseconds
+  .call(zoom.transform, transform);
+</code></pre>
+<p><em>WARNING</em> (untested, but beware): According to <a href="https://stackoverflow.com/users/7920161/ngo-quang-duong">Ngo Quang Duong</a> in comments, if your SVG <code>viewBox</code> is not <code>0 0 width height</code> format, you might need to adjust some variables, but even this might not be sufficient:</p>
+<pre><code>var fullWidth  = parent.viewBox.baseVal.width ;
+var fullHeight = parent.viewBox.baseVal.height;
+var translate = [
+    parent.viewBox.baseVal.x + fullWidth  / 2 - scale * midX,
+    parent.viewBox.baseVal.y + fullHeight / 2 - scale * midY
+];
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Chris Fremgen · 2022-07-01 · <a href="https://stackoverflow.com/a/72831799">original</a></p><p>Accepted answer adapted for D3 v7:</p>
+<pre><code> zoomToFit() {
+    var bounds = this.svgInner.node().getBBox();
+    var parent = this.svgInner.node().parentElement;
+    var fullWidth = parent.clientWidth,
+      fullHeight = parent.clientHeight;
+    var width = bounds.width,
+      height = bounds.height;
+    var midX = bounds.x + width / 2,
+      midY = bounds.y + height / 2;
+    if (width == 0 || height == 0) return; // nothing to fit
+    var scale = (.9) / Math.max(width / fullWidth, height / fullHeight);
+    var translate = [fullWidth / 2 - scale * midX, fullHeight / 2 - scale * midY];
+
+    var transform: any = zoomIdentity
+      .translate(translate[0], translate[1])
+      .scale(scale);
+
+    this.svgInner.attr(&quot;transform&quot;, transform);
+  }
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Evgeniy Tkachenko · 2015-01-05 · <a href="https://stackoverflow.com/a/27778959">original</a></p><p>Your code should be similar to this</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>vis = d3.select(selection)
+  .append("svg")
+  .attr("viewBox", "0 0 " + width + " " + height)
+  .attr("preserveAspectRatio", "xMidYMid meet")
+  .attr("pointer-events", "all")
+  .call(zoomListener)
+  .on("zoom", redraw);
+
+var mainGroup = vis.append('g');
+
+function zoom() {
+  mainGroup.attr("transform", "translate(" + d3.event.translate + ")scale(" + d3.event.scale + ")");
+}
+
+var zoomListener = d3.behavior.zoom().on("zoom", zoom);
+
+var xArray = YOUR_NODES.map(function(d) { //YOUR_NODES is something like json.nodes after forse.end()
+  return d.x
+});
+
+var minX = d3.min(xArray);
+var maxX = d3.max(xArray);
+
+var scaleMin = Math.abs(width / (maxX - minX));
+var startX = (minX) / scaleMin;
+var startY = 50 / scaleMin;
+
+// Same as in the zoom function
+mainGroup.attr("transform", "translate(" + [startX, startY] + ")scale(" + scaleMin + ")");
+
+// Initialization start param of zoomListener
+zoomListener.translate([startX, startY]);
+zoomListener.scale(scaleMin);
+zoomListener.scaleExtent([scaleMin, 1])
+vis.call(zoomListener);</code></pre>
+</div>
+</div>
+</p>
+<p>This code work only for xAxis. Because &quot;global circle&quot; SVG RX === RY. If it was not for you then you can add the same logic for yAxis <code> var startY</code>. Also, you need to adjust the initial coordinates considering <code>cr</code> of circle nodes.</p>
+</div>
+<div class="ans"><p class="meta"><b>-1 votes</b> · by Marjancek · 2013-04-26 · <a href="https://stackoverflow.com/a/16237790">original</a></p><p>You can iterate over the nodes; get the max and min x and y values for all nodes, and calculate the needed zoom and translation to cover all your viz within the SVG size.</p>
+
+<p>I have a piece of code that centres the graph to a given node; this might help you get an idea. </p>
+
+<pre><code>zs = zoom.scale()
+zt = zoom.translate();
+dx = (w/2.0/zs) - d.x;
+dy = (h/2.0/zs) - d.y;
+zoom.translate([dx, dy]);
+zoom.scale(zs);
+</code></pre>
+
+<p>Where w, h are the width and hieight of my SVG canvas, and d the node I want to centre to.</p>
+
+<p>Instead of centring at d.x,d.y, you should calculate the average x and y. And calculate your zoom-scale that will make the width (and height) of your graph to fit in your SVG's width(and size) Pick the bigger zoom of the two.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

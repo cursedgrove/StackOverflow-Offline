@@ -1,0 +1,226 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ExtJS Infinite Scroll Grid with remote Filters and Sort</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>ExtJS Infinite Scroll Grid with remote Filters and Sort</h1>
+<p class="meta"><b>17 votes</b> · asked 2012-02-05 by egerardus · <span class="tag">javascript</span><span class="tag">extjs</span><span class="tag">extjs4</span><span class="tag">filtering</span><span class="tag">dom-events</span> · <a href="https://stackoverflow.com/questions/9156541/extjs-infinite-scroll-grid-with-remote-filters-and-sort">original on Stack Overflow</a></p>
+<p>In ExtJS 4.1 beta 2 I managed to implement an infinite scroll grid with a remote store. I basically took an existing (fully operational) paging grid (with remote store, filtering and sorting) and then put in the appropriate configs for infinite scrolling:</p>
+
+<pre><code>// Use a PagingGridScroller (this is interchangeable with a PagingToolbar)
+verticalScrollerType: 'paginggridscroller',
+// do not reset the scrollbar when the view refreshs
+invalidateScrollerOnRefresh: false,
+// infinite scrolling does not support selection
+disableSelection: true,   
+</code></pre>
+
+<p>It doesn't say this anywhere in the <a href="http://docs.sencha.com/ext-js/4-0/#!/api/Ext.grid.Panel">docs</a>(see Infinite Scrolling section), but you need to set your store to have <code>buffered: true</code> config. And you can't load with <code>store.load()</code> it needs to be done like this:</p>
+
+<pre><code>store.prefetch({
+    start: 0,
+    limit: 200,
+    callback: function() {
+        store.guaranteeRange(0, 99);
+    }
+});   
+</code></pre>
+
+<p>With all that, everything works great if I scroll slowly and thus allow the data to prefetch, don't use any filters and don't use any sorting.</p>
+
+<p>However, if I scroll fast or try to make the infinite scroll grid reload with a filter active or while sorting it all breaks apart. Error is <code>options is undefined</code>.</p>
+
+<p>I've spent a couple of hours doing some tracing in the code and googling and aside from concluding that no one has implemented an infinite scroll grid with remote filters and remote scrolling, I have found the following:</p>
+
+<p>The filtering is breaking down because of this method in <code>Ext.data.Store</code> which is called by the infinite scroller when it needs more data from the server:</p>
+
+<pre><code>mask: function() {
+    this.masked = true;   
+    this.fireEvent('beforeload');
+},
+</code></pre>
+
+<p>For some reason, this method fires the <code>beforeload</code> event <strong>without</strong> the <code>Ext.data.Operation</code> parameter which is supposed to be part of it as specified <a href="http://docs.sencha.com/ext-js/4-0/#!/api/Ext.data.AbstractStore-event-beforeload">here</a>.</p>
+
+<p>As a result, an error occurs in the <code>onbeforeload</code> handler in <code>Ext.ux.grid.FiltersFeature</code> because of course "options" is undefined:</p>
+
+<pre><code>/**
+ * @private
+ * Handler for store's beforeload event when configured for remote filtering
+ * @param {Object} store
+ * @param {Object} options
+ */
+onBeforeLoad : function (store, options) {
+
+    options.params = options.params || {};
+    this.cleanParams(options.params);
+    var params = this.buildQuery(this.getFilterData());
+    Ext.apply(options.params, params);
+
+},
+</code></pre>
+
+<p>I can cut out the call to this <code>mask</code> method from the PagingScroller code and then the scroll functionality is great. I can scroll as fast as I like and it loads the data properly. <strong>But</strong> then filters and sort does not get applied to the ajax requests.</p>
+
+<p>I haven't dived as much into the sorting aspect but I think it something similar with this <code>mask</code> method because sort is simply another element contained by the <code>operation</code> object and it causes <strong>no</strong> operation object to be passed to the ajax request.</p>
+
+<p>I'm thinking that if I could just figure out how to force the <code>mask</code> method to fire <code>beforeload</code> with the <code>operation</code> parameter (like the docs say it is supposed to) everything will be fine. Problem is, I haven't been able to figure out how to do that. Any suggestions?</p>
+
+<p>If someone would just tell me that I am wrong and people have in fact made this work, I would be inspired, but a snippet of any overrides you used to handle this problem or a link would be much appreciated.</p>
+
+<p>I've also tried downgrading to 4.0.7 and 4.0.2a and I get the same results, so it isn't just a beta problem.</p>
+
+<p><strong>Update - 7 Feb 12:</strong></p>
+
+<p>This seems like it may actually be a <code>Ext.ux.grid.FilterFeature</code> problem not an infinite scrolling problem. If I remove the FilterFeature config entirely infinite scrolling works great and does pass the sorting params to my backend when I sort by a column. I will start looking into the FilterFeature end of things.</p>
+
+<div class="ans acc"><p class="meta"><b>14 votes</b> · ✔ accepted answer · by egerardus · 2012-02-08 · <a href="https://stackoverflow.com/a/9199897">original</a></p><p><strong>SUCCESS!</strong> I have infinite scrolling working with a remote filter and remote sort (this is in 4.1 beta 2, but because I was getting the same errors in 4.02a and 4.0.7 I imagine that it would resolve those too). Basically, I just had to add a few overrides in my code.</p>
+
+<p>I haven't done testing in other browsers but I have it going in FF. Here are the overrides that I am using:</p>
+
+<pre><code>Ext.override(Ext.data.Store, {
+
+    // Handle prefetch when all the data is there and add purging
+    prefetchPage: function(page, options, forceLoad) {
+
+        var me = this,
+            pageSize = me.pageSize || 25,
+            start = (page - 1) * me.pageSize,
+            end = start + pageSize;
+
+        // A good time to remove records greater than cache
+        me.purgeRecords();
+
+        // No more data to prefetch
+        if (me.getCount() === me.getTotalCount() &amp;&amp; !forceLoad) {
+            return;
+        }
+
+        // Currently not requesting this page and range isn't already satisified
+        if (Ext.Array.indexOf(me.pagesRequested, page) === -1 &amp;&amp; !me.rangeSatisfied(start, end)) {
+            me.pagesRequested.push(page);
+
+            // Copy options into a new object so as not to mutate passed in objects
+            options = Ext.apply({
+                page     : page,
+                start    : start,
+                limit    : pageSize,
+                callback : me.onWaitForGuarantee,
+                scope    : me
+            }, options);
+            me.prefetch(options);
+        }
+    },
+
+    // Fixes too big guaranteedEnd and forces load even if all data is there
+    doSort: function() {
+        var me = this;
+        if (me.buffered) {
+            me.prefetchData.clear();
+            me.prefetchPage(1, {
+                callback: function(records, operation, success) {
+                    if (success) {
+                        guaranteeRange = records.length &lt; 100 ? records.length : 100
+                        me.guaranteedStart = 0;
+                        me.guaranteedEnd = 99; // should be more dynamic
+                        me.loadRecords(Ext.Array.slice(records, 0, guaranteeRange));
+                        me.unmask();
+                    }
+                }
+            }, true);
+            me.mask();
+        }
+    }
+});   
+
+Ext.override(Ext.ux.grid.FiltersFeature, {
+
+    onBeforeLoad: Ext.emptyFn,
+
+    // Appends the filter params, fixes too big guaranteedEnd and forces load even if all data is there
+    reload: function() {
+        var me = this,
+            grid = me.getGridPanel(),
+            filters = grid.filters.getFilterData(),
+            store = me.view.getStore(),
+            proxy = store.getProxy();
+
+        store.prefetchData.clear();
+        proxy.extraParams = this.buildQuery(filters);
+        store.prefetchPage(1, {
+            callback: function(records, operation, success) {
+                if (success) {
+                        guaranteeRange = records.length &lt; 100 ? records.length : 100;
+                        store.guaranteedStart = 0;
+                        store.guaranteedEnd = 99; // should be more dynamic
+                        store.loadRecords(Ext.Array.slice(records, 0, guaranteeRange));
+                    store.unmask();
+                }
+            } 
+        }, true);
+        store.mask();
+    }
+});
+</code></pre>
+
+<p>My store is configured like so:</p>
+
+<pre><code>// the paged store of account data
+var store = Ext.create('Ext.data.Store', {
+    model: 'Account',
+    remoteSort: true,
+    buffered: true,
+    proxy: {
+        type: 'ajax', 
+        url: '../list?name=accounts', //&lt;-- supports remote filter and remote sort
+        simpleSortMode: true,
+        reader: {
+            type: 'json',
+            root: 'rows',
+            totalProperty: 'total'
+        }
+    },
+    pageSize: 200
+});
+</code></pre>
+
+<p>The grid is:</p>
+
+<pre><code>// the infinite scroll grid with filters
+var grid = Ext.create('Ext.grid.Panel', {
+    store: store,
+    viewConfig: {
+        trackOver: false,
+        singleSelect: true,
+    },
+    features: [{
+        ftype: 'filters',
+        updateBuffer: 1000 // trigger load after a 1 second timer
+    }],
+    verticalScrollerType: 'paginggridscroller',
+    invalidateScrollerOnRefresh: false,         
+    // grid columns
+    columns: [columns...],
+});
+</code></pre>
+
+<p>Also the initial load must be done like this (not just store.load()):</p>
+
+<pre><code>store.prefetch({
+    start: 0,
+    limit: 200,
+    callback: function() {
+        store.guaranteeRange(0, 99);
+    }
+});    
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by only1kairi · 2012-02-20 · <a href="https://stackoverflow.com/a/9368496">original</a></p><p>Your answer provided the right direction, I modified your code from </p>
+
+<pre><code>store.loadRecords(Ext.Array.slice(records, 0, count));
+</code></pre>
+
+<p>to</p>
+
+<pre><code>store.loadRecords(Ext.Array.slice(records, 0, records.length));
+</code></pre>
+
+<p>This fixed an issue of your previous filter returning empty results. After I inserted this change it was working correctly.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

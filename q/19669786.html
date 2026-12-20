@@ -1,0 +1,245 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Check if element is visible in DOM</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Check if element is visible in DOM</h1>
+<p class="meta"><b>644 votes</b> · asked 2013-10-29 by Hommer Smith · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">dom</span> · <a href="https://stackoverflow.com/questions/19669786/check-if-element-is-visible-in-dom">original on Stack Overflow</a></p>
+<p>Is there any way that I can check if an element is visible in pure JS (no jQuery) ?</p>
+<p>So, given a DOM element, how can I check if it is visible or not? I tried:</p>
+<pre><code>window.getComputedStyle(my_element)['display']);
+</code></pre>
+<p>but it doesn't seem to be working.  I wonder which attributes should I check. It comes to my mind:</p>
+<pre><code>display !== 'none'
+visibility !== 'hidden'
+</code></pre>
+<p>Any others that I might be missing?</p>
+
+<div class="ans acc"><p class="meta"><b>977 votes</b> · ✔ accepted answer · by AlexZ · 2014-02-11 · <a href="https://stackoverflow.com/a/21696585">original</a></p><p>According to <a href="https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement.offsetParent" rel="noreferrer">this MDN documentation</a>, an element's <code>offsetParent</code> property will return <code>null</code> whenever it, or any of its parents, is hidden via the display style property.  Just make sure that the element isn't fixed.  A script to check this, if you have no <code>position: fixed;</code> elements on your page, might look like:</p>
+
+<pre><code>// Where el is the DOM element you'd like to test for visibility
+function isHidden(el) {
+    return (el.offsetParent === null)
+}
+</code></pre>
+
+<p>On the other hand, if you <em>do</em> have position fixed elements that might get caught in this search, you will sadly (and slowly) have to use <a href="https://developer.mozilla.org/en-US/docs/Web/API/Window.getComputedStyle" rel="noreferrer"><code>window.getComputedStyle()</code></a>.  The function in that case might be:</p>
+
+<pre><code>// Where el is the DOM element you'd like to test for visibility
+function isHidden(el) {
+    var style = window.getComputedStyle(el);
+    return (style.display === 'none')
+}
+</code></pre>
+
+<p>Option #2 is probably a little more straightforward since it accounts for more edge cases, but I bet its a good deal slower, too, so if you have to repeat this operation many times, best to probably avoid it.</p>
+</div>
+<div class="ans"><p class="meta"><b>178 votes</b> · by guy mograbi · 2015-10-31 · <a href="https://stackoverflow.com/a/33456469">original</a></p><p>All the other solutions broke for some situation for me.. </p>
+
+<p>See the winning answer breaking at: </p>
+
+<p><a href="http://plnkr.co/edit/6CSCA2fe4Gqt4jCBP2wu?p=preview">http://plnkr.co/edit/6CSCA2fe4Gqt4jCBP2wu?p=preview</a></p>
+
+<p>Eventually, I decided that the best solution was <code>$(elem).is(':visible')</code> - however, this is not pure javascript. it is jquery.. </p>
+
+<p>so I peeked at their source and found what I wanted</p>
+
+<pre><code>jQuery.expr.filters.visible = function( elem ) {
+    return !!( elem.offsetWidth || elem.offsetHeight || elem.getClientRects().length );
+};
+</code></pre>
+
+<p>This is the source: <a href="https://github.com/jquery/jquery/blob/master/src/css/hiddenVisibleSelectors.js">https://github.com/jquery/jquery/blob/master/src/css/hiddenVisibleSelectors.js</a></p>
+</div>
+<div class="ans"><p class="meta"><b>114 votes</b> · by Ohad Navon · 2017-01-17 · <a href="https://stackoverflow.com/a/41698614">original</a></p><p>If you're interested in visible by the user:</p>
+
+<pre><code>function isVisible(elem) {
+    if (!(elem instanceof Element)) throw Error('DomUtil: elem is not an element.');
+    const style = getComputedStyle(elem);
+    if (style.display === 'none') return false;
+    if (style.visibility !== 'visible') return false;
+    if (style.opacity &lt; 0.1) return false;
+    if (elem.offsetWidth + elem.offsetHeight + elem.getBoundingClientRect().height +
+        elem.getBoundingClientRect().width === 0) {
+        return false;
+    }
+    const elemCenter   = {
+        x: elem.getBoundingClientRect().left + elem.offsetWidth / 2,
+        y: elem.getBoundingClientRect().top + elem.offsetHeight / 2
+    };
+    if (elemCenter.x &lt; 0) return false;
+    if (elemCenter.x &gt; (document.documentElement.clientWidth || window.innerWidth)) return false;
+    if (elemCenter.y &lt; 0) return false;
+    if (elemCenter.y &gt; (document.documentElement.clientHeight || window.innerHeight)) return false;
+    let pointContainer = document.elementFromPoint(elemCenter.x, elemCenter.y);
+    do {
+        if (pointContainer === elem) return true;
+    } while (pointContainer = pointContainer.parentNode);
+    return false;
+}
+</code></pre>
+
+<p>Tested on (using <a href="https://mochajs.org/" rel="noreferrer">mocha</a> terminology): </p>
+
+<pre><code>describe.only('visibility', function () {
+    let div, visible, notVisible, inViewport, leftOfViewport, rightOfViewport, aboveViewport,
+        belowViewport, notDisplayed, zeroOpacity, zIndex1, zIndex2;
+    before(() =&gt; {
+        div = document.createElement('div');
+        document.querySelector('body').appendChild(div);
+        div.appendChild(visible = document.createElement('div'));
+        visible.style       = 'border: 1px solid black; margin: 5px; display: inline-block;';
+        visible.textContent = 'visible';
+        div.appendChild(inViewport = visible.cloneNode(false));
+        inViewport.textContent = 'inViewport';
+        div.appendChild(notDisplayed = visible.cloneNode(false));
+        notDisplayed.style.display = 'none';
+        notDisplayed.textContent   = 'notDisplayed';
+        div.appendChild(notVisible = visible.cloneNode(false));
+        notVisible.style.visibility = 'hidden';
+        notVisible.textContent      = 'notVisible';
+        div.appendChild(leftOfViewport = visible.cloneNode(false));
+        leftOfViewport.style.position = 'absolute';
+        leftOfViewport.style.right = '100000px';
+        leftOfViewport.textContent = 'leftOfViewport';
+        div.appendChild(rightOfViewport = leftOfViewport.cloneNode(false));
+        rightOfViewport.style.right       = '0';
+        rightOfViewport.style.left       = '100000px';
+        rightOfViewport.textContent = 'rightOfViewport';
+        div.appendChild(aboveViewport = leftOfViewport.cloneNode(false));
+        aboveViewport.style.right       = '0';
+        aboveViewport.style.bottom       = '100000px';
+        aboveViewport.textContent = 'aboveViewport';
+        div.appendChild(belowViewport = leftOfViewport.cloneNode(false));
+        belowViewport.style.right       = '0';
+        belowViewport.style.top       = '100000px';
+        belowViewport.textContent = 'belowViewport';
+        div.appendChild(zeroOpacity = visible.cloneNode(false));
+        zeroOpacity.textContent   = 'zeroOpacity';
+        zeroOpacity.style.opacity = '0';
+        div.appendChild(zIndex1 = visible.cloneNode(false));
+        zIndex1.textContent = 'zIndex1';
+        zIndex1.style.position = 'absolute';
+        zIndex1.style.left = zIndex1.style.top = zIndex1.style.width = zIndex1.style.height = '100px';
+        zIndex1.style.zIndex = '1';
+        div.appendChild(zIndex2 = zIndex1.cloneNode(false));
+        zIndex2.textContent = 'zIndex2';
+        zIndex2.style.left = zIndex2.style.top = '90px';
+        zIndex2.style.width = zIndex2.style.height = '120px';
+        zIndex2.style.backgroundColor = 'red';
+        zIndex2.style.zIndex = '2';
+    });
+    after(() =&gt; {
+        div.parentNode.removeChild(div);
+    });
+    it('isVisible = true', () =&gt; {
+        expect(isVisible(div)).to.be.true;
+        expect(isVisible(visible)).to.be.true;
+        expect(isVisible(inViewport)).to.be.true;
+        expect(isVisible(zIndex2)).to.be.true;
+    });
+    it('isVisible = false', () =&gt; {
+        expect(isVisible(notDisplayed)).to.be.false;
+        expect(isVisible(notVisible)).to.be.false;
+        expect(isVisible(document.createElement('div'))).to.be.false;
+        expect(isVisible(zIndex1)).to.be.false;
+        expect(isVisible(zeroOpacity)).to.be.false;
+        expect(isVisible(leftOfViewport)).to.be.false;
+        expect(isVisible(rightOfViewport)).to.be.false;
+        expect(isVisible(aboveViewport)).to.be.false;
+        expect(isVisible(belowViewport)).to.be.false;
+    });
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>88 votes</b> · by Mahozad · 2022-06-22 · <a href="https://stackoverflow.com/a/72717388">original</a></p><p>Modern browsers have added <a href="https://caniuse.com/mdn-api_element_checkvisibility" rel="noreferrer"><code>Element.checkVisibility()</code></a>.<br />
+It returns <code>true</code> if the element is visible, and <code>false</code> otherwise.</p>
+<p>The function checks a variety of factors that would make an element invisible, including <code>display:none</code>, <code>visibility</code>, <code>content-visibility</code>, and <code>opacity</code>:</p>
+<pre class="lang-js prettyprint-override"><code>let element = document.getElementById(&quot;myIcon&quot;);
+let isVisible = element.checkVisibility({
+    opacityProperty: true,   // Check CSS opacity property too
+    visibilityProperty: true // Check CSS visibility property too
+});
+</code></pre>
+<p><strong>Sidenote</strong>: <code>checkVisibility()</code> was previously called <code>isVisible()</code>. See <a href="https://github.com/w3c/csswg-drafts/issues/7317#issuecomment-1170204212" rel="noreferrer">this GitHub issue</a>.<br />
+See <a href="https://w3c.github.io/csswg-drafts/cssom-view-1/#dom-element-checkvisibility" rel="noreferrer"><code>checkVisibility()</code> specification draft here</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>63 votes</b> · by Yvan · 2016-08-10 · <a href="https://stackoverflow.com/a/38873788">original</a></p><p>Use <a href="https://github.com/jquery/jquery/blob/c66d4700dcf98efccb04061d575e242d28741223/src/css/hiddenVisibleSelectors.js" rel="noreferrer">the same code as jQuery</a> does:</p>
+<pre><code>jQuery.expr.pseudos.visible = function( elem ) {
+    return !!( elem.offsetWidth || elem.offsetHeight || elem.getClientRects().length );
+};
+</code></pre>
+<p>So, in a function:</p>
+<pre><code>function isVisible(e) {
+    return !!( e.offsetWidth || e.offsetHeight || e.getClientRects().length );
+}
+</code></pre>
+<p>Works like a charm in my Win/IE10, Linux/Firefox.45, Linux/Chrome.52...</p>
+<p>Many thanks to jQuery without jQuery!</p>
+</div>
+<div class="ans"><p class="meta"><b>47 votes</b> · by crisc2000 · 2019-11-28 · <a href="https://stackoverflow.com/a/59096915">original</a></p><p>The accepted answer did not work for me.</p>
+<h2>Year 2020 breakdown.</h2>
+<ol>
+<li><p>The <code>(elem.offsetParent !== null)</code> method works fine in Firefox but not in Chrome. In Chrome <code>position: fixed</code> will also make <code>offsetParent</code> return <code>null</code> even the element if visible in the page.</p>
+<p>User Phrogz conducted a large test (2,304 divs) on elements with varying properties to demonstrate the issue. <a href="https://stackoverflow.com/a/11639664/4481831">https://stackoverflow.com/a/11639664/4481831</a> . <strong>Run it with multiple browsers to see the differences.</strong></p>
+<p>Demo:
+<div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>//different results in Chrome and Firefox
+console.log(document.querySelector('#hidden1').offsetParent); //null Chrome &amp; Firefox
+console.log(document.querySelector('#fixed1').offsetParent); //null in Chrome, not null in Firefox</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>    &lt;div id="hidden1" style="display:none;"&gt;&lt;/div&gt;
+    &lt;div id="fixed1" style="position:fixed;"&gt;&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+</li>
+<li><p>The <code>(getComputedStyle(elem).display !== 'none')</code> does not work because the element can be invisible because one of the parents display property is set to none, <code>getComputedStyle</code> will not catch that.</p>
+<p>Demo:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var child1 = document.querySelector('#child1');
+console.log(getComputedStyle(child1).display);
+//child will show "block" instead of "none"</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div id="parent1" style="display:none;"&gt;
+  &lt;div id="child1" style="display:block"&gt;&lt;/div&gt;
+&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+</li>
+<li><p>The <code>(elem.clientHeight !== 0)</code>. This method is not influenced by <code>position: fixed</code> and it also check if element parents are not-visible. But it has problems with simple elements that do not have a css layout and inline elements, <a href="https://stackoverflow.com/questions/32438642/clientwidth-and-clientheight-report-zero-while-getboundingclientrect-is-correct">see more here</a></p>
+<p>Demo:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>console.log(document.querySelector('#inline1').clientHeight); //zero
+console.log(document.querySelector('#div1').clientHeight); //not zero
+console.log(document.querySelector('#span1').clientHeight); //zero</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div id="inline1" style="display:inline"&gt;test1 inline&lt;/div&gt;
+&lt;div id="div1"&gt;test2 div&lt;/div&gt;
+&lt;span id="span1"&gt;test3 span&lt;/span&gt;</code></pre>
+</div>
+</div>
+</p>
+</li>
+<li><p>The <code>(elem.getClientRects().length !== 0)</code> may seem to solve the problems of the previous 3 methods. However it has problems with elements that use CSS tricks (other then <code>display: none</code>) to hide in the page.</p>
+<p>Demo</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>console.log(document.querySelector('#notvisible1').getClientRects().length);
+console.log(document.querySelector('#notvisible1').clientHeight);
+console.log(document.querySelector('#notvisible2').getClientRects().length);
+console.log(document.querySelector('#notvisible2').clientHeight);
+console.log(document.querySelector('#notvisible3').getClientRects().length);
+console.log(document.querySelector('#notvisible3').clientHeight);</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div id="notvisible1" style="height:0; overflow:hidden; background-color:red;"&gt;not visible 1&lt;/div&gt;
+
+&lt;div id="notvisible2" style="visibility:hidden; background-color:yellow;"&gt;not visible 2&lt;/div&gt;
+
+&lt;div id="notvisible3" style="opacity:0; background-color:blue;"&gt;not visible 3&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+</li>
+</ol>
+<h2>Conclusion.</h2>
+<p>So what I have showed you is that no method is perfect. To make a proper visibility check, you must use a combination of the last 3 methods.</p>
+</div>
+<p class="meta">Showing 6 of 31 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

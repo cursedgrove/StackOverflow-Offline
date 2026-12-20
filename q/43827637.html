@@ -1,0 +1,515 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to use Ajax and JSON for making dropdown menu?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/navbars-and-menus.html">Navbars and menus</a> · <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to use Ajax and JSON for making dropdown menu?</h1>
+<p class="meta"><b>25 votes</b> · asked 2017-05-06 by Kardo · <span class="tag">javascript</span><span class="tag">php</span><span class="tag">jquery</span><span class="tag">json</span><span class="tag">ajax</span> · <a href="https://stackoverflow.com/questions/43827637/how-to-use-ajax-and-json-for-making-dropdown-menu">original on Stack Overflow</a></p>
+<p>Here is the code I used to show a category menu in <strong>OpenCart</strong> with different levels. It works, but after each click it produces more and more <code>XHR finished loading: POST</code> and <code>XHR finished loading: GET</code>s which stops the page by clicking sometimes:</p>
+
+<pre><code>&lt;script type="text/javascript"&gt;
+ _url = '';
+
+ $(document).ready(function(){                
+    $('#mnav a').on('click', function() {
+        var cat = $(this).attr('id');
+        _url = '&amp;category_id=' + cat;
+
+        $.post('index.php?route=test/category/child' + _url,
+            function(data) {
+               if(data.length&gt;10){
+                    $('#mnav #sub').remove();
+                    $(data).insertAfter($('#mnav #' + cat));
+               }
+            });
+    });
+ });
+
+$.ajaxPrefilter(function( options, original_Options, jqXHR ) {
+    options.async = true;
+});
+&lt;/script&gt;
+</code></pre>
+
+<p>HTML Codes:</p>
+
+<pre><code>&lt;div id="mnav" class="list-group"&gt;
+  &lt;?php foreach ($categories as $category) { ?&gt;
+  &lt;a id="&lt;?php echo $category['category_id']; ?&gt;" class="list-group-item active"&gt;&lt;?php echo $category['name']; ?&gt;&lt;/a&gt;
+  &lt;?php } ?&gt;
+&lt;/div&gt;
+</code></pre>
+
+<p>Controller codes:</p>
+
+<pre><code>&lt;?php
+class ControllerTestCategory extends Controller {
+    public function index() {
+        if (isset($this-&gt;request-&gt;get['path'])) {
+            $parts = explode('_', (string)$this-&gt;request-&gt;get['path']);
+        } else {
+            $parts = array();
+        }
+
+        $data['category_id'] = 0;
+        if (isset($parts[0])) {
+            $data['category_id'] = $parts[0];
+        } else {
+            $data['category_id'] = 0;
+        }
+
+        if (isset($parts[1])) {
+            $data['child_id'] = $parts[1];
+        } else {
+            $data['child_id'] = 0;
+        }
+
+        $this-&gt;load-&gt;model('catalog/cat');
+
+        $data['categories'] = array();
+
+        $categories = $this-&gt;model_catalog_cat-&gt;getCategories(0);
+
+        foreach ($categories as $category) {
+            $children_data = array();
+
+            $filter_data = array(
+                'filter_category_id'  =&gt; $category['category_id'],
+                'filter_sub_category' =&gt; true
+            );
+
+            $data['categories'][] = array(
+                'category_id' =&gt; $category['category_id'],
+                'name'        =&gt; $category['name'],
+                'children'    =&gt; $category['children'],
+                'products'    =&gt; $category['products'],
+                'href'        =&gt; $this-&gt;url-&gt;link('product/category', 'path=' . $category['category_id'])
+            );
+        }
+
+        $this-&gt;response-&gt;setOutput($this-&gt;load-&gt;view('test/category', $data));
+    }
+    public function child() {
+        if (isset($this-&gt;request-&gt;get['category_id'])) {
+            $this-&gt;load-&gt;model('catalog/cat');
+
+            $data['categories'] = array();
+
+            $categories = $this-&gt;model_catalog_cat-&gt;getCategories($this-&gt;request-&gt;get['category_id']);
+
+            $data['x'] = '&lt;div id="sub"&gt;';
+
+            foreach ($categories as $category) {
+                $data['x'] .= '&lt;li&gt;' . $category['name'] . '&lt;/li&gt;';
+            }
+            $data['x'] .= '&lt;/div&gt;';
+        } else {
+            $data['x'] = 'NA';
+        }
+        $this-&gt;response-&gt;setOutput($this-&gt;load-&gt;view('test/category', $data));
+    }
+}
+</code></pre>
+
+<p>SQL codes:</p>
+
+<pre><code>public function getCategories($parent_id = 0) {
+    $sql = "SELECT c.category_id, c.parent_id, cd.name,
+        (SELECT COUNT(DISTINCT ch.category_id) from category ch where ch.parent_id = c.category_id and cd.language_id = '" . (int)$this-&gt;config-&gt;get('config_language_id') . "') as children";
+
+    $sql .= " , (SELECT COUNT(DISTINCT p.product_id) 
+FROM product p  
+    LEFT JOIN product_description pd ON (p.product_id = pd.product_id) 
+    LEFT JOIN product_to_category p2c ON (p2c.product_id = p.product_id) 
+    LEFT JOIN category_path cp ON (cp.category_id = p2c.category_id) 
+WHERE 
+    pd.language_id = '" . (int)$this-&gt;config-&gt;get('config_language_id') . "' AND 
+    p.status = '1' AND 
+    p.date_available &lt;= NOW()) AS items";
+
+    $sql .= " FROM category c LEFT JOIN category_description cd ON (c.category_id = cd.category_id) WHERE c.parent_id = '" . (int)$parent_id . "' AND cd.language_id = '" . (int)$this-&gt;config-&gt;get('config_language_id') . "' AND c.status = '1' ORDER BY c.sort_order, LCASE(cd.name)";
+
+    $query = $this-&gt;db-&gt;query($sql);
+    return $query-&gt;rows;
+}
+</code></pre>
+
+<p>I'd highly appreciate if you kindly help me by providing all necessary JavaScript, jQuery and JSON codes because I know these subjects with little :-(</p>
+
+<div class="ans acc"><p class="meta"><b>11 votes</b> · ✔ accepted answer · by Alessandro · 2017-05-17 · <a href="https://stackoverflow.com/a/44021758">original</a></p><p>You could store the result of the post request in a javascript array, so you could reuse it, see following please:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var cachedObj = [];
+
+$(document).ready(function(){                
+  $('#mnav a').on('click', function() {
+    var cat = $(this).attr('id');
+    _url = '&amp;category_id=' + cat;
+    getData(cat, _url); //&lt;-- Get data from ajax or cache
+  });
+});
+
+//This function replaces the $.post call (just for example) 
+function dummyPost(id, url){
+  //url should be used to make the post call
+  var data = "&lt;span class='sub'&gt;Test " + id + "&lt;/span&gt;";
+  return data;
+}
+
+function getData(id, url){
+  //Try to get data from cache
+  var data;
+  if(cachedObj[url]) {
+    data = cachedObj[url];
+    console.log("Data retrived from cache");
+  }
+  else {
+    data = dummyPost(id, url);
+    cachedObj[url] = data;
+    console.log("Data retrived from post");
+  }
+  
+  $('#mnav .sub').remove();
+  //$(data).insertAfter($('#mnav #' + id));
+  $('#mnav #' + id).append($(data));
+}</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>.sub{
+  color: red;
+  font-weight: bold;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://ajax.googleapis.com/ajax/libs/jquery/2.1.1/jquery.min.js"&gt;&lt;/script&gt;
+&lt;div id="mnav" class="list-group"&gt;
+  &lt;a id="1" class="list-group-item active"&gt;One&lt;/a&gt;
+  &lt;a id="2" class="list-group-item active"&gt;Two&lt;/a&gt;
+  &lt;a id="3" class="list-group-item active"&gt;Three&lt;/a&gt;
+&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<p>I've maked the <code>dummyPost</code> function that should be modified in order to do the post request.</p>
+
+<p>You could see in my example's log, that the first time you click on a link it retrieves his submenu with a "post", the next times instead, it get data from the cached array <code>cachedObj</code>. </p>
+
+<p>I hope it helps you. Bye. </p>
+
+<p><strong>Update:</strong>
+Applied to your code should be like:</p>
+
+<pre><code>&lt;script type="text/javascript"&gt;
+
+  var cachedObj = []; //&lt;-- Add an array to cache submenus
+
+  //Add a function to retrieves data from cache or REST
+  function getData(url){
+    //Try to get data from cache
+    if(cachedObj[url]) {
+      console.log("Data retrived from cache");
+    }
+    else {
+      $.ajax({
+         type: 'GET',
+         url: 'index.php?route=test%2Fcategory%2Fchild' + url,
+         success: function(data) {
+               cachedObj[url] = data;
+               console.log("Data retrived from post");
+            }),
+         async:false
+      });
+    }
+    return cachedObj[url];
+ }
+
+ $(document).ready(function(){                
+    $('#mnav a').on('click', function() {
+        var cat = $(this).attr('id');
+        var url = '&amp;category_id=' + cat;
+
+        var data = getData(url); //&lt;-- Call the new function to get data
+        if(data.length&gt;10){
+           $('#mnav #sub').remove();
+           $(data).insertAfter($('#mnav #' + cat));
+        }
+    });
+ });
+&lt;/script&gt;
+</code></pre>
+
+<p>I can't test it, so it could be contains some errors.</p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by a.barbieri · 2017-05-13 · <a href="https://stackoverflow.com/a/43950849">original</a></p><p>The problem might be that you are not preventing the default action of the anchor tag. Try adding <code>event.preventDefault</code>. This way the browser will fire the <code>POST</code> request, not the <code>GET</code> one.</p>
+
+<p>Besides it'd be best to bind the event to the document not to the elements if you are adding new <code>#mnav a</code> elements via ajax.</p>
+
+<pre class="lang-js prettyprint-override"><code> $(document).ready( function() {                
+    $(document).on('click', '#mnav a', function( event ) {
+        event.preventDefault();
+        // some code
+    });
+ });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Janani Kumar · 2017-05-14 · <a href="https://stackoverflow.com/a/43961994">original</a></p><p>I have faced this problem in my ajax driven project. I hope my solution may help you. This may prevent from creating more calls.</p>
+
+<pre><code>// DOM ready
+$(function() {
+
+    $(document).off('click', '#mnav a').on('click', '#mnav a', function(e){
+
+      e.preventDefault();
+
+      // your stuff here
+
+    });
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Chris · 2017-05-19 · <a href="https://stackoverflow.com/a/44076218">original</a></p><p>Before writing any code, it looks like you need to strategize about how you want the client and server to communicate.</p>
+
+<p>My understanding of your problem is "the menu generates ajax requests with every click, and I don't want it to."</p>
+
+<p>But this is how you've built the code: the menu's onclick handler set up by jQuery has a <code>$.post()</code> call in it.</p>
+
+<p>The other way to do it is to send all the data necessary to populate the menu to the client up front. Then with every menu click, draw from data that's already in memory rather than sending an ajax request.</p>
+
+<p>There are a few ways to do this I can think of. <strong>Which strategy you choose depends on your comfort and/or control over the system, and your priorities for page speed</strong>.</p>
+
+<ol>
+<li>Have the server prepare this data, and write it into the server-side template so the data is immediately available, something like <code>&lt;script&gt;&lt;?php echo 'var menuData = '.json_encode($my_data).'; ?&gt;&lt;/script&gt;</code>. This is the fastest option.</li>
+<li>Use your existing ajax URLs, but fire off a series of ajax requests when the page loads. Send all the results to some central data object, like in option 1. Once all the data returns, your menu will work. The advantage here is you don't have to change any server side code, but lots of calls will take time.</li>
+<li>Create a new ajax URL that is able to return all the menu data in one batch. This would be faster than option 2, but you'd have to work on your server api.</li>
+</ol>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Jose Marques · 2017-05-18 · <a href="https://stackoverflow.com/a/44049544">original</a></p><p>You can do this by following the steps.</p>
+
+<p>create drop-down with javascript:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function myFunction(){
+var port_button = document.getElementById("port").value;
+if(port_button == 0){
+var newhref;
+var newhrefid;
+var name = ["jquery ajax", "dropdown menu", "db"];
+var links = ["api.jquery.com/jquery.ajax/", "www.w3schools.com/howto/howto_js_dropdown.asp", "www.w3schools.com/php/php_ajax_database.asp"];
+var div=document.getElementById("myDropdown"); 
+for(var i = 0; i&lt;3; i++){
+  newhref= document.createElement("a");
+  newhref.href="http://"+links[i];
+  newhref.innerHTML= name[i];
+  newhrefid = "idhr_"+i;
+  newhref.setAttribute('id', newhrefid );
+  div.appendChild(newhref);
+}
+document.getElementById("myDropdown").classList.toggle("show");
+document.getElementById("port").value = "2";
+}
+else if(port_button == 1){
+document.getElementById("myDropdown").classList.toggle("show");
+document.getElementById("port").value = "2";
+}
+else{
+document.getElementById("myDropdown").classList.toggle("hide");
+document.getElementById("port").value = "1";
+}
+
+
+}
+
+
+function filterFunction() {
+    var input, filter, ul, li, a, i;
+    input = document.getElementById("myInput");
+    filter = input.value.toUpperCase();
+    div = document.getElementById("myDropdown");
+    a = div.getElementsByTagName("a");
+    for (i = 0; i &lt; a.length; i++) {
+        if (a[i].innerHTML.toUpperCase().indexOf(filter) &gt; -1) {
+            a[i].style.display = "";
+        } else {
+            a[i].style.display = "none";
+        }
+    }
+}</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>.dropbtn {
+    background-color: #4CAF50;
+    color: white;
+    padding: 16px;
+    font-size: 16px;
+    border: none;
+    cursor: pointer;
+}
+
+.dropbtn:hover, .dropbtn:focus {
+    background-color: #3e8e41;
+}
+#myInput {
+    border-box: box-sizing;
+    background-image: url('searchicon.png');
+    background-position: 14px 12px;
+    background-repeat: no-repeat;
+    font-size: 16px;
+    padding: 14px 20px 12px 45px;
+    border: none;
+}
+
+.dropdown {
+    position: relative;
+    display: inline-block;
+}
+
+.dropdown-content {
+    display: none;
+    position: absolute;
+    background-color: #f6f6f6;
+    min-width: 230px;
+    overflow: auto;
+    box-shadow: 0px 8px 16px 0px rgba(0,0,0,0.2);
+    z-index: 1;
+}
+
+.dropdown-content a {
+    color: black;
+    padding: 12px 16px;
+    text-decoration: none;
+    display: block;
+}
+
+.dropdown a:hover {background-color: #ddd}
+
+.show {display:block;}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://ajax.googleapis.com/ajax/libs/jquery/2.1.1/jquery.min.js"&gt;&lt;/script&gt;
+&lt;div class="dropdown"&gt;
+&lt;button onclick="myFunction()" class="dropbtn"&gt;Dropdown&lt;/button&gt;
+  &lt;div id="myDropdown" class="dropdown-content"&gt;
+     &lt;input type="text" placeholder="Search.." id="myInput" onkeyup="filterFunction()"&gt;
+  &lt;/div&gt;
+&lt;/div&gt;
+&lt;input type="hidden" id = "port" value = "0"&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<p>You can create a dropdown of elements like 'input', 'p', 'a', and others.</p>
+
+<p>Add this html to your code if you want to select a specific ID:</p>
+
+<pre><code>&lt;form&gt;
+&lt;select id = "name_of_user" name="users" onchange="showUser(this.value)"&gt;
+  &lt;option value=""&gt;Select a person:&lt;/option&gt;
+  &lt;option value="1"&gt;Peter Griffin&lt;/option&gt;
+  &lt;option value="2"&gt;Lois Griffin&lt;/option&gt;
+  &lt;option value="3"&gt;Joseph Swanson&lt;/option&gt;
+  &lt;option value="4"&gt;Glenn Quagmire&lt;/option&gt;
+  &lt;/select&gt;
+&lt;/form&gt;
+</code></pre>
+
+<p>To put database data in select join this code:</p>
+
+<pre><code>&lt;?php
+$servername = "localhost";
+$username = "username";
+$password = "password";
+$dbname = "myDB";
+
+// Create connection
+$conn = new mysqli($servername, $username, $password, $dbname);
+// Check connection
+if ($conn-&gt;connect_error) {
+    die("Connection failed: " . $conn-&gt;connect_error);
+}
+
+$sql = "SELECT id, name FROM user";
+$result = $conn-&gt;query($sql);
+if ($result-&gt;num_rows &gt; 0) {
+    // output data of each row
+    $option = "";
+    while($row = $result-&gt;fetch_assoc()) {
+       $option .= '&lt;option value = "'.$row["id"].'"&gt;'.ech$row["name"].'&lt;/option&gt;';
+}
+    }
+$conn-&gt;close();
+?&gt;
+&lt;form&gt;
+&lt;select id = "name_of_user" name="users" onchange="showUser(this.value)"&gt;
+&lt;?php echo $option; ?&gt;     
+&lt;/select&gt;
+&lt;/form&gt;
+</code></pre>
+
+<p>Now you need to create and join AJAX to the drop menu code:</p>
+
+<pre><code>function myFunction(){
+    var port_button = document.getElementById("port").value;
+    if(port_button == 0){
+    var newhref;
+    var newhrefid;
+    var div=document.getElementById("myDropdown"); 
+    var val_1 = document.getElementById("name_of_user");//If you want to do a where select.
+    $.ajax({
+        url: 'test.php',
+        type: 'POST',
+        datatype: 'Json',
+        data: {'q': val_1},
+        success: function (response) {
+           var newhref;
+           var newhrefid;
+           var div=document.getElementById("myDropdown"); 
+           for(var i = 0; i&lt;response.nunber_of_rows; i++){
+             newhref= document.createElement("a");
+             newhref.href= response.tabel[i];
+             newhref.innerHTML= response.tabel[i];
+             newhrefid = "idhr_"+i;
+             newhref.setAttribute('id', newhrefid );
+             div.appendChild(newhref);
+           } 
+        }
+    });
+     document.getElementById("myDropdown").classList.toggle("show");
+ else if(port_button == 1){
+    document.getElementById("myDropdown").classList.toggle("show");
+    document.getElementById("port").value = "2";
+ }
+ else{
+    document.getElementById("myDropdown").classList.toggle("hide");
+    document.getElementById("port").value = "1";
+     }
+  }
+</code></pre>
+
+<p>You need your php to connect to the database.</p>
+
+<pre><code>&lt;?php
+$q = intval($_POST['q']);
+$error_state = "";
+$con = mysqli_connect('localhost','peter','abc123','my_db');
+if (!$con) {
+    die('Could not connect: ' . mysqli_error($con));
+}
+
+mysqli_select_db($con,"ajax_demo");
+$sql="SELECT links FROM user WHERE id = '".$q."'";
+$result = mysqli_query($con,$sql);
+$i = 0;
+while($row = mysqli_fetch_array($result)) {
+ $tabel[$i] = array($row['link']);
+ $i++;
+}
+$nunber_of_rows=$i;
+mysqli_close($con);
+echo json_encode (array(
+                    'tabel'=&gt;$tabel,
+                    'nunber_of_rows'=&gt;$nunber_of_rows
+));
+?&gt;
+</code></pre>
+
+<p>The sources for my example are in the links in the snippet example.</p>
+
+<p>Any doubt, just ask for my help.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Paras Pitroda · 2017-05-16 · <a href="https://stackoverflow.com/a/44016785">original</a></p><p>I think there might be a problem in javascript code side. I am assuming that your PHP and DB related code is throwing result properly.
+Better solution would be download ajax menu loader plugin from <a href="http://deluxe-menu.com/ajax-technology-menu-sample.html" rel="nofollow noreferrer">here</a></p>
+
+<p>You can set your PHP code for result throwing in file so front will not disturb at all. You might need to follow HTML structure and you can update your CSS with new class name to apply your style. I hope it will be quicker to solve your issue.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

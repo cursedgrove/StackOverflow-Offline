@@ -1,0 +1,268 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Alter the default header/footer when printing to PDF</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Alter the default header/footer when printing to PDF</h1>
+<p class="meta"><b>25 votes</b> · asked 2017-06-15 by apokryfos · <span class="tag">javascript</span><span class="tag">google-chrome</span><span class="tag">google-chrome-headless</span> · <a href="https://stackoverflow.com/questions/44575628/alter-the-default-header-footer-when-printing-to-pdf">original on Stack Overflow</a></p>
+<p>I'm trying to use Google Chrome as a replacement of PhantomJS to render HTML into PDF. So far it's been working well for me. The only issue I have that I have not found any way to translate the following PhantomJS code:</p>
+
+<pre><code>page.paperSize = {
+  footer: {
+    contents: phantom.callback(function(pageNum, numPages) {
+      return "Power by MyWebsite. Created on "+formatDate(new Date())+"&lt;span style='float:right'&gt;" + pageNum + " / " + numPages + "&lt;/span&gt;";
+    })
+  }
+}
+</code></pre>
+
+<p>Format date is the same function as in question <a href="https://stackoverflow.com/a/3552493/487813">How to format a JavaScript date
+</a></p>
+
+<p>However I have not found a way to replicate this behavior in  Google Chrome in headless. 
+I am using Chrome remote interface (CDP) from <a href="https://github.com/cyrus-and/chrome-remote-interface" rel="noreferrer">https://github.com/cyrus-and/chrome-remote-interface</a> </p>
+
+<p>This is an outline of my chrome remote interface code:</p>
+
+<pre><code>return new Promise(async function (resolve, reject) {
+    const url = "&lt;MyURL here&gt;";
+    const [tab] = await Cdp.List()
+    const client = await Cdp({ host: '127.0.0.1', target: tab });
+    await Promise.all([
+       Network.enable(),
+       Page.enable()
+    ]);
+
+    Page.loadEventFired(function () { 
+         setTimeout(function () {
+             resolve(Page.printToPDF({displayHeaderFooter:true}))); //https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-printToPDF
+         }, 3000);
+    });
+    await Page.navigate({ url }); 
+};
+</code></pre>
+
+<p>I'm getting the PDF just fine but can only get the default Chrome headers and footers. Any way to modify them?</p>
+
+<p><strong>Note</strong>: I realise that I can use JavaScript in my page to append elements to the bottom of each page, but I'd prefer to alter the footer that is appended by the browser when exporting/printing as I've found it's much more reliable to get placed correctly and without causing any strange re-flowing of other divs in the page. </p>
+
+<div class="ans acc"><p class="meta"><b>21 votes</b> · ✔ accepted answer · by apokryfos · 2018-03-07 · <a href="https://stackoverflow.com/a/49147539">original</a></p><p>This is an update/answer to the question. As of Chromium 64 it is possible using the <code>headerTemplate</code> and <code>footerTemplate</code> parameters to <code>printToPDF</code></p>
+<p>Using <a href="https://github.com/cyrus-and/chrome-remote-interface" rel="nofollow noreferrer">chrome remote interface</a> here's example code that should work:</p>
+<pre class="lang-js prettyprint-override"><code>(async function() {
+  try {
+    const [tab] = await Cdp.List();
+    const client = await Cdp({ host: '127.0.0.1', target: tab });
+    await Promise.all([
+      client.Network.enable(),
+      client.Page.enable(),
+    ]);
+
+    const url = &quot;&lt;MyURL here&gt;&quot;;
+    await client.Page.navigate({ url });
+
+    await new Promise((resolve) =&gt; {
+      client.Page.loadEventFired(async () =&gt; {
+        const pdf = await client.Page.printToPDF({
+          displayHeaderFooter: true,
+          footerTemplate: &quot;&lt;span class='pageNumber'&gt; of &lt;span class='totalPages'&gt;&lt;/span&gt;&lt;/span&gt;&quot;,
+        });
+        resolve(pdf.data);
+      });
+    });
+  } catch (error) {
+    console.error('Error generating PDF:', error);
+  }
+})();
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>17 votes</b> · by Darren Hall · 2017-09-22 · <a href="https://stackoverflow.com/a/46368450">original</a></p><p>It is possible to create custom headers and footer by using <code>&lt;header&gt;</code> and <code>&lt;footer&gt;</code> tags. I use this for generating PDF's using Chrome Headless. I have not tested it in Firefox, IE etc... </p>
+
+<pre><code>&lt;header&gt;
+  Custom Header
+  &lt;img src="http://imageurl.com/image.jpg"/&gt;
+&lt;/header&gt;
+&lt;div class="content"&gt;Page Content - as long as you want&lt;/div&gt;
+&lt;footer&gt;
+  Footer Content
+&lt;/footer&gt;
+</code></pre>
+
+<p>the CSS </p>
+
+<pre><code>@page {
+  margin: 0;
+}
+@media print {
+  footer {
+    position: fixed;
+    bottom: 0;
+  }
+  header {
+    position: fixed;
+    top: 0;
+  }
+}
+</code></pre>
+
+<p>The <code>@page { margin: 0 }</code> removes the default header and footer.</p>
+
+<p>Hope this helps. </p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by Chava Geldzahler · 2017-06-26 · <a href="https://stackoverflow.com/a/44754651">original</a></p><h1>Update</h1>
+
+<p>You can use the <code>headerTemplate</code> and <code>footerTemaplate</code> parameters in <a href="https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-printToPDF" rel="noreferrer"><code>printToPDF</code></a> to customize the header and footer when printing to PDF. </p>
+
+<p><code>headerTemplate</code> and <code>footerTemaplate</code> accept valid HTML markup, and you can use the following classes to inject printing values into your HTML elements: </p>
+
+<ul>
+<li><code>date</code> - will inject the current date in printable format into the HTML element containing the class</li>
+<li><code>title</code> - document title</li>
+<li><code>url</code> - document location</li>
+<li><code>pageNumber</code> - current page number</li>
+<li><code>totalPages</code> - total number of pages</li>
+</ul>
+
+<p>For example, to print the page number and total number of pages:</p>
+
+<pre><code>Page.printToPDF({
+    displayHeaderFooter: true,
+    footerTemplate: "&lt;span class='pageNumber'&gt;&lt;/span&gt; &lt;span&gt;out of&lt;/span&gt; &lt;span class='totalPages'&gt;&lt;/span&gt;"
+})
+</code></pre>
+
+<h1><em>Original</em></h1>
+
+<p><em>(At the time, this was not possible to achieve with Chrome DevTools.)</em></p>
+
+<p><em>According to <a href="https://productforums.google.com/forum/#!topic/chrome/N7XsmwYV15U" rel="noreferrer">this forum</a>, there is currently no way to do this in google chrome.  All you can do is turn the header/footer on or off. This is indicated by the comment:</em></p>
+
+<blockquote>
+  <p><em>Currently there isn't a way to edit the header when printing a document. You can currently only turn the header and footer on or off which includes the date, name of the web page, the page URL and how many pages the document you're printing. You may want to check out the Chrome Web Store to see if there are any handy third party extensions that you can install on Chrome that may fit what you're looking for in terms of printing -- <a href="https://productforums.google.com/d/msg/chrome/N7XsmwYV15U/QcwidmpDBQAJ" rel="noreferrer">Source</a></em>
+  <em>There may be third-party extensions to get the functionality you are looking for, or as you suggest, you can use JavaScript to append the elements you want to print.</em></p>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Mason.Chase · 2017-06-25 · <a href="https://stackoverflow.com/a/44748877">original</a></p><p>There are two solutions to your problem</p>
+
+<p>A) Push the chrome-header out by leaving no margin :</p>
+
+<pre><code> @page { 
+     margin: 0;
+     size: auto;
+ }
+</code></pre>
+
+<p>or</p>
+
+<pre><code> @media print {
+   @page { margin: 0; }
+   body { margin: 1.6cm; }
+ }
+</code></pre>
+
+<p>B) Originally a Firefox solution which should world for Chrome</p>
+
+<pre><code> &lt;html moznomarginboxes mozdisallowselectionprint&gt;
+</code></pre>
+
+<p>some sample:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;!DOCTYPE html&gt;
+&lt;html moznomarginboxes mozdisallowselectionprint&gt;
+&lt;head&gt;
+&lt;title&gt;Print PDF without header&lt;/title&gt;
+&lt;style&gt;
+@media print {
+    @page { margin: 0; }
+    body { margin: 1.6cm; }
+}
+&lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+&lt;p&gt;Some Text in Paragraph to print!&lt;/p&gt;
+&lt;a href="javascript:print()"&gt;Print&lt;/a&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Stoutie · 2018-04-24 · <a href="https://stackoverflow.com/a/50011180">original</a></p><p>If you really want to do this in a non-hacky way, you have to get down to the chrome devtools protocol since the command line interface doesn't support much (aka <code>--print-to-pdf</code> is all you get, no print options)</p>
+
+<p>The protocol is documented here: <a href="https://chromedevtools.github.io/devtools-protocol/tot" rel="nofollow noreferrer">https://chromedevtools.github.io/devtools-protocol/tot</a></p>
+
+<p>Client libraries are available in many languages, available via package managers.</p>
+
+<p>Here's some examples I put together to demonstrate usage:</p>
+
+<ul>
+<li>PHP: <a href="https://github.com/jehoshua02/experiment-chrome-devtools-protocol-php" rel="nofollow noreferrer">https://github.com/jehoshua02/experiment-chrome-devtools-protocol-php</a></li>
+<li>Node: <a href="https://github.com/jehoshua02/experiment-chrome-remote-interface-node" rel="nofollow noreferrer">https://github.com/jehoshua02/experiment-chrome-remote-interface-node</a></li>
+</ul>
+
+<p>The <code>Page.printToPDF</code> protocol method supports arguments for passing custom markup for header and footer.</p>
+
+<p>Basically, the protocol is defined in a <code>protocol.json</code>, which client libraries consume to generate the classes/methods for use in any application. These methods encapsulate the lower level communications with the protocol.</p>
+
+<p>All I had to do was install a client library package (via npm or composer), make sure chrome was installed, write a little code, and I'm generating pdfs with no header/footer! Fantastic.</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by JepZ · 2018-07-19 · <a href="https://stackoverflow.com/a/51431779">original</a></p><p>For those of you who just want something that works out of the box, I would like to share my script I wrote today, based on the answer of apokryfos.</p>
+
+<p>At first you need to install the dependencies</p>
+
+<p><code>yarn global add chrome-remote-interface</code></p>
+
+<p>Next you need to start a headless chromium with a debugging port enabled</p>
+
+<p><code>chromium-browser --headless --disable-gpu --run-all-compositor-stages-before-draw --remote-debugging-port=9222</code></p>
+
+<p>Now you have to save my script i.e. as <code>print-via-chrome.js</code>:</p>
+
+<pre><code>#!/usr/bin/env node
+
+const homedir = require('os').homedir();
+const CDP = require(homedir+'/.config/yarn/global/node_modules/chrome-remote-interface/');
+const fs = require('fs');
+
+const port = process.argv[2];
+const htmlFilePath = process.argv[3];
+const pdfFilePath = process.argv[4];
+
+(async function() {
+
+        const protocol = await CDP({port: port});
+
+        // Extract the DevTools protocol domains we need and enable them.
+        // See API docs: https://chromedevtools.github.io/devtools-protocol/
+        const {Page} = protocol;
+        await Page.enable();
+
+        Page.loadEventFired(function () {
+                console.log("Waiting 100ms just to be sure.")
+                setTimeout(function () {
+                        //https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-printToPDF
+                        console.log("Printing...")
+                        Page.printToPDF({
+                                displayHeaderFooter: true,
+                                headerTemplate: '&lt;div&gt;&lt;/div&gt;',
+                                footerTemplate: '&lt;div class="text center"&gt;&lt;span class="pageNumber"&gt;&lt;/span&gt;&lt;/div&gt;',
+                                //footerTemplate: '&lt;div class="text center"&gt;&lt;span class="pageNumber"&gt;&lt;/span&gt; of &lt;span class="totalPages"&gt;&lt;/span&gt;&lt;/div&gt;'
+                        }).then((base64EncodedPdf) =&gt; {
+                                fs.writeFileSync(pdfFilePath, Buffer.from(base64EncodedPdf.data, 'base64'), 'utf8');
+                                console.log("Done")
+                                protocol.close();
+                        });
+                }, 100);
+        });
+
+        Page.navigate({url: 'file://'+htmlFilePath});
+})();
+</code></pre>
+
+<p>After making it executable with <code>chmod +x print-via-chrome.js</code> you should be able to convert html files to pdf files like so:</p>
+
+<p><code>./print-via-chrome.js 9222 my.html my.pdf</code></p>
+
+<p>Don't forget to quit the chromium after you finished your transformation.</p>
+
+<p>I am pretty sure that this solution is far from perfect, but at least it works and as I saw a lot of questions about this feature and had to invest a few hours of my own time to get it working I wanted to share my solution. Some of the problems I had were related to the header- and footerTemplates as it seems that empty templates do not replace the existing ones (you need <code>&lt;div&gt;&lt;/div&gt;</code>) and while differently documented the new templates do not appear in a visible region until wrapped with a <code>&lt;div class="text center"&gt;</code> or something similar.</p>
+</div>
+<p class="meta">Showing 6 of 7 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

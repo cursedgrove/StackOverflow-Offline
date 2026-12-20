@@ -1,0 +1,130 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Is Node.js native Promise.all processing in parallel or sequentially?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Is Node.js native Promise.all processing in parallel or sequentially?</h1>
+<p class="meta"><b>319 votes</b> · asked 2015-06-13 by Yanick Rochon · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">promise</span><span class="tag">es6-promise</span> · <a href="https://stackoverflow.com/questions/30823653/is-node-js-native-promise-all-processing-in-parallel-or-sequentially">original on Stack Overflow</a></p>
+<p>I would like to clarify this point, as the <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all">documentation</a> is not too clear about it;</p>
+
+<p><strong>Q1:</strong> Is <code>Promise.all(iterable)</code> processing all promises sequentially or in parallel? Or, more specifically, is it the equivalent of running chained promises like </p>
+
+<pre><code>p1.then(p2).then(p3).then(p4).then(p5)....
+</code></pre>
+
+<p>or is it some other kind of algorithm where all <code>p1</code>, <code>p2</code>, <code>p3</code>, <code>p4</code>, <code>p5</code>, etc. are being called at the same time (in parallel) and results are returned as soon as all resolve (or one rejects)?</p>
+
+<p><strong>Q2:</strong> If <code>Promise.all</code> runs in parallel, is there a convenient way to run an iterable sequencially?</p>
+
+<p><strong>Note</strong>: I don't want to use Q, or Bluebird, but all native ES6 specs.</p>
+
+<div class="ans acc"><p class="meta"><b>392 votes</b> · ✔ accepted answer · by Bergi · 2015-06-13 · <a href="https://stackoverflow.com/a/30823708">original</a></p><blockquote>
+<p>Is <code>Promise.all(iterable)</code> executing all promises?</p>
+</blockquote>
+<p>No, promises cannot &quot;be executed&quot;, they do not consist of code that can be run. A promise is <em>created</em> when you start a task, and it represents the results only. It is <em>your</em> code that is executing everything in parallel, by starting all tasks at once to run concurrently. This happens even before (and would also happen without) passing the promises to <code>Promise.all</code>.</p>
+<p><code>Promise.all</code> does only <em>await</em> multiple promises. It doesn't care in what order they get resolved by those tasks, or whether the computations are running in parallel.</p>
+<blockquote>
+<p>is there a convenient way to run an iterable sequencially?</p>
+</blockquote>
+<p>If you already have your promises, you can't do much but <code>Promise.all([p1, p2, p3, …])</code> (which does not have a notion of sequence). But if you do have an iterable of asynchronous functions, you can indeed run them sequentially. Basically you need to get from</p>
+<pre><code>[fn1, fn2, fn3, …]
+</code></pre>
+<p>to</p>
+<pre><code>fn1().then(fn2).then(fn3).then(…)
+</code></pre>
+<p>and the solution to do that is using <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/Reduce" rel="nofollow noreferrer"><code>Array::reduce</code></a>:</p>
+<pre><code>iterable.reduce((p, fn) =&gt; p.then(fn), Promise.resolve())
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>197 votes</b> · by david_adler · 2017-09-06 · <a href="https://stackoverflow.com/a/46086037">original</a></p><h2>In parallel</h2>
+<pre><code>await Promise.all(items.map(async (item) =&gt; { 
+  await fetchItem(item) 
+}))
+</code></pre>
+<p>Advantages: Faster. All iterations will be started even if one fails later on. However, it will <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all#promise.all_fail-fast_behavior" rel="noreferrer">&quot;fail fast&quot;</a>. Use <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/allSettled" rel="noreferrer"><code>Promise.allSettled</code></a>, to complete all iterations in parallel even if some throw. Technically, these are concurrent invocations not in parallel.</p>
+<h2>In sequence</h2>
+<pre><code>for (const item of items) {
+  await fetchItem(item)
+}
+</code></pre>
+<p>Advantages: Variables in the loop can be shared by each iteration. Behaves like normal imperative synchronous code.</p>
+</div>
+<div class="ans"><p class="meta"><b>61 votes</b> · by Adrien De Peretti · 2020-01-03 · <a href="https://stackoverflow.com/a/59586421">original</a></p><p>NodeJS does not run promises in parallel, it runs them concurrently since it’s a single-threaded event loop architecture. There is a possibility to run things in parallel by creating a new child process to take advantage of the multiple core CPU.</p>
+<p><a href="https://bytearcher.com/articles/parallel-vs-concurrent/" rel="noreferrer">Parallel Vs Concurent</a></p>
+<p>In fact, what <code>Promise.all</code> does is, stacking the promises function in the appropriate queue (see event loop architecture) running them concurrently (call P1, P2,...) then waiting for each result, then resolving the Promise.all with all the promises results.
+Promise.all will fail at the first promise which fails unless you have to manage the rejection yourself.</p>
+<p>There is a major difference between parallel and concurrent, the first one will run a different computation in a separate process at exactly the same time and they will progress at their rhythm, while the other one will execute the different computation one after another without waiting for the previous computation to finish and progress at the same time without depending on each other.</p>
+<p>Finally, to answer your question, <code>Promise.all</code> will execute neither in parallel nor sequentially but concurrently.</p>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by tkarls · 2017-02-06 · <a href="https://stackoverflow.com/a/42064701">original</a></p><p><a href="https://stackoverflow.com/users/1048572/bergi">Bergi</a>'s <a href="https://stackoverflow.com/a/30823708/6045800">answer</a> got me on the right track using <code>Array.reduce</code>.</p>
+<p>However, to actually get the functions returning my promises to execute one after another I had to add some more nesting.</p>
+<p>My real use case is an array of files that I need to transfer in order one after another due to limits downstream...</p>
+<p>Here is what I ended up with:</p>
+<pre><code>getAllFiles().then( (files) =&gt; {
+    return files.reduce((p, theFile) =&gt; {
+        return p.then(() =&gt; {
+            return transferFile(theFile); //function returns a promise
+        });
+    }, Promise.resolve()).then(()=&gt;{
+        console.log(&quot;All files transferred&quot;);
+    });
+}).catch((error)=&gt;{
+    console.log(error);
+});
+</code></pre>
+<p>As previous answers suggest, using:</p>
+<pre><code>getAllFiles().then( (files) =&gt; {
+    return files.reduce((p, theFile) =&gt; {
+        return p.then(transferFile(theFile));
+    }, Promise.resolve()).then(()=&gt;{
+        console.log(&quot;All files transferred&quot;);
+    });
+}).catch((error)=&gt;{
+    console.log(error);
+});
+</code></pre>
+<p>didn't wait for the transfer to complete before starting another and also the &quot;All files transferred&quot; text came before even the first file transfer was started.</p>
+<p>Not sure what I did wrong, but wanted to share what worked for me.</p>
+<p>Edit: Since I wrote this post I now understand why the first version didn't work. <code>then()</code> expects a <em>function</em> returning a promise. So, you should pass in the function name without parentheses! Now, my function wants an argument so then I need to wrap in in a anonymous function taking no argument!</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Mark · 2017-08-16 · <a href="https://stackoverflow.com/a/45725847">original</a></p><p>You can also process an iterable sequentially with an async function using a recursive function. For example, given an array <code>a</code> to process with asynchronous function <code>someAsyncFunction()</code>: </p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var a = [1, 2, 3, 4, 5, 6]
+
+function someAsyncFunction(n) {
+  return new Promise((resolve, reject) =&gt; {
+    setTimeout(() =&gt; {
+      console.log("someAsyncFunction: ", n)
+      resolve(n)
+    }, Math.random() * 1500)
+  })
+}
+
+//You can run each array sequentially with: 
+
+function sequential(arr, index = 0) {
+  if (index &gt;= arr.length) return Promise.resolve()
+  return someAsyncFunction(arr[index])
+    .then(r =&gt; {
+      console.log("got value: ", r)
+      return sequential(arr, index + 1)
+    })
+}
+
+sequential(a).then(() =&gt; console.log("done"))</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by TimoSolo · 2016-09-08 · <a href="https://stackoverflow.com/a/39392936">original</a></p><p>Just to elaborate on <a href="https://stackoverflow.com/users/1048572/bergi">@Bergi</a>'s <a href="https://stackoverflow.com/a/30823708/6045800">answer</a> (which is very succinct, but tricky to understand ;)</p>
+<p>This code will run each item in the array and add the next 'then chain' to the end:</p>
+<pre><code>function eachorder(prev,order) {
+        return prev.then(function() {
+          return get_order(order)
+            .then(check_order)
+            .then(update_order);
+        });
+    }
+orderArray.reduce(eachorder,Promise.resolve());
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 14 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

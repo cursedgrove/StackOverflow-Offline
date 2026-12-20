@@ -1,0 +1,231 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>using</title><link rel="stylesheet" href="../../../../../style.css"></head><body data-root="../../../../../" data-section="reference" data-tree="javascript" data-path="reference/statements/using"><main><h1>using</h1><p>The <strong><code>using</code></strong> declaration declares block-scoped local variables that are <em>synchronously disposed</em>. Like <a href="../const/index.html"><code>const</code></a>, variables declared with <code>using</code> must be initialized and cannot be reassigned. The variable's value must be either <code>null</code>, <code>undefined</code>, or an object with a <a href="../../global_objects/symbol/dispose/index.html"><code>[Symbol.dispose]()</code></a> method. When the variable goes out of scope, the <code>[Symbol.dispose]()</code> method of the object is called, to ensure that resources are freed.</p>
+<h2 id="syntax">Syntax</h2>
+<pre><code class="language-js-nolint">using name1 = value1;
+using name1 = value1, name2 = value2;
+using name1 = value1, name2 = value2, /* …, */ nameN = valueN;
+</code></pre>
+<ul>
+<li><code>nameN</code>
+<ul>
+<li class="def">The name of the variable to declare. Each must be a legal JavaScript <a href="../../lexical_grammar/index.html#identifiers">identifier</a> and <em>not</em> a <a href="../../operators/destructuring/index.html">destructuring binding pattern</a>.</li>
+</ul>
+</li>
+<li><code>valueN</code>
+<ul>
+<li class="def">Initial value of the variable. It can be any legal expression but its value must be either <code>null</code>, <code>undefined</code>, or an object with a <code>[Symbol.dispose]()</code> method.</li>
+</ul>
+</li>
+</ul>
+<h2 id="description">Description</h2>
+<p>This declaration can be used:</p>
+<ul>
+<li>Inside a <a href="../block/index.html">block</a></li>
+<li>Inside any <a href="../function/index.html">function body</a> or <a href="../../classes/static_initialization_blocks/index.html">class static initialization block</a></li>
+<li>At the top level of a <a href="../../../guide/modules/index.html">module</a></li>
+<li>In the initializer of a <a href="../for/index.html"><code>for</code></a>, <a href="../for...of/index.html"><code>for...of</code></a>, or <a href="../for-await...of/index.html"><code>for await...of</code></a> loop</li>
+</ul>
+<p>Most notably, it cannot be used:</p>
+<ul>
+<li>At the top level of a script, because script scopes are persistent.</li>
+<li>At the top level of a <a href="../switch/index.html"><code>switch</code></a> statement.</li>
+<li>In the initializer of a <a href="../for...in/index.html"><code>for...in</code></a> loop. Because the loop variable can only be a string, this doesn't make sense.</li>
+</ul>
+<p>A <code>using</code> declares a disposable resource that's tied to the lifetime of the variable's scope (block, function, module, etc.). When the scope exits, the resource is disposed of synchronously. The variable is allowed to have value <code>null</code> or <code>undefined</code>, so the resource can be optionally present.</p>
+<p>When the variable is first declared and its value is non-nullish, a <em>disposer</em> is retrieved from the object. If the <code>[Symbol.dispose]</code> property doesn't contain a function, a <code>TypeError</code> is thrown. This disposer is saved to the scope.</p>
+<p>When the variable goes out of scope, the disposer is called. If the scope contains multiple <code>using</code> or <a href="../await_using/index.html"><code>await using</code></a> declarations, all disposers are run in the reverse order of declaration, regardless of the type of declaration. All disposers are guaranteed to run (much like the <code>finally</code> block in <a href="../try...catch/index.html"><code>try...catch...finally</code></a>). If multiple errors are thrown, including the initial error that caused the scope exit (if applicable), they are aggregated inside one <a href="../../global_objects/suppressederror/index.html"><code>SuppressedError</code></a>, with each earlier exception as the <code>suppressed</code> property and the later exception as the <code>error</code> property. The <code>SuppressedError</code> is thrown after disposal is complete.</p>
+<p><code>using</code> ties resource management to lexical scopes, which is both convenient and sometimes confusing. There are many ways to preserve the variable's value when the variable itself is out of scope, so you may hold a reference to an already-disposed resource. See below for some examples where it may not behave how you expect. If you want to hand-manage resource disposal, while maintaining the same error handling guarantees, you can use <a href="../../global_objects/disposablestack/index.html"><code>DisposableStack</code></a> instead.</p>
+<h2 id="examples">Examples</h2>
+<p>In the following examples, we assume a simple <code>Resource</code> class that has a <code>getValue</code> method and a <code>[Symbol.dispose]()</code> method:</p>
+<pre><code class="language-js">class Resource {
+  value = Math.random();
+  #isDisposed = false;
+
+  getValue() {
+    if (this.#isDisposed) {
+      throw new Error(&quot;Resource is disposed&quot;);
+    }
+    return this.value;
+  }
+
+  [Symbol.dispose]() {
+    this.#isDisposed = true;
+    console.log(&quot;Resource disposed&quot;);
+  }
+}
+</code></pre>
+<h3 id="using_in_a_block"><code>using</code> in a block</h3>
+<p>The resource declared with <code>using</code> is disposed when exiting the block.</p>
+<pre><code class="language-js">{
+  using resource = new Resource();
+  console.log(resource.getValue());
+  // resource disposed here
+}
+</code></pre>
+<h3 id="using_in_a_function"><code>using</code> in a function</h3>
+<p>You can use <code>using</code> in a function body. In this case, the resource is disposed when the function finishes executing, immediately before the function returns.</p>
+<pre><code class="language-js">function example() {
+  using resource = new Resource();
+  return resource.getValue();
+}
+</code></pre>
+<p>Here, <code>resource[Symbol.dispose]()</code> will be called after <code>getValue()</code>, before the <code>return</code> statement executes.</p>
+<p>The resource may outlive the declaration, in case it's captured by a <a href="../../../guide/closures/index.html">closure</a>:</p>
+<pre><code class="language-js">function example() {
+  using resource = new Resource();
+  return () =&gt; resource.getValue();
+}
+</code></pre>
+<p>In this case, if you call <code>example()()</code>, you will always execute <code>getValue</code> on a resource that's already disposed, because the resource was disposed when <code>example</code> returns. In case you want to dispose the resource immediately after the callback has been called once, consider this pattern:</p>
+<pre><code class="language-js">function example() {
+  const resource = new Resource();
+  return () =&gt; {
+    using resource2 = resource;
+    return resource2.getValue();
+  };
+}
+</code></pre>
+<p>Here, we <em>alias</em> a <code>const</code>-declared resource to a <code>using</code>-declared resource, so that the resource is only disposed after the callback is called; note that if it is never called then the resource will never be cleaned up.</p>
+<h3 id="using_in_a_module"><code>using</code> in a module</h3>
+<p>You can use <code>using</code> at the top level of a module. In this case, the resource is disposed when the module finishes executing.</p>
+<pre><code class="language-js">using resource = new Resource();
+export const value = resource.getValue();
+// resource disposed here
+</code></pre>
+<p><code>export using</code> is invalid syntax, but you can <code>export</code> a variable declared elsewhere using <code>using</code>:</p>
+<pre><code class="language-js">using resource = new Resource();
+export { resource };
+</code></pre>
+<p>This is still discouraged, because the importer will always receive a disposed resource. Similar to the closure problem, this causes the value of resource to live longer than the variable.</p>
+<h3 id="using_with_for...of"><code>using</code> with <code>for...of</code></h3>
+<p>You can use <code>using</code> in the initializer of a <code>for...of</code> loop. In this case, the resource is disposed on every loop iteration.</p>
+<pre><code class="language-js">const resources = [new Resource(), new Resource(), new Resource()];
+for (using resource of resources) {
+  console.log(resource.getValue());
+  // resource disposed here
+}
+</code></pre>
+<h3 id="multiple_using">Multiple <code>using</code></h3>
+<p>The following are two equivalent ways to declare multiple disposable resources:</p>
+<pre><code class="language-js">using resource1 = new Resource(),
+  resource2 = new Resource();
+
+// OR
+
+using resource1 = new Resource();
+using resource2 = new Resource();
+</code></pre>
+<p>In both cases, when the scope exits, <code>resource2</code> is disposed before <code>resource1</code>. This is because <code>resource2</code> may have a dependency on <code>resource1</code>, so it's disposed first to ensure that <code>resource1</code> is still available when <code>resource2</code> is disposed.</p>
+<h3 id="optional_using">Optional <code>using</code></h3>
+<p><code>using</code> allows the variable to have a value of <code>null</code> or <code>undefined</code>, so the resource can be optionally present. This means that, for example, if you are checking the availability of a resource of some kind:</p>
+<pre><code class="language-js">function acquireResource() {
+  // Imagine some real-world relevant condition here,
+  // such as whether there's space to allocate for this resource
+  if (Math.random() &lt; 0.5) {
+    return null;
+  }
+  return new Resource();
+}
+</code></pre>
+<p>You don't have to do this:</p>
+<pre><code class="language-js">const maybeResource = acquireResource();
+
+if (maybeResource) {
+  using resource = maybeResource;
+  console.log(resource.getValue());
+} else {
+  console.log(undefined);
+}
+</code></pre>
+<p>And can instead do this:</p>
+<pre><code class="language-js">using resource = acquireResource();
+console.log(resource?.getValue());
+</code></pre>
+<h3 id="using_declaration_without_using_the_variable"><code>using</code> declaration without using the variable</h3>
+<p>You can achieve automatic resource disposing using <code>using</code>, without even using the variable. This is very useful for setting up a context within a block, such as creating a lock:</p>
+<pre><code class="language-js">{
+  using _ = new Lock();
+  // Perform concurrent operations here
+  // Lock disposed (released) here
+}
+</code></pre>
+<p>Note that <code>_</code> is a normal identifier, but it's a convention to use it as a &quot;throwaway&quot; variable. To create multiple unused variables, you need to use distinct names, for example by using a variable name prefixed with <code>_</code>.</p>
+<h3 id="initialization_and_temporal_dead_zones">Initialization and temporal dead zones</h3>
+<p><code>using</code> variables are subject to the same <a href="../let/index.html#temporal_dead_zone_tdz">temporal dead zone</a> restriction as <code>let</code> and <code>const</code> variables. This means that you can't access the variable before the initialization—the valid lifetime of the resource is strictly from its initialization to the end of its scope. This enables <a href="https://en.wikipedia.org/wiki/Resource_acquisition_is_initialization">RAII</a>-style resource management.</p>
+<pre><code class="language-js">let useResource;
+{
+  useResource = () =&gt; resource.getValue();
+  useResource(); // Error: Cannot access 'resource' before initialization
+  using resource = new Resource();
+  useResource(); // Valid
+}
+useResource(); // Error: Resource is disposed
+</code></pre>
+<h3 id="error_handling">Error handling</h3>
+<p>The <code>using</code> declaration is the most useful for managing resource disposal in the presence of errors. If you are not careful, some resources may leak because the error prevents code afterwards from executing.</p>
+<pre><code class="language-js">function handleResource(resource) {
+  if (resource.getValue() &gt; 0.5) {
+    throw new Error(&quot;Resource value too high&quot;);
+  }
+}
+
+try {
+  using resource = new Resource();
+  handleResource(resource);
+} catch (e) {
+  console.error(e);
+}
+</code></pre>
+<p>This will successfully catch the error thrown by <code>handleResource</code> and log it, and no matter if <code>handleResource</code> throws an error or not, the resource is disposed before exiting the <code>try</code> block.</p>
+<p>Here, if you don't use <code>using</code>, you may do something like:</p>
+<pre><code class="language-js">try {
+  const resource = new Resource();
+  handleResource(resource);
+  resource[Symbol.dispose]();
+} catch (e) {
+  console.error(e);
+}
+</code></pre>
+<p>But, if <code>handleResource()</code> throws an error, then control never reaches <code>resource[Symbol.dispose]()</code>, and the resource is leaked. Furthermore, if you have two resources, then errors thrown in earlier disposals may prevent later disposals from running, leading to more leaks.</p>
+<p>Consider a more complicated case where the disposer itself throws an error:</p>
+<pre><code class="language-js">class CantDisposeMe {
+  #name;
+  constructor(name) {
+    this.#name = name;
+  }
+  [Symbol.dispose]() {
+    throw new Error(`Can't dispose ${this.#name}`);
+  }
+}
+
+let error;
+
+try {
+  using resource1 = new CantDisposeMe(&quot;resource1&quot;);
+  using resource2 = new CantDisposeMe(&quot;resource2&quot;);
+  throw new Error(&quot;Error in main block&quot;);
+} catch (e) {
+  error = e;
+}
+</code></pre>
+<p>You can inspect the error thrown in your browser's console. It has the following structure:</p>
+<pre><code class="language-plain">SuppressedError: An error was suppressed during disposal
+  suppressed: SuppressedError: An error was suppressed during disposal
+    suppressed: Error: Error in main block
+    error: Error: Can't dispose resource2
+  error: Error: Can't dispose resource1
+</code></pre>
+<p>As you can see, <code>error</code> contains all the errors that were thrown during disposal, as a <a href="../../global_objects/suppressederror/index.html"><code>SuppressedError</code></a>. Each additional error is added as the <code>error</code> property, and the original error is added as the <code>suppressed</code> property.</p>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://tc39.es/proposal-async-explicit-resource-management/#sec-let-and-const-declarations">tc39.es/proposal-async-explicit-resource-management/#sec-let-and-const-declarations</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>using</code> declaration</th><td class="yes">✔ Since 134</td><td class="yes">✔ Since 134</td><td class="yes">✔ Since 141</td><td class="yes">✔ Since 27.3</td><td class="yes">✔ Since 134</td><td class="yes">✔ Since 27.3</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../../../guide/resource_management/index.html">JavaScript resource management</a></li>
+<li><a href="../const/index.html"><code>const</code></a></li>
+<li><a href="../let/index.html"><code>let</code></a></li>
+<li><a href="../await_using/index.html"><code>await using</code></a></li>
+<li><a href="../../global_objects/symbol/dispose/index.html"><code>Symbol.dispose</code></a></li>
+<li><a href="../../global_objects/disposablestack/index.html"><code>DisposableStack</code></a></li>
+</ul>
+<hr><p class="meta">“using” by <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/using/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/using">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../../nav-javascript.js"></script><script src="../../../../../site.js"></script></body></html>

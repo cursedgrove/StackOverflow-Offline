@@ -1,0 +1,291 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Is there a pattern for dealing with &quot;Cancel&quot; in AngularJS modal dialogs?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/popups-and-modals.html">Popups and modals</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Is there a pattern for dealing with &quot;Cancel&quot; in AngularJS modal dialogs?</h1>
+<p class="meta"><b>63 votes</b> · asked 2013-05-30 by John Munsch · <span class="tag">javascript</span><span class="tag">angularjs</span> · <a href="https://stackoverflow.com/questions/16838148/is-there-a-pattern-for-dealing-with-cancel-in-angularjs-modal-dialogs">original on Stack Overflow</a></p>
+<p>Note: This is not about showing a modal dialog with AngularJS, that topic has plenty of questions and answers!</p>
+
+<p>This question is about how to react to both OK and Cancel within a modal dialog on a page. Let's say you've got a scope with just one variable in it:</p>
+
+<pre><code>$scope.description = "Oh, how I love porcupines..."
+</code></pre>
+
+<p>If I provide you with a modal dialog on the page and use ng-model="description" within that dialog, all of the changes you make are actually made in real time to the description itself as you type. That's bad, because then how do you cancel out of that dialog?</p>
+
+<p>There's this question that says to do what I explain below. The accepted answer for it is the same "solution" I came up with: <a href="https://stackoverflow.com/questions/12792077/angularjs-data-bound-modal-save-changes-only-when-save-is-clicked-or-forge">AngularJS: Data-bound modal - save changes only when &quot;Save&quot; is clicked, or forget changes if &quot;Cancel&quot; is clicked</a></p>
+
+<p>I can see how to do it if clicking the button to bring up a modal goes back to a function in the back and that creates a temporary copy of the relevant data for the modal and then pops up the modal. Then "OK" (or "Save" or whatever) could copy the temporary values to the actual model values.</p>
+
+<p>main.js (excerpt):</p>
+
+<pre><code>$scope.descriptionUncommitted = $scope.description;
+
+$scope.commitChanges = function () {
+  $scope.description = $scope.descriptionUncommitted;
+}
+</code></pre>
+
+<p>main.html (excerpt):</p>
+
+<pre><code>&lt;input type="text" ng-model="descriptionUncommitted"/&gt;
+
+&lt;button ng-click="commitChanges()"&gt;Save&lt;/button&gt;
+</code></pre>
+
+<p>The problem with that is <b>it's not declarative</b>! In fact, it's nothing like AngularJS anywhere else. It's almost as though we need an ng-model-uncommitted="description" where they could make all the changes they want but they only get committed when we trigger with another declaration. Is there such a thing in a plugin somewhere or is AngularJS itself adding it?</p>
+
+<p><b>Edit: It seems that an example of a different way of doing it might be in order.</b></p>
+
+<p>main.js:</p>
+
+<pre><code>$scope.filename = "panorama.jpg";
+$scope.description = "A panorama of the mountains.";
+
+$scope.persist = function () { // Some function to hit a back end service. };
+</code></pre>
+
+<p>main.html:</p>
+
+<pre><code>&lt;form&gt;
+  &lt;input type="text" ng-model-uncommitted="filename"/&gt;
+  &lt;input type="text" ng-model-uncommitted="description"/&gt;
+
+  &lt;button ng-commit ng-click="persist()"&gt;Save&lt;/button&gt;
+  &lt;button ng-discard&gt;Cancel&lt;/button&gt;
+&lt;/form&gt;
+</code></pre>
+
+<p>I stuck a form tag around it because I don't know how you would group the items so it was clear it was all part of the same "transaction" (for lack of a better word). But there would need to be some way that this could all happen automatically and the cloned copies of the model variables are used for initial values, used for input and updated automatically, validated, etc. and then finally discarded or copied to the same value that initially was used to create them if the user decides to commit.</p>
+
+<p>Isn't something like this easier than code in the controller to do that work over and over again for 20 modals in a big website? Or am I nuts?</p>
+
+<div class="ans acc"><p class="meta"><b>23 votes</b> · ✔ accepted answer · by garst · 2013-05-30 · <a href="https://stackoverflow.com/a/16840905">original</a></p><p>Basically, in angular if something is not declarative, you make a <strong>directive</strong>.</p>
+
+<pre><code> .directive('shadow', function() {
+  return {
+    scope: {
+      target: '=shadow'            
+    },
+    link: function(scope, el, att) {
+      scope[att.shadow] = angular.copy(scope.target);
+
+      scope.commit = function() {
+        scope.target = scope[att.shadow];
+      };
+    }
+  };
+</code></pre>
+
+<p>Then:</p>
+
+<pre><code>  &lt;div shadow="data"&gt;
+    &lt;input ng-model="data"&gt;
+    &lt;button ng-click="commit()"&gt;save&lt;/button&gt;
+  &lt;/div&gt;
+</code></pre>
+
+<p>So <code>data</code> inside the <code>shadow</code> directive will be a <strong>copy</strong> of the original <code>data</code>.
+And it will be copied back to the original when the button is clicked.</p>
+
+<p>And here is working example: <a href="http://jsbin.com/odedex/5/edit" rel="noreferrer">jsbin</a></p>
+
+<p>I've not tested it beyond this example, so it may not work in other cases, but I think it gives an idea of the possibilites.</p>
+
+<p><strong>Edit:</strong></p>
+
+<p>Another example with an object instead of a string, and several fields in the form (an additional <code>angular.copy</code> is required here): <a href="http://jsbin.com/quvuwosipuxe/1/edit" rel="noreferrer">jsbin</a></p>
+
+<p><strong>Edit2, angular versions 1.2.x</strong></p>
+
+<p>As per this <a href="https://github.com/angular/angular.js/commit/909cabd36d779598763cc358979ecd85bb40d4d7" rel="noreferrer">change</a>, 
+the <code>input</code> inside the directive is not accessing the isolated scope anymore. One alternative is creating a non-isolated child scope (<code>scope:true</code>), to hold the copy of the data and accessing the parent scope for saving it.</p>
+
+<p>So for later versions of angular, this is the same approach as before slightly modified to do the trick:</p>
+
+<pre><code>.directive('shadow', function() {
+  return {
+    scope: true,
+    link: function(scope, el, att) {
+      scope[att.shadow] = angular.copy(scope[att.shadow]);
+
+      scope.commit = function() {
+        scope.$parent[att.shadow] = angular.copy(scope[att.shadow]);
+      };
+    }
+  };
+});
+</code></pre>
+
+<p>Example: <a href="http://jsbin.com/jifodaxexodo/1/edit" rel="noreferrer">jsbin</a></p>
+
+<p>Note that the problem with using <code>$parent</code>, is that it may break if eventually there is another scope in the middle.</p>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by Silvan Hofer · 2015-03-16 · <a href="https://stackoverflow.com/a/29077456">original</a></p><p>As of Angular 1.3 there is <a href="https://code.angularjs.org/1.3.14/docs/api/ng/directive/ngModelOptions" rel="noreferrer">ngModelOptions</a> directive that allows to achive the same behaviour natively.</p>
+
+<pre><code>&lt;form name="userForm"&gt;
+    &lt;input type="text" ng-model="user.name" ng-model-options="{ updateOn: 'submit' }" name="userName"&gt;
+    &lt;button type="submit"&gt;save&lt;/button&gt;
+    &lt;button type="button"  ng-click="userForm.userName.$rollbackViewValue();"&gt;cancel&lt;/button&gt;
+&lt;/form&gt;
+</code></pre>
+
+<p>JSFiddle: <a href="http://jsfiddle.net/8btk5/104/" rel="noreferrer">http://jsfiddle.net/8btk5/104/</a></p>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by vitalets · 2013-12-17 · <a href="https://stackoverflow.com/a/20643001">original</a></p><p>Facing the same problem and going though this thread I came up with <code>lazy-model</code> directive that works exactly like <code>ng-model</code> but saves changes only <strong>when form was submitted</strong>.</p>
+
+<p>Usage: </p>
+
+<pre><code>&lt;input type="text" lazy-model="user.name"&gt;
+</code></pre>
+
+<p>Please note to wrap it into <code>&lt;form&gt;</code> tag otherwise lazy model will not know when to push changes to original model.</p>
+
+<p><strong>Full working demo</strong>: <a href="http://jsfiddle.net/8btk5/3/">http://jsfiddle.net/8btk5/3/</a></p>
+
+<p>lazyModel directive code:<br>
+(better use <a href="https://github.com/vitalets/lazy-model">actual version on github</a>)</p>
+
+<pre><code>app.directive('lazyModel', function($parse, $compile) {
+  return {
+    restrict: 'A',  
+    require: '^form',
+    scope: true,
+    compile: function compile(elem, attr) {
+        // getter and setter for original model
+        var ngModelGet = $parse(attr.lazyModel);
+        var ngModelSet = ngModelGet.assign;  
+        // set ng-model to buffer in isolate scope
+        elem.attr('ng-model', 'buffer');
+        // remove lazy-model attribute to exclude recursion
+        elem.removeAttr("lazy-model");
+        return function postLink(scope, elem, attr) {
+          // initialize buffer value as copy of original model 
+          scope.buffer = ngModelGet(scope.$parent);
+          // compile element with ng-model directive poining to buffer value   
+          $compile(elem)(scope);
+          // bind form submit to write back final value from buffer
+          var form = elem.parent();
+          while(form[0].tagName !== 'FORM') {
+            form = form.parent();
+          }
+          form.bind('submit', function() {
+            scope.$apply(function() {
+                ngModelSet(scope.$parent, scope.buffer);
+            });
+         });
+         form.bind('reset', function(e) {
+            e.preventDefault();
+            scope.$apply(function() {
+                scope.buffer = ngModelGet(scope.$parent);
+            });
+         });
+        };  
+     }
+  };
+});
+</code></pre>
+
+<p><a href="https://github.com/vitalets/lazy-model">Actual source code on GitHub</a></p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by Sharondio · 2013-05-30 · <a href="https://stackoverflow.com/a/16839530">original</a></p><p>You seem to be over-thinking this. There isn't a plug-in because the process is pretty simple. If you want a pristine copy of the model, make one and keep it in the controller. If a user cancels, reset the model to your copy and use the FormController.$setPristine() method to make the form pristine again.</p>
+
+<pre><code>//Controller:
+
+myService.findOne({$route.current.params['id']}, function(results) {
+    $scope.myModel = results;
+    var backup = results;
+}
+
+//cancel
+$scope.cancel = function() {
+    $scope.myModel = backup;
+    $scope.myForm.$setPristine();
+}
+</code></pre>
+
+<p>Then in your view:</p>
+
+<pre><code>&lt;form name="myForm"&gt;
+</code></pre>
+
+<p>You need to name the form to create the $scope.myForm controller.</p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by dalcam · 2015-08-02 · <a href="https://stackoverflow.com/a/31772134">original</a></p><p>Another way is to copy the model before editing it, and on cancel, restore the original. Angular Controller Code:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>//on edit, make a copy of the original model and store it on scope
+function edit(model){
+  //put model on scope for the cancel method to access
+  $scope.modelBeingEdited = model;
+  //copy from model -&gt; scope.originalModel
+  angular.copy(model,$scope.originalModel);  
+}
+
+function cancelEdit(){
+  //copy from scope.original back to your model 
+  angular.copy($scope.originalModel, $scope.modelBeingEdited)  
+}</code></pre>
+</div>
+</div>
+
+So on open of the modal dialog, call the edit function and pass a pointer to the model you want to edit.
+Then make sure your modal dialog is bound to $scope.editingModel.
+On cancel, call the cancel function, and it will copy the original values back.</p>
+
+<p>Hope that helps someone! </p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Dizzypointed · 2014-05-05 · <a href="https://stackoverflow.com/a/23474983">original</a></p><p>Here's my try at keeping it simple, making it declarative and not dependent on form tags or other stuff. </p>
+
+<p>A simple directive:</p>
+
+<pre><code>.directive("myDirective", function(){
+return {
+  scope: {
+    item: "=myDirective"
+  },
+  link: function($scope){
+    $scope.stateEnum = {
+      view: 0, 
+      edit: 1
+    };
+
+    $scope.state = $scope.stateEnum.view;
+
+    $scope.edit = function(){
+      $scope.tmp1 = $scope.item.text;
+      $scope.tmp2 = $scope.item.description;
+      $scope.state = $scope.stateEnum.edit;
+    };
+
+    $scope.save = function(){
+      $scope.item.text = $scope.tmp1;
+      $scope.item.description = $scope.tmp2;
+      $scope.state = $scope.stateEnum.view;
+    };
+
+    $scope.cancel = function(){
+      $scope.state = $scope.stateEnum.view;
+    };
+  },
+  templateUrl: "viewTemplate.html"
+};
+})
+</code></pre>
+
+<p>viewTemplate.html: </p>
+
+<pre><code>&lt;div&gt;
+  &lt;span ng-show="state == stateEnum.view" ng-click="edit()"&gt;{{item.text}}, {{item.description}}&lt;/span&gt;
+  &lt;div ng-show="state == stateEnum.edit"&gt;&lt;input ng-model="tmp1" type="text"/&gt; &lt;input ng-model="tmp2" type="text"/&gt;&lt;a href="javascript:void(0)" ng-click="save()"&gt;save&lt;/a&gt; &lt;a href="javascript:void(0)" ng-click="cancel()"&gt;cancel&lt;/a&gt;&lt;/div&gt;
+&lt;/div&gt;
+</code></pre>
+
+<p>Then set the context (item): </p>
+
+<pre><code>&lt;div ng-repeat="item in myItems"&gt;
+  &lt;div my-directive="item"&gt;&lt;/div&gt;
+&lt;/div&gt;
+</code></pre>
+
+<p>See it in action: <a href="http://plnkr.co/edit/VqoKQoIyhtYnge2hzrFk?p=preview" rel="nofollow">http://plnkr.co/edit/VqoKQoIyhtYnge2hzrFk?p=preview</a></p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

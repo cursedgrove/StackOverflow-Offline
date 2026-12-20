@@ -1,0 +1,127 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>What is the explicit promise construction antipattern and how do I avoid it?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>What is the explicit promise construction antipattern and how do I avoid it?</h1>
+<p class="meta"><b>662 votes</b> · asked 2014-05-22 by Benjamin Gruenbaum · <span class="tag">javascript</span><span class="tag">promise</span><span class="tag">q</span><span class="tag">bluebird</span><span class="tag">es6-promise</span> · <a href="https://stackoverflow.com/questions/23803743/what-is-the-explicit-promise-construction-antipattern-and-how-do-i-avoid-it">original on Stack Overflow</a></p>
+<p>I was writing code that does something that looks like:</p>
+<pre><code>function getStuffDone(param) {
+    return new Promise(function(resolve, reject) {
+        myPromiseFn(param+1)  
+        .then(function(val) { 
+            resolve(val);     
+        }).catch(function(err) {
+            reject(err);
+        });
+    });
+}
+</code></pre>
+<p>Or:</p>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function getStuffDone(param) {
+    var d = Q.defer(); /* or $q.defer */
+    // or = new $.Deferred() etc.
+    myPromiseFn(param+1)
+    .then(function(val) { /* or .done */
+        d.resolve(val);
+    }).catch(function(err) { /* .fail */
+        d.reject(err);
+    });
+    return d.promise; /* or promise() */
+}</code></pre>
+</div>
+</div>
+</p>
+<p>Someone told me this is called the &quot;<strong>deferred antipattern</strong>&quot; or the &quot;<strong><code>Promise</code> constructor antipattern</strong>&quot; respectively, what's bad about this code and why is this called an <a href="https://en.wikipedia.org/wiki/Anti-pattern" rel="noreferrer">antipattern</a>?</p>
+
+<div class="ans acc"><p class="meta"><b>462 votes</b> · ✔ accepted answer · by Benjamin Gruenbaum · 2014-05-22 · <a href="https://stackoverflow.com/a/23803744">original</a></p><p>The <a href="https://github.com/petkaantonov/bluebird/wiki/Promise-anti-patterns#the-deferred-anti-pattern" rel="noreferrer">deferred antipattern (now explicit-construction anti-pattern)</a> coined by <a href="https://stackoverflow.com/users/995876/esailija">Esailija</a> is a common anti-pattern people who are new to promises make, I've made it myself when I first used promises. The problem with the above code is that is fails to utilize the fact that promises chain.</p>
+
+<p>Promises can chain with <code>.then</code> and you can return promises directly. Your code in <code>getStuffDone</code> can be rewritten as:</p>
+
+<pre><code>function getStuffDone(param){
+    return myPromiseFn(param+1); // much nicer, right?
+}
+</code></pre>
+
+<p>Promises are all about making asynchronous code more readable and behave like synchronous code without hiding that fact. Promises represent an abstraction over a value of one time operation, they abstract the notion of a statement or expression in a programming language.</p>
+
+<p>You should only use deferred objects when you are <a href="22519784.html">converting an API to promises</a> and can't do it automatically, or when you're writing aggregation functions that are easier expressed this way. </p>
+
+<p>Quoting Esailija:</p>
+
+<blockquote>
+  <p>This is the most common anti-pattern. It is easy to fall into this when you don't really understand promises and think of them as glorified event emitters or callback utility. Let's recap: promises are about making asynchronous code retain most of the lost properties of synchronous code such as flat indentation and one exception channel.</p>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>174 votes</b> · by Bergi · 2014-08-29 · <a href="https://stackoverflow.com/a/25569299">original</a></p><h1>What's wrong with it?</h1>
+<blockquote>
+<p>But the pattern works!</p>
+</blockquote>
+<p>Lucky you. Unfortunately, it probably doesn't, as you likely forgot some edge case. In more than half of the occurrences I've seen, the author has forgotten to take care of the error handler:</p>
+<pre><code>function bad() {
+    return new Promise(function(resolve) {
+        getOtherPromise().then(function(result) {
+            resolve(result.property.example);
+        });
+    })
+}
+</code></pre>
+<p>If the other promise is rejected, this will happen unnoticed instead of being propagated to the new promise (where it would get handled) - and the new promise stays forever pending, which can induce leaks.</p>
+<p>The same thing happens in the case that your callback code causes an error - e.g. when <code>result</code> doesn't have a <code>property</code> and an exception is thrown. That would go unhandled and leave the new promise unresolved.</p>
+<p>In contrast, using <code>.then()</code> does automatically take care of both these scenarios, and rejects the new promise when an error happens:</p>
+<pre><code>function good() {
+    return getOtherPromise().then(function(result) {
+        return result.property.example;
+    })
+}
+</code></pre>
+<p>The deferred antipattern is not only cumbersome, but also <strong>error-prone</strong>. Using <code>.then()</code> for chaining is much safer.</p>
+<blockquote>
+<p>But I've handled everything!</p>
+</blockquote>
+<p>Really? Good. However, this will be pretty detailed and copious, especially if you use a promise library that supports other features like cancellation or message passing. Or maybe it will in the future, or you want to swap your library against a better one? You won't want to rewrite your code for that.</p>
+<p>The libraries' methods (<code>then</code>) do not only natively support all the features, they also might have certain optimisations in place. Using them will likely make your code faster, or at least allow to be optimised by future revisions of the library.</p>
+<h1>How do I avoid it?</h1>
+<p>So whenever you find yourself manually creating a <code>Promise</code> or <code>Deferred</code> and already existing promises are involved, <strong>check the library API first</strong>. The Deferred antipattern is often applied by people who see promises [only] as an observer pattern - but <a href="https://stackoverflow.com/a/22562045/1048572">promises are <em>more</em> than callbacks</a>: they are supposed to be composable. Every decent library has lots of easy-to-use functions for the composition of promises in every thinkable manner, taking care of all the low-level stuff you don't want to deal with.</p>
+<p>If you have found a need to compose some promises in a new way that is not supported by an existing helper function, writing your own function with unavoidable Deferreds should be your last option. Consider switching to a more featureful library, and/or file a bug against your current library. Its maintainer should be able to derive the composition from existing functions, implement a new helper function for you and/or help to identify the edge cases that need to be handled.</p>
+</div>
+<div class="ans"><p class="meta"><b>34 votes</b> · by Jonas Wilms · 2021-03-22 · <a href="https://stackoverflow.com/a/66747114">original</a></p><p>Now 7 years later there is a simpler answer to this question:</p>
+<p><strong>How do I avoid the explicit constructor antipattern?</strong></p>
+<p>Use <code>async function</code>s, then <code>await</code> every Promise!</p>
+<p>Instead of manually constructing nested Promise chains such as this one:</p>
+<pre><code>function promised() {
+  return new Promise(function(resolve) {
+    getOtherPromise().then(function(result) {
+      getAnotherPromise(result).then(function(result2) {
+        resolve(result2);
+      });
+    });
+  });
+}
+</code></pre>
+<p>just turn your function <code>async</code> and use the <code>await</code> keyword to <em>stop execution of the function</em> until the Promise resolves:</p>
+<pre><code>async function promised() {
+   const result =  await getOtherPromise();
+   const result2 = await getAnotherPromise(result);
+   return result2;
+}
+</code></pre>
+<p>This has various benefits:</p>
+<ul>
+<li>Calling the <code>async</code> function always returns a Promise, which resolves with the returned value and rejects if an error get's thrown inside the async function</li>
+<li>If an <code>await</code>ed Promise rejects, the error get's thrown inside the async function, so you can just <code>try { ... } catch(error) { ... }</code> it like the synchronous errors.</li>
+<li>You can <code>await</code> inside loops and if branches, making most of the Promise chain logic trivial</li>
+<li>Although async functions behave mostly like chains of Promises, they are way easier to read (and easier to reason about)</li>
+</ul>
+<p><strong>How can I <code>await</code> a callback?</strong></p>
+<p>If the callback only calls back once, and the API you are calling does not provide a Promise already (most of them do!) this is the <em>only reason</em> to use a Promise constructor:</p>
+<pre><code> // Create a wrapper around the &quot;old&quot; function taking a callback, passing the 'resolve' function as callback
+ const delay = time =&gt; new Promise((resolve, reject) =&gt;
+   setTimeout(resolve, time)
+ ); 
+
+ await delay(1000);
+</code></pre>
+<p><strong>If <code>await</code> stops execution, does calling an <code>async function</code> return the result directly?</strong></p>
+<p>No. If you call an async function, a Promise gets always returned. You can then <code>await</code> that Promise too inside an async function. You cannot wait for the result inside of a synchronous function (you would have to call <code>.then</code> and attach a callback).</p>
+<p>Conceptually, synchronous <code>function</code>s always run to completion in one job, while <code>async function</code>s run synchronously till they reach an <code>await</code>, then they continue in another job.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

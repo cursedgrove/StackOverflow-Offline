@@ -1,0 +1,344 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Puppeteer - scroll down until you can&#x27;t anymore</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Puppeteer - scroll down until you can&#x27;t anymore</h1>
+<p class="meta"><b>111 votes</b> · asked 2018-07-25 by user1584421 · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">puppeteer</span> · <a href="https://stackoverflow.com/questions/51529332/puppeteer-scroll-down-until-you-cant-anymore">original on Stack Overflow</a></p>
+<p>I am in a situation where new content is created when I scroll down. The new content has a specific class name.</p>
+<p>How can I keep scrolling down until all the elements have loaded?</p>
+<p>In other words, I want to reach the stage where if I keep scrolling down, nothing new will load.</p>
+<p>I was using code to scroll down, coupled with an</p>
+<pre><code>await page.waitForSelector('.class_name');
+</code></pre>
+<p>The problem with this approach is that after all the elements have loaded, the code keeps on scrolling down, no new elements are created and eventually I get a timeout error.</p>
+<p>This is the code:</p>
+<pre><code>await page.evaluate( () =&gt; {
+  window.scrollBy(0, window.innerHeight);
+});
+await page.waitForSelector('.class_name');
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>183 votes</b> · ✔ accepted answer · by Cory · 2018-11-28 · <a href="https://stackoverflow.com/a/53527984">original</a></p><p>Give this a shot:</p>
+<pre><code>const puppeteer = require('puppeteer');
+
+(async () =&gt; {
+    const browser = await puppeteer.launch({
+        headless: false
+    });
+    const page = await browser.newPage();
+    await page.goto('https://www.yoursite.com');
+    await page.setViewport({
+        width: 1200,
+        height: 800
+    });
+
+    await autoScroll(page);
+
+    await page.screenshot({
+        path: 'yoursite.png',
+        fullPage: true
+    });
+
+    await browser.close();
+})();
+
+async function autoScroll(page){
+    await page.evaluate(async () =&gt; {
+        await new Promise((resolve) =&gt; {
+            var totalHeight = 0;
+            var distance = 100;
+            var timer = setInterval(() =&gt; {
+                var scrollHeight = document.body.scrollHeight;
+                window.scrollBy(0, distance);
+                totalHeight += distance;
+
+                if(totalHeight &gt;= scrollHeight - window.innerHeight){
+                    clearInterval(timer);
+                    resolve();
+                }
+            }, 100);
+        });
+    });
+}
+</code></pre>
+<p>Source: <a href="https://github.com/chenxiaochun/blog/issues/38" rel="noreferrer">https://github.com/chenxiaochun/blog/issues/38</a></p>
+<p><em>EDIT</em></p>
+<p>added <code>window.innerHeight</code> to the calculation because the available scrolling distance is body height minus viewport height, not the entire body height.</p>
+<p><em>EDIT 2</em></p>
+<p>Sure, Dan (from comments) In order to add a counter to stop the scrolling you will need to introduce a variable that gets incremented with each iteration. When it reaches a certain value (say 50 scrolls for example), you clear the interval and resolve the promise.</p>
+<p>Here's themodified code with a scrolling limit set to 50:</p>
+<pre class="lang-js prettyprint-override"><code>const puppeteer = require('puppeteer');
+
+(async () =&gt; {
+    const browser = await puppeteer.launch({
+        headless: false
+    });
+    const page = await browser.newPage();
+    await page.goto('https://www.yoursite.com');
+    await page.setViewport({
+        width: 1200,
+        height: 800
+    });
+
+    await autoScroll(page, 50);  // set limit to 50 scrolls
+
+    await page.screenshot({
+        path: 'yoursite.png',
+        fullPage: true
+    });
+
+    await browser.close();
+})();
+
+async function autoScroll(page, maxScrolls){
+    await page.evaluate(async (maxScrolls) =&gt; {
+        await new Promise((resolve) =&gt; {
+            var totalHeight = 0;
+            var distance = 100;
+            var scrolls = 0;  // scrolls counter
+            var timer = setInterval(() =&gt; {
+                var scrollHeight = document.body.scrollHeight;
+                window.scrollBy(0, distance);
+                totalHeight += distance;
+                scrolls++;  // increment counter
+
+                // stop scrolling if reached the end or the maximum number of scrolls
+                if(totalHeight &gt;= scrollHeight - window.innerHeight || scrolls &gt;= maxScrolls){
+                    clearInterval(timer);
+                    resolve();
+                }
+            }, 100);
+        });
+    }, maxScrolls);  // pass maxScrolls to the function
+}
+
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>48 votes</b> · by kimbaudi · 2019-06-17 · <a href="https://stackoverflow.com/a/56628239">original</a></p><p>Scrolling down to the bottom of the page can be accomplished in 2 ways:</p>
+
+<ol>
+<li>use <a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/scrollIntoView" rel="noreferrer">scrollIntoView</a> (to scroll to the part of the page that can create more content at the bottom) and selectors (i.e., <code>document.querySelectorAll('.class_name').length</code> to check whether more content has been generated)</li>
+<li>use <a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/scrollBy" rel="noreferrer">scrollBy</a> (to incrementally scroll down the page) and either <a href="https://developer.mozilla.org/en-US/docs/Web/API/WindowOrWorkerGlobalScope/setTimeout" rel="noreferrer">setTimeout</a> or <a href="https://developer.mozilla.org/en-US/docs/Web/API/WindowOrWorkerGlobalScope/setInterval" rel="noreferrer">setInterval</a> (to incrementally check whether we are at the bottom of the page)</li>
+</ol>
+
+<p>Here is an implementation using <code>scrollIntoView</code> and selector (assuming <code>.class_name</code> is the selector that we scroll into for more content) in plain JavaScript that we can run in the browser:</p>
+
+<p><strong>Method 1: use scrollIntoView and selectors</strong></p>
+
+<pre class="lang-js prettyprint-override"><code>const delay = 3000;
+const wait = (ms) =&gt; new Promise(res =&gt; setTimeout(res, ms));
+const count = async () =&gt; document.querySelectorAll('.class_name').length;
+const scrollDown = async () =&gt; {
+  document.querySelector('.class_name:last-child')
+    .scrollIntoView({ behavior: 'smooth', block: 'end', inline: 'end' });
+}
+
+let preCount = 0;
+let postCount = 0;
+do {
+  preCount = await count();
+  await scrollDown();
+  await wait(delay);
+  postCount = await count();
+} while (postCount &gt; preCount);
+await wait(delay);
+</code></pre>
+
+<p>In this method, we are comparing the # of <code>.class_name</code> selectors before scrolling (<code>preCount</code>) vs after scrolling (<code>postCount</code>) to check whether we are at bottom of page:</p>
+
+<pre class="lang-js prettyprint-override"><code>if (postCount &gt; precount) {
+  // NOT bottom of page
+} else {
+  // bottom of page
+}
+</code></pre>
+
+<p>And here are 2 possible implementations using either <code>setTimeout</code> or <code>setInterval</code> with <code>scrollBy</code> in plain JavaScript that we can run in the browser console:</p>
+
+<p><strong>Method 2a: use setTimeout with scrollBy</strong></p>
+
+<pre class="lang-js prettyprint-override"><code>const distance = 100;
+const delay = 100;
+while (document.scrollingElement.scrollTop + window.innerHeight &lt; document.scrollingElement.scrollHeight) {
+  document.scrollingElement.scrollBy(0, distance);
+  await new Promise(resolve =&gt; { setTimeout(resolve, delay); });
+}
+</code></pre>
+
+<p><strong>Method 2b: use setInterval with scrollBy</strong></p>
+
+<pre class="lang-js prettyprint-override"><code>const distance = 100;
+const delay = 100;
+const timer = setInterval(() =&gt; {
+  document.scrollingElement.scrollBy(0, distance);
+  if (document.scrollingElement.scrollTop + window.innerHeight &gt;= document.scrollingElement.scrollHeight) {
+    clearInterval(timer);
+  }
+}, delay);
+</code></pre>
+
+<p>In this method, we are comparing <code>document.scrollingElement.scrollTop + window.innerHeight</code> with <code>document.scrollingElement.scrollHeight</code> to check whether we are at the bottom of the page:</p>
+
+<pre class="lang-js prettyprint-override"><code>if (document.scrollingElement.scrollTop + window.innerHeight &lt; document.scrollingElement.scrollHeight) {
+  // NOT bottom of page
+} else {
+  // bottom of page
+}
+</code></pre>
+
+<p>If either of the JavaScript code above scrolls the page all the way down to the bottom, then we know it is working and we can automate this using Puppeteer.</p>
+
+<p>Here are the sample Puppeteer Node.js scripts that will scroll down to the bottom of the page and wait a few seconds before closing the browser.</p>
+
+<p><strong>Puppeteer Method 1: use scrollIntoView with selector (<code>.class_name</code>)</strong></p>
+
+<pre class="lang-js prettyprint-override"><code>const puppeteer = require('puppeteer');
+
+(async () =&gt; {
+  const browser = await puppeteer.launch({
+    headless: false,
+    defaultViewport: null,
+    args: ['--window-size=800,600']
+  });
+  const page = await browser.newPage();
+  await page.goto('https://example.com');
+
+  const delay = 3000;
+  let preCount = 0;
+  let postCount = 0;
+  do {
+    preCount = await getCount(page);
+    await scrollDown(page);
+    await page.waitFor(delay);
+    postCount = await getCount(page);
+  } while (postCount &gt; preCount);
+  await page.waitFor(delay);
+
+  await browser.close();
+})();
+
+async function getCount(page) {
+  return await page.$$eval('.class_name', a =&gt; a.length);
+}
+
+async function scrollDown(page) {
+  await page.$eval('.class_name:last-child', e =&gt; {
+    e.scrollIntoView({ behavior: 'smooth', block: 'end', inline: 'end' });
+  });
+}
+</code></pre>
+
+<p><strong>Puppeteer Method 2a: use setTimeout with scrollBy</strong></p>
+
+<pre class="lang-js prettyprint-override"><code>const puppeteer = require('puppeteer');
+
+(async () =&gt; {
+  const browser = await puppeteer.launch({
+    headless: false,
+    defaultViewport: null,
+    args: ['--window-size=800,600']
+  });
+  const page = await browser.newPage();
+  await page.goto('https://example.com');
+
+  await scrollToBottom(page);
+  await page.waitFor(3000);
+
+  await browser.close();
+})();
+
+async function scrollToBottom(page) {
+  const distance = 100; // should be less than or equal to window.innerHeight
+  const delay = 100;
+  while (await page.evaluate(() =&gt; document.scrollingElement.scrollTop + window.innerHeight &lt; document.scrollingElement.scrollHeight)) {
+    await page.evaluate((y) =&gt; { document.scrollingElement.scrollBy(0, y); }, distance);
+    await page.waitFor(delay);
+  }
+}
+</code></pre>
+
+<p><strong>Puppeteer Method 2b: use setInterval with scrollBy</strong></p>
+
+<pre class="lang-js prettyprint-override"><code>const puppeteer = require('puppeteer');
+
+(async () =&gt; {
+  const browser = await puppeteer.launch({
+    headless: false,
+    defaultViewport: null,
+    args: ['--window-size=800,600']
+  });
+  const page = await browser.newPage();
+  await page.goto('https://example.com');
+
+  await page.evaluate(scrollToBottom);
+  await page.waitFor(3000);
+
+  await browser.close();
+})();
+
+async function scrollToBottom() {
+  await new Promise(resolve =&gt; {
+    const distance = 100; // should be less than or equal to window.innerHeight
+    const delay = 100;
+    const timer = setInterval(() =&gt; {
+      document.scrollingElement.scrollBy(0, distance);
+      if (document.scrollingElement.scrollTop + window.innerHeight &gt;= document.scrollingElement.scrollHeight) {
+        clearInterval(timer);
+        resolve();
+      }
+    }, delay);
+  });
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by x-magix · 2020-02-09 · <a href="https://stackoverflow.com/a/60140870">original</a></p><p>based on answer from this <a href="https://github.com/puppeteer/puppeteer/issues/305#issuecomment-322893906" rel="noreferrer">url</a></p>
+<pre><code>await page.evaluate(() =&gt; {
+  window.scrollTo(0, window.document.body.scrollHeight);
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by llobet · 2021-06-03 · <a href="https://stackoverflow.com/a/67829516">original</a></p><p>Much easier:</p>
+<pre><code>    await page.evaluate(async () =&gt; {
+      let scrollPosition = 0
+      let documentHeight = document.body.scrollHeight
+
+      while (documentHeight &gt; scrollPosition) {
+        window.scrollBy(0, documentHeight)
+        await new Promise(resolve =&gt; {
+          setTimeout(resolve, 1000)
+        })
+        scrollPosition = documentHeight
+        documentHeight = document.body.scrollHeight
+      }
+    })
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by nagy.zsolt.hun · 2020-05-04 · <a href="https://stackoverflow.com/a/61595484">original</a></p><p>Many solutions here assume the page height being constant. This implementation works even if the page height changes (e.g. loading new content as user scrolls down).</p>
+
+<pre><code>await page.evaluate(() =&gt; new Promise((resolve) =&gt; {
+  var scrollTop = -1;
+  const interval = setInterval(() =&gt; {
+    window.scrollBy(0, 100);
+    if(document.documentElement.scrollTop !== scrollTop) {
+      scrollTop = document.documentElement.scrollTop;
+      return;
+    }
+    clearInterval(interval);
+    resolve();
+  }, 10);
+}));
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by EdvinTr · 2021-05-14 · <a href="https://stackoverflow.com/a/67540693">original</a></p><p>Pretty simple solution</p>
+<pre><code>let lastHeight = await page.evaluate('document.body.scrollHeight');
+
+    while (true) {
+        await page.evaluate('window.scrollTo(0, document.body.scrollHeight)');
+        await page.waitForTimeout(2000); // sleep a bit
+        let newHeight = await page.evaluate('document.body.scrollHeight');
+        if (newHeight === lastHeight) {
+            break;
+        }
+        lastHeight = newHeight;
+    }
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 14 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

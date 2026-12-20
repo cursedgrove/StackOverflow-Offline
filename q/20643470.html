@@ -1,0 +1,192 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Execute a command line binary with Node.js</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Execute a command line binary with Node.js</h1>
+<p class="meta"><b>879 votes</b> · asked 2013-12-17 by Dave Thompson · <span class="tag">javascript</span><span class="tag">ruby</span><span class="tag">node.js</span><span class="tag">command-line-interface</span> · <a href="https://stackoverflow.com/questions/20643470/execute-a-command-line-binary-with-node-js">original on Stack Overflow</a></p>
+<p>I am in the process of porting a CLI library from Ruby over to Node.js. In my code I execute several third party binaries when necessary. I am not sure how best to accomplish this in Node.</p>
+
+<p>Here's an example in Ruby where I call PrinceXML to convert a file to a PDF:</p>
+
+<pre><code>cmd = system("prince -v builds/pdf/book.html -o builds/pdf/book.pdf")
+</code></pre>
+
+<p>What is the equivalent code in Node?</p>
+
+<div class="ans"><p class="meta"><b>1356 votes</b> · by hexacyanide · 2013-12-17 · <a href="https://stackoverflow.com/a/20643568">original</a></p><p>For even newer version of Node.js (v8.1.4), the events and calls are similar or identical to older versions, but it's encouraged to use the standard newer language features. Examples:</p>
+<p>For buffered, non-stream formatted output (you get it all at once), use <a href="https://nodejs.org/docs/latest-v8.x/api/child_process.html#child_process_child_process_exec_command_options_callback" rel="noreferrer"><code>child_process.exec</code></a>:</p>
+<pre><code>const { exec } = require('child_process');
+exec('cat *.js bad_file | wc -l', (err, stdout, stderr) =&gt; {
+  if (err) {
+    // node couldn't execute the command
+    return;
+  }
+
+  // the *entire* stdout and stderr (buffered)
+  console.log(`stdout: ${stdout}`);
+  console.log(`stderr: ${stderr}`);
+});
+</code></pre>
+<p>You can also use it with Promises:</p>
+<pre><code>const util = require('util');
+const exec = util.promisify(require('child_process').exec);
+
+async function ls() {
+  const { stdout, stderr } = await exec('ls');
+  console.log('stdout:', stdout);
+  console.log('stderr:', stderr);
+}
+ls();
+</code></pre>
+<p>If you wish to receive the data gradually in chunks (output as a stream), use <a href="https://nodejs.org/docs/latest-v8.x/api/child_process.html#child_process_child_process_spawn_command_args_options" rel="noreferrer"><code>child_process.spawn</code></a>:</p>
+<pre><code>const { spawn } = require('child_process');
+const child = spawn('ls', ['-lh', '/usr']);
+
+// use child.stdout.setEncoding('utf8'); if you want text chunks
+child.stdout.on('data', (chunk) =&gt; {
+  // data from standard output is here as buffers
+});
+
+// since these are streams, you can pipe them elsewhere
+child.stderr.pipe(dest);
+
+child.on('close', (code) =&gt; {
+  console.log(`child process exited with code ${code}`);
+});
+</code></pre>
+<p>Both of these functions have a synchronous counterpart. An example for <a href="https://nodejs.org/docs/latest-v8.x/api/child_process.html#child_process_child_process_execsync_command_options" rel="noreferrer"><code>child_process.execSync</code></a>:</p>
+<pre><code>const { execSync } = require('child_process');
+// stderr is sent to stderr of parent process
+// you can set options.stdio if you want it to go elsewhere
+let stdout = execSync('ls');
+</code></pre>
+<p>As well as <a href="https://nodejs.org/docs/latest-v8.x/api/child_process.html#child_process_child_process_spawnsync_command_args_options" rel="noreferrer"><code>child_process.spawnSync</code></a>:</p>
+<pre><code>const { spawnSync} = require('child_process');
+const child = spawnSync('ls', ['-lh', '/usr']);
+
+console.log('error', child.error);
+console.log('stdout ', child.stdout);
+console.log('stderr ', child.stderr);
+</code></pre>
+<hr />
+<p><strong>Note:</strong> The following code is still functional, but is primarily targeted at users of ES5 and before.</p>
+<p>The module for spawning child processes with Node.js is well documented in the <a href="http://nodejs.org/docs/latest-v5.x/api/child_process.html" rel="noreferrer">documentation</a> (v5.0.0). To execute a command and fetch its complete output as a buffer, use <a href="https://nodejs.org/docs/latest-v5.x/api/child_process.html#child_process_child_process_exec_command_options_callback" rel="noreferrer"><code>child_process.exec</code></a>:</p>
+<pre><code>var exec = require('child_process').exec;
+var cmd = 'prince -v builds/pdf/book.html -o builds/pdf/book.pdf';
+
+exec(cmd, function(error, stdout, stderr) {
+  // command output is in stdout
+});
+</code></pre>
+<p>If you need to use handle process I/O with streams, such as when you are expecting large amounts of output, use <a href="https://nodejs.org/docs/latest-v5.x/api/child_process.html#child_process_child_process_spawn_command_args_options" rel="noreferrer"><code>child_process.spawn</code></a>:</p>
+<pre><code>var spawn = require('child_process').spawn;
+var child = spawn('prince', [
+  '-v', 'builds/pdf/book.html',
+  '-o', 'builds/pdf/book.pdf'
+]);
+
+child.stdout.on('data', function(chunk) {
+  // output will be here in chunks
+});
+
+// or if you want to send output elsewhere
+child.stdout.pipe(dest);
+</code></pre>
+<p>If you are executing a file rather than a command, you might want to use <a href="https://nodejs.org/docs/latest-v5.x/api/child_process.html#child_process_child_process_execfile_file_args_options_callback" rel="noreferrer"><code>child_process.execFile</code></a>, which parameters which are almost identical to <code>spawn</code>, but has a fourth callback parameter like <code>exec</code> for retrieving output buffers. That might look a bit like this:</p>
+<pre><code>var execFile = require('child_process').execFile;
+execFile(file, args, options, function(error, stdout, stderr) {
+  // command output is in stdout
+});
+</code></pre>
+<hr />
+<p>As of <a href="https://nodejs.org/en/blog/release/v0.11.12/" rel="noreferrer">v0.11.12</a>, Node now supports synchronous <code>spawn</code> and <code>exec</code>. All of the methods described above are asynchronous, and have a synchronous counterpart. Documentation for them can be found <a href="https://nodejs.org/docs/latest-v5.x/api/child_process.html#child_process_synchronous_process_creation" rel="noreferrer">here</a>. While they are useful for scripting, do note that unlike the methods used to spawn child processes asynchronously, the synchronous methods do not return an instance of <a href="https://nodejs.org/docs/latest-v5.x/api/child_process.html#child_process_class_childprocess" rel="noreferrer"><code>ChildProcess</code></a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>327 votes</b> · by iSkore · 2016-02-23 · <a href="https://stackoverflow.com/a/35586247">original</a></p>
+<h3>Node JS <code>v15.8.0</code>, LTS <code>v14.15.4</code>, and <code>v12.20.1</code>  ---  Feb 2021</h3>
+<p><strong>Async method (Unix):</strong></p>
+<pre><code>'use strict';
+
+const { spawn } = require( 'child_process' );
+const ls = spawn( 'ls', [ '-lh', '/usr' ] );
+
+ls.stdout.on( 'data', ( data ) =&gt; {
+    console.log( `stdout: ${ data }` );
+} );
+
+ls.stderr.on( 'data', ( data ) =&gt; {
+    console.log( `stderr: ${ data }` );
+} );
+
+ls.on( 'close', ( code ) =&gt; {
+    console.log( `child process exited with code ${ code }` );
+} );
+</code></pre>
+<br/>
+<p><strong>Async method (Windows):</strong></p>
+<pre><code>'use strict';
+
+const { spawn } = require( 'child_process' );
+// NOTE: Windows Users, this command appears to be differ for a few users.
+// You can think of this as using Node to execute things in your Command Prompt.
+// If `cmd` works there, it should work here.
+// If you have an issue, try `dir`:
+// const dir = spawn( 'dir', [ '.' ] );
+const dir = spawn( 'cmd', [ '/c', 'dir' ] );
+
+dir.stdout.on( 'data', ( data ) =&gt; console.log( `stdout: ${ data }` ) );
+dir.stderr.on( 'data', ( data ) =&gt; console.log( `stderr: ${ data }` ) );
+dir.on( 'close', ( code ) =&gt; console.log( `child process exited with code ${code}` ) );
+</code></pre>
+<br/>
+<p><strong>Sync:</strong></p>
+<pre><code>'use strict';
+
+const { spawnSync } = require( 'child_process' );
+const ls = spawnSync( 'ls', [ '-lh', '/usr' ] );
+
+console.log( `stderr: ${ ls.stderr.toString() }` );
+console.log( `stdout: ${ ls.stdout.toString() }` );
+</code></pre>
+<p>From <a href="https://nodejs.org/api/child_process.html#child_process_child_process_spawn_command_args_options" rel="noreferrer">Node.js v15.8.0 Documentation</a></p>
+<p>The same goes for <a href="https://nodejs.org/docs/latest-v14.x/api/child_process.html#child_process_child_process_spawn_command_args_options" rel="noreferrer">Node.js v14.15.4 Documentation</a> and <a href="https://nodejs.org/docs/latest-v12.x/api/child_process.html#child_process_child_process_spawn_command_args_options" rel="noreferrer">Node.js v12.20.1 Documentation</a></p>
+</div>
+<div class="ans"><p class="meta"><b>90 votes</b> · by Andrei Karpuszonak · 2013-12-17 · <a href="https://stackoverflow.com/a/20643517">original</a></p><p>You are looking for <a href="https://nodejs.org/api/child_process.html#child_process_child_process_exec_command_options_callback">child_process.exec</a></p>
+
+<p>Here is the example:</p>
+
+<pre><code>const exec = require('child_process').exec;
+const child = exec('cat *.js bad_file | wc -l',
+    (error, stdout, stderr) =&gt; {
+        console.log(`stdout: ${stdout}`);
+        console.log(`stderr: ${stderr}`);
+        if (error !== null) {
+            console.log(`exec error: ${error}`);
+        }
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>51 votes</b> · by Paul Rumkin · 2016-05-25 · <a href="https://stackoverflow.com/a/37438131">original</a></p><p>Since version 4 the closest alternative is <code>child_process.execSync</code> <a href="https://nodejs.org/dist/latest/docs/api/child_process.html#child_process_child_process_execsync_command_options" rel="noreferrer">method</a>:</p>
+<pre><code>const {execSync} = require('child_process');
+
+let output = execSync('prince -v builds/pdf/book.html -o builds/pdf/book.pdf');
+</code></pre>
+<blockquote>
+<p>⚠️ Note that <code>execSync</code> call blocks event loop.</p>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>38 votes</b> · by FacePalm · 2019-01-08 · <a href="https://stackoverflow.com/a/54093136">original</a></p><p>Now you can use shelljs (from node v4) as follows:</p>
+<pre><code>var shell = require('shelljs');
+
+shell.echo('hello world');
+shell.exec('node --version');
+</code></pre>
+<p>Install with</p>
+<pre><code>npm install shelljs
+</code></pre>
+<p>See <a href="https://github.com/shelljs/shelljs" rel="noreferrer">https://github.com/shelljs/shelljs</a></p>
+</div>
+<div class="ans"><p class="meta"><b>36 votes</b> · by Ben Bieler · 2017-04-15 · <a href="https://stackoverflow.com/a/43427191">original</a></p><pre><code>const exec = require("child_process").exec
+exec("ls", (error, stdout, stderr) =&gt; {
+ //do whatever here
+})
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 13 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

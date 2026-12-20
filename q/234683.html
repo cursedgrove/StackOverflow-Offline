@@ -1,0 +1,128 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JavaScript Array.sort implementation</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>JavaScript Array.sort implementation</h1>
+<p class="meta"><b>329 votes</b> · asked 2008-10-24 by latortuga · <span class="tag">javascript</span><span class="tag">algorithm</span><span class="tag">arrays</span><span class="tag">sorting</span> · <a href="https://stackoverflow.com/questions/234683/javascript-array-sort-implementation">original on Stack Overflow</a></p>
+<p>Which algorithm does the JavaScript <code>Array#sort()</code> function use?</p>
+<p>I understand that it can take all manner of arguments and functions to perform different kinds of sorts. I'm simply interested in which algorithm the vanilla sort uses.</p>
+
+<div class="ans acc"><p class="meta"><b>391 votes</b> · ✔ accepted answer · by Konrad Rudolph · 2008-10-25 · <a href="https://stackoverflow.com/a/236534">original</a></p><p>I've just had a look at the WebKit (Chrome, Safari …) <a href="http://trac.webkit.org/browser/trunk/Source/JavaScriptCore/runtime/ArrayPrototype.cpp?rev=138530#L647" rel="noreferrer">source</a>. Depending on the type of array, different sort methods are used:</p>
+
+<p><a href="http://trac.webkit.org/browser/trunk/Source/JavaScriptCore/runtime/JSArray.cpp?rev=138530#L972" rel="noreferrer">Numeric arrays</a> (or arrays of primitive type) are sorted using the C++ standard library function <a href="http://en.cppreference.com/w/cpp/algorithm/qsort" rel="noreferrer"><code>std::qsort</code></a> which implements some variation of quicksort (usually <a href="https://en.wikipedia.org/wiki/Introsort" rel="noreferrer">introsort</a>).</p>
+
+<p><a href="http://trac.webkit.org/browser/trunk/Source/JavaScriptCore/runtime/JSArray.cpp?rev=138530#L1065" rel="noreferrer">Contiguous arrays of non-numeric type</a> are stringified and sorted using mergesort, if available (to obtain a stable sorting) or <code>qsort</code> if no merge sort is available.</p>
+
+<p>For other types (non-contiguous arrays and presumably for associative arrays) WebKit uses either <a href="http://en.wikipedia.org/wiki/Selection_Sort" rel="noreferrer">selection sort</a> (which they call <a href="http://trac.webkit.org/browser/trunk/Source/JavaScriptCore/runtime/ArrayPrototype.cpp?rev=138530#L668" rel="noreferrer">“min” sort</a>) or, in some cases, it sorts via an AVL tree. Unfortunately, the documentation here is rather vague so you’d have to trace the code paths to actually see for which types which sort method is used.</p>
+
+<p>And then there are gems like <a href="http://trac.webkit.org/browser/trunk/Source/JavaScriptCore/runtime/JSArray.cpp?rev=138530#L1124" rel="noreferrer">this comment</a>:</p>
+
+<pre><code>// FIXME: Since we sort by string value, a fast algorithm might be to use a
+// radix sort. That would be O(N) rather than O(N log N).
+</code></pre>
+
+<p>– Let’s just hope that whoever actually “fixes” this has a better understanding of asymptotic runtime than the writer of this comment, and realises that <a href="https://stackoverflow.com/a/474040/1968">radix sort has a slightly more complex runtime description</a> than simply O(N).</p>
+
+<p>(Thanks to phsource for pointing out the error in the original answer.)</p>
+</div>
+<div class="ans"><p class="meta"><b>83 votes</b> · by Britton · 2008-10-24 · <a href="https://stackoverflow.com/a/234813">original</a></p><p>If you look at this bug <a href="https://bugzilla.mozilla.org/show_bug.cgi?id=224128" rel="noreferrer">224128</a>, it appears that MergeSort is being used by Mozilla.</p>
+</div>
+<div class="ans"><p class="meta"><b>68 votes</b> · by Joe Thomas · 2016-05-15 · <a href="https://stackoverflow.com/a/37245185">original</a></p><p>There isn’t any draft requirement for JavaScript to use a specific sorting algorithm. As many have mentioned here, Mozilla uses <a href="https://en.wikipedia.org/wiki/Merge_sort" rel="nofollow noreferrer">merge sort</a>.</p>
+<p>However, in Chrome's <a href="https://en.wikipedia.org/wiki/V8_%28JavaScript_engine%29" rel="nofollow noreferrer">V8</a> source code, as of today, it uses <a href="https://en.wikipedia.org/wiki/Quicksort" rel="nofollow noreferrer">quicksort</a> and <a href="https://en.wikipedia.org/wiki/Insertion_sort" rel="nofollow noreferrer">insertion sort</a>, for smaller arrays.</p>
+<p><a href="https://github.com/v8/v8/blob/master/src/js/array.js#L720" rel="nofollow noreferrer">V8 Engine Source</a></p>
+<p>From Lines 807 - 891</p>
+<pre><code>  var QuickSort = function QuickSort(a, from, to) {
+    var third_index = 0;
+    while (true) {
+      // Insertion sort is faster for short arrays.
+      if (to - from &lt;= 10) {
+        InsertionSort(a, from, to);
+        return;
+      }
+      if (to - from &gt; 1000) {
+        third_index = GetThirdIndex(a, from, to);
+      } else {
+        third_index = from + ((to - from) &gt;&gt; 1);
+      }
+      // Find a pivot as the median of first, last and middle element.
+      var v0 = a[from];
+      var v1 = a[to - 1];
+      var v2 = a[third_index];
+      var c01 = comparefn(v0, v1);
+      if (c01 &gt; 0) {
+        // v1 &lt; v0, so swap them.
+        var tmp = v0;
+        v0 = v1;
+        v1 = tmp;
+      } // v0 &lt;= v1.
+      var c02 = comparefn(v0, v2);
+      if (c02 &gt;= 0) {
+        // v2 &lt;= v0 &lt;= v1.
+        var tmp = v0;
+        v0 = v2;
+        v2 = v1;
+        v1 = tmp;
+      } else {
+        // v0 &lt;= v1 &amp;&amp; v0 &lt; v2
+        var c12 = comparefn(v1, v2);
+        if (c12 &gt; 0) {
+          // v0 &lt;= v2 &lt; v1
+          var tmp = v1;
+          v1 = v2;
+          v2 = tmp;
+        }
+      }
+      // v0 &lt;= v1 &lt;= v2
+      a[from] = v0;
+      a[to - 1] = v2;
+      var pivot = v1;
+      var low_end = from + 1;   // Upper bound of elements lower than pivot.
+      var high_start = to - 1;  // Lower bound of elements greater than pivot.
+      a[third_index] = a[low_end];
+      a[low_end] = pivot;
+
+      // From low_end to i are elements equal to pivot.
+      // From i to high_start are elements that haven't been compared yet.
+      partition: for (var i = low_end + 1; i &lt; high_start; i++) {
+        var element = a[i];
+        var order = comparefn(element, pivot);
+        if (order &lt; 0) {
+          a[i] = a[low_end];
+          a[low_end] = element;
+          low_end++;
+        } else if (order &gt; 0) {
+          do {
+            high_start--;
+            if (high_start == i) break partition;
+            var top_elem = a[high_start];
+            order = comparefn(top_elem, pivot);
+          } while (order &gt; 0);
+          a[i] = a[high_start];
+          a[high_start] = element;
+          if (order &lt; 0) {
+            element = a[i];
+            a[i] = a[low_end];
+            a[low_end] = element;
+            low_end++;
+          }
+        }
+      }
+      if (to - high_start &lt; low_end - from) {
+        QuickSort(a, high_start, to);
+        to = low_end;
+      } else {
+        QuickSort(a, from, low_end);
+        from = high_start;
+      }
+    }
+  };
+</code></pre>
+<p>As of 2018, V8 uses <a href="https://en.wikipedia.org/wiki/Timsort" rel="nofollow noreferrer">Timsort</a>. Thanks, @celwell. <a href="https://github.com/v8/v8/blob/78f2610345fdd14ca401d920c140f8f461b631d1/third_party/v8/builtins/array-sort.tq#L5" rel="nofollow noreferrer">Source</a></p>
+</div>
+<div class="ans"><p class="meta"><b>29 votes</b> · by Steve · 2008-10-24 · <a href="https://stackoverflow.com/a/234777">original</a></p><p>The <a href="https://en.wikipedia.org/wiki/ECMAScript" rel="nofollow noreferrer">ECMAScript</a> standard does not specify which sort algorithm is to be used. Indeed, different browsers feature different sort algorithms.</p>
+<p>For example, Mozilla/Firefox's sort() is not <a href="http://en.wikipedia.org/wiki/Sorting_algorithm#Stability" rel="nofollow noreferrer">stable</a> (in the sorting sense of the word) when sorting a map. <a href="https://en.wikipedia.org/wiki/Internet_Explorer" rel="nofollow noreferrer">Internet Explorer</a>'s sort() is stable.</p>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by user3064538 · 2018-12-20 · <a href="https://stackoverflow.com/a/53878055">original</a></p><p>Google Chrome uses <a href="https://en.wikipedia.org/wiki/Timsort" rel="noreferrer">TimSort</a>, Python's sorting algorithm, as of version 70 released on September 13, 2018.</p>
+<p>See the <a href="https://v8.dev/blog/array-sort" rel="noreferrer">the post on the V8 dev blog</a> (<a href="https://en.wikipedia.org/wiki/V8_(JavaScript_engine)" rel="noreferrer">V8</a> is Chrome's JavaScript engine) for details about this change. You can read the <a href="https://chromium.googlesource.com/v8/v8.git/+/master/third_party/v8/builtins/array-sort.tq" rel="noreferrer">source code</a> or <a href="https://chromium-review.googlesource.com/c/v8/v8/+/1186801" rel="noreferrer">patch 1186801</a> specifically.</p>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by latortuga · 2008-10-24 · <a href="https://stackoverflow.com/a/234808">original</a></p><p>After some more research, it appears, for Mozilla/Firefox, that <code>Array.sort()</code> uses <a href="https://en.wikipedia.org/wiki/Merge_sort" rel="nofollow noreferrer">merge sort</a>. See the code <a href="https://dxr.mozilla.org/seamonkey/source/js/src/jsarray.c" rel="nofollow noreferrer">here</a>.</p>
+</div>
+<p class="meta">Showing 6 of 7 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

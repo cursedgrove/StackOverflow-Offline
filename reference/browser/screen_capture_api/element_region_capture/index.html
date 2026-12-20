@@ -1,0 +1,251 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Using the Element Capture and Region Capture APIs</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="screen_capture_api/element_region_capture"><main><h1>Using the Element Capture and Region Capture APIs</h1><p>This guide provides a walkthrough of typical usage of the Element Capture and Region Capture APIs, showing how to use them and the problem they solve.</p>
+<h2 id="background">Background</h2>
+<p>By default, the <a href="../index.html">Screen Capture API</a> captures an entire screen, window, or tab. The Element Capture and Region Capture APIs respectively enable you to restrict the captured stream to a specific rendered DOM tree, or to the part of the screen defined by a specific DOM tree's bounding box.</p>
+<p>This is useful when you want to share only a limited region to cut down on unnecessary bandwidth or screen space required to show the capture, or for privacy reasons (you might not want to show other participants your message notifications, or background settings required to run the demo you are sharing).</p>
+<p>In addition, when capturing your web cam output, you can end up with one of those undesirable &quot;infinite wormhole&quot; or &quot;hall of mirrors&quot; type effects. The Element Capture and Region Capture APIs can help you avoid these kinds of problems too.</p>
+<h2 id="when_to_use_each_api">When to use each API</h2>
+<p>The Element Capture API captures the element itself (and its descendants), whereas the Region Capture API captures the area of the browser tab defined by the bounding box of the target element. Element Capture will always show just the captured element, even if other DOM content overlaps it, whereas Region Capture can result in overlapping content being shown over the top of the content you intended to share.</p>
+<p>There are legitimate use cases for both:</p>
+<ul>
+<li>If you need to keep the capture specific to one DOM tree, and exclude anything outside it, then the Element Capture API is a better choice. For example, you don't want private content such as a set of message notifications or a speaker notes UI showing up in the capture.</li>
+<li>However, if you really do want to capture a region of the browser tab, regardless of what is shown in it, the Region Capture API will serve you well.</li>
+</ul>
+<p>In the next section we'll start with a basic Screen Capture API demo to illustrate the issues that the Element Capture and Region Capture APIs were created to solve.</p>
+<h2 id="screen_capture_api_demo">Screen Capture API demo</h2>
+<p>This demo uses the Screen Capture API to capture a window, screen, or tab, and broadcast the stream via a <a href="../../../html/reference/elements/video/index.html"><code>&lt;video&gt;</code></a> element on the same page. You can see it running live at <a href="https://mdn.github.io/dom-examples/screen-capture-api/basic-screen-capture/">Screen Capture API example</a> (also see the <a href="https://github.com/mdn/dom-examples/tree/main/screen-capture-api/basic-screen-capture">source code</a>).</p>
+<h3 id="html">HTML</h3>
+<p>The HTML starts off with a main heading and intro text, then includes two <a href="../../../html/reference/elements/button/index.html"><code>&lt;button&gt;</code></a> elements to start and stop the capture:</p>
+<pre><code class="language-html">&lt;h1&gt;Screen Capture API example&lt;/h1&gt;
+&lt;p&gt;
+  This example shows you the contents of the selected part of your display.
+  Click the Start Capture button to begin.
+&lt;/p&gt;
+
+&lt;p&gt;
+  &lt;button id=&quot;start&quot;&gt;Start Capture&lt;/button&gt;&amp;nbsp;
+  &lt;button id=&quot;stop&quot;&gt;Stop Capture&lt;/button&gt;
+&lt;/p&gt;
+</code></pre>
+<p>Next, we include the main app container, which contains the <code>&lt;video&gt;</code> element to broadcast the capture, and plus a demo placeholder <a href="../../../html/reference/elements/div/index.html"><code>&lt;div&gt;</code></a>:</p>
+<pre><code class="language-html">&lt;div id=&quot;main-app&quot;&gt;
+  &lt;video autoplay&gt;&lt;/video&gt;
+  &lt;div id=&quot;demo&quot;&gt;
+    &lt;h2&gt;Some kind of demo&lt;/h2&gt;
+    &lt;p&gt;
+      This container is a placeholder for some kind of demo that you might want
+      to share with other participants.
+    &lt;/p&gt;
+  &lt;/div&gt;
+&lt;/div&gt;
+</code></pre>
+<h3 id="css">CSS</h3>
+<p>The CSS for this demo is mostly unremarkable, but the following few rules are worth explaining. We've hidden the rest of the CSS for brevity.</p>
+<p>We set a <a href="../../../css/reference/properties/display/index.html"><code>display</code></a> value of <code>flex</code> on the <code>main-app</code> <code>&lt;div&gt;</code> to lay the video and the demo placeholder out side by side in two columns, setting a <a href="../../../css/reference/properties/gap/index.html"><code>gap</code></a> of <code>5%</code> between them. We also set a <a href="../../../css/reference/properties/min-width/index.html"><code>min-width</code></a> of <code>980px</code> on the container, essentially limiting the demo app to being a desktop layout. This is because Element Capture and Region Capture are only supported on desktop browsers, and off-screen content is not captured.</p>
+<pre><code class="language-css">#main-app {
+  display: flex;
+  gap: 5%;
+  min-width: 980px;
+}
+</code></pre>
+<p>We also give the <code>&lt;video&gt;</code> element and the <code>demo</code> <code>&lt;div&gt;</code> a <a href="../../../css/reference/properties/flex/index.html"><code>flex</code></a> value of <code>1</code>, so they will take up the same amount of horizontal space.</p>
+<pre><code class="language-css">video,
+#demo {
+  flex: 1;
+}
+</code></pre>
+<p>Finally, we give the <code>&lt;video&gt;</code> element a <a href="../../../css/reference/properties/max-width/index.html"><code>max-width</code></a> of <code>50%</code> and a fixed <a href="../../../css/reference/properties/aspect-ratio/index.html"><code>aspect-ratio</code></a> of <code>4/3</code>. This is to keep the video at a consistent size and avoid too much layout upheaval when the screen capture starts to be broadcast. If we didn't do this, the <code>&lt;video&gt;</code> element would grow to the same width as the entire captured area (window or screen), which would affect the layout. It is a <a href="https://developer.mozilla.org/en-US/docs/Glossary/replaced_elements">replaced element</a>, after all, so its <a href="https://developer.mozilla.org/en-US/docs/Glossary/Intrinsic_Size">intrinsic size</a> depends on that of its content.</p>
+<pre><code class="language-css">video {
+  max-width: 50%;
+  aspect-ratio: 4/3;
+}
+</code></pre>
+<p>Layout shift can also cause problems when using the Region and Element Capture APIs, hence this code is included in all three demos.</p>
+<h3 id="javascript">JavaScript</h3>
+<p>The JavaScript for this example is adapted from the <a href="../using_screen_capture/index.html#streaming_screen_capture">Streaming screen capture</a> example in our &quot;Using the Screen Capture API&quot; guide. We won't repeat the full code explanation here; we'll just explain the most relevant capture code.</p>
+<p>In the options object passed into <code>getDisplayMedia()</code> when we invoke it, we set <a href="../../mediadevices/getdisplaymedia/index.html#prefercurrenttab"><code>preferCurrentTab: true</code></a>. This hint suggests that the browser should offer the user's current tab as the most prominent capture source in the dialog that asks them what to share. Chrome, for example, only gives them this option when <code>preferCurrentTab: true</code> is set.</p>
+<pre><code class="language-js">const displayMediaOptions = {
+  video: {
+    displaySurface: &quot;window&quot;,
+  },
+  preferCurrentTab: true,
+};
+</code></pre>
+<p>This option is very useful if you are building an app with a built-in &quot;share screen&quot; option — you don't want to allow users to share a different tab or window.</p>
+<p>When the &quot;Start Capture&quot; button is pressed, the <code>startCapture()</code> function runs, which invokes <a href="../../mediadevices/getdisplaymedia/index.html"><code>MediaDevices.getDisplayMedia()</code></a>. This causes the browser to prompt the user to choose a surface to share (window, tab, etc.). Once a choice is made, the resulting <a href="../../mediastream/index.html"><code>MediaStream</code></a> is set to the value of the <code>&lt;video&gt;</code> element's <a href="../../htmlmediaelement/srcobject/index.html"><code>HTMLMediaElement.srcObject</code></a> property to broadcast it:</p>
+<pre><code class="language-js">async function startCapture() {
+  try {
+    videoElem.srcObject =
+      await navigator.mediaDevices.getDisplayMedia(displayMediaOptions);
+  } catch (err) {
+    console.error(err);
+  }
+}
+</code></pre>
+<h2 id="screen_capture_api_issues">Screen Capture API issues</h2>
+<p>Run the demo above in a <a href="../index.html#browser_compatibility">supporting browser</a>, click &quot;Start Capture&quot;, and select the same tab the demo is running in. You will see the &quot;hall of mirrors effect&quot;, as mentioned earlier:</p>
+<p><img src="hall-of-mirrors.png" alt="A browser window containing a video capture of that same browser window, meaning that it shows infinite captures inside captures, getting smaller and smaller" /></p>
+<p>This obviously isn't ideal, and would cause issues in any kind of conferencing application with a built-in &quot;share screen&quot; option.</p>
+<h2 id="the_element_capture_api">The Element Capture API</h2>
+<p>The Element Capture API restricts the captured region to a specified rendered DOM tree (a selected element and its descendants). In this section we will explore a second demo that is identical to the one presented above, except that it uses Element Capture on top of basic Screen Capture. See this demo running live at <a href="https://mdn.github.io/dom-examples/screen-capture-api/element-capture/">Element Capture API example</a> (also see the <a href="https://github.com/mdn/dom-examples/tree/main/screen-capture-api/element-capture">source code</a>).</p>
+<p>The HTML is identical to the previous example, and the CSS is <em>nearly</em> identical. We'll explain the differences in the JavaScript now, then look at the CSS differences later on, in the <a href="#restrictions_on_the_element_capture_api">Restrictions on the Element Capture API</a> section.</p>
+<p>To use the Element Capture API, we additionally grab a reference to a DOM element that we will later use as a <strong>restriction target</strong> — the screen area shown in the stream will be restricted to just that rendered element and its descendants:</p>
+<pre><code class="language-js">const demoElem = document.querySelector(&quot;#demo&quot;);
+</code></pre>
+<p>The other code differences are all in the modified <code>startCapture()</code> function:</p>
+<pre><code class="language-js">async function startCapture() {
+  try {
+    const stream =
+      await navigator.mediaDevices.getDisplayMedia(displayMediaOptions);
+    const [track] = stream.getVideoTracks();
+    const restrictionTarget = await RestrictionTarget.fromElement(demoElem);
+    await track.restrictTo(restrictionTarget);
+    videoElem.srcObject = stream;
+  } catch (err) {
+    console.error(err);
+  }
+}
+</code></pre>
+<ol>
+<li>Here, we start by grabbing the media stream as before, using <code>mediaDevices.getDisplayMedia()</code>.</li>
+<li>We then isolate the video track from the stream using <a href="../../mediastream/getvideotracks/index.html"><code>MediaStream.getVideoTracks()</code></a>.</li>
+<li>We create the necessary <code>restrictionTarget</code> object to apply the restriction to the video track by running <a href="../../restrictiontarget/fromelement_static/index.html"><code>RestrictionTarget.fromElement()</code></a>, passing to it the DOM element reference we grabbed earlier.</li>
+<li>We apply the restriction target to the track by calling <a href="../../browsercapturemediastreamtrack/restrictto/index.html"><code>BrowserCaptureMediaStreamTrack.restrictTo()</code></a> on it, passing it the <code>restrictionTarget</code> object.</li>
+<li>Once all the above is done, we then set the <code>&lt;video&gt;</code> element's <code>srcObject</code> property value to the stream, to start broadcasting it.</li>
+</ol>
+<p>Try running the <a href="https://mdn.github.io/dom-examples/screen-capture-api/element-capture/">Element Capture API example</a> in a <a href="../../restrictiontarget/index.html#browser_compatibility">supporting browser</a> now. You should see that only the demo placeholder is included in the stream, thereby fixing the &quot;hall of mirrors&quot; problem.</p>
+<blockquote>
+<p><strong>Note:</strong>
+You can stop the restriction by calling <code>restrictTo()</code> again on the same track, passing an argument of <code>null</code> to it:</p>
+<pre><code class="language-js">await track.restrictTo(null);
+</code></pre>
+</blockquote>
+<h3 id="restrictions_on_the_element_capture_api">Restrictions on the Element Capture API</h3>
+<p>To ensure that the element is <strong>eligible for restriction</strong>, that is, it will be captured when chosen as the restriction target element, it must form a <a href="../../../css/guides/positioned_layout/stacking_context/index.html">stacking context</a> and be flattened in 3D space.</p>
+<p>To handle these restrictions, we've set the following additional CSS rule that targets the demo container element:</p>
+<pre><code class="language-css">#demo {
+  /* Forms a stacking context */
+  isolation: isolate;
+  /* Flattened */
+  transform-style: flat;
+  /* Explicit background color to stop the capture being transparent */
+  background-color: white;
+}
+</code></pre>
+<p>The <a href="../../../css/reference/properties/isolation/index.html"><code>isolation</code></a> property is set to <code>isolate</code> to make the element form a stacking context, and the <a href="../../../css/reference/properties/transform-style/index.html"><code>transform-style</code></a> property is set to <code>flat</code> to flatten it. Also, because of the nature of the isolation we've set, the element will no longer inherit the page's default white color. As a result, we set <a href="../../../css/reference/properties/background-color/index.html"><code>background-color</code></a> to <code>white</code> to stop the capture being transparent.</p>
+<p>For the full list of restrictions on the elements that can be used as restriction targets, see the <a href="../../restrictiontarget/fromelement_static/index.html#element"><code>RestrictionTarget.fromElement()</code></a> reference page.</p>
+<h2 id="the_region_capture_api">The Region Capture API</h2>
+<p>The Region Capture API has a very similar effect to the Element Capture API, except that rather than restricting the captured region to a specific rendered DOM tree, it crops the stream to the area of the current browser tab defined by the bounding box of the target element. Let's look at a demo and then explore the differences between the two in more detail later on.</p>
+<p>In this section we will explore a third demo that is identical to the others, except that it uses Region Capture on top of basic Screen Capture. See this demo running live at <a href="https://mdn.github.io/dom-examples/screen-capture-api/region-capture/">Region Capture API example</a> (also see the <a href="https://github.com/mdn/dom-examples/tree/main/screen-capture-api/region-capture">source code</a>).</p>
+<p>The HTML and CSS are identical to the previous examples. The JavaScript is nearly the same as the Element Capture JavaScript, with a few notable differences that we'll now explain.</p>
+<p>To use the Region Capture API, we first grab a reference to a DOM element that we will later use as a <strong>crop target</strong> — the region shown in the stream will be cropped to just the area that element is rendered in:</p>
+<pre><code class="language-js">const demoElem = document.querySelector(&quot;#demo&quot;);
+</code></pre>
+<p>Now let's examine the Region Capture demo's <code>startCapture()</code> function:</p>
+<pre><code class="language-js">async function startCapture() {
+  try {
+    const stream =
+      await navigator.mediaDevices.getDisplayMedia(displayMediaOptions);
+    const [track] = stream.getVideoTracks();
+    const cropTarget = await CropTarget.fromElement(demoElem);
+    await track.cropTo(cropTarget);
+    videoElem.srcObject = stream;
+  } catch (err) {
+    console.error(err);
+  }
+}
+</code></pre>
+<ol>
+<li>As before, we start by grabbing the media stream using <code>mediaDevices.getDisplayMedia()</code>, then isolate the video track from the stream using <a href="../../mediastream/getvideotracks/index.html"><code>MediaStream.getVideoTracks()</code></a>.</li>
+<li>We create the necessary <code>cropTarget</code> object to apply the crop to the video track by running <a href="../../croptarget/fromelement_static/index.html"><code>fromElement()</code></a>, passing to it the DOM element reference we grabbed earlier.</li>
+<li>We apply the crop target to the track by calling <a href="../../browsercapturemediastreamtrack/cropto/index.html"><code>BrowserCaptureMediaStreamTrack.cropTo()</code></a> on it, passing it the <code>cropTarget</code> object.</li>
+<li>Once all the above is done, we then set the <code>&lt;video&gt;</code> element's <code>srcObject</code> property value to the stream, to start broadcasting it.</li>
+</ol>
+<p>Try running the <a href="https://mdn.github.io/dom-examples/screen-capture-api/region-capture/">Region Capture API example</a> in a <a href="../../croptarget/index.html#browser_compatibility">supporting browser</a> now. You should see that only the demo placeholder is included in the stream, which also fixes the &quot;hall of mirrors&quot; problem.</p>
+<blockquote>
+<p><strong>Note:</strong>
+You can stop the cropping by calling <code>cropTo()</code> again on the same track, passing an argument of <code>null</code> to it:</p>
+<pre><code class="language-js">await track.cropTo(null);
+</code></pre>
+</blockquote>
+<h3 id="restrictions_on_the_region_capture_api">Restrictions on the Region Capture API</h3>
+<p>Region Capture doesn't have the same level of restrictions as Element Capture — it is cropping the stream to a particular size, rather than broadcasting a specific rendered DOM tree, so it doesn't require this rule:</p>
+<pre><code class="language-css">#demo {
+  /* Forms a stacking context */
+  isolation: isolate;
+  /* Flattened */
+  transform-style: flat;
+  /* Explicit background color to stop the capture being transparent */
+  background-color: white;
+}
+</code></pre>
+<p>However, there are still restrictions on the elements that can be used as crop targets. For the full list, see the <a href="../../croptarget/fromelement_static/index.html#element"><code>CropTarget.fromElement()</code></a> reference page.</p>
+<h2 id="taking_a_screenshot">Taking a screenshot</h2>
+<p>To save a still screenshot without displaying a video, use <a href="../../imagecapture/grabframe/index.html"><code>ImageCapture.grabFrame()</code></a> to obtain an <a href="../../imagebitmap/index.html"><code>ImageBitmap</code></a> directly from the captured track. You can draw this bitmap to a canvas and encode it as a PNG using <a href="../../htmlcanvaselement/toblob/index.html"><code>HTMLCanvasElement.toBlob()</code></a>.</p>
+<p>The following variation uses Element Capture to take a screenshot of the <code>demo</code> element when the user clicks a button. It requires support for both Element Capture and <code>ImageCapture.grabFrame()</code>. It uses the same <code>#demo</code> CSS from <a href="#restrictions_on_the_element_capture_api">Restrictions on the Element Capture API</a>.</p>
+<pre><code class="language-html">&lt;button id=&quot;screenshot&quot;&gt;Save screenshot&lt;/button&gt;
+&lt;a id=&quot;download&quot; download=&quot;screenshot.png&quot; hidden&gt;Download screenshot&lt;/a&gt;
+&lt;div id=&quot;demo&quot;&gt;
+  &lt;h2&gt;Some kind of demo&lt;/h2&gt;
+  &lt;p&gt;This is the content to capture.&lt;/p&gt;
+&lt;/div&gt;
+</code></pre>
+<p>The click handler requests screen-sharing permission, restricts the track to the target element, and grabs one frame. The <code>finally</code> block stops sharing and releases the bitmap even if an error occurs.</p>
+<pre><code class="language-js">const screenshotElem = document.getElementById(&quot;screenshot&quot;);
+const downloadElem = document.getElementById(&quot;download&quot;);
+const demoElem = document.getElementById(&quot;demo&quot;);
+let screenshotURL;
+
+screenshotElem.addEventListener(&quot;click&quot;, async () =&gt; {
+  screenshotElem.disabled = true;
+  let stream;
+  let bitmap;
+
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: true,
+      audio: false,
+      preferCurrentTab: true,
+    });
+    const [track] = stream.getVideoTracks();
+    const restrictionTarget = await RestrictionTarget.fromElement(demoElem);
+    await track.restrictTo(restrictionTarget);
+    bitmap = await new ImageCapture(track).grabFrame();
+
+    const canvas = document.createElement(&quot;canvas&quot;);
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext(&quot;2d&quot;).drawImage(bitmap, 0, 0);
+    const blob = await new Promise((resolve) =&gt; {
+      canvas.toBlob(resolve, &quot;image/png&quot;);
+    });
+    if (!blob) {
+      throw new Error(&quot;Could not create the screenshot.&quot;);
+    }
+
+    if (screenshotURL) {
+      URL.revokeObjectURL(screenshotURL);
+    }
+    screenshotURL = URL.createObjectURL(blob);
+    downloadElem.href = screenshotURL;
+    downloadElem.hidden = false;
+    downloadElem.click();
+  } catch (err) {
+    console.error(err);
+  } finally {
+    stream?.getTracks().forEach((track) =&gt; track.stop());
+    bitmap?.close();
+    screenshotElem.disabled = false;
+  }
+});
+</code></pre>
+<p>See the demo at <a href="https://mdn.github.io/dom-examples/screen-capture-api/element-screenshot/">Element Capture screenshot example</a> (also see the <a href="https://github.com/mdn/dom-examples/tree/main/screen-capture-api/element-screenshot">source code</a>). Click <strong>Save screenshot</strong> and select the tab containing the example in the browser's sharing dialog. Once the PNG is ready, the code initiates its download. The download link also remains available to save the image again. Its <a href="https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Schemes/blob">blob URL</a> is retained until another screenshot replaces it.</p>
+<p>To use Region Capture instead, replace the <code>RestrictionTarget.fromElement()</code> and <code>restrictTo()</code> calls with:</p>
+<pre><code class="language-js">const cropTarget = await CropTarget.fromElement(demoElem);
+await track.cropTo(cropTarget);
+</code></pre>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="https://developer.chrome.com/docs/web-platform/element-capture">Capture a video stream from any element</a> on developer.chrome.com (2025)</li>
+<li><a href="https://developer.chrome.com/docs/web-platform/region-capture">Better tab sharing with Region Capture</a> on developer.chrome.com (2023)</li>
+</ul>
+<hr><p class="meta">“Using the Element Capture and Region Capture APIs” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Screen_Capture_API/Element_Region_Capture/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Screen_Capture_API/Element_Region_Capture">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

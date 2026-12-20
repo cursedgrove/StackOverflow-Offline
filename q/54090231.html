@@ -1,0 +1,169 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to fix Error: Not implemented: navigation (except hash changes)</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/navbars-and-menus.html">Navbars and menus</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to fix Error: Not implemented: navigation (except hash changes)</h1>
+<p class="meta"><b>122 votes</b> · asked 2019-01-08 by Hoang Subin · <span class="tag">javascript</span><span class="tag">unit-testing</span><span class="tag">vuejs2</span><span class="tag">jestjs</span> · <a href="https://stackoverflow.com/questions/54090231/how-to-fix-error-not-implemented-navigation-except-hash-changes">original on Stack Overflow</a></p>
+<p>I am implementing unit test for a file that contain <code>window.location.href</code> and I need to check it.</p>
+
+<p>My jest version is <code>22.0.4</code>. Everything is fine when I run my test on node version >=10</p>
+
+<p>But I get this error when I run it on <code>v8.9.3</code></p>
+
+<pre><code>console.error node_modules/jsdom/lib/jsdom/virtual-console.js:29
+      Error: Not implemented: navigation (except hash changes)
+</code></pre>
+
+<p>I have no idea about it. I have searched on many page to find out the solution or any hint about this to figure out what happened here.</p>
+
+<p>[UPDATE] - I took a look deep to source code and I think this error is from jsdom.</p>
+
+<pre><code>at module.exports (webapp/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+at navigateFetch (webapp/node_modules/jsdom/lib/jsdom/living/window/navigation.js:74:3)
+</code></pre>
+
+<h2>navigation.js file</h2>
+
+<pre><code>exports.evaluateJavaScriptURL = (window, urlRecord) =&gt; {
+  const urlString = whatwgURL.serializeURL(urlRecord);
+  const scriptSource = whatwgURL.percentDecode(Buffer.from(urlString)).toString();
+  if (window._runScripts === "dangerously") {
+    try {
+      return window.eval(scriptSource);
+    } catch (e) {
+      reportException(window, e, urlString);
+    }
+  }
+  return undefined;
+};
+exports.navigate = (window, newURL, flags) =&gt; {
+  // This is NOT a spec-compliant implementation of navigation in any way. It implements a few selective steps that
+  // are nice for jsdom users, regarding hash changes and JavaScript URLs. Full navigation support is being worked on
+  // and will likely require some additional hooks to be implemented.
+
+  const document = idlUtils.implForWrapper(window._document);
+  const currentURL = document._URL;
+
+  if (!flags.reloadTriggered &amp;&amp; urlEquals(currentURL, newURL, { excludeFragments: true })) {
+    if (newURL.fragment !== currentURL.fragment) {
+      navigateToFragment(window, newURL, flags);
+    }
+    return;
+  }
+
+  // NOT IMPLEMENTED: Prompt to unload the active document of browsingContext.
+
+  // NOT IMPLEMENTED: form submission algorithm
+  // const navigationType = 'other';
+
+  // NOT IMPLEMENTED: if resource is a response...
+  if (newURL.scheme === "javascript") {
+    window.setTimeout(() =&gt; {
+      const result = exports.evaluateJavaScriptURL(window, newURL);
+      if (typeof result === "string") {
+        notImplemented("string results from 'javascript:' URLs", window);
+      }
+    }, 0);
+    return;
+  }
+  navigateFetch(window);
+};
+</code></pre>
+
+<h2>not-implemented.js</h2>
+
+<pre><code>module.exports = function (nameForErrorMessage, window) {
+  if (!window) {
+    // Do nothing for window-less documents.
+    return;
+  }
+
+  const error = new Error(`Not implemented: ${nameForErrorMessage}`);
+  error.type = "not implemented";
+
+  window._virtualConsole.emit("jsdomError", error);
+};
+</code></pre>
+
+<p>I see some weird logics in these file.</p>
+
+<ol>
+<li><code>const scriptSource = whatwgURL.percentDecode(Buffer.from(urlString)).toString();</code></li>
+<li>then check string and return error</li>
+</ol>
+
+<div class="ans acc"><p class="meta"><b>44 votes</b> · ✔ accepted answer · by Mihir Kale · 2019-02-01 · <a href="https://stackoverflow.com/a/54477957">original</a></p><p>I faced a similar issue in one of my unit tests. Here's what I did to resolve it.</p>
+<ul>
+<li><p>Replace <code>window.location.href</code> with <code>window.location.assign(url)</code> OR
+<code>window.location.replace(url)</code>
+<br/>
+<br/></p>
+</li>
+<li><p>JSDOM will <strong>still</strong> complain about <code>window.location.assign</code> not implemented.</p>
+<p><code> Error: Not implemented: navigation (except hash changes)</code>
+<br/>
+<br/></p>
+</li>
+<li><p>Then, in one of your unit tests for the above component / function containing <code>window.assign(url)</code> or <code>window.replace(url)</code> define the following</p>
+</li>
+<li><p><code>sinon.stub(window.location, 'assign');</code></p>
+</li>
+<li><p><code>sinon.stub(window.location,   'replace');</code></p>
+</li>
+<li><p>Make sure you import sinon <code>import sinon from 'sinon';</code></p>
+</li>
+</ul>
+<p><br/> Hopefully, this should fix the issue for you as it did for me.</p>
+<br/>
+The reason JSDOM complains about the ` Error: Not implemented: navigation (except hash changes)` is because JSDOM does not implement methods like `window.alert`, `window.location.assign`, etc.
+<br/>
+<br/>
+<p>References:</p>
+<ul>
+<li><a href="https://www.npmjs.com/package/jsdom#virtual-consoles" rel="noreferrer">https://www.npmjs.com/package/jsdom#virtual-consoles</a></li>
+<li><a href="https://www.npmjs.com/package/jsdom#unimplemented-parts-of-the-web-platform" rel="noreferrer">https://www.npmjs.com/package/jsdom#unimplemented-parts-of-the-web-platform</a></li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>68 votes</b> · by blah · 2020-01-24 · <a href="https://stackoverflow.com/a/59904516">original</a></p><p>Alternative version that worked for me with <code>jest</code> only:</p>
+
+<pre><code>let assignMock = jest.fn();
+
+delete window.location;
+window.location = { assign: assignMock };
+
+afterEach(() =&gt; {
+  assignMock.mockClear();
+});
+</code></pre>
+
+<p>Reference:
+<a href="https://remarkablemark.org/blog/2018/11/17/mock-window-location/" rel="noreferrer">https://remarkablemark.org/blog/2018/11/17/mock-window-location/</a></p>
+</div>
+<div class="ans"><p class="meta"><b>64 votes</b> · by Akhilesh.tiwari · 2020-05-18 · <a href="https://stackoverflow.com/a/61871239">original</a></p><p><strong>Alternate solution: You could mock the location object</strong></p>
+<pre class="lang-js prettyprint-override"><code>const mockResponse = jest.fn();
+Object.defineProperty(window, 'location', {
+  value: {
+    hash: {
+      endsWith: mockResponse,
+      includes: mockResponse,
+    },
+    assign: mockResponse,
+  },
+  writable: true,
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by Yusuf · 2021-12-25 · <a href="https://stackoverflow.com/a/70481477">original</a></p><p>You can use <a href="https://www.npmjs.com/package/jest-location-mock" rel="noreferrer">jest-location-mock</a> package for that</p>
+<p>Usage example with CRA (create-react-app)</p>
+<pre><code>// src/setupTests.ts
+import &quot;jest-location-mock&quot;;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by user4038732 · 2022-02-24 · <a href="https://stackoverflow.com/a/71252764">original</a></p><p>I found a good reference that explain and solve the problem: <a href="https://remarkablemark.org/blog/2018/11/17/mock-window-location/" rel="noreferrer">https://remarkablemark.org/blog/2018/11/17/mock-window-location/</a></p>
+<p>Because the tests are running under Node, it can't understand window.location, so we need to mock the function:</p>
+<p>Ex:</p>
+<pre><code>delete window.location;
+window.location = { reload: jest.fn() }
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by Yatharth Varshney · 2023-12-06 · <a href="https://stackoverflow.com/a/77617601">original</a></p><p>You can also resolve this error simply by using a url starting with &quot;<strong>#</strong>&quot; (like - <strong>&quot;#/testUrl&quot;</strong>) in you test.</p>
+</div>
+<p class="meta">Showing 6 of 10 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

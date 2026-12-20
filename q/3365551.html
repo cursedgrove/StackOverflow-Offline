@@ -1,0 +1,149 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to convert View Model into JSON object in ASP.NET MVC?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to convert View Model into JSON object in ASP.NET MVC?</h1>
+<p class="meta"><b>164 votes</b> · asked 2010-07-29 by Chris Stephens · <span class="tag">.net</span><span class="tag">javascript</span><span class="tag">asp.net-mvc</span><span class="tag">json</span> · <a href="https://stackoverflow.com/questions/3365551/how-to-convert-view-model-into-json-object-in-asp-net-mvc">original on Stack Overflow</a></p>
+<p>I am a Java developer, new to .NET. I am working on a .NET MVC2 project where I want to have a partial view to wrap a widget. Each JavaScript widget object has a JSON data object that would be populated by the model data. Then methods to update this data are bound to events when data is changed in the widget or if that data is changed in another widget.</p>
+
+<p>The code is something like this:</p>
+
+<p><code>MyController</code>:</p>
+
+<pre><code>virtual public ActionResult DisplaySomeWidget(int id) {
+  SomeModelView returnData = someDataMapper.getbyid(1);
+
+  return View(myview, returnData);
+}
+</code></pre>
+
+<p><code>myview.ascx</code>:</p>
+
+<pre><code>&lt;%@ Control Language="C#" Inherits="System.Web.Mvc.ViewUserControl&lt;SomeModelView&gt;" %&gt;
+
+&lt;script type="text/javascript"&gt;
+  //creates base widget object;
+  var thisWidgetName = new Widget();
+
+  thisWidgetName.updateTable = function() {
+    //  UpdatesData
+  };
+  $(document).ready(function () {
+    thisWidgetName.data = &lt;% converttoJSON(model) %&gt;
+    $(document).bind('DATA_CHANGED', thisWidgetName.updateTable());
+  });
+&lt;/script&gt;
+
+&lt;div&gt;&lt;%:model.name%&gt;&lt;/div&gt;
+</code></pre>
+
+<p>What I don’t know is how to send the data over as <code>SomeModelView</code> and then be able to use that to populate the widget as well as convert that to JSON. I had seen some real simple ways to do it in the controller but not in the view. I figure this is a basic question but I’ve been going for a few hours trying to make this slick.</p>
+
+<div class="ans acc"><p class="meta"><b>360 votes</b> · ✔ accepted answer · by David · 2011-09-20 · <a href="https://stackoverflow.com/a/7486214">original</a></p><p>In mvc3 with razor <code>@Html.Raw(Json.Encode(object))</code> seems to do the trick.</p>
+</div>
+<div class="ans"><p class="meta"><b>32 votes</b> · by Andrew Bullock · 2010-07-29 · <a href="https://stackoverflow.com/a/3365583">original</a></p><p>Well done, you've only just started using MVC and you've found its first major flaw.</p>
+
+<p>You don't really want to be converting it to JSON in the view, and you don't really want to convert it in the controller, as neither of these locations make sense. Unfortunately, you're stuck with this situation.</p>
+
+<p>The best thing I've found to do is send the JSON to the view in a ViewModel, like this:</p>
+
+<pre><code>var data = somedata;
+var viewModel = new ViewModel();
+var serializer = new JavaScriptSerializer();
+viewModel.JsonData = serializer.Serialize(data);
+
+return View("viewname", viewModel);
+</code></pre>
+
+<p>then use</p>
+
+<pre><code>&lt;%= Model.JsonData %&gt;
+</code></pre>
+
+<p>in your view. Be aware that the standard .NET JavaScriptSerializer is pretty crap.</p>
+
+<p>doing it in the controller at least makes it testable (although not exactly like the above - you probably want to take an ISerializer as a dependency so you can mock it)</p>
+
+<p><strong>Update</strong> also, regarding your JavaScript, it would be good practice to wrap ALL the widget JS you have above like so:</p>
+
+<pre><code>(
+    // all js here
+)();
+</code></pre>
+
+<p>this way if you put multiple widgets on a page, you won't get conflicts (unless you need to access the methods from elsewhere in the page, but in that case you should be registering the widget with some widget framework anyway). It may not be a problem now, but it would be good practice to add the brackets now to save yourself muchos effort in the future when it becomes a requirement, it's also good OO practice to encapsulate the functionality.</p>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Wolfgang · 2012-11-21 · <a href="https://stackoverflow.com/a/13501457">original</a></p><p>I found it to be pretty nice to do it like this (usage in the view):</p>
+
+<pre><code>    @Html.HiddenJsonFor(m =&gt; m.TrackingTypes)
+</code></pre>
+
+<p>Here is the according helper method Extension class:</p>
+
+<pre><code>public static class DataHelpers
+{
+    public static MvcHtmlString HiddenJsonFor&lt;TModel, TProperty&gt;(this HtmlHelper&lt;TModel&gt; htmlHelper, Expression&lt;Func&lt;TModel, TProperty&gt;&gt; expression)
+    {
+        return HiddenJsonFor(htmlHelper, expression, (IDictionary&lt;string, object&gt;) null);
+    }
+
+    public static MvcHtmlString HiddenJsonFor&lt;TModel, TProperty&gt;(this HtmlHelper&lt;TModel&gt; htmlHelper, Expression&lt;Func&lt;TModel, TProperty&gt;&gt; expression, object htmlAttributes)
+    {
+        return HiddenJsonFor(htmlHelper, expression, HtmlHelper.AnonymousObjectToHtmlAttributes(htmlAttributes));
+    }
+
+    public static MvcHtmlString HiddenJsonFor&lt;TModel, TProperty&gt;(this HtmlHelper&lt;TModel&gt; htmlHelper, Expression&lt;Func&lt;TModel, TProperty&gt;&gt; expression, IDictionary&lt;string, object&gt; htmlAttributes)
+    {
+        var name = ExpressionHelper.GetExpressionText(expression);
+        var metadata = ModelMetadata.FromLambdaExpression(expression, htmlHelper.ViewData);
+
+        var tagBuilder = new TagBuilder("input");
+        tagBuilder.MergeAttributes(htmlAttributes);
+        tagBuilder.MergeAttribute("name", name);
+        tagBuilder.MergeAttribute("type", "hidden");
+
+        var json = JsonConvert.SerializeObject(metadata.Model);
+
+        tagBuilder.MergeAttribute("value", json);
+
+        return MvcHtmlString.Create(tagBuilder.ToString());
+    }
+}
+</code></pre>
+
+<p>It is not super-sofisticated, but it solves the problem of where to put it (in Controller or in view?) The answer is obviously: neither ;)</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by Pharabus · 2010-07-29 · <a href="https://stackoverflow.com/a/3365580">original</a></p><p>You can use <code>Json</code> from the action directly,</p>
+
+<p>Your action would be something like this:</p>
+
+<pre><code>virtual public JsonResult DisplaySomeWidget(int id)
+{
+    SomeModelView returnData = someDataMapper.getbyid(id);
+    return Json(returnData);
+}
+</code></pre>
+
+<p><strong>Edit</strong></p>
+
+<p>Just saw that you assume this is the <code>Model</code> of a View so the above isn't strictly correct, you would have to make an <code>Ajax</code> call to the controller method to get this, the <code>ascx</code> would not then have a model per se, I will leave my code in just in case it is useful to you and you can amend the call</p>
+
+<p><strong>Edit 2</strong>
+just put id into the code</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Priya Payyavula · 2016-07-23 · <a href="https://stackoverflow.com/a/38549412">original</a></p><p>@Html.Raw(Json.Encode(object)) can be used to convert the View Modal Object to JSON </p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by smoksnes · 2016-07-21 · <a href="https://stackoverflow.com/a/38497507">original</a></p><p>Extending the great answer from <a href="https://stackoverflow.com/users/21909/dave">Dave</a>. You can create a simple <a href="https://msdn.microsoft.com/en-us/library/system.web.mvc.htmlhelper(v=vs.118).aspx" rel="nofollow noreferrer">HtmlHelper</a>.</p>
+
+<pre><code>public static IHtmlString RenderAsJson(this HtmlHelper helper, object model)
+{
+    return helper.Raw(Json.Encode(model));
+}
+</code></pre>
+
+<p>And in your view:</p>
+
+<pre><code>@Html.RenderAsJson(Model)
+</code></pre>
+
+<p>This way you can centralize the logic for creating the JSON if you, for some reason, would like to change the logic later.</p>
+</div>
+<p class="meta">Showing 6 of 9 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

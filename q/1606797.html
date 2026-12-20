@@ -1,0 +1,187 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Use of .apply() with &#x27;new&#x27; operator. Is this possible?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Use of .apply() with &#x27;new&#x27; operator. Is this possible?</h1>
+<p class="meta"><b>487 votes</b> · asked 2009-10-22 by Prem · <span class="tag">javascript</span><span class="tag">oop</span><span class="tag">class</span><span class="tag">inheritance</span><span class="tag">constructor</span> · <a href="https://stackoverflow.com/questions/1606797/use-of-apply-with-new-operator-is-this-possible">original on Stack Overflow</a></p>
+<p>In JavaScript, I want to create an object instance (via the <code>new</code> operator), but pass an arbitrary number of arguments to the constructor. Is this possible?</p>
+
+<p>What I want to do is something like this (but the code below does not work):</p>
+
+<pre><code>function Something(){
+    // init stuff
+}
+function createSomething(){
+    return new Something.apply(null, arguments);
+}
+var s = createSomething(a,b,c); // 's' is an instance of Something
+</code></pre>
+
+<hr>
+
+<p><strong>The Answer</strong></p>
+
+<p>From the responses here, it became clear that there's no built-in way to call <code>.apply()</code> with the <code>new</code> operator. However, people suggested a number of really interesting solutions to the problem.</p>
+
+<p>My preferred solution was <a href="1606797.html">this one from Matthew Crumley</a> (I've modified it to pass the <code>arguments</code> property):</p>
+
+<pre><code>var createSomething = (function() {
+    function F(args) {
+        return Something.apply(this, args);
+    }
+    F.prototype = Something.prototype;
+
+    return function() {
+        return new F(arguments);
+    }
+})();
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>389 votes</b> · ✔ accepted answer · by user123444555621 · 2012-01-12 · <a href="https://stackoverflow.com/a/8843181">original</a></p><p>With ECMAScript5's <a href="https://developer.mozilla.org/en/JavaScript/Reference/Global_Objects/Function/bind" rel="noreferrer"><code>Function.prototype.bind</code></a> things get pretty clean:</p>
+<pre><code>function newCall(Cls) {
+    return new (Function.prototype.bind.apply(Cls, arguments));
+    // or even
+    // return new (Cls.bind.apply(Cls, arguments));
+    // if you know that Cls.bind has not been overwritten
+}
+</code></pre>
+<p>It can be used as follows:</p>
+<pre><code>var s = newCall(Something, a, b, c);
+</code></pre>
+<p>or even directly:</p>
+<pre><code>var s = new (Function.prototype.bind.call(Something, null, a, b, c));
+
+var s = new (Function.prototype.bind.apply(Something, [null, a, b, c]));
+</code></pre>
+<p>This and the <a href="https://stackoverflow.com/a/1607170/27862">eval-based solution</a> are the only ones that always work, even with special constructors like <code>Date</code>:</p>
+<pre><code>var date = newCall(Date, 2012, 1);
+console.log(date instanceof Date); // true
+</code></pre>
+<hr />
+<p><strong>edit</strong></p>
+<p>A bit of explanation:
+We need to run <code>new</code> on a function that takes a limited number of arguments. The <code>bind</code> method allows us to do it like so:</p>
+<pre><code>var f = Cls.bind(anything, arg1, arg2, ...);
+result = new f();
+</code></pre>
+<p>The <code>anything</code> parameter doesn't matter much, since the <code>new</code> keyword resets <code>f</code>'s context. However, it is required for syntactical reasons. Now, for the <code>bind</code> call: We need to pass a variable number of arguments, so this does the trick:</p>
+<pre><code>var f = Cls.bind.apply(Cls, [anything, arg1, arg2, ...]);
+result = new f();
+</code></pre>
+<p>Let's wrap that in a function. <code>Cls</code> is passed as argument 0, so it's gonna be our <code>anything</code>.</p>
+<pre><code>function newCall(Cls /*, arg1, arg2, ... */) {
+    var f = Cls.bind.apply(Cls, arguments);
+    return new f();
+}
+</code></pre>
+<p>Actually, the temporary <code>f</code> variable is not needed at all:</p>
+<pre><code>function newCall(Cls /*, arg1, arg2, ... */) {
+    return new (Cls.bind.apply(Cls, arguments))();
+}
+</code></pre>
+<p>Finally, we should make sure that <code>bind</code> is really what we need. (<code>Cls.bind</code> may have been overwritten). So replace it by <code>Function.prototype.bind</code>, and we get the final result as above.</p>
+</div>
+<div class="ans"><p class="meta"><b>259 votes</b> · by Matthew Crumley · 2009-10-22 · <a href="https://stackoverflow.com/a/1608546">original</a></p><p>Here's a generalized solution that can call any constructor (except native constructors that behave differently when called as functions, like <code>String</code>, <code>Number</code>, <code>Date</code>, etc.) with an array of arguments:</p>
+
+<pre><code>function construct(constructor, args) {
+    function F() {
+        return constructor.apply(this, args);
+    }
+    F.prototype = constructor.prototype;
+    return new F();
+}
+</code></pre>
+
+<p>An object created by calling <code>construct(Class, [1, 2, 3])</code> would be identical to an object created with <code>new Class(1, 2, 3)</code>.</p>
+
+<p>You could also make a more specific version so you don't have to pass the constructor every time. This is also slightly more efficient, since it doesn't need to create a new instance of the inner function every time you call it.</p>
+
+<pre><code>var createSomething = (function() {
+    function F(args) {
+        return Something.apply(this, args);
+    }
+    F.prototype = Something.prototype;
+
+    return function(args) {
+        return new F(args);
+    }
+})();
+</code></pre>
+
+<p>The reason for creating and calling the outer anonymous function like that is to keep function <code>F</code> from polluting the global namespace. It's sometimes called the module pattern.</p>
+
+<p><strong>[UPDATE]</strong></p>
+
+<p>For those who want to use this in TypeScript, since TS gives an error if <code>F</code> returns anything:</p>
+
+<pre><code>function construct(constructor, args) {
+    function F() : void {
+        constructor.apply(this, args);
+    }
+    F.prototype = constructor.prototype;
+    return new F();
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>37 votes</b> · by thefourtheye · 2015-09-13 · <a href="https://stackoverflow.com/a/32548260">original</a></p><p>If your environment supports <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Spread_operator#Apply_for_new">ECMA Script 2015's spread operator (<code>...</code>)</a>, you can simply use it like this</p>
+
+<pre><code>function Something() {
+    // init stuff
+}
+
+function createSomething() {
+    return new Something(...arguments);
+}
+</code></pre>
+
+<p><strong>Note:</strong> Now that the ECMA Script 2015's specifications are published and most JavaScript engines are actively implementing it, this would be the preferred way of doing this.</p>
+
+<p>You can check the Spread operator's support in few of the major environments, <a href="https://www.chromestatus.com/features/6031334694715392">here</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>28 votes</b> · by gfaceless · 2016-07-21 · <a href="https://stackoverflow.com/a/38499612">original</a></p><p>In ES6, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Reflect/construct" rel="noreferrer"><code>Reflect.construct()</code></a> is quite convenient:</p>
+
+<pre><code>Reflect.construct(F, args)
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>27 votes</b> · by substack · 2011-05-19 · <a href="https://stackoverflow.com/a/6062379">original</a></p><p>Suppose you've got an Items constructor which slurps up all the arguments you throw at it:</p>
+
+<pre><code>function Items () {
+    this.elems = [].slice.call(arguments);
+}
+
+Items.prototype.sum = function () {
+    return this.elems.reduce(function (sum, x) { return sum + x }, 0);
+};
+</code></pre>
+
+<p>You can create an instance with Object.create() and then .apply() with that instance:</p>
+
+<pre><code>var items = Object.create(Items.prototype);
+Items.apply(items, [ 1, 2, 3, 4 ]);
+
+console.log(items.sum());
+</code></pre>
+
+<p>Which when run prints 10 since 1 + 2 + 3 + 4 == 10:</p>
+
+<pre><code>$ node t.js
+10
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by wukong · 2012-12-18 · <a href="https://stackoverflow.com/a/13931627">original</a></p><p>@Matthew
+I think it's better to fix the constructor property also.</p>
+
+<pre><code>// Invoke new operator with arbitrary arguments
+// Holy Grail pattern
+function invoke(constructor, args) {
+    var f;
+    function F() {
+        // constructor returns **this**
+        return constructor.apply(this, args);
+    }
+    F.prototype = constructor.prototype;
+    f = new F();
+    f.constructor = constructor;
+    return f;
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 36 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

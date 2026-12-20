@@ -1,0 +1,125 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>“Origin null is not allowed by Access-Control-Allow-Origin” error for request made by application running from a file:// URL</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>“Origin null is not allowed by Access-Control-Allow-Origin” error for request made by application running from a file:// URL</h1>
+<p class="meta"><b>598 votes</b> · asked 2010-08-29 by Drew Noakes · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">xmlhttprequest</span><span class="tag">cors</span><span class="tag">jsonp</span> · <a href="https://stackoverflow.com/questions/3595515/origin-null-is-not-allowed-by-access-control-allow-origin-error-for-request-ma">original on Stack Overflow</a></p>
+<p>I'm developing a page that pulls images from Flickr and Panoramio via jQuery's AJAX support.</p>
+
+<p>The Flickr side is working fine, but when I try to <code>$.get(url, callback)</code> from Panoramio, I see an error in Chrome's console:</p>
+
+<blockquote>
+  <p>XMLHttpRequest cannot load <a href="http://www.panoramio.com/wapi/data/get_photos?v=1&amp;key=dummykey&amp;tag=test&amp;offset=0&amp;length=20&amp;callback=processImages&amp;minx=-30&amp;miny=0&amp;maxx=0&amp;maxy=150" rel="noreferrer">http://www.panoramio.com/wapi/data/get_photos?v=1&amp;key=dummykey&amp;tag=test&amp;offset=0&amp;length=20&amp;callback=processImages&amp;minx=-30&amp;miny=0&amp;maxx=0&amp;maxy=150</a>. Origin null is not allowed by Access-Control-Allow-Origin.</p>
+</blockquote>
+
+<p>If I query that URL from a browser directly it works fine.  What is going on, and can I get around this?  Am I composing my query incorrectly, or is this something that Panoramio does to hinder what I'm trying to do?</p>
+
+<p>Google didn't turn up any useful matches on the <a href="http://www.google.co.uk/search?q=%22Origin+null+is+not+allowed+by+Access-Control-Allow-Origin%22" rel="noreferrer">error message</a>.</p>
+
+<p><strong>EDIT</strong></p>
+
+<p>Here's some sample code that shows the problem:</p>
+
+<pre><code>$().ready(function () {
+  var url = 'http://www.panoramio.com/wapi/data/get_photos?v=1&amp;key=dummykey&amp;tag=test&amp;offset=0&amp;length=20&amp;callback=processImages&amp;minx=-30&amp;miny=0&amp;maxx=0&amp;maxy=150';
+
+  $.get(url, function (jsonp) {
+    var processImages = function (data) {
+      alert('ok');
+    };
+
+    eval(jsonp);
+  });
+});
+</code></pre>
+
+<p>You can <a href="http://jsfiddle.net/ZfvKm/" rel="noreferrer">run the example online</a>.</p>
+
+<p><strong>EDIT 2</strong></p>
+
+<p>Thanks to Darin for his help with this.  <strong>THE ABOVE CODE IS WRONG.</strong>  Use this instead:</p>
+
+<pre><code>$().ready(function () {
+  var url = 'http://www.panoramio.com/wapi/data/get_photos?v=1&amp;key=dummykey&amp;tag=test&amp;offset=0&amp;length=20&amp;minx=-30&amp;miny=0&amp;maxx=0&amp;maxy=150&amp;callback=?';
+
+  $.get(url, function (data) {
+    // can use 'data' in here...
+  });
+});
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>441 votes</b> · ✔ accepted answer · by ssokolow · 2010-09-18 · <a href="https://stackoverflow.com/a/3744697">original</a></p><p>For the record, as far as I can tell, you had two problems:</p>
+
+<ol>
+<li><p>You weren't passing a "jsonp" type specifier to your <code>$.get</code>, so it was using an ordinary XMLHttpRequest. However, your browser supported CORS (Cross-Origin Resource Sharing) to allow cross-domain XMLHttpRequest if the server OKed it. That's where the <code>Access-Control-Allow-Origin</code> header came in.</p></li>
+<li><p>I believe you mentioned you were running it from a file:// URL. There are two ways for CORS headers to signal that a cross-domain XHR is OK. One is to send <code>Access-Control-Allow-Origin: *</code> (which, if you were reaching Flickr via <code>$.get</code>, they must have been doing) while the other was to echo back the contents of the <code>Origin</code> header. However, <code>file://</code> URLs produce a null <code>Origin</code> which can't be authorized via echo-back.</p></li>
+</ol>
+
+<p>The first was solved in a roundabout way by Darin's suggestion to use <code>$.getJSON</code>. It does a little magic to change the request type from its default of "json" to "jsonp" if it sees the substring <code>callback=?</code> in the URL.</p>
+
+<p>That solved the second by no longer trying to perform a CORS request from a <code>file://</code> URL.</p>
+
+<p>To clarify for other people, here are the simple troubleshooting instructions:</p>
+
+<ol>
+<li>If you're trying to use JSONP, make sure one of the following is the case:
+
+<ul>
+<li>You're using <code>$.get</code> and set <a href="http://api.jquery.com/jQuery.get/" rel="noreferrer"><code>dataType</code></a> to <code>jsonp</code>.</li>
+<li>You're using <code>$.getJSON</code> and included <code>callback=?</code> in the URL.</li>
+</ul></li>
+<li>If you're trying to do a cross-domain XMLHttpRequest via CORS...
+
+<ol>
+<li>Make sure you're testing via <code>http://</code>. Scripts running via <code>file://</code> have limited support for CORS.</li>
+<li>Make sure the browser <a href="http://caniuse.com/cors" rel="noreferrer">actually supports CORS</a>. (Opera and Internet Explorer are late to the party)</li>
+</ol></li>
+</ol>
+</div>
+<div class="ans"><p class="meta"><b>78 votes</b> · by Thomas Decaux · 2011-02-11 · <a href="https://stackoverflow.com/a/4968221">original</a></p><p>You need to maybe add a HEADER in your called script, here is what I had to do in PHP:</p>
+<pre><code>header('Access-Control-Allow-Origin: *');
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>77 votes</b> · by CodeGroover · 2012-03-07 · <a href="https://stackoverflow.com/a/9604662">original</a></p><p>For a simple HTML project:</p>
+<h5>Python 2</h5>
+<pre><code>cd project
+python -m SimpleHTTPServer 8000
+</code></pre>
+<h5>Python 3</h5>
+<pre><code>cd project
+python -m http.server 8000
+</code></pre>
+<p>Then browse your file.</p>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by Darin Dimitrov · 2010-08-29 · <a href="https://stackoverflow.com/a/3595520">original</a></p><p>Works for me on Google Chrome v5.0.375.127 (I get the alert):</p>
+
+<pre><code>$.get('http://www.panoramio.com/wapi/data/get_photos?v=1&amp;key=dummykey&amp;tag=test&amp;offset=0&amp;length=20&amp;callback=?&amp;minx=-30&amp;miny=0&amp;maxx=0&amp;maxy=150',
+function(json) {
+    alert(json.photos[1].photoUrl);
+});
+</code></pre>
+
+<p>Also I would recommend you using the <a href="http://api.jquery.com/jQuery.getJSON/" rel="noreferrer"><code>$.getJSON()</code></a> method instead as the previous doesn't work on IE8 (at least on my machine):</p>
+
+<pre><code>$.getJSON('http://www.panoramio.com/wapi/data/get_photos?v=1&amp;key=dummykey&amp;tag=test&amp;offset=0&amp;length=20&amp;callback=?&amp;minx=-30&amp;miny=0&amp;maxx=0&amp;maxy=150', 
+function(json) {
+    alert(json.photos[1].photoUrl);
+});
+</code></pre>
+
+<p>You may try it <a href="http://jsfiddle.net/ZfvKm/2/" rel="noreferrer">online from here</a>.</p>
+
+<hr>
+
+<p>UPDATE:</p>
+
+<p>Now that you have shown your code I can see the problem with it. You are having both an anonymous function and inline function but both will be called <code>processImages</code>. That's how jQuery's JSONP support works. Notice how I am defining the <code>callback=?</code> so that you can use an anonymous function. You may read more <a href="http://api.jquery.com/jQuery.getJSON/" rel="noreferrer">about it in the documentation</a>.</p>
+
+<p>Another remark is that you shouldn't call eval. The parameter passed to your anonymous function will already be parsed into JSON by jQuery.</p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by Cheng Chen · 2011-05-06 · <a href="https://stackoverflow.com/a/5914300">original</a></p><p>As long as the requested server supports the JSON data format, use the JSONP (JSON Padding) interface. It allows you to make external domain requests without proxy servers or fancy header stuff.</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by user2701060 · 2013-08-20 · <a href="https://stackoverflow.com/a/18342575">original</a></p><p>If you are doing local testing or calling the file from something like <code>file://</code> then you need to disable browser security.</p>
+
+<p>On MAC:
+<code>open -a Google\ Chrome --args --disable-web-security</code></p>
+</div>
+<p class="meta">Showing 6 of 17 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

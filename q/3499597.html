@@ -1,0 +1,291 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JavaScript/jQuery to download file via POST with JSON data</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>JavaScript/jQuery to download file via POST with JSON data</h1>
+<p class="meta"><b>275 votes</b> · asked 2010-08-16 by Tauren · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">ajax</span><span class="tag">rest</span> · <a href="https://stackoverflow.com/questions/3499597/javascript-jquery-to-download-file-via-post-with-json-data">original on Stack Overflow</a></p>
+<p>I have a jquery-based single-page webapp. It communicates with a RESTful web service via AJAX calls. </p>
+
+<p>I'm trying to accomplish the following:</p>
+
+<ol>
+<li>Submit a POST that contains JSON data to a REST url.</li>
+<li>If the request specifies a JSON response, then JSON is returned.</li>
+<li>If the request specifies a PDF/XLS/etc response, then a downloadable binary is returned.</li>
+</ol>
+
+<p>I have 1 &amp; 2 working now, and the client jquery app displays the returned data in the web page by creating DOM elements based on the JSON data. I also have #3 working from the web-service point of view, meaning it will create and return a binary file if given the correct JSON parameters. But I'm unsure the best way to deal with #3 in the client javascript code.</p>
+
+<p>Is it possible to get a downloadable file back from an ajax call like this? How do I get the browser to download and save the file?</p>
+
+<pre><code>$.ajax({
+    type: "POST",
+    url: "/services/test",
+    contentType: "application/json",
+    data: JSON.stringify({category: 42, sort: 3, type: "pdf"}),
+    dataType: "json",
+    success: function(json, status){
+        if (status != "success") {
+            log("Error loading data");
+            return;
+        }
+        log("Data loaded!");
+    },
+    error: function(result, status, err) {
+        log("Error loading data");
+        return;
+    }
+});
+</code></pre>
+
+<p>The server responds with the following headers:</p>
+
+<pre><code>Content-Disposition:attachment; filename=export-1282022272283.pdf
+Content-Length:5120
+Content-Type:application/pdf
+Server:Jetty(6.1.11)
+</code></pre>
+
+<p>Another idea is to generate the PDF and store it on the server and return JSON that includes a URL to the file. Then, issue another call in the ajax success handler to do something like the following:</p>
+
+<pre><code>success: function(json,status) {
+    window.location.href = json.url;
+}
+</code></pre>
+
+<p>But doing that means I would need to make more than one call to the server, and my server would need to build downloadable files, store them somewhere, then periodically clean up that storage area.</p>
+
+<p>There must be a simpler way to accomplish this. Ideas?</p>
+
+<hr>
+
+<p>EDIT: After reviewing the docs for $.ajax, I see that the response dataType can only be one of <code>xml, html, script, json, jsonp, text</code>, so I'm guessing there is no way to directly download a file using an ajax request, unless I embed the binary file in using Data URI scheme as suggested in the @VinayC answer (which is not something I want to do).</p>
+
+<p>So I guess my options are:</p>
+
+<ol>
+<li><p>Not use ajax and instead submit a form post and embed my JSON data into the form values. Would probably need to mess with hidden iframes and such.</p></li>
+<li><p>Not use ajax and instead convert my JSON data into a query string to build a standard GET request and set window.location.href to this URL. May need to use event.preventDefault() in my click handler to keep browser from changing from the application URL.</p></li>
+<li><p>Use my other idea above, but enhanced with suggestions from the @naikus answer. Submit AJAX request with some parameter that lets web-service know this is being called via an ajax call. If the web service is called from an ajax call, simply return JSON with a URL to the generated resource. If the resource is called directly, then return the actual binary file.</p></li>
+</ol>
+
+<p>The more I think about it, the more I like the last option. This way I can get information back about the request (time to generate, size of file, error messages, etc.) and I can act on that information before starting the download. The downside is extra file management on the server.</p>
+
+<p>Any other ways to accomplish this? Any pros/cons to these methods I should be aware of?</p>
+
+<div class="ans"><p class="meta"><b>172 votes</b> · by SamStephens · 2011-12-05 · <a href="https://stackoverflow.com/a/8394118">original</a></p><p><em>letronje</em>'s solution only works for very simple pages. <code>document.body.innerHTML +=</code> takes the HTML text of the body, appends the iframe HTML, and sets the innerHTML of the page to that string. This will wipe out any event bindings your page has, amongst other things. Create an element and use <code>appendChild</code> instead.</p>
+
+<pre><code>$.post('/create_binary_file.php', postData, function(retData) {
+  var iframe = document.createElement("iframe");
+  iframe.setAttribute("src", retData.url);
+  iframe.setAttribute("style", "display: none");
+  document.body.appendChild(iframe);
+}); 
+</code></pre>
+
+<p>Or using jQuery</p>
+
+<pre><code>$.post('/create_binary_file.php', postData, function(retData) {
+  $("body").append("&lt;iframe src='" + retData.url+ "' style='display: none;' &gt;&lt;/iframe&gt;");
+}); 
+</code></pre>
+
+<p>What this actually does: perform a post to /create_binary_file.php with the data in the variable postData; if that post completes successfully, add a new iframe to the body of the page. The assumption is that the response from /create_binary_file.php will include a value 'url', which is the URL that the generated PDF/XLS/etc file can be downloaded from. Adding an iframe to the page that references that URL will result in the browser promoting the user to download the file, assuming that the web server has the appropriate mime type configuration.</p>
+</div>
+<div class="ans"><p class="meta"><b>62 votes</b> · by JoshBerke · 2014-09-30 · <a href="https://stackoverflow.com/a/26129406">original</a></p><p>I've been playing around with another option that uses blobs. I've managed to get it to download text documents, and I've downloaded PDF's (However they are corrupted).</p>
+
+<p>Using the blob API you will be able to do the following:</p>
+
+<pre><code>$.post(/*...*/,function (result)
+{
+    var blob=new Blob([result]);
+    var link=document.createElement('a');
+    link.href=window.URL.createObjectURL(blob);
+    link.download="myFileName.txt";
+    link.click();
+
+});
+</code></pre>
+
+<p>This is IE 10+, Chrome 8+, FF 4+. See <a href="https://developer.mozilla.org/en-US/docs/Web/API/URL.createObjectURL" rel="noreferrer">https://developer.mozilla.org/en-US/docs/Web/API/URL.createObjectURL</a></p>
+
+<p>It will only download the file in Chrome, Firefox and Opera. This uses a download attribute on the anchor tag to force the browser to download it.</p>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by amersk · 2013-05-08 · <a href="https://stackoverflow.com/a/16436306">original</a></p><p>I know this kind of old, but I think I have come up with a more elegant solution.  I had the exact same problem.  The issue I was having with the solutions suggested were that they all required the file being saved on the server, but I did not want to save the files on the server, because it introduced other problems (security: the file could then be accessed by non-authenticated users, cleanup: how and when do you get rid of the files).  And like you, my data was complex, nested JSON objects that would be hard to put into a form.</p>
+
+<p>What I did was create two server functions.  The first validated the data.  If there was an error, it would be returned.  If it was not an error, I returned all of the parameters serialized/encoded as a base64 string.  Then, on the client, I have a form that has only one hidden input and posts to a second server function.  I set the hidden input to the base64 string and submit the format.  The second server function decodes/deserializes the parameters and generates the file.  The form could submit to a new window or an iframe on the page and the file will open up.</p>
+
+<p>There's a little bit more work involved, and perhaps a little bit more processing, but overall, I felt much better with this solution.</p>
+
+<p>Code is in C#/MVC</p>
+
+<pre><code>    public JsonResult Validate(int reportId, string format, ReportParamModel[] parameters)
+    {
+        // TODO: do validation
+
+        if (valid)
+        {
+            GenerateParams generateParams = new GenerateParams(reportId, format, parameters);
+
+            string data = new EntityBase64Converter&lt;GenerateParams&gt;().ToBase64(generateParams);
+
+            return Json(new { State = "Success", Data = data });
+        }
+
+        return Json(new { State = "Error", Data = "Error message" });
+    }
+
+    public ActionResult Generate(string data)
+    {
+        GenerateParams generateParams = new EntityBase64Converter&lt;GenerateParams&gt;().ToEntity(data);
+
+        // TODO: Generate file
+
+        return File(bytes, mimeType);
+    }
+</code></pre>
+
+<p>on the client</p>
+
+<pre><code>    function generate(reportId, format, parameters)
+    {
+        var data = {
+            reportId: reportId,
+            format: format,
+            params: params
+        };
+
+        $.ajax(
+        {
+            url: "/Validate",
+            type: 'POST',
+            data: JSON.stringify(data),
+            dataType: 'json',
+            contentType: 'application/json; charset=utf-8',
+            success: generateComplete
+        });
+    }
+
+    function generateComplete(result)
+    {
+        if (result.State == "Success")
+        {
+            // this could/should already be set in the HTML
+            formGenerate.action = "/Generate";
+            formGenerate.target = iframeFile;
+
+            hidData = result.Data;
+            formGenerate.submit();
+        }
+        else
+            // TODO: display error messages
+    }
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by aqm · 2014-03-20 · <a href="https://stackoverflow.com/a/22535341">original</a></p><p>There is a simplier way, create a form and post it, this runs the risk of resetting the page if the return mime type is something that a browser would open, but for csv and such it's perfect</p>
+
+<p>Example requires underscore and jquery</p>
+
+<pre><code>var postData = {
+    filename:filename,
+    filecontent:filecontent
+};
+var fakeFormHtmlFragment = "&lt;form style='display: none;' method='POST' action='"+SAVEAS_PHP_MODE_URL+"'&gt;";
+_.each(postData, function(postValue, postKey){
+    var escapedKey = postKey.replace("\\", "\\\\").replace("'", "\'");
+    var escapedValue = postValue.replace("\\", "\\\\").replace("'", "\'");
+    fakeFormHtmlFragment += "&lt;input type='hidden' name='"+escapedKey+"' value='"+escapedValue+"'&gt;";
+});
+fakeFormHtmlFragment += "&lt;/form&gt;";
+$fakeFormDom = $(fakeFormHtmlFragment);
+$("body").append($fakeFormDom);
+$fakeFormDom.submit();
+</code></pre>
+
+<p>For things like html, text and such, make sure the mimetype is some thing like application/octet-stream</p>
+
+<p>php code</p>
+
+<pre><code>&lt;?php
+/**
+ * get HTTP POST variable which is a string ?foo=bar
+ * @param string $param
+ * @param bool $required
+ * @return string
+ */
+function getHTTPPostString ($param, $required = false) {
+    if(!isset($_POST[$param])) {
+        if($required) {
+            echo "required POST param '$param' missing";
+            exit 1;
+        } else {
+            return "";
+        }
+    }
+    return trim($_POST[$param]);
+}
+
+$filename = getHTTPPostString("filename", true);
+$filecontent = getHTTPPostString("filecontent", true);
+
+header("Content-type: application/octet-stream");
+header("Content-Disposition: attachment; filename=\"$filename\"");
+echo $filecontent;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by Frank Rem · 2015-04-07 · <a href="https://stackoverflow.com/a/29507349">original</a></p><p>It is been a while since this question was asked but I had the same challenge and want to share my solution. It uses elements from the other answers but I wasn't able to find it in its entirety. It doesn't use a form or an iframe but it does require a post/get request pair. Instead of saving the file between the requests, it saves the post data. It seems to be both simple and effective. </p>
+
+<h2>client</h2>
+
+<pre><code>var apples = new Array(); 
+// construct data - replace with your own
+$.ajax({
+   type: "POST",
+   url: '/Home/Download',
+   data: JSON.stringify(apples),
+   contentType: "application/json",
+   dataType: "text",
+
+   success: function (data) {
+      var url = '/Home/Download?id=' + data;
+      window.location = url;
+   });
+});
+</code></pre>
+
+<h2>server</h2>
+
+<pre><code>[HttpPost]
+// called first
+public ActionResult Download(Apple[] apples)
+{
+   string json = new JavaScriptSerializer().Serialize(apples);
+   string id = Guid.NewGuid().ToString();
+   string path = Server.MapPath(string.Format("~/temp/{0}.json", id));
+   System.IO.File.WriteAllText(path, json);
+
+   return Content(id);
+}
+
+// called next
+public ActionResult Download(string id)
+{
+   string path = Server.MapPath(string.Format("~/temp/{0}.json", id));
+   string json = System.IO.File.ReadAllText(path);
+   System.IO.File.Delete(path);
+   Apple[] apples = new JavaScriptSerializer().Deserialize&lt;Apple[]&gt;(json);
+
+   // work with apples to build your file in memory
+   byte[] file = createPdf(apples); 
+
+   Response.AddHeader("Content-Disposition", "attachment; filename=juicy.pdf");
+   return File(file, "application/pdf");
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by VinayC · 2010-08-16 · <a href="https://stackoverflow.com/a/3499777">original</a></p><p>In short, there is no simpler way. You need to make another server request to show PDF file. Al though, there are few alternatives but they are not perfect and won't work on all browsers:</p>
+
+<ol>
+<li>Look at <a href="http://en.wikipedia.org/wiki/Data_URI_scheme" rel="noreferrer">data URI scheme</a>. If binary data is small then you can perhaps use javascript to open window passing data in URI. </li>
+<li>Windows/IE only solution would be to have .NET control or FileSystemObject to save the data on local file system and open it from there.</li>
+</ol>
+</div>
+<p class="meta">Showing 6 of 17 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

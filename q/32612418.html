@@ -1,0 +1,174 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Transition to another route on successful async redux action</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Transition to another route on successful async redux action</h1>
+<p class="meta"><b>63 votes</b> · asked 2015-09-16 by Clarkie · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">react-router</span><span class="tag">redux</span> · <a href="https://stackoverflow.com/questions/32612418/transition-to-another-route-on-successful-async-redux-action">original on Stack Overflow</a></p>
+<p>I have a pretty simple set of react components:</p>
+
+<ul>
+<li><code>container</code> that hooks into <a href="http://rackt.github.io/redux/" rel="noreferrer">redux</a> and handles the actions, store subscriptions, etc</li>
+<li><code>list</code> which displays a list of my items</li>
+<li><code>new</code> which is a form to add a new item to the list</li>
+</ul>
+
+<p>I have some <a href="https://github.com/rackt/react-router" rel="noreferrer">react-router</a> routes as follows:</p>
+
+<pre><code>&lt;Route name='products' path='products' handler={ProductsContainer}&gt;
+  &lt;Route name='productNew' path='new' handler={ProductNew} /&gt;
+  &lt;DefaultRoute handler={ProductsList} /&gt;
+&lt;/Route&gt;
+</code></pre>
+
+<p>so that either the <code>list</code> or the <code>form</code> are shown but not both.</p>
+
+<p>What I'd like to do is to have the application re-route back to the list once a new item has been successfully added. </p>
+
+<p>My solution so far is to have a <code>.then()</code> after the async <code>dispatch</code>:</p>
+
+<pre><code>dispatch(actions.addProduct(product)
+  .then(this.transitionTo('products'))
+)
+</code></pre>
+
+<p>Is this the correct way to do this or should I fire another action somehow to trigger the route change?</p>
+
+<div class="ans acc"><p class="meta"><b>29 votes</b> · ✔ accepted answer · by Dan Abramov · 2015-10-03 · <a href="https://stackoverflow.com/a/32922381">original</a></p><p>If you don't want to use a more complete solution like <a href="https://github.com/acdlite/redux-react-router" rel="noreferrer">Redux Router</a>, you can use <a href="https://github.com/johanneslumpe/redux-history-transitions" rel="noreferrer">Redux History Transitions</a> which lets you write code like this:</p>
+
+<pre><code>export function login() {
+  return {
+    type: LOGGED_IN,
+    payload: {
+      userId: 123
+    }
+    meta: {
+      transition: (state, action) =&gt; ({
+        path: `/logged-in/${action.payload.userId}`,
+        query: {
+          some: 'queryParam'
+        },
+        state: {
+          some: 'state'
+        }
+      })
+    }
+  };
+}
+</code></pre>
+
+<p>This is similar to <a href="https://stackoverflow.com/a/32648701/458193">what you suggested</a> but a tiny bit more sophisticated. It still uses the same <a href="https://github.com/rackt/history" rel="noreferrer">history</a> library under the hood so it's compatible with React Router.</p>
+</div>
+<div class="ans"><p class="meta"><b>26 votes</b> · by silkAdmin · 2015-09-18 · <a href="https://stackoverflow.com/a/32648701">original</a></p><p>I ended up creating a super simple middleware that roughtly looks like that:</p>
+
+<pre><code>import history from "../routes/history";
+
+export default store =&gt; next =&gt; action =&gt; {
+
+    if ( ! action.redirect ) return next(action);
+
+    history.replaceState(null, action.redirect);
+}
+</code></pre>
+
+<p>So from there you just need to make sure that your <code>successful</code> actions have a <code>redirect</code> property. Also note, this middleware does not trigger <code>next()</code>. This is on purpose as a route transition should be the end of the action chain.</p>
+</div>
+<div class="ans"><p class="meta"><b>20 votes</b> · by Cameron · 2016-03-28 · <a href="https://stackoverflow.com/a/36269830">original</a></p><p>For those that are using a middleware API layer to abstract their usage of something like <a href="https://github.com/matthew-andrews/isomorphic-fetch" rel="nofollow noreferrer">isomorphic-fetch</a>, and also happen to be using <a href="http://feature/dispatch-async-actions" rel="nofollow noreferrer">redux-thunk</a>, you can simply chain off your <code>dispatch</code> Promise inside of your actions, like so:</p>
+
+<pre><code>import { push } from 'react-router-redux';
+const USER_ID = // imported from JWT;
+
+function fetchUser(primaryKey, opts) {
+    // this prepares object for the API middleware
+}
+
+// this can be called from your container
+export function updateUser(payload, redirectUrl) {
+    var opts = {
+        method: 'PUT',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
+    };
+    return (dispatch) =&gt; {
+        return dispatch(fetchUser(USER_ID, opts))
+            .then((action) =&gt; {
+                if (action.type === ActionTypes.USER_SUCCESS) {
+                    dispatch(push(redirectUrl));
+                }
+            });
+    };
+}
+</code></pre>
+
+<p>This reduces the need for adding libraries into your code as suggested <a href="https://stackoverflow.com/a/32922381/728013">here</a>, and also nicely co-locates your actions with their redirects as done in <a href="https://github.com/johanneslumpe/redux-history-transitions" rel="nofollow noreferrer">redux-history-transitions</a>.</p>
+
+<p>Here is what my store looks like:</p>
+
+<pre><code>import { createStore, applyMiddleware } from 'redux';
+import rootReducer from '../reducers';
+import thunk from 'redux-thunk';
+import api from '../middleware/api';
+import { routerMiddleware } from 'react-router-redux';
+
+export default function configureStore(initialState, browserHistory) {
+    const store = createStore(
+        rootReducer,
+        initialState,
+        applyMiddleware(thunk, api, routerMiddleware(browserHistory))
+    );
+
+    return store;
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Manjeet Singh · 2017-03-24 · <a href="https://stackoverflow.com/a/42999534">original</a></p><p>I know I am little late in the party as react-navigation is already included in the react-native documentation, but still it can be useful for the user who have used/using Navigator api in their apps.
+what I tried is little hackish, I am saving navigator instance in object as soon as renderScene happens- </p>
+
+<pre><code>renderScene(route, navigator) {
+      const Component = Routes[route.Name]
+      api.updateNavigator(navigator); //will allow us to access navigator anywhere within the app
+      return &lt;Component route={route} navigator={navigator} data={route.data}/&gt;
+
+}
+</code></pre>
+
+<p>my api file is something lke this</p>
+
+<pre><code>'use strict';
+
+//this file includes all my global functions
+import React, {Component} from 'react';
+import {Linking, Alert, NetInfo, Platform} from 'react-native';
+var api = {
+    navigator,
+    isAndroid(){
+        return (Platform.OS === 'android');
+    },
+    updateNavigator(_navigator){
+      if(_navigator)
+          this.navigator = _navigator;
+    },
+}
+
+module.exports = api;
+</code></pre>
+
+<p>now in your actions you can simply call </p>
+
+<blockquote>
+  <p>api.navigator.push({Name:'routeName',
+  data:WHATEVER_YOU_WANTED_TO_PASS)</p>
+</blockquote>
+
+<p>you just need to import your api from the module.</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Brad W · 2018-10-10 · <a href="https://stackoverflow.com/a/52749555">original</a></p><p>If you're using <a href="https://github.com/reduxjs/react-redux" rel="nofollow noreferrer">react-redux</a> and <a href="https://github.com/ReactTraining/react-router" rel="nofollow noreferrer">react-router</a>, then I think <a href="https://serverless-stack.com/chapters/redirect-on-login-and-logout.html" rel="nofollow noreferrer">this link</a> provides a great solution.</p>
+
+<p>Here's the steps I used:</p>
+
+<ul>
+<li>Pass in a react-router <code>history</code> prop to your component, either by rendering your component inside a react-router <code>&lt;Route/&gt;</code> component or by creating a Higher Order Component using <code>withRouter</code>.</li>
+<li>Next, create the route you want to redirect to (I called mine <code>to</code>).</li>
+<li>Third, call your redux action with both <code>history</code> and <code>to</code>.</li>
+<li>Finally, when you want to redirect (e.g., when your redux action resolves), call <code>history.push(to)</code>.</li>
+</ul>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

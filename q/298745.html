@@ -1,0 +1,180 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How do I send a cross-domain POST request via JavaScript?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How do I send a cross-domain POST request via JavaScript?</h1>
+<p class="meta"><b>618 votes</b> · asked 2008-11-18 by Ido Schacham · <span class="tag">javascript</span><span class="tag">ajax</span><span class="tag">cross-domain</span> · <a href="https://stackoverflow.com/questions/298745/how-do-i-send-a-cross-domain-post-request-via-javascript">original on Stack Overflow</a></p>
+<p>How do I send a cross-domain POST request via JavaScript?</p>
+
+<p>Notes - it shouldn't refresh the page, and I need to grab and parse the response afterwards.</p>
+
+<div class="ans"><p class="meta"><b>406 votes</b> · by rynop · 2011-09-29 · <a href="https://stackoverflow.com/a/7605119">original</a></p><p><strong>Update:</strong> Before continuing everyone should read and understand the <a href="https://web.dev/cross-origin-resource-sharing/" rel="nofollow noreferrer">web.dev tutorial</a> on CORS. It is easy to understand and very clear.</p>
+<p>If you control the server being POSTed, simply leverage the &quot;Cross-Origin Resource Sharing standard&quot; by setting response headers on the server.  This answer is discussed in other answers in this thread, but not very clearly in my opinion.</p>
+<p>In short here is how you accomplish the cross domain POST from from.com/1.html to to.com/postHere.php (using PHP as an example). Note: you only need to set <code>Access-Control-Allow-Origin</code> for NON <code>OPTIONS</code> requests - this example always sets all headers for a smaller code snippet.</p>
+<ol>
+<li><p>In postHere.php setup the following:</p>
+<pre><code>switch ($_SERVER['HTTP_ORIGIN']) {
+    case 'http://from.com': case 'https://from.com':
+    header('Access-Control-Allow-Origin: '.$_SERVER['HTTP_ORIGIN']);
+    header('Access-Control-Allow-Methods: GET, PUT, POST, DELETE, OPTIONS');
+    header('Access-Control-Max-Age: 1000');
+    header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With');
+    break;
+}
+</code></pre>
+<p>This allows your script to make cross domain POST, GET and OPTIONS.  This will become clear as you continue to read...</p>
+</li>
+<li><p>Setup your cross domain POST from JS (jQuery example):</p>
+<p>$.ajax({
+type: 'POST',
+url: 'https://to.com/postHere.php',
+crossDomain: true,
+data: '{&quot;some&quot;:&quot;json&quot;}',
+dataType: 'json',
+success: function(responseData, textStatus, jqXHR) {
+var value = responseData.someKey;
+},
+error: function (responseData, textStatus, errorThrown) {
+alert('POST failed.');
+}
+});</p>
+</li>
+</ol>
+<p>When you do the POST in step 2, your browser will send a &quot;OPTIONS&quot; method to the server.  This is a &quot;sniff&quot; by the browser to see if the server is cool with you POSTing to it.  The server responds with an &quot;Access-Control-Allow-Origin&quot; telling the browser its OK to POST|GET|ORIGIN if request originated from &quot;http://from.com&quot; or &quot;https://from.com&quot;.  Since the server is OK with it, the browser will make a 2nd request (this time a POST).  It is good practice to have your client set the content type it is sending - so you'll need to allow that as well.</p>
+<p>MDN has a great write-up about <a href="https://developer.mozilla.org/en/http_access_control" rel="nofollow noreferrer" title="HTTP access control">HTTP access control</a>, that goes into detail of how the entire flow works. According to their docs, it should &quot;work in browsers that support cross-site XMLHttpRequest&quot;. This is a bit misleading however, as I <em>THINK</em> only modern browsers allow cross domain POST.  I have only verified this works with safari,chrome,FF 3.6.</p>
+<p>Keep in mind the following if you do this:</p>
+<ol>
+<li>Your server will have to handle 2 requests per operation</li>
+<li>You will have to think about the security implications. Be careful before doing something like 'Access-Control-Allow-Origin: *'</li>
+<li>This wont work on mobile browsers. In my experience they do not allow cross domain POST at all. I've tested android, iPad, iPhone</li>
+<li>There is a pretty big bug in FF &lt; 3.6 where if the server returns a non 400 response code AND there is a response body (validation errors for example), FF 3.6 wont get the response body. This is a huge pain in the ass, since you cant use good REST practices. See bug <a href="http://bugs.jquery.com/ticket/7868#comment:11" rel="nofollow noreferrer">here</a> (its filed under jQuery, but my guess is its a FF bug - seems to be fixed in FF4).</li>
+<li>Always return the headers above, not just on OPTION requests. FF needs it in the response from the POST.</li>
+</ol>
+</div>
+<div class="ans"><p class="meta"><b>125 votes</b> · by Dan Fabulich · 2011-05-29 · <a href="https://stackoverflow.com/a/6169703">original</a></p><p>If you control the remote server, <a href="https://stackoverflow.com/a/7605119/">you should probably use CORS, as described in this answer</a>; it's supported in IE8 and up, and all recent versions of FF, GC, and Safari. (But in IE8 and 9, CORS won't allow you to send cookies in the request.)</p>
+
+<p>So, if you <em>don't</em> control the remote server, or if you have to support IE7, or if you need cookies and you have to support IE8/9, you'll probably want to use an iframe technique.</p>
+
+<ol>
+<li>Create an iframe with a unique name. (iframes use a global namespace for the entire browser, so pick a name that no other website will use.)</li>
+<li>Construct a form with hidden inputs, targeting the iframe.</li>
+<li>Submit the form.</li>
+</ol>
+
+<p>Here's sample code; I tested it on IE6, IE7, IE8, IE9, FF4, GC11, S5.</p>
+
+<pre><code>function crossDomainPost() {
+  // Add the iframe with a unique name
+  var iframe = document.createElement("iframe");
+  var uniqueString = "CHANGE_THIS_TO_SOME_UNIQUE_STRING";
+  document.body.appendChild(iframe);
+  iframe.style.display = "none";
+  iframe.contentWindow.name = uniqueString;
+
+  // construct a form with hidden inputs, targeting the iframe
+  var form = document.createElement("form");
+  form.target = uniqueString;
+  form.action = "http://INSERT_YOUR_URL_HERE";
+  form.method = "POST";
+
+  // repeat for each parameter
+  var input = document.createElement("input");
+  input.type = "hidden";
+  input.name = "INSERT_YOUR_PARAMETER_NAME_HERE";
+  input.value = "INSERT_YOUR_PARAMETER_VALUE_HERE";
+  form.appendChild(input);
+
+  document.body.appendChild(form);
+  form.submit();
+}
+</code></pre>
+
+<p>Beware! You won't be able to directly read the response of the POST, since the iframe exists on a separate domain. Frames aren't allowed to communicate with each other from different domains; this is the <a href="http://en.wikipedia.org/wiki/Same-origin_policy" rel="noreferrer">same-origin policy</a>.</p>
+
+<p>If you control the remote server but you can't use CORS (e.g. because you're on IE8/IE9 and you need to use cookies), there are ways to  work around the same-origin policy, for example by using <a href="https://developer.mozilla.org/en/DOM/window.postMessage" rel="noreferrer"><code>window.postMessage</code></a> and/or one of a number of libraries allowing you to send cross-domain cross-frame messages in older browsers:</p>
+
+<ul>
+<li><a href="https://github.com/ternarylabs/porthole/" rel="noreferrer">Porthole</a></li>
+<li><a href="http://code.google.com/p/xssinterface/" rel="noreferrer">XSSInterface</a></li>
+<li><a href="http://easyxdm.net/" rel="noreferrer">EasyXDM</a></li>
+<li><a href="http://benalman.com/projects/jquery-postmessage-plugin/" rel="noreferrer">jQuery PostMessage Plugin</a></li>
+</ul>
+
+<p>If you don't control the remote server, then you can't read the response of the POST, period. It would cause security problems otherwise.</p>
+</div>
+<div class="ans"><p class="meta"><b>50 votes</b> · by Lou Franco · 2008-11-18 · <a href="https://stackoverflow.com/a/298763">original</a></p><ol>
+<li>Create an iFrame, </li>
+<li>put a form in it with Hidden inputs, </li>
+<li>set the form's action to the URL, </li>
+<li>Add iframe to document</li>
+<li>submit the form</li>
+</ol>
+
+<p>Pseudocode</p>
+
+<pre><code> var ifr = document.createElement('iframe');
+ var frm = document.createElement('form');
+ frm.setAttribute("action", "yoururl");
+ frm.setAttribute("method", "post");
+
+ // create hidden inputs, add them
+ // not shown, but similar (create, setAttribute, appendChild)
+
+ ifr.appendChild(frm);
+ document.body.appendChild(ifr);
+ frm.submit();
+</code></pre>
+
+<p>You probably want to style the iframe, to be hidden and absolutely positioned.  Not sure cross site posting will be allowed by the browser, but if so, this is how to do it.</p>
+</div>
+<div class="ans"><p class="meta"><b>25 votes</b> · by Alain Gauthier · 2014-10-03 · <a href="https://stackoverflow.com/a/26183413">original</a></p><p>Keep it simple:</p>
+<ol>
+<li><p><em><strong>cross-domain POST:</strong></em><br>
+use <code>crossDomain: true,</code></p>
+</li>
+<li><p><em><strong>shouldn't refresh the page:</strong></em> <br>
+No, it will not refresh the page as the <code>success</code> or <code>error</code> async callback will be called when the server send back the response.</p>
+</li>
+</ol>
+<hr>
+<h3>Example script:</h3>
+<pre><code>$.ajax({
+        type: &quot;POST&quot;,
+        url: &quot;http://www.yoururl.com/&quot;,
+        crossDomain: true,
+        data: 'param1=value1&amp;param2=value2',
+        success: function (data) {
+            // do something with server response data
+        },
+        error: function (err) {
+            // handle your error logic here
+        }
+    });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>17 votes</b> · by Robb Lovell · 2011-01-21 · <a href="https://stackoverflow.com/a/4765353">original</a></p><p>If you have access to all servers involved, put the following in the header of the reply for the page being requested in the other domain:</p>
+
+<p>PHP:</p>
+
+<pre><code>header('Access-Control-Allow-Origin: *');
+</code></pre>
+
+<p>For example, in Drupal's xmlrpc.php code you would do this:</p>
+
+<pre><code>function xmlrpc_server_output($xml) {
+    $xml = '&lt;?xml version="1.0"?&gt;'."\n". $xml;
+    header('Connection: close');
+    header('Content-Length: '. strlen($xml));
+    header('Access-Control-Allow-Origin: *');
+    header('Content-Type: application/x-www-form-urlencoded');
+    header('Date: '. date('r'));
+    // $xml = str_replace("\n", " ", $xml); 
+
+    echo $xml;
+    exit;
+}
+</code></pre>
+
+<p>This probably creates a security problem, and you should make sure that you take the appropriate measures to verify the request.</p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by ndeuma · 2010-02-24 · <a href="https://stackoverflow.com/a/2329962">original</a></p><p>Check the <code>post_method</code> function in <a href="http://taiyolab.com/mbtweet/scripts/twitterapi_call.js" rel="noreferrer">http://taiyolab.com/mbtweet/scripts/twitterapi_call.js</a> - a good example for the iframe method described above.</p>
+</div>
+<p class="meta">Showing 6 of 17 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

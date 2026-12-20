@@ -1,0 +1,125 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to create streams from string in Node.Js?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to create streams from string in Node.Js?</h1>
+<p class="meta"><b>283 votes</b> · asked 2012-10-05 by pathikrit · <span class="tag">javascript</span><span class="tag">string</span><span class="tag">node.js</span><span class="tag">stream</span><span class="tag">inputstream</span> · <a href="https://stackoverflow.com/questions/12755997/how-to-create-streams-from-string-in-node-js">original on Stack Overflow</a></p>
+<p>I am using a library, <a href="https://github.com/koles/ya-csv">ya-csv</a>, that expects either a file or a stream as input, but I have a string.</p>
+
+<p>How do I convert that string into a stream in Node?</p>
+
+<div class="ans acc"><p class="meta"><b>169 votes</b> · ✔ accepted answer · by Fizker · 2020-01-07 · <a href="https://stackoverflow.com/a/59638132">original</a></p><p>From node 10.17, stream.Readable have a <code>from</code> method to easily create streams from any iterable (which includes array literals):</p>
+
+<pre><code>const { Readable } = require("stream")
+
+const readable = Readable.from(["input string"])
+
+readable.on("data", (chunk) =&gt; {
+  console.log(chunk) // will be called once with `"input string"`
+})
+</code></pre>
+
+<p>Note that at least between 10.17 and 12.3, a string is itself a iterable, so <code>Readable.from("input string")</code> will work, but emit one event per character. <code>Readable.from(["input string"])</code> will emit one event per item in the array (in this case, one item).</p>
+
+<p>Also note that in later nodes (probably 12.3, since the documentation says the function was changed then), it is no longer necessary to wrap the string in an array.</p>
+
+<p><a href="https://nodejs.org/api/stream.html#stream_stream_readable_from_iterable_options" rel="noreferrer">https://nodejs.org/api/stream.html#stream_stream_readable_from_iterable_options</a></p>
+</div>
+<div class="ans"><p class="meta"><b>222 votes</b> · by Garth Kidd · 2014-02-27 · <a href="https://stackoverflow.com/a/22085851">original</a></p><p>As <a href="https://stackoverflow.com/users/661591/substack">@substack</a> corrected me in <a href="http://webchat.freenode.net/?channels=node.js" rel="noreferrer">#node</a>, the new <a href="http://nodejs.org/api/stream.html" rel="noreferrer">streams API</a> in Node v10 makes this easier:</p>
+<pre><code>const Readable = require('stream').Readable;
+const s = new Readable();
+s._read = () =&gt; {}; // redundant? see update below
+s.push('your text here');
+s.push(null);
+</code></pre>
+<p>… after which you can freely <a href="http://nodejs.org/api/stream.html#stream_readable_pipe_destination_options" rel="noreferrer">pipe</a> it or otherwise pass it to your intended consumer.</p>
+<p>It's not as clean as the <a href="https://github.com/substack/resumer" rel="noreferrer">resumer</a> one-liner, but it does avoid the extra dependency.</p>
+<p>(<em>Update:</em> in v0.10.26 through v9.2.1 so far, a call to <code>push</code> directly from the REPL prompt will crash with a <code>not implemented</code> exception if you didn't set <code>_read</code>. It won't crash inside a function or a script. If inconsistency makes you nervous, include the <code>noop</code>.)</p>
+</div>
+<div class="ans"><p class="meta"><b>171 votes</b> · by B T · 2014-09-03 · <a href="https://stackoverflow.com/a/25650163">original</a></p><p>Do not use Jo Liss's resumer answer. It will work in most cases, but in my case it lost me a good 4 or 5 hours bug finding. There is no need for third party modules to do this.</p>
+<p><strong>NEW ANSWER</strong>:</p>
+<pre><code>var Readable = require('stream').Readable
+
+var s = new Readable()
+s.push('beep')    // the string you want
+s.push(null)      // indicates end-of-file basically - the end of the stream
+</code></pre>
+<p>This should be a fully compliant Readable stream. <a href="https://github.com/dmitriz/stream-handbook" rel="noreferrer">See here</a> for more info on how to use streams properly.</p>
+<p><strong>OLD ANSWER</strong>:
+Just use the native PassThrough stream:</p>
+<pre><code>var stream = require(&quot;stream&quot;)
+var a = new stream.PassThrough()
+a.write(&quot;your string&quot;)
+a.end()
+
+a.pipe(process.stdout) // piping will work as normal
+/*stream.on('data', function(x) {
+   // using the 'data' event works too
+   console.log('data '+x)
+})*/
+/*setTimeout(function() {
+   // you can even pipe after the scheduler has had time to do other things
+   a.pipe(process.stdout) 
+},100)*/
+
+a.on('end', function() {
+    console.log('ended') // the end event will be called properly
+})
+</code></pre>
+<p>Note that the 'close' event is not emitted (which is not required by the stream interfaces).</p>
+</div>
+<div class="ans"><p class="meta"><b>35 votes</b> · by zemirco · 2012-10-10 · <a href="https://stackoverflow.com/a/12825940">original</a></p><p>Just create a new instance of the <code>stream</code> module and customize it according to your needs:</p>
+
+<pre><code>var Stream = require('stream');
+var stream = new Stream();
+
+stream.pipe = function(dest) {
+  dest.write('your string');
+  return dest;
+};
+
+stream.pipe(process.stdout); // in this case the terminal, change to ya-csv
+</code></pre>
+
+<p>or</p>
+
+<pre><code>var Stream = require('stream');
+var stream = new Stream();
+
+stream.on('data', function(data) {
+  process.stdout.write(data); // change process.stdout to ya-csv
+});
+
+stream.emit('data', 'this is my string');
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by Jo Liss · 2013-05-08 · <a href="https://stackoverflow.com/a/16455333">original</a></p><p><strong>Edit:</strong> <a href="12755997.html">Garth's answer</a> is probably better.</p>
+
+<p>My old answer text is preserved below.</p>
+
+<hr>
+
+<p>To convert a string to a stream, you can use a paused <a href="https://github.com/dominictarr/through" rel="nofollow noreferrer">through</a> stream:</p>
+
+<pre><code>through().pause().queue('your string').end()
+</code></pre>
+
+<p>Example:</p>
+
+<pre><code>var through = require('through')
+
+// Create a paused stream and buffer some data into it:
+var stream = through().pause().queue('your string').end()
+
+// Pass stream around:
+callback(null, stream)
+
+// Now that a consumer has attached, remember to resume the stream:
+stream.resume()
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by Lori · 2015-08-30 · <a href="https://stackoverflow.com/a/32302280">original</a></p><p>There's a module for that: <a href="https://www.npmjs.com/package/string-to-stream" rel="nofollow noreferrer">https://www.npmjs.com/package/string-to-stream</a></p>
+
+<pre><code>var str = require('string-to-stream')
+str('hi there').pipe(process.stdout) // =&gt; 'hi there' 
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 15 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

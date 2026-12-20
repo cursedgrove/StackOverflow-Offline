@@ -1,0 +1,293 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CSS Transition fails on jQuery .load callback</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../html.html">HTML</a> · <a href="../css.html">CSS</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>CSS Transition fails on jQuery .load callback</h1>
+<p class="meta"><b>12 votes</b> · asked 2016-05-04 by You Old Fool · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">html</span><span class="tag">css</span> · <a href="https://stackoverflow.com/questions/37035335/css-transition-fails-on-jquery-load-callback">original on Stack Overflow</a></p>
+<p>I have a function that loads html into a table with jQuery and subsequently adds a class to one of the rows with the callback.  The function is triggered by various UI driven events on the page.  I also have a css transition rule so the color should fade in (<code>transition: background-color 1000ms linear</code>).  The function looks like this:</p>
+<pre class="lang-js prettyprint-override"><code>function load_tbody(row_id) {
+    $('tbody').load(&quot;load_tbody.php&quot;, function() {
+        $(row_id).addClass('green');
+    });
+}
+</code></pre>
+<p>Once the html is loaded, the class successfully gets added and row color is set to green. However, my css transition rule seems to be ignored.</p>
+<p>When I add a slight delay, even 10ms, it works fine:</p>
+<pre class="lang-js prettyprint-override"><code>function load_tbody(row_id) {
+    $('tbody').load(&quot;load_tbody.php&quot;, function() {
+        setTimeout(function() {
+            $(row_id).addClass('green');
+        }, 10);
+    });
+}
+</code></pre>
+<p>The <a href="http://api.jquery.com/load/#callback-function" rel="nofollow noreferrer">jQuery docs for <code>.load()</code></a> state:</p>
+<blockquote>
+<p>If a &quot;complete&quot; callback is provided, it is executed after
+post-processing and HTML insertion has been performed.</p>
+</blockquote>
+<p>To me this would indicate the new elements have been loaded into the dom with existing styles applied and are ready for manipulation.  Why does the transition fail in the first example but succeed in the second?</p>
+<p>Here is a fully functional example page to demonstrate the behaviour in question:</p>
+<p><strong><a href="http://so-37035335.dev.zuma-design.com/" rel="nofollow noreferrer">http://so-37035335.dev.zuma-design.com/</a></strong></p>
+<p>While the example above links jQuery version 2.2.3 from cdn, actual page in question uses version 1.7.1. The same behavior can be observed across both versions.</p>
+<p><strong>UPDATE:</strong></p>
+<p>After considering some of the comments and answers offered below, I've stumbled upon something altogether more confusing. User @gdyrrahitis made a suggestion which lead me to do this:</p>
+<pre><code>function tbody_fade(row_id) {
+    $('tbody').load(&quot;load_tbody.php&quot;, function() {
+        $('tbody').fadeIn(0, function() {
+          $(this).find(row_id).addClass('green');
+        });
+    });
+}
+</code></pre>
+<p>Adding the class inside the <code>fadeIn()</code> callback works, even with a duration of 0ms. So this had me wondering... if the element is <em>theoretically</em> there anyway, what background color <em>does</em> the browser think it has before I add that class.  So I log the <code>background-color</code>:</p>
+<pre><code>console.log($(row_id).css('background-color'));
+</code></pre>
+<p>And do you know what?  Simply getting the background-color color made everything work:</p>
+<pre><code>function tbody_get_style(row_id) {
+    $('tbody').load(&quot;load_tbody.php&quot;, function() {
+        $(row_id).css('background-color');
+        $(row_id).addClass('green');
+    });
+}
+</code></pre>
+<p>Just adding the line <code>$(row_id).css('background-color');</code> which seemingly does nothing at all causes the transition effect to work.  Here's a demo:</p>
+<p><strong><a href="http://so-37035335-b.dev.zuma-design.com/" rel="nofollow noreferrer">http://so-37035335-b.dev.zuma-design.com/</a></strong></p>
+<p>I'm just dumbfounded by this.  Why does this work?  Is it merely adding a small delay or does jQuery getting the css property somehow have a substantial effect on the state of the newly added element?</p>
+
+<div class="ans acc"><p class="meta"><b>3 votes</b> · ✔ accepted answer · by codefreaK · 2016-05-10 · <a href="https://stackoverflow.com/a/37148951">original</a></p><p>When element is added, reflow is needed. The same applies to adding the class. However when you do both in single javascript round, browser takes its chance to optimize out the first one. In that case, there is only single (initial and final at the same time) style value, so no transition is going to happen.</p>
+
+<p>The setTimeout trick works, because it delays the class addition to another javascript round, so there are two values present to the rendering engine, that needs to be calculated, as there is point in time, when the first one is presented to the user.</p>
+
+<p>There is another exception of the batching rule. Browser need to calculate the immediate value, if you are trying to access it. One of these values is offsetWidth. When you are accessing it, the reflow is triggered. Another one is done separately during the actual display. Again, we have two different style values, so we can interpolate them in time.</p>
+
+<p>This is really one of very few occasion, when this behaviour is desirable. Most of the time accessing the reflow-causing properties in between DOM modifications can cause serious slowdown.</p>
+
+<p>The preferred solution may vary from person to person, but for me, the access of offsetWidth (or getComputedStyle()) is the best. There are cases, when setTimeout is fired without styles recalculation in between. This is rare case, mostly on loaded sites, but it happens. Then you won't get your animation. By accessing any calculated style, you are forcing the browser to actually calculate it</p>
+
+<h2><a href="https://stackoverflow.com/questions/12088819/css-transitions-on-new-elements">Trigger CSS transition on appended element</a></h2>
+
+<h2>Explanation For the last part</h2>
+
+<p>The .css() method is a convenient way to get a style property from the first matched element, especially in light of the different ways browsers access most of those properties (the getComputedStyle() method in standards-based browsers versus the currentStyle and runtimeStyle properties in Internet Explorer) and the different terms browsers use for certain properties.</p>
+
+<p><strong>In a way .css() is jquery equivalent of javascript function <code>getComputedStyle()</code> which explains why adding the css property before adding class made everything work</strong></p>
+
+<p><a href="http://api.jquery.com/css/" rel="nofollow noreferrer"><strong>Jquery .css() documentation</strong></a>
+<div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// Does not animate
+var $a = $('&lt;div&gt;')
+    .addClass('box a')
+    .appendTo('#wrapper');
+    $a.css('opacity');
+    $a.addClass('in');
+
+
+// Check it's not just jQuery
+// does not animate
+var e = document.createElement('div');
+e.className = 'box e';
+document.getElementById('wrapper').appendChild(e);
+window.getComputedStyle(e).opacity;
+e.className += ' in';</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>.box { 
+  opacity: 0;
+  -webkit-transition: all 2s;
+     -moz-transition: all 2s;
+          transition: all 2s;
+    
+  background-color: red;
+  height: 100px;
+  width: 100px;
+  margin: 10px;
+}
+
+.box.in {
+    opacity: 1;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://ajax.googleapis.com/ajax/libs/jquery/2.0.0/jquery.min.js"&gt;&lt;/script&gt;
+&lt;div id="wrapper"&gt;&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<p><a href="https://timtaubert.de/blog/2012/09/css-transitions-for-dynamically-created-dom-elements/" rel="nofollow noreferrer">Here is the listed work arounds [SO Question]</a></p>
+
+<p><a href="https://stackoverflow.com/questions/12088819/css-transitions-on-new-elements">css transitions on new elements [SO Question]</a></p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by gdyrrahitis · 2016-05-07 · <a href="https://stackoverflow.com/a/37087206">original</a></p><p>jQuery <code>load</code> is intended to drop everything that is requested into the page.</p>
+<p>You can leverage the power of jQuery <code>Deferred</code> objects by using <code>$.get</code> instead.</p>
+<p>Take a look at this <a href="http://plnkr.co/edit/Z6CJcwpKWCiblQfFWZHB?p=preview" rel="nofollow noreferrer">plunk</a>.</p>
+<p><em>Code snippet from plunk</em></p>
+<pre><code>function load_tbody(row_id) {
+  $.when($.get(&quot;load_tbody.html&quot;, function(response) {
+    $('tbody').hide().html(response).fadeIn(100, function() {
+      $(this).find(row_id).addClass('green');
+    });
+  }));
+}
+</code></pre>
+<p>I am using the <code>$.when</code> which will run its callback as soon the <code>$.get</code> is resolved, meaning will fetch the HTML response. After the response is fetched, it is appended to the <code>tbody</code>, which is fadedIn (<code>fadeIn</code> method) and after it is shown, the <code>.green</code> class is added to the desired row.</p>
+<p>Note that if you go and just append the html and then the class to the <code>row_id</code>, you won't be able to see the transition, because it is executed immediately. A little nice visual trick with the <code>fadeIn</code> can do the work.</p>
+<p><strong>Update</strong></p>
+<p>On newly added elements to the DOM, CSS3 <code>transition</code> is not going to be triggered. This mainly happens because of the internal browser engine that controls all animations. There are numerous articles with workarounds on the issue, as well as stackoverflow answers. Additional resources can be found there, which I believe can explain the topic much better than me.</p>
+<p>This answer is about taking a step back and changing the piece of functionality that renders dynamic elements in DOM, without going to use <code>setTimeout</code> or <code>requestAnimationFrame</code>. This is just another way to achieve what you want to achieve, in clear and consistent way, as jQuery works across browsers. The <code>fadeIn(100, ...</code> is what is needed to catch up with the next available frame the browser is about to render. It could be much less, the value is just to satisfy visual aesthetics.</p>
+<p>Another workaround is to not use transitions at all and use <code>animation</code> instead. But from my tests this fails in IE Edge, works well on Chrome, Firefox.</p>
+<p>Please look at the following resources:</p>
+<ul>
+<li><a href="https://www.christianheilmann.com/2015/08/30/quicky-fading-in-a-newly-created-element-using-css/" rel="nofollow noreferrer">https://www.christianheilmann.com/2015/08/30/quicky-fading-in-a-newly-created-element-using-css/</a></li>
+</ul>
+<p><strong>Update 2</strong></p>
+<p>Take a look at the <a href="https://drafts.csswg.org/css-transitions/#style-change-event" rel="nofollow noreferrer">specification</a> please, as interesting stuff lies there regarding CSS3 <code>transitions</code>.</p>
+<blockquote>
+<p>...This processing of a set of simultaneous style changes is called a style change event. (Implementations typically have a style change event to correspond with their desired screen refresh rate, and when up-to-date computed style or layout information is needed for a script API that depends on it.)</p>
+<p>Since this specification does not define when a style change event occurs, and thus what changes to computed values are considered simultaneous, authors should be aware that changing any of the transition properties a small amount of time after making a change that might transition can result in behavior that varies between implementations, since the changes might be considered simultaneous in some implementations but not others.</p>
+<p>When a style change event occurs, implementations must start transitions based on the computed values that changed in that event. If an element is not in the document during that style change even or was not in the document during the previous style change event, then transitions are not started for that element in that style change event.</p>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Gokhan Kurt · 2016-05-07 · <a href="https://stackoverflow.com/a/37086770">original</a></p><p>This is a common problem caused by browsers. Basically, when new element is inserted it is not inserted immediately. So when you add the class, it is still not in the DOM and how it will be rendered is calculated after the class is added. When the element is added to the DOM, it already has the green background, it never had a white background so there is no transition to do. There are workarounds to overcome this as suggested <a href="https://css-tricks.com/restart-css-animation/" rel="nofollow noreferrer">here</a> and <a href="https://stackoverflow.com/questions/20938628/css-animation-wont-trigger-on-addclass-in-jquery">there</a>. I suggest you use <code>requestAnimationFrame</code> like this:</p>
+
+<pre><code>function load_tbody(row_id) {
+    $('tbody').load("load_tbody.php", function() {
+        requestAnimationFrame(function() {
+            $(row_id).addClass('green');
+        });
+    });
+}
+</code></pre>
+
+<p><strong>Edit:</strong></p>
+
+<p>Seems like the above solution doesn't work for all cases. I found an interesting hack <a href="http://www.backalleycoder.com/2012/04/25/i-want-a-damnodeinserted/" rel="nofollow noreferrer">here</a> which triggers an event when an element is really parsed and added to the DOM. If you change the background color after the element is really added, the problem will not occur. <a href="http://jsfiddle.net/nttz0tnz/" rel="nofollow noreferrer">Fiddle</a></p>
+
+<p><strong>Edit:</strong> If you want to try this solution (Won't work below IE9):</p>
+
+<p>Include this CSS:</p>
+
+<pre><code>@keyframes nodeInserted {  
+    from {  
+        outline-color: #fff; 
+    }
+    to {  
+        outline-color: #000;
+    } 
+}
+
+@-moz-keyframes nodeInserted {  
+    from {  
+        outline-color: #fff; 
+    }
+    to {  
+        outline-color: #000;
+    }  
+}
+
+@-webkit-keyframes nodeInserted {  
+    from {  
+        outline-color: #fff; 
+    }
+    to {  
+        outline-color: #000;
+    }  
+}
+
+@-ms-keyframes nodeInserted {  
+    from {  
+        outline-color: #fff; 
+    }
+    to {  
+        outline-color: #000;
+    } 
+}
+
+@-o-keyframes nodeInserted {  
+    from {  
+        outline-color: #fff; 
+    }
+    to {  
+        outline-color: #000;
+    }  
+} 
+
+.nodeInsertedTarget {
+    animation-duration: 0.01s;
+    -o-animation-duration: 0.01s;
+    -ms-animation-duration: 0.01s;
+    -moz-animation-duration: 0.01s;
+    -webkit-animation-duration: 0.01s;
+    animation-name: nodeInserted;
+    -o-animation-name: nodeInserted;
+    -ms-animation-name: nodeInserted;        
+    -moz-animation-name: nodeInserted;
+    -webkit-animation-name: nodeInserted;
+}
+</code></pre>
+
+<p>And use this javascript:</p>
+
+<pre><code>nodeInsertedEvent= function(event){
+        event = event||window.event;
+        if (event.animationName == 'nodeInserted'){
+            var target = $(event.target);
+            target.addClass("green");
+        }
+    }
+
+document.addEventListener('animationstart', nodeInsertedEvent, false);
+document.addEventListener('MSAnimationStart', nodeInsertedEvent, false);
+document.addEventListener('webkitAnimationStart', nodeInsertedEvent, false);
+
+function load_tbody(row_id) {
+    $('tbody').load("load_tbody.php", function() {
+        $(row_id).addClass('nodeInsertedTarget');
+    });
+}
+</code></pre>
+
+<p>Can be made into a generic solution or library. This is just a fast solution.</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by dashtinejad · 2016-05-07 · <a href="https://stackoverflow.com/a/37087394">original</a></p><p>The main solution is understanding <code>setTimeout(fn, 0)</code> and its usages.</p>
+
+<p>This is not related to CSS animations or jQuery <code>load</code> method.
+This is a situation when you do multiple tasks into DOM.
+And delay time is not important at all, the main concept is using <code>setTimeout</code>.
+Useful answers and tutorials:</p>
+
+<ul>
+<li><p><a href="779379.html">Why is <code>setTimeout(fn, 0)</code> sometimes useful?</a> (stackoverflow answer)</p></li>
+<li><p><a href="http://javascript.info/tutorial/events-and-timing-depth" rel="nofollow noreferrer">Events and timing in-depth</a> (real-life examples of <code>setTimeout(fn, 0)</code>)</p></li>
+<li><p><a href="http://ejohn.org/blog/how-javascript-timers-work/" rel="nofollow noreferrer">How JavaScript Timers Work</a> (by jQuery Creator, John Resig)</p></li>
+</ul>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function insertNoDelay() {
+	$('&lt;tr&gt;&lt;td&gt;No Delay&lt;/td&gt;&lt;/tr&gt;')
+		.appendTo('tbody')
+		.addClass('green');
+}
+
+function insertWithDelay() {
+	var $elem = $('&lt;tr&gt;&lt;td&gt;With Delay&lt;/td&gt;&lt;/tr&gt;')
+		.appendTo('tbody');
+	
+	setTimeout(function () {
+		$elem.addClass('green');
+	}, 0);
+}</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>tr { transition: background-color 1000ms linear; }
+.green { background: green; }</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://ajax.googleapis.com/ajax/libs/jquery/2.1.1/jquery.min.js"&gt;&lt;/script&gt;
+
+&lt;table&gt;
+	&lt;tbody&gt;
+		&lt;tr&gt;&lt;td&gt;Hello World&lt;/td&gt;&lt;/tr&gt;
+	&lt;/tbody&gt;
+&lt;/table&gt;
+
+
+&lt;button onclick="insertNoDelay()"&gt;No Delay&lt;/button&gt;
+&lt;button onclick="insertWithDelay()"&gt;With Delay&lt;/button&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

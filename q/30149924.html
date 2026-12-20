@@ -1,0 +1,191 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Can I programmatically apply Angular validation directives inside a custom directive?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/forms-and-buttons.html">Forms and buttons</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Can I programmatically apply Angular validation directives inside a custom directive?</h1>
+<p class="meta"><b>31 votes</b> · asked 2015-05-10 by ProfK · <span class="tag">javascript</span><span class="tag">angularjs</span> · <a href="https://stackoverflow.com/questions/30149924/can-i-programmatically-apply-angular-validation-directives-inside-a-custom-direc">original on Stack Overflow</a></p>
+<p>I have found great many occurrences of the following pattern for html inputs, this being for phone numbers:</p>
+
+<pre><code>&lt;input type="text" ng-model="CellPhoneNumber" required ng-pattern="/^[0-9]+$/" ng-minlength="10" /&gt;
+</code></pre>
+
+<p>I would like to create a custom directive that, wherever applied, will tell Angular to apply all three of these rules, e.g:</p>
+
+<pre><code>&lt;input type="text" ng-model="CellPhoneNumber" bk-ng-validation="phoneNumber"/&gt;
+</code></pre>
+
+<p>Then, code in my directive would find and invoke a function called <code>phoneNumber</code>, in which I would like to see something like:</p>
+
+<p><strong>Listing 1:</strong></p>
+
+<pre><code>function bkNgPhoneNumber(model) {
+    // This is purely SPECULATIVE pseudo-code, just to convey an idea.
+    model.errors.add(applyMinLength(10, model));
+    model.errors.add(applyMaxLength(15, model));
+    model.errors.add(applyPattern("/^[0-9]+$/", model));
+}
+</code></pre>
+
+<p>I would prefer the above approach over 'rewriting code for these rules, e.g:</p>
+
+<p><strong>Listing 2:</strong></p>
+
+<pre><code>function phoneNumber(model) {
+    if (model.length &lt; 10 || model.length &gt; 15) {
+        model.errors.add("Must be 10 to 15 chars!");
+    }
+}
+</code></pre>
+
+<p>I don't want to do away with all attribute based directives, but preferably create a 'macro' directive that will invoke my Listing 1 code, which will intern invoke a set of more 'micro' validations. </p>
+
+<div class="ans acc"><p class="meta"><b>19 votes</b> · ✔ accepted answer · by New Dev · 2015-05-12 · <a href="https://stackoverflow.com/a/30199855">original</a></p><p>One way to do this (i.e. apply existing validators without writing their code again) would be to add the validation directives' respective attributes and force a re-compile. This would require your directive to have a high-enough priority and also be <code>terminal: true</code>.</p>
+
+<pre><code>app.directive("bkNgValidation", function($compile){
+  return {
+    priority: 10000,
+    terminal: true,
+    link: function(scope, element){
+      element.attr("ng-required", "true");
+      element.attr("ng-minlength", 20);
+      element.attr("ng-maxlength", 30);
+
+      // prevent infinite loop
+      element.removeAttr("bk-ng-validation");
+
+      $compile(element)(scope);
+    }
+  };
+});
+</code></pre>
+
+<p><strong><a href="http://plnkr.co/edit/SG0Y4BwbNxtibzFx5dms?p=preview">Demo</a></strong></p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Walter Chapilliquen - wZVanG · 2015-05-12 · <a href="https://stackoverflow.com/a/30201897">original</a></p><p>If you're using more validations, you can create a service that is responsible for identifying and validating the elements, without any limitation. Default directives of angular remain.</p>
+
+<p>Example:</p>
+
+
+
+<pre><code>    module.service('$Validation', ["$compile",function($compile){
+
+        this.validators = {
+            'phoneNumber': [['required', 1], ['minlength',6], ['maxlength', 10], ['pattern', /^[0-9]+$/.source]],
+            'phoneNumber2Custom': function(value){ 
+                return /^[0-9]{6,10}$/.test(value) 
+            },
+            'userTwitter': function(value){
+                return /^@(.+)/.test(value)
+            }
+            // ...etc... /
+        }
+
+        this.add = function(scope, element, attrs, model){
+            var name = attrs.bkNgValidation, type;
+            if(!(type = this.validators[name])) return;
+            else if(angular.isFunction(type)) return (model.$validators[name] = type);
+
+            element.removeAttr("bk-ng-validation");
+            angular.forEach(type, function(expr){
+                element.attr(expr[0], expr[1])
+            });
+            $compile(element)(scope)        
+        };
+
+    }]).directive('bkNgValidation', ["$Validation", function ($Validation) {
+        return {
+            require: '?ngModel',
+            priority: 1e5,
+            link: function(){
+                $Validation.add.apply($Validation, arguments);
+            }
+        }
+    }])
+</code></pre>
+
+<p><strong><a href="http://plnkr.co/edit/4py7rhjRKVKYcwJgi3wL?p=preview" rel="nofollow noreferrer">Demo</a></strong></p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Philipp Andreychev · 2015-05-12 · <a href="https://stackoverflow.com/a/30199759">original</a></p><p>You can try this approach:</p>
+
+<pre><code>.directive('bkNgValidation', function () {
+  return: {
+    link: function (scope, element, attrs) {
+      if (attrs['bk-ng-validation'] === 'phoneNumber') {
+       element.$validateModel(function (value, validator) {
+         if (value.length &lt; 10 || value.length &gt; 15) {
+           validator.$setValidity('phone', true);
+         } else {
+           validator.$setValidity('phone', false);
+         }
+       });
+      }
+    }
+  }
+})
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by just-boris · 2015-05-12 · <a href="https://stackoverflow.com/a/30201103">original</a></p><p>You can create a new component which including control with all required validators. Your component would look like: </p>
+
+<pre><code>&lt;my-control name="field" ng-model="text"&gt;&lt;/my-control&gt;
+</code></pre>
+
+<p>All required logic component should keep inside. To do it, create the <code>my-control</code> directive with template. Inside the template you can place an input with validation attributes:</p>
+
+<pre><code>&lt;input type="text" ng-model="value" class="form-control" ng-pattern="'^(?!ng-*)'" minlength="3"&gt;
+</code></pre>
+
+<p>Then you need to bind ng-model value on your component to input:</p>
+
+<pre><code>angular.module('app', []).directive('myControl', function() {
+   return {
+       restrict: 'E',
+       require: 'ngModel', //import ngModel into linking function
+       templateUrl: 'myControl.tpl',
+       scope: {}, //our component can have private properties, isolate it
+       link: function(scope, elm, attrs, ngModel) {
+           // reflect model changes via js
+           ngModel.$render = function() {
+               scope.value = ngModel.$viewValue;
+           };
+           // update model value after changes in input
+           scope.$watch('value', function(value) {
+               ngModel.$setViewValue(value);
+           });
+       }
+   };
+});
+</code></pre>
+
+<p>Here is a <a href="http://jsbin.com/lovudonihe/1/edit?html,js,output" rel="nofollow">demo</a> when you can see this component in action and how it works.</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by aj . Mateus Leon · 2015-05-17 · <a href="https://stackoverflow.com/a/30295390">original</a></p><p>You are going in the opposite way, because you are assuming that directives are that much laborious to maintain and want to keep one to give all the validation you need, depending on the element.</p>
+<p>That's an interesting approach but you need to be warned about the modularity of this approach: give this much of labour to one directive only is counterintuitive over the best practices of doing a &quot;pure Angular way&quot; to do the things.</p>
+<p>If you want to proceed with this idea, I suggest you to look over the <code>ngModelController</code> (<a href="https://docs.angularjs.org/api/ng/type/ngModel.NgModelController#$validators" rel="nofollow noreferrer">AngularJS Docs</a>) properties, that can be injected on <code>link()</code> function of one directive. More precisely, the <code>$validators</code>.</p>
+<p>You can add how many <code>$validators</code> to a NgModel controller you want.</p>
+<p>During your validation, you can set/unset validity to the element returning a boolean:</p>
+<pre><code>app.directive('validator', function () {
+    var definition = {
+        restrict: 'A',
+        require: '?ngModel',
+        link: function (scope, element, attrs, ngModel) {
+            // Return if no ngModelController
+            if (!ngModel) {
+                return;
+            }
+
+            ngModel.$validators.validateLength = function (modelValue, viewValue) {
+                // modelValue === the value of the ngModel, on the script side
+                // viewValue === the value of the ngModel, on the HTML (rendered) side
+                // 
+                // you can set-up $parsers, $formatters, $validators, etc, to handle the element
+
+                return !(modelValue.length &gt; 20);
+            }
+        }
+    };
+
+    return definition;
+});
+</code></pre>
+<p>I suggest you to read more about this implementation because certain operations can interrupt the flux of <code>$digest</code> cycles on angular over the manipulated element.</p>
+<h1>Edit 1:</h1>
+<p>Like I've mentioned on the comments, here's a <a href="http://plnkr.co/edit/mS9PQGb28SzVsGdG1uUL?p=preview" rel="nofollow noreferrer">Plunkr</a> with an working example.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

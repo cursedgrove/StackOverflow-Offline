@@ -1,0 +1,472 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Can&#x27;t perform a React state update on an unmounted component</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Can&#x27;t perform a React state update on an unmounted component</h1>
+<p class="meta"><b>436 votes</b> · asked 2018-12-27 by Igor Soloydenko · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">typescript</span><span class="tag">lodash</span><span class="tag">setstate</span> · <a href="https://stackoverflow.com/questions/53949393/cant-perform-a-react-state-update-on-an-unmounted-component">original on Stack Overflow</a></p>
+<h2>Problem</h2>
+
+<p>I am writing an application in React and was unable to avoid a super common pitfall, which is calling <code>setState(...)</code> after <code>componentWillUnmount(...)</code>.</p>
+
+<p>I looked very carefully at my code and tried to put some guarding clauses in place, but the problem persisted and I am still observing the warning.</p>
+
+<p>Therefore, I've got two questions:</p>
+
+<ol>
+<li><strong>How do I figure out from the stack trace</strong>, which particular component and event handler or lifecycle hook is responsible for the rule violation?</li>
+<li>Well, how to fix the problem itself, because my code was written with this pitfall in mind and is already trying to prevent it, but some underlying component's still generating the warning.</li>
+</ol>
+
+<h2>Browser console</h2>
+
+<pre><code>Warning: Can't perform a React state update on an unmounted component.
+This is a no-op, but it indicates a memory leak in your application.
+To fix, cancel all subscriptions and asynchronous tasks in the componentWillUnmount
+method.
+    in TextLayerInternal (created by Context.Consumer)
+    in TextLayer (created by PageInternal) index.js:1446
+d/console[e]
+index.js:1446
+warningWithoutStack
+react-dom.development.js:520
+warnAboutUpdateOnUnmounted
+react-dom.development.js:18238
+scheduleWork
+react-dom.development.js:19684
+enqueueSetState
+react-dom.development.js:12936
+./node_modules/react/cjs/react.development.js/Component.prototype.setState
+react.development.js:356
+_callee$
+TextLayer.js:97
+tryCatch
+runtime.js:63
+invoke
+runtime.js:282
+defineIteratorMethods/&lt;/prototype[method]
+runtime.js:116
+asyncGeneratorStep
+asyncToGenerator.js:3
+_throw
+asyncToGenerator.js:29
+</code></pre>
+
+<p><a href="https://i.sstatic.net/ATfMj.png" rel="noreferrer"><img src="https://i.sstatic.net/ATfMj.png" alt="enter image description here"></a></p>
+
+<h2>Code</h2>
+
+<p><strong>Book.tsx</strong></p>
+
+<pre><code>import { throttle } from 'lodash';
+import * as React from 'react';
+import { AutoWidthPdf } from '../shared/AutoWidthPdf';
+import BookCommandPanel from '../shared/BookCommandPanel';
+import BookTextPath from '../static/pdf/sde.pdf';
+import './Book.css';
+
+const DEFAULT_WIDTH = 140;
+
+class Book extends React.Component {
+  setDivSizeThrottleable: () =&gt; void;
+  pdfWrapper: HTMLDivElement | null = null;
+  isComponentMounted: boolean = false;
+  state = {
+    hidden: true,
+    pdfWidth: DEFAULT_WIDTH,
+  };
+
+  constructor(props: any) {
+    super(props);
+    this.setDivSizeThrottleable = throttle(
+      () =&gt; {
+        if (this.isComponentMounted) {
+          this.setState({
+            pdfWidth: this.pdfWrapper!.getBoundingClientRect().width - 5,
+          });
+        }
+      },
+      500,
+    );
+  }
+
+  componentDidMount = () =&gt; {
+    this.isComponentMounted = true;
+    this.setDivSizeThrottleable();
+    window.addEventListener("resize", this.setDivSizeThrottleable);
+  };
+
+  componentWillUnmount = () =&gt; {
+    this.isComponentMounted = false;
+    window.removeEventListener("resize", this.setDivSizeThrottleable);
+  };
+
+  render = () =&gt; (
+    &lt;div className="Book"&gt;
+      { this.state.hidden &amp;&amp; &lt;div className="Book__LoadNotification centered"&gt;Book is being loaded...&lt;/div&gt; }
+
+      &lt;div className={this.getPdfContentContainerClassName()}&gt;
+        &lt;BookCommandPanel
+          bookTextPath={BookTextPath}
+          /&gt;
+
+        &lt;div className="Book__PdfContent" ref={ref =&gt; this.pdfWrapper = ref}&gt;
+          &lt;AutoWidthPdf
+            file={BookTextPath}
+            width={this.state.pdfWidth}
+            onLoadSuccess={(_: any) =&gt; this.onDocumentComplete()}
+            /&gt;
+        &lt;/div&gt;
+
+        &lt;BookCommandPanel
+          bookTextPath={BookTextPath}
+          /&gt;
+      &lt;/div&gt;
+    &lt;/div&gt;
+  );
+
+  getPdfContentContainerClassName = () =&gt; this.state.hidden ? 'hidden' : '';
+
+  onDocumentComplete = () =&gt; {
+    try {
+      this.setState({ hidden: false });
+      this.setDivSizeThrottleable();
+    } catch (caughtError) {
+      console.warn({ caughtError });
+    }
+  };
+}
+
+export default Book;
+</code></pre>
+
+<p><strong>AutoWidthPdf.tsx</strong></p>
+
+<pre><code>import * as React from 'react';
+import { Document, Page, pdfjs } from 'react-pdf';
+
+pdfjs.GlobalWorkerOptions.workerSrc = `//cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjs.version}/pdf.worker.js`;
+
+interface IProps {
+  file: string;
+  width: number;
+  onLoadSuccess: (pdf: any) =&gt; void;
+}
+export class AutoWidthPdf extends React.Component&lt;IProps&gt; {
+  render = () =&gt; (
+    &lt;Document
+      file={this.props.file}
+      onLoadSuccess={(_: any) =&gt; this.props.onLoadSuccess(_)}
+      &gt;
+      &lt;Page
+        pageNumber={1}
+        width={this.props.width}
+        /&gt;
+    &lt;/Document&gt;
+  );
+}
+</code></pre>
+
+<hr>
+
+<h1>Update 1: Cancel throttleable function (still no luck)</h1>
+
+<pre><code>const DEFAULT_WIDTH = 140;
+
+class Book extends React.Component {
+  setDivSizeThrottleable: ((() =&gt; void) &amp; Cancelable) | undefined;
+  pdfWrapper: HTMLDivElement | null = null;
+  state = {
+    hidden: true,
+    pdfWidth: DEFAULT_WIDTH,
+  };
+
+  componentDidMount = () =&gt; {
+    this.setDivSizeThrottleable = throttle(
+      () =&gt; {
+        this.setState({
+          pdfWidth: this.pdfWrapper!.getBoundingClientRect().width - 5,
+        });
+      },
+      500,
+    );
+
+    this.setDivSizeThrottleable();
+    window.addEventListener("resize", this.setDivSizeThrottleable);
+  };
+
+  componentWillUnmount = () =&gt; {
+    window.removeEventListener("resize", this.setDivSizeThrottleable!);
+    this.setDivSizeThrottleable!.cancel();
+    this.setDivSizeThrottleable = undefined;
+  };
+
+  render = () =&gt; (
+    &lt;div className="Book"&gt;
+      { this.state.hidden &amp;&amp; &lt;div className="Book__LoadNotification centered"&gt;Book is being loaded...&lt;/div&gt; }
+
+      &lt;div className={this.getPdfContentContainerClassName()}&gt;
+        &lt;BookCommandPanel
+          BookTextPath={BookTextPath}
+          /&gt;
+
+        &lt;div className="Book__PdfContent" ref={ref =&gt; this.pdfWrapper = ref}&gt;
+          &lt;AutoWidthPdf
+            file={BookTextPath}
+            width={this.state.pdfWidth}
+            onLoadSuccess={(_: any) =&gt; this.onDocumentComplete()}
+            /&gt;
+        &lt;/div&gt;
+
+        &lt;BookCommandPanel
+          BookTextPath={BookTextPath}
+          /&gt;
+      &lt;/div&gt;
+    &lt;/div&gt;
+  );
+
+  getPdfContentContainerClassName = () =&gt; this.state.hidden ? 'hidden' : '';
+
+  onDocumentComplete = () =&gt; {
+    try {
+      this.setState({ hidden: false });
+      this.setDivSizeThrottleable!();
+    } catch (caughtError) {
+      console.warn({ caughtError });
+    }
+  };
+}
+
+export default Book;
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>475 votes</b> · ✔ accepted answer · by ford04 · 2020-03-28 · <a href="https://stackoverflow.com/a/60907638">original</a></p><p>Here is a <strong>React Hooks</strong> specific solution for</p>
+<h3>Error</h3>
+<blockquote>
+<p>Warning: Can't perform a React state update on an unmounted component.</p>
+</blockquote>
+<h3>Solution</h3>
+<p>You can declare <code>let isMounted = true</code> inside <code>useEffect</code>, which will be changed in the <a href="https://reactjs.org/docs/hooks-effect.html#effects-with-cleanup" rel="noreferrer">cleanup callback</a>, as soon as the component is unmounted. Before state updates, you now check this variable conditionally:</p>
+<pre><code>useEffect(() =&gt; {
+  let isMounted = true;               // note mutable flag
+  someAsyncOperation().then(data =&gt; {
+    if (isMounted) setState(data);    // add conditional check
+  })
+  return () =&gt; { isMounted = false }; // cleanup toggles value, if unmounted
+}, []);                               // adjust dependencies to your needs
+</code></pre>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="true">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const Parent = () =&gt; {
+  const [mounted, setMounted] = useState(true);
+  return (
+    &lt;div&gt;
+      Parent:
+      &lt;button onClick={() =&gt; setMounted(!mounted)}&gt;
+        {mounted ? "Unmount" : "Mount"} Child
+      &lt;/button&gt;
+      {mounted &amp;&amp; &lt;Child /&gt;}
+      &lt;p&gt;
+        Unmount Child, while it is still loading. It won't set state later on,
+        so no error is triggered.
+      &lt;/p&gt;
+    &lt;/div&gt;
+  );
+};
+
+const Child = () =&gt; {
+  const [state, setState] = useState("loading (4 sec)...");
+  useEffect(() =&gt; {
+    let isMounted = true;
+    fetchData();
+    return () =&gt; {
+      isMounted = false;
+    };
+
+    // simulate some Web API fetching
+    function fetchData() {
+      setTimeout(() =&gt; {
+        // drop "if (isMounted)" to trigger error again 
+        // (take IDE, doesn't work with stack snippet)
+        if (isMounted) setState("data fetched")
+        else console.log("aborted setState on unmounted component")
+      }, 4000);
+    }
+  }, []);
+
+  return &lt;div&gt;Child: {state}&lt;/div&gt;;
+};
+
+ReactDOM.render(&lt;Parent /&gt;, document.getElementById("root"));</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/react/16.13.0/umd/react.production.min.js" integrity="sha256-32Gmw5rBDXyMjg/73FgpukoTZdMrxuYW7tj8adbN8z4=" crossorigin="anonymous"&gt;&lt;/script&gt;
+&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/16.13.0/umd/react-dom.production.min.js" integrity="sha256-bjQ42ac3EN0GqK40pC9gGi/YixvKyZ24qMP/9HiGW7w=" crossorigin="anonymous"&gt;&lt;/script&gt;
+&lt;div id="root"&gt;&lt;/div&gt;
+&lt;script&gt;var { useReducer, useEffect, useState, useRef } = React&lt;/script&gt;</code></pre>
+</div>
+</div>
+</p>
+<h3>Extension: Custom <code>useAsync</code> Hook</h3>
+<p>We can encapsulate all the boilerplate into a custom Hook, that automatically aborts async functions in case the component unmounts or dependency values have changed before:</p>
+<pre><code>function useAsync(asyncFn, onSuccess) {
+  useEffect(() =&gt; {
+    let isActive = true;
+    asyncFn().then(data =&gt; {
+      if (isActive) onSuccess(data);
+    });
+    return () =&gt; { isActive = false };
+  }, [asyncFn, onSuccess]);
+}
+</code></pre>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="true">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// custom Hook for automatic abortion on unmount or dependency change
+// You might add onFailure for promise errors as well.
+function useAsync(asyncFn, onSuccess) {
+  useEffect(() =&gt; {
+    let isActive = true;
+    asyncFn().then(data =&gt; {
+      if (isActive) onSuccess(data)
+      else console.log("aborted setState on unmounted component")
+    });
+    return () =&gt; {
+      isActive = false;
+    };
+  }, [asyncFn, onSuccess]);
+}
+
+const Child = () =&gt; {
+  const [state, setState] = useState("loading (4 sec)...");
+  useAsync(simulateFetchData, setState);
+  return &lt;div&gt;Child: {state}&lt;/div&gt;;
+};
+
+const Parent = () =&gt; {
+  const [mounted, setMounted] = useState(true);
+  return (
+    &lt;div&gt;
+      Parent:
+      &lt;button onClick={() =&gt; setMounted(!mounted)}&gt;
+        {mounted ? "Unmount" : "Mount"} Child
+      &lt;/button&gt;
+      {mounted &amp;&amp; &lt;Child /&gt;}
+      &lt;p&gt;
+        Unmount Child, while it is still loading. It won't set state later on,
+        so no error is triggered.
+      &lt;/p&gt;
+    &lt;/div&gt;
+  );
+};
+
+const simulateFetchData = () =&gt; new Promise(
+  resolve =&gt; setTimeout(() =&gt; resolve("data fetched"), 4000));
+
+ReactDOM.render(&lt;Parent /&gt;, document.getElementById("root"));</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/react/16.13.0/umd/react.production.min.js" integrity="sha256-32Gmw5rBDXyMjg/73FgpukoTZdMrxuYW7tj8adbN8z4=" crossorigin="anonymous"&gt;&lt;/script&gt;
+&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/16.13.0/umd/react-dom.production.min.js" integrity="sha256-bjQ42ac3EN0GqK40pC9gGi/YixvKyZ24qMP/9HiGW7w=" crossorigin="anonymous"&gt;&lt;/script&gt;
+&lt;div id="root"&gt;&lt;/div&gt;
+&lt;script&gt;var { useReducer, useEffect, useState, useRef } = React&lt;/script&gt;</code></pre>
+</div>
+</div>
+</p>
+<p>More on effect cleanups: <a href="https://overreacted.io/a-complete-guide-to-useeffect/#so-what-about-cleanup" rel="noreferrer">Overreacted: A Complete Guide to useEffect</a></p>
+</div>
+<div class="ans"><p class="meta"><b>145 votes</b> · by vinod · 2019-06-10 · <a href="https://stackoverflow.com/a/56537704">original</a></p><blockquote>
+  <p>To remove - Can't perform a React state update on an unmounted component warning, use componentDidMount method under a condition and make false that condition on componentWillUnmount method. For example : -</p>
+</blockquote>
+
+<pre><code>class Home extends Component {
+  _isMounted = false;
+
+  constructor(props) {
+    super(props);
+
+    this.state = {
+      news: [],
+    };
+  }
+
+  componentDidMount() {
+    this._isMounted = true;
+
+    ajaxVar
+      .get('https://domain')
+      .then(result =&gt; {
+        if (this._isMounted) {
+          this.setState({
+            news: result.data.hits,
+          });
+        }
+      });
+  }
+
+  componentWillUnmount() {
+    this._isMounted = false;
+  }
+
+  render() {
+    ...
+  }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>87 votes</b> · by May&#x27;Habit · 2020-04-06 · <a href="https://stackoverflow.com/a/61055910">original</a></p><p>If above solutions dont work, try this and it works for me:</p>
+
+<pre><code>componentWillUnmount() {
+    // fix Warning: Can't perform a React state update on an unmounted component
+    this.setState = (state,callback)=&gt;{
+        return;
+    };
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>59 votes</b> · by sfletche · 2020-12-04 · <a href="https://stackoverflow.com/a/65152534">original</a></p><p>There is a hook that's fairly common, often called <code>useIsMounted</code>, that solves this problem (for functional components)...</p>
+<pre><code>import { useRef, useEffect } from 'react';
+
+export function useIsMounted() {
+  const isMounted = useRef(false);
+
+  useEffect(() =&gt; {
+    isMounted.current = true;
+    return () =&gt; isMounted.current = false;
+  }, []);
+
+  return isMounted;
+}
+</code></pre>
+<p>then in your functional component</p>
+<pre><code>function Book() {
+  const isMounted = useIsMounted();
+  ...
+
+  useEffect(() =&gt; {
+    asyncOperation().then(data =&gt; {
+      if (isMounted.current) { setState(data); }
+    })
+  });
+  ...
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>23 votes</b> · by Matthieu Kern · 2021-10-07 · <a href="https://stackoverflow.com/a/69484869">original</a></p><p>Checking if a component is mounted is actually an anti pattern <a href="https://reactjs.org/blog/2015/12/16/ismounted-antipattern.html" rel="noreferrer">as per React documentation</a>. <strong>The solution to the <code>setState</code> warning is rather to leverage on the use of an <code>AbortController</code></strong>:</p>
+<pre class="lang-js prettyprint-override"><code>useEffect(() =&gt; {
+  const abortController = new AbortController()   // creating an AbortController
+  fetch(url, { signal: abortController.signal })  // passing the signal to the query
+    .then(data =&gt; {
+      setState(data)                              // if everything went well, set the state
+    })
+    .catch(error =&gt; {
+      if (error.name === 'AbortError') return     // if the query has been aborted, do nothing
+      throw error
+    })
+  
+  return () =&gt; {
+    abortController.abort()                       // stop the query by aborting on the AbortController on unmount
+  }
+}, [])
+</code></pre>
+<p>For asynchronous operations that aren't based on the Fetch API, there still should be a way to cancel these asynchronous operations, and you should rather leverage these than just checking if a component is mounted. If you are building your own API, you can implement the AbortController API in it to handle it.</p>
+<p>For more context, the check if a component is mounted is an anti pattern as <strong>React is checking internally if the component is mounted to display that warning</strong>. Doing the same check again is just a way to hide the warning, and there are some easier ways to hide them than adding this piece of code on a big part of a codebase.</p>
+<p>Source: <a href="https://medium.com/doctolib/react-stop-checking-if-your-component-is-mounted-3bb2568a4934" rel="noreferrer">https://medium.com/doctolib/react-stop-checking-if-your-component-is-mounted-3bb2568a4934</a></p>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by Peter Lamberg · 2019-11-15 · <a href="https://stackoverflow.com/a/58878161">original</a></p><p>I had this warning possibly because of calling <code>setState</code> from an effect hook (This is discussed in these 3 <a href="https://github.com/facebook/react/issues/14369" rel="noreferrer">issues</a> <a href="https://github.com/facebook/react/issues/15057" rel="noreferrer">linked</a> <a href="https://github.com/facebook/react/pull/15650" rel="noreferrer">together</a>).</p>
+
+<p>Anyway, upgrading the react version removed the warning.</p>
+</div>
+<p class="meta">Showing 6 of 33 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

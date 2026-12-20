@@ -1,0 +1,209 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How can I make setInterval also work when a tab is inactive in Chrome?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How can I make setInterval also work when a tab is inactive in Chrome?</h1>
+<p class="meta"><b>281 votes</b> · asked 2011-05-08 by pimvdb · <span class="tag">javascript</span><span class="tag">google-chrome</span><span class="tag">setinterval</span> · <a href="https://stackoverflow.com/questions/5927284/how-can-i-make-setinterval-also-work-when-a-tab-is-inactive-in-chrome">original on Stack Overflow</a></p>
+<p>I have a <code>setInterval</code> running a piece of code 30 times a second. This works great, however when I select another tab (so that the tab with my code becomes inactive), the <code>setInterval</code> is set to an idle state for some reason.</p>
+<p>I made this simplified test case (<a href="http://jsfiddle.net/7f6DX/3/" rel="noreferrer">http://jsfiddle.net/7f6DX/3/</a>):</p>
+<pre><code>var $div = $('div');
+var a = 0;
+
+setInterval(function() {
+    a++;
+    $div.css(&quot;left&quot;, a)
+}, 1000 / 30);
+</code></pre>
+<p>If you run this code and then switch to another tab, wait a few seconds and go back, the animation continues at the point it was when you switched to the other tab.</p>
+<p>So the animation isn't running 30 times a second in case the tab is inactive. This can be confirmed by counting the amount of times the <code>setInterval</code> function is called each second - this will not be 30 but just 1 or 2 if the tab is inactive.</p>
+<p>I guess that this is done by design so as to improve system performance, but is there any way to disable this behavior?</p>
+<p>It’s actually a disadvantage in my scenario.</p>
+
+<div class="ans acc"><p class="meta"><b>187 votes</b> · ✔ accepted answer · by cvsguimaraes · 2011-05-08 · <a href="https://stackoverflow.com/a/5927432">original</a></p><p>On most browsers inactive tabs have low priority execution and this can affect JavaScript timers.</p>
+
+<p>If the values of your transition were calculated using <strong>real time elapsed between frames</strong> instead fixed increments on each interval, you not only workaround this issue but also can achieve a smother animation by using <a href="https://developer.mozilla.org/en-US/docs/Web/API/window/requestAnimationFrame" rel="noreferrer"><strong>requestAnimationFrame</strong></a> as it can get up to 60fps if the processor isn't very busy.</p>
+
+<p>Here's a vanilla JavaScript example of an animated property transition using <code>requestAnimationFrame</code>:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var target = document.querySelector('div#target')
+var startedAt, duration = 3000
+var domain = [-100, window.innerWidth]
+var range = domain[1] - domain[0]
+
+function start() {
+  startedAt = Date.now()
+  updateTarget(0)
+  requestAnimationFrame(update)
+}
+
+function update() {
+  let elapsedTime = Date.now() - startedAt
+
+  // playback is a value between 0 and 1
+  // being 0 the start of the animation and 1 its end
+  let playback = elapsedTime / duration
+
+  updateTarget(playback)
+  
+  if (playback &gt; 0 &amp;&amp; playback &lt; 1) {
+  	// Queue the next frame
+  	requestAnimationFrame(update)
+  } else {
+  	// Wait for a while and restart the animation
+  	setTimeout(start, duration/10)
+  }
+}
+
+function updateTarget(playback) {
+  // Uncomment the line below to reverse the animation
+  // playback = 1 - playback
+
+  // Update the target properties based on the playback position
+  let position = domain[0] + (playback * range)
+  target.style.left = position + 'px'
+  target.style.top = position + 'px'
+  target.style.transform = 'scale(' + playback * 3 + ')'
+}
+
+start()</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>body {
+  overflow: hidden;
+}
+
+div {
+    position: absolute;
+    white-space: nowrap;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div id="target"&gt;...HERE WE GO&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<hr>
+
+<h3>For Background Tasks (non-UI related)</h3>
+
+<p>@UpTheCreek comment:</p>
+
+<blockquote>
+  <p>Fine for presentation issues, but still
+  there are some things that you need to keep running.</p>
+</blockquote>
+
+<p>If you have background tasks that <em>needs</em> to be precisely executed at given intervals, you can use <a href="http://robertnyman.com/2010/03/25/using-html5-web-workers-to-have-background-computational-power/" rel="noreferrer">HTML5 Web Workers</a>. Take a look at <a href="5927284.html">Möhre's answer below</a> for more details...</p>
+
+<h3>CSS vs JS "animations"</h3>
+
+<p>This problem and <a href="http://css3.bradshawenterprises.com/blog/jquery-vs-css3-transitions/" rel="noreferrer">many others</a> could be avoided by using CSS transitions/animations instead of JavaScript based animations which adds a considerable overhead. I'd recommend this <a href="http://ricostacruz.com/jquery.transit/" rel="noreferrer"><strong>jQuery  plugin</strong></a> that let's you take benefit from CSS transitions just like the <code>animate()</code> methods.</p>
+</div>
+<div class="ans"><p class="meta"><b>99 votes</b> · by Möhre · 2012-09-20 · <a href="https://stackoverflow.com/a/12522580">original</a></p><p>I ran into the same problem with audio fading and HTML5 player. It got stuck when tab became inactive.
+So I found out a WebWorker is allowed to use intervals/timeouts without limitation. I use it to post &quot;ticks&quot; to the main javascript.</p>
+<p>WebWorkers Code:</p>
+<pre><code>var fading = false;
+var interval;
+self.addEventListener('message', function(e){
+    switch (e.data) {
+        case 'start':
+            if (!fading){
+                fading = true;
+                interval = setInterval(function(){
+                    self.postMessage('tick');
+                }, 50);
+            }
+            break;
+        case 'stop':
+            clearInterval(interval);
+            fading = false;
+            break;
+    };
+}, false);
+</code></pre>
+<p>Main Javascript:</p>
+<pre><code>var player = new Audio();
+player.fader = new Worker('js/fader.js');
+player.faderPosition = 0.0;
+player.faderTargetVolume = 1.0;
+player.faderCallback = function(){};
+player.fadeTo = function(volume, func){
+    console.log('fadeTo called');
+    if (func) this.faderCallback = func;
+    this.faderTargetVolume = volume;
+    this.fader.postMessage('start');
+}
+player.fader.addEventListener('message', function(e){
+    console.log('fader tick');
+    if (player.faderTargetVolume &gt; player.volume){
+        player.faderPosition -= 0.02;
+    } else {
+        player.faderPosition += 0.02;
+    }
+    var newVolume = Math.pow(player.faderPosition - 1, 2);
+    if (newVolume &gt; 0.999){
+        player.volume = newVolume = 1.0;
+        player.fader.postMessage('stop');
+        player.faderCallback();
+    } else if (newVolume &lt; 0.001) {
+        player.volume = newVolume = 0.0;
+        player.fader.postMessage('stop');
+        player.faderCallback();
+    } else {
+        player.volume = newVolume;
+    }
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>63 votes</b> · by Ruslan Tushov · 2015-06-28 · <a href="https://stackoverflow.com/a/31105348">original</a></p><p>There is a solution to use Web Workers (as mentioned before), because they run in separate process and are not slowed down</p>
+
+<p>I've written a tiny script that can be used without changes to your code - it simply overrides functions setTimeout, clearTimeout, setInterval, clearInterval.</p>
+
+<p>Just include it before all your code.</p>
+
+<p><a href="http://github.com/turuslan/HackTimer" rel="noreferrer">more info here</a></p>
+</div>
+<div class="ans"><p class="meta"><b>23 votes</b> · by iman · 2019-01-28 · <a href="https://stackoverflow.com/a/54414529">original</a></p><p>Both <code>setInterval</code> and <code>requestAnimationFrame</code> don't work when tab is inactive or work but not at the right periods. A solution is to use another source for time events. For example, <em>web sockets</em> or <em>web workers</em> are two event sources that work fine while tab is inactive. So no need to move all of your code to a web worker; just use worker as a time event source:</p>
+<pre><code>// worker.js
+setInterval(function() {
+    postMessage('');
+}, 1000 / 50);
+</code></pre>
+<p>.</p>
+<pre><code>var worker = new Worker('worker.js');
+var t1 = 0;
+worker.onmessage = function() {
+    var t2 = new Date().getTime();
+    console.log('fps =', 1000 / (t2 - t1) | 0);
+    t1 = t2;
+}
+</code></pre>
+<p><a href="https://jsfiddle.net/gowhari/pzywna6o/" rel="nofollow noreferrer">jsfiddle link</a> of this sample.</p>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Tomaaszq · 2018-12-27 · <a href="https://stackoverflow.com/a/53944438">original</a></p><p>For me it's not important to play audio in the background like for others here, my problem was that I had some animations and they acted like crazy when you were in other tabs and coming back to them. My solution was putting these animations inside <strong>if</strong> that is preventing <strong>inactive tab</strong>:</p>
+
+<pre><code>if (!document.hidden){ //your animation code here }
+</code></pre>
+
+<p>thanks to that my animation was running <strong>only</strong> if tab was active. 
+I hope this will help someone with my case.</p>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Christian Fritz · 2023-03-23 · <a href="https://stackoverflow.com/a/75828547">original</a></p><p>Inspired by Ruslan's answer, a handy little class you can just copy&amp;paste into your code as a replacement for <code>setInterval</code>:</p>
+<pre><code>class WorkerInterval {
+  worker = null;
+  constructor(callback, interval) {
+    const blob = new Blob([`setInterval(() =&gt; postMessage(0), ${interval});`]);
+    const workerScript = URL.createObjectURL(blob);
+    this.worker = new Worker(workerScript);
+    this.worker.onmessage = callback;
+  }
+
+  stop() {
+    this.worker.terminate();
+  }
+}
+</code></pre>
+<p>Example usage:</p>
+<pre><code>   const interval = new WorkerInterval(callback, 100);
+   // sometime later
+   interval.stop();
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 18 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

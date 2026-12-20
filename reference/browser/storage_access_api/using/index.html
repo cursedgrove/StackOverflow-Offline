@@ -1,0 +1,171 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Using the Storage Access API</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="storage_access_api/using"><main><h1>Using the Storage Access API</h1><p>The <a href="../index.html">Storage Access API</a> can be used by embedded cross-site documents to verify whether they have access to <a href="https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/Third-party_cookies">third-party cookies</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/State_Partitioning#state_partitioning">unpartitioned state</a> and, if not, to request access. We'll briefly look at a common storage access scenario.</p>
+<blockquote>
+<p><strong>Note:</strong>
+When we talk about third-party cookies in the content of the Storage Access API, we implicitly mean <a href="../index.html#unpartitioned_versus_partitioned_cookies"><em>unpartitioned</em></a> third-party cookies.</p>
+</blockquote>
+<h2 id="usage_notes">Usage notes</h2>
+<p>The Storage Access API is designed to allow embedded content to request access to third-party cookies and unpartitioned state — most modern browsers block such access by default to protect user privacy. Since embedded content won't know what a browser's behavior is going to be in this regard, it's best to always check whether the embedded <a href="../../../html/reference/elements/iframe/index.html"><code>&lt;iframe&gt;</code></a> has storage access before attempting to read or write a cookie. This is particularly true for <a href="../../document/cookie/index.html"><code>Document.cookie</code></a> access, as browsers will often return an empty cookie jar when third-party cookie access is blocked.</p>
+<p>In the example below, we show how an embedded cross-site <a href="../../../html/reference/elements/iframe/index.html"><code>&lt;iframe&gt;</code></a> can access third-party cookies and unpartitioned state under a browser storage access policy that would otherwise block access to them.</p>
+<h2 id="allowing_a_sandboxed_iframe_to_use_the_api">Allowing a sandboxed &lt;iframe&gt; to use the API</h2>
+<p>First of all, if the <code>&lt;iframe&gt;</code> is sandboxed, the embedding website needs to add the <code>allow-storage-access-by-user-activation</code> <a href="../../../html/reference/elements/iframe/index.html#sandbox">sandbox token</a> to allow Storage Access API requests to be successful, along with <code>allow-scripts</code> and <code>allow-same-origin</code> to allow it to execute a script to call the API and execute it in an origin that can have cookies and state:</p>
+<pre><code class="language-html">&lt;iframe
+  sandbox=&quot;allow-storage-access-by-user-activation
+                 allow-scripts
+                 allow-same-origin&quot;&gt;
+  …
+&lt;/iframe&gt;
+</code></pre>
+<h2 id="checking_and_requesting_storage_access">Checking and requesting storage access</h2>
+<p>Now on to the code executed inside the embedded document. In this code:</p>
+<ol>
+<li>We first use feature detection (<code>if (document.hasStorageAccess) {}</code>) to check whether the API is supported. If not, we run our code that accesses cookies anyway, and hope that it works. It should be coded defensively to deal with such eventualities anyway.</li>
+<li>If the API is supported, we call <code>document.hasStorageAccess()</code>.</li>
+<li>If that call returns <code>true</code>, it means this <a href="../../../html/reference/elements/iframe/index.html"><code>&lt;iframe&gt;</code></a> has already obtained access, and we can run our code that accesses cookies and state right away.</li>
+<li>If that call returns <code>false</code>, we then call <a href="../../permissions/query/index.html"><code>Permissions.query()</code></a> to check whether permission to access third-party cookies and unpartitioned state has already been granted (i.e., to another same-site embed). We wrap this whole section in a <a href="../../../javascript/reference/statements/try...catch/index.html"><code>try...catch</code></a> block because <a href="../index.html#api.permissions.permission_storage-access">some browsers don't support the <code>&quot;storage-access&quot;</code> permission</a>, which can cause the <code>query()</code> call to throw. If it throws, we report that to the console and try running the cookie code anyway.</li>
+<li>If the permission state is <code>&quot;granted&quot;</code>, we immediately call <code>document.requestStorageAccess()</code>. This call will automatically resolve, saving the user some time, then we can run our code that accesses cookies and state.</li>
+<li>If the permission state is <code>&quot;prompt&quot;</code>, we call <code>document.requestStorageAccess()</code> after user interaction. This call may trigger a prompt to the user. If this call resolves, then we can run our code that accesses cookies and state.</li>
+<li>If the permission state is <code>&quot;denied&quot;</code>, the user has denied our requests to access third-party cookies or unpartitioned state, and our code cannot use them.</li>
+</ol>
+<pre><code class="language-js">function doThingsWithCookies() {
+  document.cookie = &quot;foo=bar&quot;; // set a cookie
+}
+
+function doThingsWithLocalStorage(handle) {
+  handle.localStorage.setItem(&quot;foo&quot;, &quot;bar&quot;); // set a local storage key
+}
+
+async function handleCookieAccess() {
+  if (!document.hasStorageAccess) {
+    // This browser doesn't support the Storage Access API
+    // so let's just hope we have access!
+    doThingsWithCookies();
+  } else {
+    const hasAccess = await document.hasStorageAccess();
+    if (hasAccess) {
+      // We have access to third-party cookies, so let's go
+      doThingsWithCookies();
+      // If we want to modify unpartitioned state, we need to request a handle.
+      const handle = await document.requestStorageAccess({
+        localStorage: true,
+      });
+      doThingsWithLocalStorage(handle);
+    } else {
+      // Check whether third-party cookie access has been granted
+      // to another same-site embed
+      try {
+        const permission = await navigator.permissions.query({
+          name: &quot;storage-access&quot;,
+        });
+
+        if (permission.state === &quot;granted&quot;) {
+          // If so, you can just call requestStorageAccess() without a user interaction,
+          // and it will resolve automatically.
+          const handle = await document.requestStorageAccess({
+            cookies: true,
+            localStorage: true,
+          });
+          doThingsWithLocalStorage(handle);
+          doThingsWithCookies();
+        } else if (permission.state === &quot;prompt&quot;) {
+          // Need to call requestStorageAccess() after a user interaction
+          btn.addEventListener(&quot;click&quot;, async () =&gt; {
+            try {
+              const handle = await document.requestStorageAccess({
+                cookies: true,
+                localStorage: true,
+              });
+              doThingsWithLocalStorage(handle);
+              doThingsWithCookies();
+            } catch (err) {
+              // If there is an error obtaining storage access.
+              console.error(`Error obtaining storage access: ${err}.
+                            Please sign in.`);
+            }
+          });
+        } else if (permission.state === &quot;denied&quot;) {
+          // User has denied third-party cookie access, so we'll
+          // need to do something else
+        }
+      } catch (error) {
+        console.log(`Could not access permission state. Error: ${error}`);
+        doThingsWithCookies(); // Again, we'll have to hope we have access!
+      }
+    }
+  }
+}
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+<code>requestStorageAccess()</code> requests are automatically denied unless the embedded content is currently processing a user gesture such as a tap or click (<a href="https://developer.mozilla.org/en-US/docs/Glossary/transient_activation">transient activation</a>), or if permission was already granted previously. If permission was not previously granted, <code>requestStorageAccess()</code> requests must be run inside a user gesture-based event handler, as shown above.</p>
+</blockquote>
+<h3 id="related_website_sets">Related website sets</h3>
+<p>The Chrome-only <a href="https://privacysandbox.google.com/cookies/related-website-sets-integration">related website sets</a> feature can be considered a progressive enhancement mechanism that works alongside the Storage Access API — supporting browsers grant default third-party cookie and unpartitioned state access between websites in the same set. This means not having to go through the usual user permission prompt workflow described above, meaning a more user-friendly experience for users of sites in the set.</p>
+<h2 id="requesting_storage_access_from_the_top-level_site_on_behalf_of_embedded_resources">Requesting storage access from the top-level site on behalf of embedded resources</h2>
+<p>The Storage Access API features above allow an embedded document to request its own third-party cookie access. There is an additional experimental method available, <a href="../../document/requeststorageaccessfor/index.html"><code>Document.requestStorageAccessFor()</code></a>, a proposed extension to the Storage Access API that allows top-level sites to request storage access on behalf of specific related origins.</p>
+<p>The <code>requestStorageAccessFor()</code> method addresses challenges in adopting the Storage Access API on top-level sites that use cross-site images or scripts requiring cookies. It can enable third-party cookie access for cross-site resources directly embedded into the top-level site that are unable to request their own storage access, for example via <a href="../../../html/reference/elements/img/index.html"><code>&lt;img&gt;</code></a> or <a href="../../../html/reference/elements/script/index.html"><code>&lt;script&gt;</code></a> elements.</p>
+<p>For <code>requestStorageAccessFor()</code> to work, both the calling top-level page and the embedded resource it is requesting storage access for need to be part of the same <a href="#related_website_sets">related website set</a>.</p>
+<p>Typical usage of <code>requestStorageAccessFor()</code> looks like this (this time written in regular promise-style rather than async/await):</p>
+<pre><code class="language-js">navigator.permissions
+  .query({
+    name: &quot;top-level-storage-access&quot;,
+    requestedOrigin: &quot;https://example.com&quot;,
+  })
+  .then((permission) =&gt; {
+    if (permission.state === &quot;granted&quot;) {
+      // Permission has already been granted
+      // No need to call requestStorageAccessFor() again, just start using cookies
+      doThingsWithCookies();
+    } else if (permission.state === &quot;prompt&quot;) {
+      // Need to call requestStorageAccessFor() after a user interaction
+      btn.addEventListener(&quot;click&quot;, () =&gt; {
+        // Request storage access
+        rSAFor();
+      });
+    } else if (permission.state === &quot;denied&quot;) {
+      // User has denied third-party cookie access, so we'll
+      // need to do something else
+    }
+  });
+
+function rSAFor() {
+  if (&quot;requestStorageAccessFor&quot; in document) {
+    document.requestStorageAccessFor(&quot;https://example.com&quot;).then(
+      (res) =&gt; {
+        doThingsWithCookies();
+      },
+      (err) =&gt; {
+        // Handle errors
+      },
+    );
+  }
+}
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+Unlike with <code>requestStorageAccess()</code>, Chrome doesn't check for an interaction in a top-level document within the last 30 days when <code>requestStorageAccessFor()</code> is called because the user is already on the page. See <a href="../index.html#chrome">Browser-specific variations &gt; Chrome</a> for more details of this behavior.</p>
+</blockquote>
+<p>When querying permission status for storage access requests made on behalf of another origin, the permission name used is different from the rest of the Storage Access API: <code>&quot;top-level-storage-access&quot;</code> rather than <code>&quot;storage-access&quot;</code>. In the above code, we use the following call:</p>
+<pre><code class="language-js">navigator.permissions.query({
+  name: &quot;top-level-storage-access&quot;,
+  requestedOrigin: &quot;https://example.com&quot;,
+});
+</code></pre>
+<p>to discover if the origin has previously been granted permission or if cookie access still needs to be requested.</p>
+<ul>
+<li>If the permission status is <code>&quot;granted&quot;</code> we can start using cookies; <code>requestStorageAccessFor()</code> was already called, so there is no need to call it again.</li>
+<li>If the permission status is <code>&quot;prompt&quot;</code> we need to call <code>document.requestStorageAccessFor(&quot;https://example.com&quot;)</code> from within a user gesture, such as a button click.</li>
+</ul>
+<p>After the <code>&quot;top-level-storage-access&quot;</code> permission is granted, cross-site requests will include cookies if they include <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS">CORS</a> / <a href="../../../html/reference/attributes/crossorigin/index.html"><code>crossorigin</code></a>, so sites may want to wait before triggering a request. Such requests must use the <a href="../../requestinit/index.html#credentials"><code>credentials: &quot;include&quot;</code></a> option and resources must include the <code>crossorigin=&quot;use-credentials&quot;</code> attribute.</p>
+<p>For example:</p>
+<pre><code class="language-js">function checkCookie() {
+  fetch(&quot;https://example.com/getcookies.json&quot;, {
+    method: &quot;GET&quot;,
+    credentials: &quot;include&quot;,
+  })
+    .then((response) =&gt; response.json())
+    .then((json) =&gt; {
+      // Do something
+    });
+}
+</code></pre>
+<hr><p class="meta">“Using the Storage Access API” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Storage_Access_API/Using/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Storage_Access_API/Using">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

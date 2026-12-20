@@ -1,0 +1,656 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Express Tutorial Part 4: Routes and controllers</title><link rel="stylesheet" href="../../../../../style.css"></head><body data-root="../../../../../" data-section="course" data-tree="course" data-path="extensions/server-side/express_nodejs/routes"><main><h1>Express Tutorial Part 4: Routes and controllers</h1><p>In this tutorial we'll set up routes (URL handling code) with &quot;dummy&quot; handler functions for all the resource endpoints that we'll eventually need in the <a href="../tutorial_local_library_website/index.html">LocalLibrary</a> website. On completion we'll have a modular structure for our route handling code, which we can extend with real handler functions in the following articles. We'll also have a really good understanding of how to create modular routes using Express!</p>
+<table>
+  <tbody>
+    <tr>
+      <th scope="row">Prerequisites:</th>
+      <td>
+        Read the <a href="../introduction/index.html">Express/Node introduction</a>.
+        Complete previous tutorial topics (including <a href="../mongoose/index.html">Express Tutorial Part 3: Using a Database (with Mongoose)</a>).
+      </td>
+    </tr>
+    <tr>
+      <th scope="row">Objective:</th>
+      <td>
+        To understand how to create simple routes.
+        To set up all our URL endpoints.
+      </td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="overview">Overview</h2>
+<p>In the <a href="../mongoose/index.html">last tutorial article</a> we defined <em>Mongoose</em> models to interact with the database, and used a (standalone) script to create some initial library records. We can now write the code to present that information to users. The first thing we need to do is determine what information we want to be able to display in our pages, and then define appropriate URLs for returning those resources. Then we're going to need to create the routes (URL handlers) and views (templates) to display those pages.</p>
+<p>The diagram below is provided as a reminder of the main flow of data and things that need to be implemented when handling an HTTP request/response. In addition to the views and routes the diagram shows &quot;controllers&quot; — functions that separate out the code to route requests from the code that actually processes requests.</p>
+<p>As we've already created the models, the main things we'll need to create are:</p>
+<ul>
+<li>&quot;Routes&quot; to forward the supported requests (and any information encoded in request URLs) to the appropriate controller functions.</li>
+<li>Controller functions to get the requested data from the models, create an HTML page displaying the data, and return it to the user to view in the browser.</li>
+<li>Views (templates) used by the controllers to render the data.</li>
+</ul>
+<p><img src="mvc_express.png" alt="Main data flow diagram of an MVC express server: 'Routes' receive the HTTP requests sent to the Express server and forward them to the appropriate 'controller' function. The controller reads and writes data from the models. Models are connected to the database to provide data access to the server. Controllers use 'views', also called templates, to render the data. The Controller sends the HTML HTTP response back to the client as an HTTP response." /></p>
+<p>Ultimately we might have pages to show lists and detail information for books, genres, authors and bookinstances, along with pages to create, update, and delete records. That's a lot to document in one article. Therefore most of this article will concentrate on setting up our routes and controllers to return &quot;dummy&quot; content. We'll extend the controller methods in our subsequent articles to work with model data.</p>
+<p>The first section below provides a brief &quot;primer&quot; on how to use the Express <a href="https://expressjs.com/en/5x/api/router/">Router</a> middleware. We'll then use that knowledge in the following sections when we set up the LocalLibrary routes.</p>
+<h2 id="routes_primer">Routes primer</h2>
+<p>A route is a section of Express code that associates an <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods">HTTP verb</a> (<code>GET</code>, <code>POST</code>, <code>PUT</code>, <code>DELETE</code>, etc.), a URL path/pattern, and a function that is called to handle that pattern.</p>
+<p>There are several ways to create routes. For this tutorial we're going to use the <a href="https://expressjs.com/en/guide/routing/#expressrouter"><code>express.Router</code></a> middleware as it allows us to group the route handlers for a particular part of a site together and access them using a common route-prefix. We'll keep all our library-related routes in a &quot;catalog&quot; module, and, if we add routes for handling user accounts or other functions, we can keep them grouped separately.</p>
+<blockquote>
+<p><strong>Note:</strong>
+We discussed Express application routes briefly in our <a href="../introduction/index.html#creating_route_handlers">Express Introduction &gt; Creating route handlers</a>. Other than providing better support for modularization (as discussed in the first subsection below), using <em>Router</em> is very similar to defining routes directly on the <em>Express application object</em>.</p>
+</blockquote>
+<p>The rest of this section provides an overview of how the <code>Router</code> can be used to define the routes.</p>
+<h3 id="defining_and_using_separate_route_modules">Defining and using separate route modules</h3>
+<p>The code below provides a concrete example of how we can create a route module and then use it in an <em>Express</em> application.</p>
+<p>First we create routes for a wiki in a module named <strong>wiki.js</strong>. The code first imports the <code>Router</code> function from Express, uses it to create a router and then adds a couple of routes to it using the <code>get()</code> method. Last of all the module exports the <code>Router</code> object.</p>
+<pre><code class="language-js">// wiki.js - Wiki route module.
+
+import { Router } from &quot;express&quot;;
+
+const router = Router();
+
+// Home page route.
+router.get(&quot;/&quot;, (req, res) =&gt; {
+  res.send(&quot;Wiki home page&quot;);
+});
+
+// About page route.
+router.get(&quot;/about&quot;, (req, res) =&gt; {
+  res.send(&quot;About this wiki&quot;);
+});
+
+export default router;
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+Above we are defining our route handler callbacks directly in the router functions. In the LocalLibrary we'll define these callbacks in a separate controller module.</p>
+</blockquote>
+<p>To use the router module in our main app file we first <code>import</code> the route module (<strong>wiki.js</strong>). We then call <code>use()</code> on the <em>Express</em> application to add the Router to the middleware handling path, specifying a URL path of 'wiki'.</p>
+<pre><code class="language-js">import wiki from &quot;./wiki.js&quot;;
+
+// …
+app.use(&quot;/wiki&quot;, wiki);
+</code></pre>
+<p>The two routes defined in our wiki route module are then accessible from <code>/wiki/</code> and <code>/wiki/about/</code>.</p>
+<h3 id="route_functions">Route functions</h3>
+<p>Our module above defines a couple of typical route functions. The &quot;about&quot; route (reproduced below) is defined using the <code>Router.get()</code> method, which responds only to HTTP GET requests. The first argument to this method is the URL path while the second is a callback function that will be invoked if an HTTP GET request with the path is received.</p>
+<pre><code class="language-js">router.get(&quot;/about&quot;, (req, res) =&gt; {
+  res.send(&quot;About this wiki&quot;);
+});
+</code></pre>
+<p>The callback takes three arguments (usually named as shown: <code>req</code>, <code>res</code>, <code>next</code>), that will contain the HTTP Request object, HTTP response, and the <em>next</em> function in the middleware chain.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Router functions are <a href="../introduction/index.html#using_middleware">Express middleware</a>, which means that they must either complete (respond to) the request or call the <code>next</code> function in the chain. In the case above we complete the request using <code>send()</code>, so the <code>next</code> argument is not used (and we choose not to specify it).</p>
+<p>The router function above takes a single callback, but you can specify as many callback arguments as you want, or an array of callback functions. Each function is part of the middleware chain, and will be called in the order it is added to the chain (unless a preceding function completes the request).</p>
+</blockquote>
+<p>The callback function here calls <a href="https://expressjs.com/en/5x/api/response/#ressend"><code>send()</code></a> on the response to return the string &quot;About this wiki&quot; when we receive a GET request with the path (<code>/about</code>). There are a <a href="https://expressjs.com/en/guide/routing/#response-methods">number of other response methods</a> for ending the request/response cycle. For example, you could call <a href="https://expressjs.com/en/5x/api/response/#resjson"><code>res.json()</code></a> to send a JSON response or <a href="https://expressjs.com/en/5x/api/response/#ressendfile"><code>res.sendFile()</code></a> to send a file. The response method that we'll be using most often as we build up the library is <a href="https://expressjs.com/en/5x/api/response/#resrender"><code>render()</code></a>, which creates and returns HTML files using templates and data—we'll talk a lot more about that in a later article!</p>
+<h3 id="http_verbs">HTTP verbs</h3>
+<p>The example routes above use the <code>Router.get()</code> method to respond to HTTP <code>GET</code> requests with a certain path.</p>
+<p>The <code>Router</code> also provides route methods for all the other <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods">HTTP verbs</a>, that are mostly used in exactly the same way: <code>post()</code>, <code>put()</code>, <code>delete()</code>, <code>options()</code>, <code>trace()</code>, <code>copy()</code>, <code>lock()</code>, <code>mkcol()</code>, <code>move()</code>, <code>purge()</code>, <code>propfind()</code>, <code>proppatch()</code>, <code>unlock()</code>, <code>report()</code>, <code>mkactivity()</code>, <code>checkout()</code>, <code>merge()</code>, <code>m-search()</code>, <code>notify()</code>, <code>subscribe()</code>, <code>unsubscribe()</code>, <code>patch()</code>, <code>search()</code>, and <code>connect()</code>.</p>
+<p>For example, the code below behaves just like the previous <code>/about</code> route, but only responds to HTTP POST requests.</p>
+<pre><code class="language-js">router.post(&quot;/about&quot;, (req, res) =&gt; {
+  res.send(&quot;About this wiki&quot;);
+});
+</code></pre>
+<p>Websites should ideally use the route method (and HTTP method) that best corresponds to the operation being performed.
+For example, a client-rendered application should use <code>Router.get()</code> for reading from the database, <code>Router.post()</code> for creating new records, <code>Router.put()</code> or <code>Router.patch()</code> for updating records, and <code>Router.delete()</code> for deleting data.</p>
+<p>Note, however, that server-rendered applications, such as the one demonstrated by this tutorial, commonly use <code>Router.post()</code> for all routes that modify data.
+The reason for this is that, by default, HTML <code>&lt;form&gt;</code> elements are only able to send <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods/GET"><code>GET</code></a> and <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods/POST"><code>POST</code></a> requests.</p>
+<p>There are various workarounds for this limitation, such as encoding the &quot;desired&quot; HTTP verb in a <code>POST</code> request and using the <a href="https://www.npmjs.com/package/method-override">method-override</a> Express middleware to modify the request to the appropriate HTTP verb before it is passed to the router.
+For basic applications, rewriting code just to use the correct HTTP verbs is usually overkill.
+It may be worthwhile to improve server logging, or if the server needs to handle both server and client-side rendered content through the same endpoint.</p>
+<h3 id="route_paths">Route paths</h3>
+<p>The route paths define the endpoints at which requests can be made. The examples we've seen so far have just been strings, and are used exactly as written: '/', '/about', '/book', '/any-random.path'.</p>
+<p>Route paths can also be string patterns. String patterns use a form of regular expression syntax to define <em>patterns</em> of endpoints that will be matched.
+Most of our routes for the LocalLibrary will use strings and not regular expressions
+We'll also use route parameters as discussed in the next section.</p>
+<h3 id="route_parameters">Route parameters</h3>
+<p>Route parameters are <em>named URL segments</em> used to capture values at specific positions in the URL. The named segments are prefixed with a colon and then the name (E.g., <code>/:your_parameter_name/</code>). The captured values are stored in the <code>req.params</code> object using the parameter names as keys (E.g., <code>req.params.your_parameter_name</code>).</p>
+<p>So for example, consider a URL encoded to contain information about users and books: <code>http://localhost:3000/users/34/books/8989</code>. We can extract this information as shown below, with the <code>userId</code> and <code>bookId</code> path parameters:</p>
+<pre><code class="language-js">app.get(&quot;/users/:userId/books/:bookId&quot;, (req, res) =&gt; {
+  // Access userId via: req.params.userId
+  // Access bookId via: req.params.bookId
+  res.send(req.params);
+});
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+The URL <em>/book/create</em> will be matched by a route like <code>/book/:bookId</code> (because <code>:bookId</code> is a placeholder for <em>any</em> string, therefore <code>create</code> matches). The first route that matches an incoming URL will be used, so if you want to process <code>/book/create</code> URLs specifically, their route handler must be defined before your <code>/book/:bookId</code> route.</p>
+</blockquote>
+<p>Route parameter names (for example, <code>bookId</code>, above) can be any valid JavaScript identifier that starts with a letter, <code>_</code>, or <code>$</code>. You can include digits after the first character, but not hyphens and spaces.
+You can also use names that aren't valid JavaScript identifiers, including spaces, hyphens, emoticons, or any other character, but you need to define them with a quoted string and access them using bracket notation.
+For example:</p>
+<pre><code class="language-js">app.get('/users/:&quot;user id&quot;/books/:&quot;book-id&quot;', (req, res) =&gt; {
+  // Access quoted param using bracket notation
+  const user = req.params[&quot;user id&quot;];
+  const book = req.params[&quot;book-id&quot;];
+  res.send({ user, book });
+});
+</code></pre>
+<h3 id="wildcards">Wildcards</h3>
+<p>Wildcard parameters match one or more characters across multiple segments, returning each segment as a value in an array.
+They are defined the same way as regular parameters, but are prefixed with an asterisk.</p>
+<p>So for example, consider the URL <code>http://localhost:3000/users/34/books/8989</code>, we can extract all the information after <code>users/</code> with the <code>example</code> wildcard:</p>
+<pre><code class="language-js">app.get(&quot;/users/*example&quot;, (req, res) =&gt; {
+  // req.params would contain { &quot;example&quot;: [&quot;34&quot;, &quot;books&quot;, &quot;8989&quot;]}
+  res.send(req.params);
+});
+</code></pre>
+<h3 id="optional_parts">Optional parts</h3>
+<p>Braces can be used to define parts of the path that are optional.
+For example, below we match a filename with any extension (or none).</p>
+<pre><code class="language-js">app.get(&quot;/file/:filename{.:ext}&quot;, (req, res) =&gt; {
+  // Given URL: http://localhost:3000/file/somefile.md`
+  // req.params would contain { &quot;filename&quot;: &quot;somefile&quot;, &quot;ext&quot;: &quot;md&quot;}
+  res.send(req.params);
+});
+</code></pre>
+<h3 id="reserved_characters">Reserved characters</h3>
+<p>The following characters are reserved: <code>(()[]?+!)</code>.
+If you want to use them, you must escape them with a backslash (<code>\</code>).</p>
+<p>You also can't use the pipe character (<code>|</code>) in a regular expression.</p>
+<p>That's all you need to get started with routes.
+If needed, you can find more information in the Express docs: <a href="https://expressjs.com/en/starter/basic-routing/">Basic routing</a> and <a href="https://expressjs.com/en/guide/routing/">Routing guide</a>. The following sections show how we'll set up our routes and controllers for the LocalLibrary.</p>
+<h3 id="handling_errors_and_exceptions_in_the_route_functions">Handling errors and exceptions in the route functions</h3>
+<p>The route functions shown earlier all have arguments <code>req</code> and <code>res</code>, which represent the request and response, respectively.
+Route functions are also passed a third argument, <code>next</code>, which contains a callback function that can be called to pass any errors or exceptions to the Express middleware chain, where they will eventually propagate to your global error handling code.</p>
+<p>From Express 5, <code>next</code> is called automatically with the rejection value if a route handler returns a <a href="../../../../../reference/javascript/reference/global_objects/promise/index.html">Promise</a> that subsequently rejects; therefore, no error handling code is required in route functions when using promises.
+This leads to very compact code when working with asynchronous promise-based APIs, in particular when using <a href="../../../async_js/promises/index.html#async_and_await"><code>async</code> and <code>await</code></a>.</p>
+<p>For example, the following code uses the <code>find()</code> method to query a database and then renders the result.</p>
+<pre><code class="language-js">router.get(&quot;/about&quot;, async (req, res, next) =&gt; {
+  const successfulResult = await About.find({}).exec();
+  res.render(&quot;about_view&quot;, { title: &quot;About&quot;, list: successfulResult });
+});
+</code></pre>
+<p>The code below shows the same example using a promise chain.
+Note that if you wanted to, you could <code>catch()</code> the error and implement your own custom handling.</p>
+<pre><code class="language-js">router.get(
+  &quot;/about&quot;,
+  // Removed 'async'
+  (req, res, next) =&gt;
+    About.find({})
+      .exec()
+      .then((successfulResult) =&gt; {
+        res.render(&quot;about_view&quot;, { title: &quot;About&quot;, list: successfulResult });
+      })
+      .catch((err) =&gt; {
+        next(err);
+      }),
+);
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+Most modern APIs are asynchronous and promise-based, so error handling is often that straightforward.
+Certainly that's all you really <em>need</em> to know about error handling for this tutorial!</p>
+</blockquote>
+<p>Express 5 automatically catches and forwards exceptions that are thrown in synchronous code:</p>
+<pre><code class="language-js">app.get(&quot;/&quot;, (req, res) =&gt; {
+  // Express will catch this
+  throw new Error(&quot;SynchronousException&quot;);
+});
+</code></pre>
+<p>However, you must <a href="../../../../../reference/javascript/reference/statements/try...catch/index.html"><code>catch()</code></a> exceptions occurring in asynchronous code invoked by route handlers or middleware. These will not be caught by the default code:</p>
+<pre><code class="language-js">app.get(&quot;/&quot;, (req, res, next) =&gt; {
+  setTimeout(() =&gt; {
+    try {
+      // You must catch and propagate this error yourself
+      throw new Error(&quot;AsynchronousException&quot;);
+    } catch (err) {
+      next(err);
+    }
+  }, 100);
+});
+</code></pre>
+<p>Lastly, if you're using an older-style asynchronous API that passes an error or result to a callback function, then you need to propagate the error yourself.
+The following example shows how, using the callback version of Node's <code>readFile()</code> function.</p>
+<pre><code class="language-js">import { readFile } from &quot;node:fs&quot;;
+
+router.get(&quot;/about&quot;, (req, res, next) =&gt; {
+  readFile(&quot;about.txt&quot;, &quot;utf8&quot;, (err, text) =&gt; {
+    if (err) {
+      // Propagate the error
+      return next(err);
+    }
+    // Successful, so send the file contents
+    res.send(text);
+  });
+});
+</code></pre>
+<p>For more information see <a href="https://expressjs.com/en/guide/error-handling/">Error handling</a>.</p>
+<h2 id="routes_needed_for_the_locallibrary">Routes needed for the LocalLibrary</h2>
+<p>The URLs that we're ultimately going to need for our pages are listed below, where <em>object</em> is replaced by the name of each of our models (book, bookinstance, genre, author), <em>objects</em> is the plural of object, and <em>id</em> is the unique instance field (<code>_id</code>) that is given to each Mongoose model instance by default.</p>
+<ul>
+<li><code>catalog/</code> — The home/index page.</li>
+<li><code>catalog/&lt;objects&gt;/</code> — The list of all books, bookinstances, genres, or authors (e.g., <code>/catalog/books/</code>, <code>/catalog/genres/</code>, etc.)</li>
+<li><code>catalog/&lt;object&gt;/&lt;id&gt;</code> — The detail page for a specific book, bookinstance, genre, or author with the given <code>_id</code> field value (e.g., <code>/catalog/book/584493c1f4887f06c0e67d37</code>).</li>
+<li><code>catalog/&lt;object&gt;/create</code> — The form to create a new book, bookinstance, genre, or author (e.g., <code>/catalog/book/create</code>).</li>
+<li><code>catalog/&lt;object&gt;/&lt;id&gt;/update</code> — The form to update a specific book, bookinstance, genre, or author with the given <code>_id</code> field value (e.g., <code>/catalog/book/584493c1f4887f06c0e67d37/update</code>).</li>
+<li><code>catalog/&lt;object&gt;/&lt;id&gt;/delete</code> — The form to delete a specific book, bookinstance, genre, or author with the given <code>_id</code> field value (e.g., <code>/catalog/book/584493c1f4887f06c0e67d37/delete</code>).</li>
+</ul>
+<p>The first home page and list pages don't encode any additional information. While the results returned will depend on the model type and the content in the database, the queries run to get the information will always be the same (similarly the code run for object creation will always be similar).</p>
+<p>By contrast the other URLs are used to act on a specific document/model instance—these encode the identity of the item in the URL (shown as <code>&lt;id&gt;</code> above). We'll use path parameters to extract the encoded information and pass it to the route handler (and in a later article we'll use this to dynamically determine what information to get from the database). By encoding the information in our URL we only need one route for every resource of a particular type (e.g., one route to handle the display of every single book item).</p>
+<blockquote>
+<p><strong>Note:</strong>
+Express allows you to construct your URLs any way you like — you can encode information in the body of the URL as shown above or use URL <code>GET</code> parameters (e.g., <code>/book/?id=6</code>). Whichever approach you use, the URLs should be kept clean, logical and readable (<a href="https://www.w3.org/Provider/Style/URI">check out the W3C advice here</a>).</p>
+</blockquote>
+<p>Next we create our route handler callback functions and route code for all the above URLs.</p>
+<h2 id="create_the_route-handler_callback_functions">Create the route-handler callback functions</h2>
+<p>Before we define our routes, we'll first create all the dummy/skeleton callback functions that they will invoke. The callbacks will be stored in separate &quot;controller&quot; modules for <code>Book</code>, <code>BookInstance</code>, <code>Genre</code>, and <code>Author</code> (you can use any file/module structure, but this seems an appropriate granularity for this project).</p>
+<p>Start by creating a folder for our controllers in the project root (<strong>controllers/</strong>) and then create separate controller files/modules for handling each of the models:</p>
+<pre><code class="language-plain">express-locallibrary-tutorial
+├── controllers
+│   ├── authorController.js
+│   ├── bookController.js
+│   ├── bookinstanceController.js
+│   └── genreController.js
+...
+</code></pre>
+<p>If you are using Bash or a similar shell, you can create them all with this command:</p>
+<pre><code class="language-bash">mkdir controllers &amp;&amp; touch controllers/{authorController,bookController,bookinstanceController,genreController}.js
+</code></pre>
+<h3 id="author_controller">Author controller</h3>
+<p>Open the <strong>controllers/authorController.js</strong> file and paste in the following code:</p>
+<pre><code class="language-js">import Author from &quot;../models/author.js&quot;;
+
+// Display list of all Authors.
+export const authorList = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Author list&quot;);
+};
+
+// Display detail page for a specific Author.
+export const authorDetail = async (req, res, next) =&gt; {
+  res.send(`NOT IMPLEMENTED: Author detail: ${req.params.id}`);
+};
+
+// Display Author create form on GET.
+export const authorCreateGet = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Author create GET&quot;);
+};
+
+// Handle Author create on POST.
+export const authorCreatePost = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Author create POST&quot;);
+};
+
+// Display Author delete form on GET.
+export const authorDeleteGet = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Author delete GET&quot;);
+};
+
+// Handle Author delete on POST.
+export const authorDeletePost = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Author delete POST&quot;);
+};
+
+// Display Author update form on GET.
+export const authorUpdateGet = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Author update GET&quot;);
+};
+
+// Handle Author update on POST.
+export const authorUpdatePost = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Author update POST&quot;);
+};
+</code></pre>
+<p>The module first imports the <code>Author</code> model that we'll later be using to access and update our data.
+It then exports functions for each of the URLs we wish to handle.
+Note that the create, update and delete operations use forms, and hence also have additional methods for handling form post requests — we'll discuss those methods in the &quot;forms article&quot; later on.</p>
+<p>The functions respond with a string indicating that the associated page has not yet been created.
+If a controller function is expected to receive path parameters, these are output in the message string (see <code>req.params.id</code> above).</p>
+<h4 id="bookinstance_controller">BookInstance controller</h4>
+<p>Open the <strong>controllers/bookinstanceController.js</strong> file and paste in the following code (this follows an identical pattern to the <code>Author</code> controller module):</p>
+<pre><code class="language-js">import BookInstance from &quot;../models/bookinstance.js&quot;;
+
+// Display list of all BookInstances.
+export const bookInstanceList = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: BookInstance list&quot;);
+};
+
+// Display detail page for a specific BookInstance.
+export const bookInstanceDetail = async (req, res, next) =&gt; {
+  res.send(`NOT IMPLEMENTED: BookInstance detail: ${req.params.id}`);
+};
+
+// Display BookInstance create form on GET.
+export const bookInstanceCreateGet = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: BookInstance create GET&quot;);
+};
+
+// Handle BookInstance create on POST.
+export const bookInstanceCreatePost = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: BookInstance create POST&quot;);
+};
+
+// Display BookInstance delete form on GET.
+export const bookInstanceDeleteGet = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: BookInstance delete GET&quot;);
+};
+
+// Handle BookInstance delete on POST.
+export const bookInstanceDeletePost = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: BookInstance delete POST&quot;);
+};
+
+// Display BookInstance update form on GET.
+export const bookInstanceUpdateGet = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: BookInstance update GET&quot;);
+};
+
+// Handle bookinstance update on POST.
+export const bookInstanceUpdatePost = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: BookInstance update POST&quot;);
+};
+</code></pre>
+<h4 id="genre_controller">Genre controller</h4>
+<p>Open the <strong>controllers/genreController.js</strong> file and paste in the following text (this follows an identical pattern to the <code>Author</code> and <code>BookInstance</code> files):</p>
+<pre><code class="language-js">import Genre from &quot;../models/genre.js&quot;;
+
+// Display list of all Genre.
+export const genreList = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Genre list&quot;);
+};
+
+// Display detail page for a specific Genre.
+export const genreDetail = async (req, res, next) =&gt; {
+  res.send(`NOT IMPLEMENTED: Genre detail: ${req.params.id}`);
+};
+
+// Display Genre create form on GET.
+export const genreCreateGet = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Genre create GET&quot;);
+};
+
+// Handle Genre create on POST.
+export const genreCreatePost = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Genre create POST&quot;);
+};
+
+// Display Genre delete form on GET.
+export const genreDeleteGet = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Genre delete GET&quot;);
+};
+
+// Handle Genre delete on POST.
+export const genreDeletePost = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Genre delete POST&quot;);
+};
+
+// Display Genre update form on GET.
+export const genreUpdateGet = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Genre update GET&quot;);
+};
+
+// Handle Genre update on POST.
+export const genreUpdatePost = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Genre update POST&quot;);
+};
+</code></pre>
+<h4 id="book_controller">Book controller</h4>
+<p>Open the <strong>controllers/bookController.js</strong> file and paste in the following code.
+This follows the same pattern as the other controller modules, but additionally has an <code>index()</code> function for displaying the site welcome page:</p>
+<pre><code class="language-js">import Book from &quot;../models/book.js&quot;;
+
+export const index = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Site Home Page&quot;);
+};
+
+// Display list of all books.
+export const bookList = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Book list&quot;);
+};
+
+// Display detail page for a specific book.
+export const bookDetail = async (req, res, next) =&gt; {
+  res.send(`NOT IMPLEMENTED: Book detail: ${req.params.id}`);
+};
+
+// Display book create form on GET.
+export const bookCreateGet = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Book create GET&quot;);
+};
+
+// Handle book create on POST.
+export const bookCreatePost = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Book create POST&quot;);
+};
+
+// Display book delete form on GET.
+export const bookDeleteGet = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Book delete GET&quot;);
+};
+
+// Handle book delete on POST.
+export const bookDeletePost = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Book delete POST&quot;);
+};
+
+// Display book update form on GET.
+export const bookUpdateGet = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Book update GET&quot;);
+};
+
+// Handle book update on POST.
+export const bookUpdatePost = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Book update POST&quot;);
+};
+</code></pre>
+<h2 id="create_the_catalog_route_module">Create the catalog route module</h2>
+<p>Next we create <em>routes</em> for all the URLs <a href="#routes_needed_for_the_locallibrary">needed by the LocalLibrary website</a>, which will call the controller functions we defined in the previous sections.</p>
+<p>The skeleton already has a <strong>./routes</strong> folder containing routes for the <em>index</em> and <em>users</em>.
+Create another route file — <strong>catalog.js</strong> — inside this folder, as shown.</p>
+<pre><code class="language-plain">express-locallibrary-tutorial
+├── routes
+│   ├── catalog.js
+│   ├── index.js
+│   └── users.js
+...
+</code></pre>
+<p>Open <strong>routes/catalog.js</strong> and paste in the code below:</p>
+<pre><code class="language-js">import { Router } from &quot;express&quot;;
+
+// Import controller modules.
+import * as bookController from &quot;../controllers/bookController.js&quot;;
+import * as authorController from &quot;../controllers/authorController.js&quot;;
+import * as genreController from &quot;../controllers/genreController.js&quot;;
+import * as bookInstanceController from &quot;../controllers/bookinstanceController.js&quot;;
+
+const router = Router();
+
+/// BOOK ROUTES ///
+
+// GET catalog home page.
+router.get(&quot;/&quot;, bookController.index);
+
+// GET request for creating a Book. NOTE This must come before routes that display Book (uses id).
+router.get(&quot;/book/create&quot;, bookController.bookCreateGet);
+
+// POST request for creating Book.
+router.post(&quot;/book/create&quot;, bookController.bookCreatePost);
+
+// GET request to delete Book.
+router.get(&quot;/book/:id/delete&quot;, bookController.bookDeleteGet);
+
+// POST request to delete Book.
+router.post(&quot;/book/:id/delete&quot;, bookController.bookDeletePost);
+
+// GET request to update Book.
+router.get(&quot;/book/:id/update&quot;, bookController.bookUpdateGet);
+
+// POST request to update Book.
+router.post(&quot;/book/:id/update&quot;, bookController.bookUpdatePost);
+
+// GET request for one Book.
+router.get(&quot;/book/:id&quot;, bookController.bookDetail);
+
+// GET request for list of all Book items.
+router.get(&quot;/books&quot;, bookController.bookList);
+
+/// AUTHOR ROUTES ///
+
+// GET request for creating Author. NOTE This must come before route for id (i.e. display author).
+router.get(&quot;/author/create&quot;, authorController.authorCreateGet);
+
+// POST request for creating Author.
+router.post(&quot;/author/create&quot;, authorController.authorCreatePost);
+
+// GET request to delete Author.
+router.get(&quot;/author/:id/delete&quot;, authorController.authorDeleteGet);
+
+// POST request to delete Author.
+router.post(&quot;/author/:id/delete&quot;, authorController.authorDeletePost);
+
+// GET request to update Author.
+router.get(&quot;/author/:id/update&quot;, authorController.authorUpdateGet);
+
+// POST request to update Author.
+router.post(&quot;/author/:id/update&quot;, authorController.authorUpdatePost);
+
+// GET request for one Author.
+router.get(&quot;/author/:id&quot;, authorController.authorDetail);
+
+// GET request for list of all Authors.
+router.get(&quot;/authors&quot;, authorController.authorList);
+
+/// GENRE ROUTES ///
+
+// GET request for creating a Genre. NOTE This must come before route that displays Genre (uses id).
+router.get(&quot;/genre/create&quot;, genreController.genreCreateGet);
+
+// POST request for creating Genre.
+router.post(&quot;/genre/create&quot;, genreController.genreCreatePost);
+
+// GET request to delete Genre.
+router.get(&quot;/genre/:id/delete&quot;, genreController.genreDeleteGet);
+
+// POST request to delete Genre.
+router.post(&quot;/genre/:id/delete&quot;, genreController.genreDeletePost);
+
+// GET request to update Genre.
+router.get(&quot;/genre/:id/update&quot;, genreController.genreUpdateGet);
+
+// POST request to update Genre.
+router.post(&quot;/genre/:id/update&quot;, genreController.genreUpdatePost);
+
+// GET request for one Genre.
+router.get(&quot;/genre/:id&quot;, genreController.genreDetail);
+
+// GET request for list of all Genre.
+router.get(&quot;/genres&quot;, genreController.genreList);
+
+/// BOOKINSTANCE ROUTES ///
+
+// GET request for creating a BookInstance. NOTE This must come before route that displays BookInstance (uses id).
+router.get(
+  &quot;/bookinstance/create&quot;,
+  bookInstanceController.bookInstanceCreateGet,
+);
+
+// POST request for creating BookInstance.
+router.post(
+  &quot;/bookinstance/create&quot;,
+  bookInstanceController.bookInstanceCreatePost,
+);
+
+// GET request to delete BookInstance.
+router.get(
+  &quot;/bookinstance/:id/delete&quot;,
+  bookInstanceController.bookInstanceDeleteGet,
+);
+
+// POST request to delete BookInstance.
+router.post(
+  &quot;/bookinstance/:id/delete&quot;,
+  bookInstanceController.bookInstanceDeletePost,
+);
+
+// GET request to update BookInstance.
+router.get(
+  &quot;/bookinstance/:id/update&quot;,
+  bookInstanceController.bookInstanceUpdateGet,
+);
+
+// POST request to update BookInstance.
+router.post(
+  &quot;/bookinstance/:id/update&quot;,
+  bookInstanceController.bookInstanceUpdatePost,
+);
+
+// GET request for one BookInstance.
+router.get(&quot;/bookinstance/:id&quot;, bookInstanceController.bookInstanceDetail);
+
+// GET request for list of all BookInstance.
+router.get(&quot;/bookinstances&quot;, bookInstanceController.bookInstanceList);
+
+export default router;
+</code></pre>
+<p>The module imports the <code>Router</code> function from Express and uses it to create a router. The routes are all set up on the router, which is then exported.</p>
+<p>The routes are defined either using <code>.get()</code> or <code>.post()</code> methods on the router object.
+All the paths are defined using strings (we don't use string patterns or regular expressions).
+Routes that act on some specific resource (e.g., book) use path parameters to get the object id from the URL.</p>
+<p>The handler functions are all imported from the controller modules we created in the previous section.</p>
+<h3 id="update_the_index_route_module">Update the index route module</h3>
+<p>We've set up all our new routes, but we still have a route to the original page. Let's instead redirect this to the new index page that we've created at the path <code>/catalog</code>.</p>
+<p>Open <strong>routes/index.js</strong> and replace the existing route with the function below.</p>
+<pre><code class="language-js">// GET home page.
+router.get(&quot;/&quot;, (req, res) =&gt; {
+  res.redirect(&quot;/catalog&quot;);
+});
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+This is our first use of the <a href="https://expressjs.com/en/5x/api/response/#resredirect"><code>redirect()</code></a> response method. This redirects to the specified page, by default sending HTTP status code &quot;302 Found&quot;. You can change the status code returned if needed, and supply either absolute or relative paths.</p>
+</blockquote>
+<h3 id="update_app.js">Update app.js</h3>
+<p>The last step is to add the routes to the middleware chain.
+We do this in <code>app.js</code>.</p>
+<p>Open <strong>app.js</strong> and import the catalog route below the other routes (add the third line shown below, underneath the other two that should be already present in the file):</p>
+<pre><code class="language-js">import indexRouter from &quot;./routes/index.js&quot;;
+import usersRouter from &quot;./routes/users.js&quot;;
+import catalogRouter from &quot;./routes/catalog.js&quot;; // Import routes for &quot;catalog&quot; area of site
+</code></pre>
+<p>Next, add the catalog route to the middleware stack below the other routes (add the third line shown below, underneath the other two that should be already present in the file):</p>
+<pre><code class="language-js">app.use(&quot;/&quot;, indexRouter);
+app.use(&quot;/users&quot;, usersRouter);
+app.use(&quot;/catalog&quot;, catalogRouter); // Add catalog routes to middleware chain.
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+We have added our catalog module at a path <code>/catalog</code>. This is prepended to all of the paths defined in the catalog module. So for example, to access a list of books, the URL will be: <code>/catalog/books/</code>.</p>
+</blockquote>
+<p>That's it. We should now have routes and skeleton functions enabled for all the URLs that we will eventually support on the LocalLibrary website.</p>
+<h3 id="testing_the_routes">Testing the routes</h3>
+<p>To test the routes, first start the website using your usual approach</p>
+<ul>
+<li>
+<p>The default method</p>
+<pre><code class="language-bash"># Windows
+SET DEBUG=express-locallibrary-tutorial:* &amp; npm start
+
+# macOS or Linux
+DEBUG=express-locallibrary-tutorial:* npm start
+</code></pre>
+</li>
+<li>
+<p>To use <a href="../skeleton_website/index.html#running_the_skeleton_website">automatic server restarts</a>, you can instead use:</p>
+<pre><code class="language-bash">npm run devstart
+</code></pre>
+</li>
+</ul>
+<p>Then navigate to a number of LocalLibrary URLs, and verify that you don't get an error page (HTTP 404). A small set of URLs are listed below for your convenience:</p>
+<ul>
+<li><code>http://localhost:3000/</code></li>
+<li><code>http://localhost:3000/catalog</code></li>
+<li><code>http://localhost:3000/catalog/books</code></li>
+<li><code>http://localhost:3000/catalog/bookinstances/</code></li>
+<li><code>http://localhost:3000/catalog/authors/</code></li>
+<li><code>http://localhost:3000/catalog/genres/</code></li>
+<li><code>http://localhost:3000/catalog/book/5846437593935e2f8c2aa226</code></li>
+<li><code>http://localhost:3000/catalog/book/create</code></li>
+</ul>
+<h2 id="summary">Summary</h2>
+<p>We've now created all the routes for our site, along with dummy controller functions that we can populate with a full implementation in later articles. Along the way we've learned a lot of fundamental information about Express routes, handling exceptions, and some approaches for structuring our routes and controllers.</p>
+<p>In our next article we'll create a proper welcome page for the site, using views (templates) and information stored in our models.</p>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="https://expressjs.com/en/starter/basic-routing/">Basic routing</a> (Express docs)</li>
+<li><a href="https://expressjs.com/en/guide/routing/">Routing guide</a> (Express docs)</li>
+</ul>
+<hr><p class="meta">“Express Tutorial Part 4: Routes and controllers” by <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/Express_Nodejs/routes/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/Express_Nodejs/routes">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../../nav-course.js"></script><script src="../../../../../site.js"></script></body></html>

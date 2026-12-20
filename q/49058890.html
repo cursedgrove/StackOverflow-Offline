@@ -1,0 +1,269 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to get a react component&#x27;s size (height/width) before render?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../css.html">CSS</a></p>
+<h1>How to get a react component&#x27;s size (height/width) before render?</h1>
+<p class="meta"><b>110 votes</b> · asked 2018-03-01 by Shai UI · <span class="tag">css</span><span class="tag">reactjs</span> · <a href="https://stackoverflow.com/questions/49058890/how-to-get-a-react-components-size-height-width-before-render">original on Stack Overflow</a></p>
+<p>I have a react component that needs to know its dimensions ahead of time, <strong>before it renders itself.</strong></p>
+
+<p>When I'd make a widget in jquery I could just <code>$('#container').width()</code> and get the width of the container ahead of time when I build my component.</p>
+
+<pre><code>&lt;div id='container'&gt;&lt;/div&gt;
+</code></pre>
+
+<p>these container's dimensions are defined in CSS, along with a bunch of other containers on the page. who defines the height and width and placement of the components in React? I'm used to CSS doing that and being able to access that. But in React it seems I can only access that information after the component has rendered.</p>
+
+<div class="ans acc"><p class="meta"><b>143 votes</b> · ✔ accepted answer · by Shane · 2019-07-30 · <a href="https://stackoverflow.com/a/57272554">original</a></p><p>The example below <strong>uses react hook <a href="https://reactjs.org/docs/hooks-reference.html#useeffect" rel="noreferrer">useEffect</a></strong>.</p>
+
+<p>Working example <a href="https://codesandbox.io/s/great-lewin-i3zsj" rel="noreferrer">here</a></p>
+
+<pre><code>import React, { useRef, useLayoutEffect, useState } from "react";
+
+const ComponentWithDimensions = props =&gt; {
+  const targetRef = useRef();
+  const [dimensions, setDimensions] = useState({ width:0, height: 0 });
+
+  useLayoutEffect(() =&gt; {
+    if (targetRef.current) {
+      setDimensions({
+        width: targetRef.current.offsetWidth,
+        height: targetRef.current.offsetHeight
+      });
+    }
+  }, []);
+
+  return (
+    &lt;div ref={targetRef}&gt;
+      &lt;p&gt;{dimensions.width}&lt;/p&gt;
+      &lt;p&gt;{dimensions.height}&lt;/p&gt;
+    &lt;/div&gt;
+  );
+};
+
+export default ComponentWithDimensions;
+</code></pre>
+
+<h2>Some Caveats</h2>
+
+<blockquote>
+  <p><em>useEffect</em> will not be able to detect it's own influence to width and height</p>
+</blockquote>
+
+<p>For example if you change the state hook without specifying initial values (eg <code>const [dimensions, setDimensions] = useState({});</code>), the height would read as zero when rendered because</p>
+
+<ul>
+<li>no explicit height was set on the component via css</li>
+<li>only content drawn before useEffect can be used to measure width and height</li>
+<li>The only component contents are p tags with the height and width variables, when empty will give the component a height of zero</li>
+<li>useEffect will not fire again after setting the new state variables.</li>
+</ul>
+
+<p>This is probably not an issue in most use cases, but I thought I would include it because it has implications for window resizing.</p>
+
+<h2>Window Resizing</h2>
+
+<p>I also think there are some unexplored implications in the original question.  I ran into the <strong>issue of window resizing</strong> for dynamically drawn components such as charts.</p>
+
+<p><em>I'm including this answer even though it wasn't specified</em> because</p>
+
+<blockquote>
+  <ol>
+  <li>It's fair to assume that if the dimensions are needed by the application, they will probably be needed on window resize.</li>
+  <li>Only changes to state or props will cause a redraw, so a <strong>window resize listener is also needed</strong> to monitor changes to the dimensions</li>
+  <li><strong>There's a performance hit if you redraw the component on every window resize</strong> event with more complex components. I found
+  introducing setTimeout and clearInterval helped.  My component
+  included a chart, so my CPU spiked and the browser started to crawl. 
+  The solution below fixed this for me.</li>
+  </ol>
+</blockquote>
+
+<p>code below, working example <a href="https://codesandbox.io/s/componentwithdimensions-5p44h" rel="noreferrer">here</a></p>
+
+<pre><code>import React, { useRef, useLayoutEffect, useState } from 'react';
+
+const ComponentWithDimensions = (props) =&gt; {
+    const targetRef = useRef();
+    const [dimensions, setDimensions] = useState({});
+
+    // holds the timer for setTimeout and clearInterval
+    let movement_timer = null;
+
+    // the number of ms the window size must stay the same size before the
+    // dimension state variable is reset
+    const RESET_TIMEOUT = 100;
+
+    const test_dimensions = () =&gt; {
+      // For some reason targetRef.current.getBoundingClientRect was not available
+      // I found this worked for me, but unfortunately I can't find the
+      // documentation to explain this experience
+      if (targetRef.current) {
+        setDimensions({
+          width: targetRef.current.offsetWidth,
+          height: targetRef.current.offsetHeight
+        });
+      }
+    }
+
+    // This sets the dimensions on the first render
+    useLayoutEffect(() =&gt; {
+      test_dimensions();
+    }, []);
+
+    // every time the window is resized, the timer is cleared and set again
+    // the net effect is the component will only reset after the window size
+    // is at rest for the duration set in RESET_TIMEOUT.  This prevents rapid
+    // redrawing of the component for more complex components such as charts
+    window.addEventListener('resize', ()=&gt;{
+      clearInterval(movement_timer);
+      movement_timer = setTimeout(test_dimensions, RESET_TIMEOUT);
+    });
+
+    return (
+      &lt;div ref={ targetRef }&gt;
+        &lt;p&gt;{ dimensions.width }&lt;/p&gt;
+        &lt;p&gt;{ dimensions.height }&lt;/p&gt;
+      &lt;/div&gt;
+    );
+}
+
+export default ComponentWithDimensions;
+</code></pre>
+
+<p><strong><em>re: window resizing timeout</em></strong> - In my case I'm drawing a dashboard with charts downstream from these values and I found 100ms  on <code>RESET_TIMEOUT</code> seemed to strike a good balance for me between CPU usage and responsiveness.  I have no objective data on what's ideal, so I made this a variable.</p>
+</div>
+<div class="ans"><p class="meta"><b>46 votes</b> · by Stanko · 2018-03-01 · <a href="https://stackoverflow.com/a/49059117">original</a></p><p>As it was already mentioned, you can't get any element's dimensions until it is rendered to DOM. What you can do in React is to render only a container element, then get it's size in <code>componentDidMount</code>, and then render rest of the content.</p>
+
+<p>I made a <a href="https://codesandbox.io/s/3qz5ryjj7p" rel="noreferrer">working example</a>.</p>
+
+<p>Please note that using <code>setState</code> in <code>componentDidMount</code> is an anti-pattern but in this case is fine, as it is exactly what are we trying to achieve.</p>
+
+<p>Cheers!</p>
+
+<p>Code:</p>
+
+<pre><code>import React, { Component } from 'react';
+
+export default class Example extends Component {
+  state = {
+    dimensions: null,
+  };
+
+  componentDidMount() {
+    this.setState({
+      dimensions: {
+        width: this.container.offsetWidth,
+        height: this.container.offsetHeight,
+      },
+    });
+  }
+
+  renderContent() {
+    const { dimensions } = this.state;
+
+    return (
+      &lt;div&gt;
+        width: {dimensions.width}
+        &lt;br /&gt;
+        height: {dimensions.height}
+      &lt;/div&gt;
+    );
+  }
+
+  render() {
+    const { dimensions } = this.state;
+
+    return (
+      &lt;div className="Hello" ref={el =&gt; (this.container = el)}&gt;
+        {dimensions &amp;&amp; this.renderContent()}
+      &lt;/div&gt;
+    );
+  }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by Litty · 2018-03-01 · <a href="https://stackoverflow.com/a/49058984">original</a></p><p>You cannot. Not reliably, anyway. This is a limitation of browser behavior in general, not React.</p>
+
+<p>When you call <code>$('#container').width()</code>, you are querying the width of an element that <em>has</em> rendered in the DOM. Even in jQuery you can't get around this.</p>
+
+<p>If you absolutely need an element's width before it <em>renders</em>, you will need to estimate it. If you need to measure before being <em>visible</em> you can do so while applying <code>visibility: hidden</code>, or render it somewhere discretely on the page then moving it after measurement.</p>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by RobJacobson · 2020-02-13 · <a href="https://stackoverflow.com/a/60218754">original</a></p><p>There's an unexpected "gotcha" with @shane's approach for handling window resizing: The functional component adds a new event listener on every re-render, and never removes an event listener, so the number of event listeners grows exponentially with each resize.  You can see that by logging each call to window.addEventListener:</p>
+
+<pre><code>window.addEventListener("resize", () =&gt; {
+  console.log(`Resize: ${dimensions.width} x ${dimensions.height}`);
+  clearInterval(movement_timer);
+  movement_timer = setTimeout(test_dimensions, RESET_TIMEOUT);
+});
+</code></pre>
+
+<p>This could be fixed by using an event cleanup pattern.  Here's some code that's a blend of @shane's code and <a href="https://www.pluralsight.com/guides/re-render-react-component-on-window-resize" rel="noreferrer">this tutorial</a>, with the resizing logic in a <a href="https://usehooks.com/useWindowSize/" rel="noreferrer">custom hook</a>:</p>
+
+<pre><code>/* eslint-disable react-hooks/exhaustive-deps */
+import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
+
+// Usage
+function App() {
+  const targetRef = useRef();
+  const size = useDimensions(targetRef);
+
+  return (
+    &lt;div ref={targetRef}&gt;
+      &lt;p&gt;{size.width}&lt;/p&gt;
+      &lt;p&gt;{size.height}&lt;/p&gt;
+    &lt;/div&gt;
+  );
+}
+
+// Hook
+function useDimensions(targetRef) {
+  const getDimensions = () =&gt; {
+    return {
+      width: targetRef.current ? targetRef.current.offsetWidth : 0,
+      height: targetRef.current ? targetRef.current.offsetHeight : 0
+    };
+  };
+
+  const [dimensions, setDimensions] = useState(getDimensions);
+
+  const handleResize = () =&gt; {
+    setDimensions(getDimensions());
+  };
+
+  useEffect(() =&gt; {
+    window.addEventListener("resize", handleResize);
+    return () =&gt; window.removeEventListener("resize", handleResize);
+  }, []);
+
+  useLayoutEffect(() =&gt; {
+    handleResize();
+  }, []);
+  return dimensions;
+}
+
+export default App;
+</code></pre>
+
+<p>There's a working example <a href="https://codesandbox.io/s/resizecontainer-example-34zch" rel="noreferrer">here</a>.</p>
+
+<p>This code doesn't use a timer, for simplicity, but that approach is further discussed in the linked tutorial.</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Ondra Žižka · 2018-07-27 · <a href="https://stackoverflow.com/a/51555077">original</a></p><p>As stated, it is a limitation of the browsers - they render in one go and "in one thread" (from JS perspective) between your script that manipulates the DOM, and between event handlers execution. To get the dimensions after manipulating / loading the DOM, you need to yield (leave your function) and let the browser render, and react to some event that rendering is done. </p>
+
+<p>But try this trick:<br>
+You could try to set CSS <code>display: hidden; position: absolute;</code> and restrict it to some invisible bounding box to get the desired width. Then yield, and when the rendering is done, call <code>$('#container').width()</code>.</p>
+
+<p>The idea is: Since <code>display: hidden</code> makes the element occupy the space it would take if visible, the computation must be done in the background.
+I am not sure if that qualifies as "before render".</p>
+
+<hr>
+
+<p>Disclaimer:<br>
+I haven't tried it, so let me know if it worked.<br>
+And I am not sure how it would blend with React.</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by jfunk · 2021-05-17 · <a href="https://stackoverflow.com/a/67569378">original</a></p><p>All the solutions I found on Stack overflow were either very slow, or out of date with modern React conventions.  Then I stumbled across:</p>
+<p><a href="https://github.com/wellyshen/react-cool-dimensions" rel="noreferrer">https://github.com/wellyshen/react-cool-dimensions</a></p>
+<blockquote>
+<p>A React hook that measure an element's size and handle responsive components with highly-performant way, using ResizeObserver.</p>
+</blockquote>
+<p>It's fast and works much better than the solutions I tried here.</p>
+</div>
+<p class="meta">Showing 6 of 8 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

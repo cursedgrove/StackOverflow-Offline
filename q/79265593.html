@@ -1,0 +1,94 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to run code before closing side-panel?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to run code before closing side-panel?</h1>
+<p class="meta"><b>1 votes</b> · asked 2024-12-09 by asus18019 · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">google-chrome-extension</span><span class="tag">browser</span> · <a href="https://stackoverflow.com/questions/79265593/how-to-run-code-before-closing-side-panel">original on Stack Overflow</a></p>
+<p>I'm building a browser extension using react, vite, typescript. The extension has side-panel and fullscreen tabs.
+Only on fullscreeen tabs, I need to create a button/icon that appears only when side-panel is closed. So, when I open side-panel it hides the button and when I close side-panel it shows the button. I found a way to check if the side-panel is closed or open using this code.</p>
+<p><code>const contexts: chrome.runtime.ExtensionContext[] = await chrome.runtime.getContexts({ contextTypes: [&quot;SIDE_PANEL&quot;] });</code></p>
+<p>if <code>contexts.length &gt; 0</code> it means that side-panel is open, otherwise, it is closed. I added this logic in <code>useEffect</code> hook, and it works fine. The problem is that I need to run this code again every time side-panel opens or closes so it can check side-panel status and show/hide it if needed. I tried using focus and blur events but unfortunately it doesn't work in Chrome browser although it works in Edge. I come up with an idea that I can use <code>chrome.runtime.sendMessage</code> to trigger the code and run function again. In my main component <code>index.tsx</code> in <code>useEffect</code> I can send the message and it will trigger the code and hide the button. But then, I need to send the same message when side-panel closes. I tried to do it in <code>useEffect</code> return function but it didn't work for me.
+Is there any way to <code>sendMessage</code> when side-panel closes? Or maybe, there is better options to implement the logic of showing and hiding the icon?
+Full code of the button component is below</p>
+<pre><code>import { useEffect, useState } from &quot;react&quot;;
+import { logosHooks } from &quot;@/hooks/logos-hooks&quot;;
+import { cn } from &quot;@/lib/utils&quot;;
+
+const SidePanelTrigger = () =&gt; {
+  const logo = logosHooks.useLogoIcon();
+  const [show, setShow] = useState(false);
+
+  useEffect(() =&gt; {
+    const checkPanelState = async() =&gt; {
+      const contexts: chrome.runtime.ExtensionContext[] = await chrome.runtime.getContexts({ contextTypes: [&quot;SIDE_PANEL&quot;] });
+      setShow(contexts.length !== 0);
+    }
+
+    checkPanelState();
+  }, []);
+
+  const handleOpenSidepanel = () =&gt; {
+    chrome.runtime.sendMessage({ action: &quot;openSidePanel&quot; });
+  }
+  
+  return (
+    &lt;button 
+      className={cn(
+        &quot;flex fixed top-[200px] z-10 -right-[10px] bg-primary rounded-l-sm justify-center items-center transition-all duration-300 hover:right-0 p-3 shadow-lg cursor-pointer&quot;,
+        show &amp;&amp; &quot;hidden&quot;
+      )}
+      onClick={handleOpenSidepanel}
+    &gt;
+      Button
+    &lt;/button&gt;
+  );
+};
+
+export default SidePanelTrigger;
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>0 votes</b> · ✔ accepted answer · by asus18019 · 2024-12-10 · <a href="https://stackoverflow.com/a/79267499">original</a></p><p>I changed a little bit the code and managed to fix that.</p>
+<p>The solution that worked for me is using <code>ResizeObserver</code>. Every time side-panel opens or closes it changes the width of the active tab. I attached my <code>checkPanelState</code> function that checks if side-panel is closed or open  to resizing event using <code>ResizeObserver</code>. I also added debounce to optimize the code.
+Full code of the component is below</p>
+<pre><code>import { useEffect, useState } from &quot;react&quot;;
+import { logosHooks } from &quot;@/hooks/logos-hooks&quot;;
+import { cn, debounce } from &quot;@/lib/utils&quot;;
+
+const SidePanelTrigger = () =&gt; {
+  const logo = logosHooks.useLogoIcon();
+  const [show, setShow] = useState(false);
+
+  useEffect(() =&gt; {
+    const checkPanelState = async() =&gt; {
+      // @ts-ignore
+      const contexts: chrome.runtime.ExtensionContext[] = await chrome.runtime.getContexts({ contextTypes: [&quot;SIDE_PANEL&quot;] });
+      setShow(contexts.length === 0);
+    }
+
+    const debouncedCheck = debounce(checkPanelState, 50);
+    const resizeObserver = new ResizeObserver(debouncedCheck);
+
+    resizeObserver.observe(document.body);
+
+    return () =&gt; resizeObserver.disconnect();
+  }, []);
+
+  const handleOpenSidepanel = () =&gt; {
+    setShow(false)
+    chrome.runtime.sendMessage({ action: &quot;openSidePanel&quot; });
+  }
+  
+  return (
+    &lt;button 
+      className={cn(
+        &quot;hidden fixed top-[200px] z-10 -right-[10px] bg-primary rounded-l-sm justify-center items-center transition-all duration-300 hover:right-0 p-3 shadow-lg cursor-pointer&quot;,
+        show &amp;&amp; &quot;flex&quot;
+      )}
+      onClick={handleOpenSidepanel}
+    &gt;
+      Button
+    &lt;/button&gt;
+  );
+};
+
+export default SidePanelTrigger;
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

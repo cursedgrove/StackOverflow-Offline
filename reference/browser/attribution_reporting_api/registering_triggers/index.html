@@ -1,0 +1,199 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Registering attribution triggers</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="attribution_reporting_api/registering_triggers"><main><h1>Registering attribution triggers</h1><p>This article explains how to register attribution triggers.</p>
+<h2 id="basic_methodology">Basic methodology</h2>
+<p>Once you have <a href="../registering_sources/index.html">registered attribution sources</a>, you need to register attribution triggers. These are interactions on a site where a conversion is to be measured (for example, clicking a &quot;purchase&quot; button on an advertiser's site can indicate that a conversion may have occurred). The browser will then attempt to match the attribution trigger to an attribution source entry stored in a private local storage partition, and <a href="../generating_reports/index.html">generate a report</a> if a match is found.</p>
+<p>The different attribution trigger types are registered in different ways, which are detailed in the sections below — see <a href="#html-based_attribution_triggers">HTML-based attribution triggers</a> and <a href="#javascript-based_attribution_triggers">JavaScript-based attribution triggers</a>.</p>
+<p>However, what happens behind the scenes to register triggers, look for matches, etc., is the same in all cases.</p>
+<ol>
+<li>
+<p>All of the trigger types send an <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Attribution-Reporting-Eligible"><code>Attribution-Reporting-Eligible</code></a> header on a request, which indicates that the response is eligible to register a trigger. For example:</p>
+<pre><code class="language-http">Attribution-Reporting-Eligible: trigger
+</code></pre>
+</li>
+<li>
+<p>When the server receives a request that includes an <code>Attribution-Reporting-Eligible</code> header, it can include an <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Attribution-Reporting-Register-Trigger"><code>Attribution-Reporting-Register-Trigger</code></a> along with the response. Its value is a JSON string containing data that can be included in generated reports, such as the ID of the trigger, and priority and deduplication values.</p>
+<p>The following example is intended to match with an <a href="../generating_reports/index.html#event-level_reports">event-level report</a> attribution source:</p>
+<pre><code class="language-js">res.set(
+  &quot;Attribution-Reporting-Register-Trigger&quot;,
+  JSON.stringify({
+    event_trigger_data: [
+      {
+        trigger_data: &quot;4&quot;,
+        priority: &quot;1000000000000&quot;,
+        deduplication_key: &quot;2345698765&quot;,
+      },
+    ],
+    debug_key: &quot;1115698977&quot;,
+  }),
+);
+</code></pre>
+<p>The fields specified here are as follows:</p>
+<ul>
+<li><code>&quot;event_trigger_data&quot;</code>: An object representing data about the trigger. This includes:
+<ul>
+<li><code>&quot;trigger_data&quot;</code>: The data associated with the trigger, which is typically used to indicate events such as &quot;user added item to shopping cart&quot; or &quot;user signed up to mailing list&quot;. This value will be included in the generated report, if any, although it will be subject to modification based on the attributed source's <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Attribution-Reporting-Register-Source#trigger_data_matching"><code>&quot;trigger_data_matching&quot;</code></a> field.
+<blockquote>
+<p><strong>Note:</strong>
+The values used to represent each event, and the number of elements in the array, are completely arbitrary and defined by you as the developer. The array may contain values that are not used, but values must be present in the array to be attributed to the source by the browser when a trigger is registered.</p>
+</blockquote>
+</li>
+<li><code>&quot;priority&quot;</code>: A string representing a priority value for the attribution trigger. See <a href="../generating_reports/index.html#report_priorities_and_limits">Report priorities and limits</a> for more information.</li>
+<li><code>&quot;deduplication_key&quot;</code>: A string representing a unique key that can be used to prevent attributions from being duplicated — for example if a user were to add the same item to a shopping cart multiple times. See <a href="https://privacysandbox.google.com/private-advertising/attribution-reporting/prevent-duplication">Prevent duplication in reports</a> for more information.</li>
+</ul>
+</li>
+<li><code>&quot;debug_key&quot;</code>: A number representing a debug key. Set this if you want to generate a <a href="../generating_reports/index.html#debug_reports">debug report</a> alongside the associated attribution report.</li>
+</ul>
+<p>See <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Attribution-Reporting-Register-Trigger"><code>Attribution-Reporting-Register-Trigger</code></a> for a detailed description of all the available fields.</p>
+<p>A trigger intended to match with a <a href="../generating_reports/index.html#summary_reports">summary report</a> attribution source requires the fields shown below:</p>
+<pre><code class="language-js">res.set(
+  &quot;Attribution-Reporting-Register-Trigger&quot;,
+  JSON.stringify({
+    aggregatable_trigger_data: [
+      {
+        key_piece: &quot;0x400&quot;,
+        source_keys: [&quot;campaignCounts&quot;],
+      },
+      {
+        key_piece: &quot;0xA80&quot;,
+        source_keys: [&quot;geoValue&quot;, &quot;nonMatchingKeyIdsAreIgnored&quot;],
+      },
+    ],
+    aggregatable_values: {
+      campaignCounts: 32768,
+      geoValue: 1664,
+    },
+    debug_key: &quot;1115698977&quot;,
+  }),
+);
+</code></pre>
+<p>The fields in this example are:</p>
+<ul>
+<li><code>&quot;aggregatable_trigger_data&quot;</code>: An array of objects, each one defining an aggregation key to apply to different source keys.</li>
+<li><code>&quot;aggregatable_values&quot;</code>: An object containing properties representing a value for each data point defined in <code>&quot;aggregatable_trigger_data&quot;</code>.</li>
+</ul>
+<p>Again, see <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Attribution-Reporting-Register-Trigger"><code>Attribution-Reporting-Register-Trigger</code></a> for a detailed description of all the available fields.</p>
+</li>
+<li>
+<p>When the user interacts with the attribution trigger, the browser attempts to match the trigger against any attribution source entries stored in the browser's private local cache. For a successful match, the <code>Attribution-Reporting-Register-Trigger</code>'s <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Attribution-Reporting-Register-Trigger#trigger_data"><code>&quot;trigger_data&quot;</code></a> must match one of the values provided in the <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Attribution-Reporting-Register-Source"><code>Attribution-Reporting-Register-Source</code></a>'s <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Attribution-Reporting-Register-Source#trigger_data"><code>&quot;trigger_data&quot;</code></a>, and the site (scheme + <a href="https://developer.mozilla.org/en-US/docs/Glossary/registrable_domain">registrable domain</a>) of the top-level page on which the trigger is being registered must:</p>
+<ul>
+<li>match the site of at least one of the <code>destination</code>s specified in the source's associated data.</li>
+<li>be same-origin with the request that specified the source registration.</li>
+</ul>
+<blockquote>
+<p><strong>Note:</strong>
+These requirements provide privacy protection, but also flexibility — the source <em>and</em> trigger can potentially be embedded in an <a href="../../../html/reference/elements/iframe/index.html"><code>&lt;iframe&gt;</code></a> or situated in the top-level site.</p>
+</blockquote>
+<p>There are many other factors that will prevent a successful match outcome; for example:</p>
+<ul>
+<li>The trigger's filters do not match the source's filter data (See <a href="../generating_reports/index.html#filters">Filters</a> for more details).</li>
+<li>The source's <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Attribution-Reporting-Register-Source#trigger_data_matching"><code>&quot;trigger_data_matching&quot;</code></a> setting results in no match occurring.</li>
+<li>The source's <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Attribution-Reporting-Register-Source#max_event_level_reports"><code>&quot;max_event_level_reports&quot;</code></a> limit has been reached.</li>
+<li>A successful match is not reported due to the browser's randomized response algorithm. See <a href="../generating_reports/index.html#adding_noise_to_reports">Adding noise to reports</a> for more details.</li>
+</ul>
+</li>
+<li>
+<p>If a successful match is found, the browser <a href="../generating_reports/index.html">generates a report</a> based on the source and trigger data, and sends it to a reporting endpoint.</p>
+</li>
+</ol>
+<blockquote>
+<p><strong>Note:</strong>
+Attribution triggers cannot be registered on <a href="../../../html/reference/elements/a/index.html"><code>&lt;a&gt;</code></a> elements or <a href="../../window/open/index.html"><code>Window.open()</code></a> calls like attribution sources can.</p>
+</blockquote>
+<h2 id="html-based_attribution_triggers">HTML-based attribution triggers</h2>
+<p>HTML-based attribution triggers can be used for detecting conversions on a page when it first loads — or more precisely when an <code>&lt;img&gt;</code> or <code>&lt;script&gt;</code> loads. For example, if a user has clicked an attribution source link on a publisher's page and navigated to the advertiser's page, you can register the attribution trigger and get the browser to attempt a match with stored source entries as soon as the advertiser's page loads.</p>
+<p>You can register an attribution trigger by adding the <code>attributionsrc</code> attribute to an appropriate element. This can be done on <a href="../../../html/reference/elements/img/index.html"><code>&lt;img&gt;</code></a> and <a href="../../../html/reference/elements/script/index.html"><code>&lt;script&gt;</code></a> elements.</p>
+<p>If you leave the attribute value blank, the registration request will be sent to the server the requested resource is hosted on. It is also possible to specify an additional URL inside the value to send the registration request to; see <a href="#specifying_a_url_inside_attributionsrc">Specifying a URL inside attributionsrc</a> for more details.</p>
+<p>Here's an <code>&lt;img&gt;</code> element example:</p>
+<pre><code class="language-html">&lt;img
+  src=&quot;https://shop.example/conversion/4rghshdh5&quot;
+  alt=&quot;&quot;
+  width=&quot;1&quot;
+  height=&quot;1&quot;
+  attributionsrc /&gt;
+</code></pre>
+<p>You could also achieve this via the <a href="../../htmlimageelement/attributionsrc/index.html"><code>HTMLImageElement.attributionSrc</code></a> property:</p>
+<pre><code class="language-js">const imgElem = document.querySelector(&quot;img&quot;);
+imgElem.attributionSrc = &quot;&quot;;
+</code></pre>
+<p>In this case, the browser will attempt to match the trigger with a stored attribution source when the browser receives the response containing the image file (when the <code>load</code> event fires). Bear in mind that users might not necessarily be able to perceive the image at all — it might be a 1x1 transparent tracking pixel that is only being used for attribution reporting.</p>
+<p>A <a href="../../../html/reference/elements/script/index.html"><code>&lt;script&gt;</code></a> example might look like so:</p>
+<pre><code class="language-html">&lt;script src=&quot;advertising-script.js&quot; attributionsrc&gt;&lt;/script&gt;
+</code></pre>
+<pre><code class="language-js">const scriptElem = document.querySelector(&quot;script&quot;);
+scriptElem.attributionSrc = &quot;&quot;;
+</code></pre>
+<p>In this case, the browser will attempt to match the trigger with a stored attribution source when the browser receives the response containing the script.</p>
+<h2 id="javascript-based_attribution_triggers">JavaScript-based attribution triggers</h2>
+<p>JavaScript-based attribution triggers are more versatile than HTML-based attribution triggers. You can trigger the browser to attempt a match with a stored source based on a custom interaction, for example, clicking a custom element or submitting a form.</p>
+<p>To register a script-based attribution trigger, you can either:</p>
+<ul>
+<li>
+<p>Send a <a href="../../window/fetch/index.html"><code>fetch()</code></a> request containing the <code>attributionReporting</code> option:</p>
+<pre><code class="language-js">const attributionReporting = {
+  eventSourceEligible: false,
+  triggerEligible: true,
+};
+
+// Optionally set keepalive to ensure the request outlives the page
+function triggerMatching() {
+  fetch(&quot;https://shop.example/endpoint&quot;, {
+    keepalive: true,
+    attributionReporting,
+  });
+}
+
+// Associate the interaction trigger with whatever
+// element and event makes sense for your code
+elem.addEventListener(&quot;click&quot;, triggerMatching);
+</code></pre>
+</li>
+<li>
+<p>Send an <a href="../../xmlhttprequest/index.html"><code>XMLHttpRequest</code></a> with <a href="../../xmlhttprequest/setattributionreporting/index.html"><code>setAttributionReporting()</code></a> invoked on the request object:</p>
+<pre><code class="language-js">const attributionReporting = {
+  eventSourceEligible: false,
+  triggerEligible: true,
+};
+
+function triggerMatching() {
+  const req = new XMLHttpRequest();
+  req.open(&quot;GET&quot;, &quot;https://shop.example/endpoint&quot;);
+  // Check availability of setAttributionReporting() before calling
+  if (typeof req.setAttributionReporting === &quot;function&quot;) {
+    req.setAttributionReporting(attributionReporting);
+    req.send();
+  } else {
+    throw new Error(&quot;Attribution reporting not available&quot;);
+    // Include recovery code here as appropriate
+  }
+}
+
+// Associate the interaction trigger with whatever
+// element and event makes sense for your code
+elem.addEventListener(&quot;click&quot;, triggerMatching);
+</code></pre>
+</li>
+</ul>
+<p>In this case, the browser will attempt to match the trigger with a stored attribution source when the browser receives the response from the fetch request.</p>
+<blockquote>
+<p><strong>Note:</strong>
+The request can be for any resource. It doesn't need to have anything directly to do with the Attribution Reporting API, and can be a request for JSON, plain text, an image blob, or whatever else makes sense for your app.</p>
+</blockquote>
+<h2 id="specifying_a_url_inside_attributionsrc">Specifying a URL inside attributionsrc</h2>
+<p>In the above examples, the <code>attributionsrc</code> attribute is left blank, taking the value of an empty string. This is fine if the server that holds the requested resource is the same server that you also want to handle the registration, i.e., receive the <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Attribution-Reporting-Eligible"><code>Attribution-Reporting-Eligible</code></a> header and respond with the <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Attribution-Reporting-Register-Trigger"><code>Attribution-Reporting-Register-Trigger</code></a> header.</p>
+<p>However, it might be the case that the requested resource is not on a server you control, or you just want to handle registering the attribution trigger on a different server. In such cases, you can specify one or more URLs as the value of <code>attributionsrc</code>. When the resource request occurs, the <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Attribution-Reporting-Eligible"><code>Attribution-Reporting-Eligible</code></a> header will be sent to the URLs specified in <code>attributionsrc</code> in addition to the resource origin; the URLs can then respond with the <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Attribution-Reporting-Register-Trigger"><code>Attribution-Reporting-Register-Trigger</code></a> to complete registration.</p>
+<p>For example, in the case of an <code>&lt;img&gt;</code> element you could declare the URL in the <code>attributionsrc</code> attribute:</p>
+<pre><code class="language-html">&lt;img
+  src=&quot;https://shop.example/conversion/4rghshdh5&quot;
+  alt=&quot;&quot;
+  attributionsrc=&quot;https://my-separate-tracking-site.example.com&quot;
+  width=&quot;1&quot;
+  height=&quot;1&quot; /&gt;
+</code></pre>
+<p>Or in JavaScript via the <code>attributionSrc</code> property:</p>
+<pre><code class="language-js">const imgElem = document.querySelector(&quot;img&quot;);
+imgElem.attributionSrc = &quot;https://my-separate-tracking-site.example.com&quot;;
+</code></pre>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="https://wicg.github.io/attribution-reporting-api/validate-headers">Attribution Reporting Header Validation tool</a></li>
+</ul>
+<hr><p class="meta">“Registering attribution triggers” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Attribution_Reporting_API/Registering_triggers/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Attribution_Reporting_API/Registering_triggers">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

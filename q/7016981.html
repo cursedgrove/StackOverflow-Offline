@@ -1,0 +1,163 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Efficiently getting isometric grid positions within a bounding box</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Efficiently getting isometric grid positions within a bounding box</h1>
+<p class="meta"><b>17 votes</b> · asked 2011-08-10 by Tristan · <span class="tag">javascript</span><span class="tag">math</span><span class="tag">isometric</span> · <a href="https://stackoverflow.com/questions/7016981/efficiently-getting-isometric-grid-positions-within-a-bounding-box">original on Stack Overflow</a></p>
+<p><img src="https://i.sstatic.net/PMaET.png" alt="Isometric Grid"></p>
+
+<p>I have an isometric grid system who's coordinates start from [0,0] in the left hand corner of the grid (The corner shown in the above image) with x incrementing towards the bottom of the image and y incrementing towards the top (so [0, height] would be the top corner and [width, 0] would be the bottom corner in a diamond shape with width and height being the size of the grid ie. 200 x 200 squares)</p>
+
+<p>Anyways what I need help with is getting an array of isometric grid positions that are contained within the blue box shown in the image. Short of iterating over every x,y screen pos and getting the corresponding grid position (See this question I posed earlier on how to convert from a screen position to a grid positon <a href="https://stackoverflow.com/questions/6718875/find-column-row-on-2d-isometric-grid-from-x-y-screen-space-coords-convert-equat">Get row/column on isometric grid.</a>) i'm not sure how to achieve this effeciently.</p>
+
+<p>There was a question I found earlier that is almost exactly the same <a href="https://stackoverflow.com/q/5128786/298745">Link here.</a> The answer was to render the grid to an image with different colors for each grid square and then detect what colors were present under the square, I have implemented this solution but it is quite slow! I'm almost thinking checking the grid position for each pixel in the selection box would be faster. Why oh why is javascript so slow at looping!</p>
+
+<p>I really need a mathematical solution to this problem based on my coordinate system but I can't seem to come up with something that works (and handles the selection box going off the grid as well)</p>
+
+<p>Please let me know if you need more information.</p>
+
+<p>Edit: Unfortunately the supplied answers haven't worked so far, as the selection is like having a diamond selected area on a square grid, there is really no top left, bottom right corner to iterate through unless I missed the point of the answers? I have optimized the render approach but on a large selection, it still adds a noticeable drop in frames as it loops through all the pixel checking color and getting the corresponding square</p>
+
+<div class="ans acc"><p class="meta"><b>10 votes</b> · ✔ accepted answer · by ellisbben · 2011-08-19 · <a href="https://stackoverflow.com/a/7124725">original</a></p><p>Linear algebra is the answer. There are two coordinate systems of interest here: screen coordinates and isometric coordinates.  Converting the corners of the selected region from screen coordinates to isometric coordinates will greatly help you.</p>
+
+<p>Let theta be the angle between the x and y axes of the isometric coordinates, measured on the screen and unit be the pixel length of one step in the isometric coordinates.
+Then</p>
+
+<pre><code>var c = Math.cos(theta/2);
+var s = Math.sin(theta/2);
+var origin = [oX, oY]; //the pixel coordinates of (0, 0)
+var unit = 20;
+var iso2Screen = function(iso) {
+  var screenX = origin[0] + unit * (iso[0] * c + iso[1] * c);
+  var screenY = origin[1] + unit * (iso[0] * -s + iso[1] * s);
+  return [screenX, screenY];
+}
+</code></pre>
+
+<p>Inverting this relationship, we get</p>
+
+<pre><code>var screen2Iso = function(screen) {
+  var isoX = ((screen[0] - origin[0]) / c - (screen[1] - origin[1]) / s) / unit;
+  var isoY = ((screen[0] - origin[0]) / c + (screen[1] - origin[1]) / s) / unit;
+</code></pre>
+
+<p>Now convert the screen coordinates of each corner of the selection box to isometric coordinates and get the minimum and maximum x and y.</p>
+
+<pre><code>var cornersScreen = ...//4-element array of 2-element arrays
+var cornersIso = [];
+for(var i = 0; i &lt; 4; i++) {
+  cornersIso.push(screen2Iso(cornersScreen[i]));
+}
+var minX, maxX, minY, maxY;
+minX = Math.min(cornersIso[0][0], cornersIso[1][0], cornersIso[2][0], cornersIso[3][0]);
+maxX = Math.max(cornersIso[0][0], cornersIso[1][0], cornersIso[2][0], cornersIso[3][0]);
+minY = Math.min(cornersIso[0][1], cornersIso[1][1], cornersIso[2][1], cornersIso[3][1]);
+maxY = Math.max(cornersIso[0][1], cornersIso[1][1], cornersIso[2][1], cornersIso[3][1]);
+</code></pre>
+
+<p>All the selected isometric points lie inside of the isometric box [minX, maxX] x [minY, maxY], but not all of the points in that box are inside the selection.</p>
+
+<p>You could do a lot of different things to weed out the points in that box that are not in the selection; I'd suggest iterating over integer values of the isometric x and y, converting the isometric coordinates to screen coordinates, and then testing to see if that screen coordinate lies within the selection box, to wit:</p>
+
+<pre><code>var sMinX, sMaxX, sMinY, sMaxY;
+sMinX = Math.min(cornersScreen[0][0], cornersScreen[1][0], cornersScreen[2][0], cornersScreen[3][0]);
+sMaxX = Math.max(cornersScreen[0][0], cornersScreen[1][0], cornersScreen[2][0], cornersScreen[3][0]);
+sMinY = Math.min(cornersScreen[0][1], cornersScreen[1][1], cornersScreen[2][1], cornersScreen[3][1]);
+sMaxY = Math.max(cornersScreen[0][1], cornersScreen[1][1], cornersScreen[2][1], cornersScreen[3][1]);
+var selectedPoints = [];
+for(var x = Math.floor(minX); x &lt;= Math.ceil(maxX); x++) {
+  for(var y = Math.floor(minY); x &lt;= Math.ceil(maxY); y++) {
+    var iso = [x,y];
+    var screen = iso2Screen(iso);
+    if(screen[0] &gt;= sMinX &amp;&amp; screen[0] &lt;= sMaxX &amp;&amp; screen[1] &gt;= sMinY &amp;&amp; screen[1] &lt;= sMaxY) {
+      selectedPoints.push(iso);
+    }
+  }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by Aleksandar Toplek · 2011-08-10 · <a href="https://stackoverflow.com/a/7018218">original</a></p><p>I'm student doing XNA games for hobby. I'm working on classical 2D game based on squares (<a href="http://projectsquared.codeplex.com" rel="nofollow">Project Squared</a>). This game of yours reminded me on my work so I decided to help you.</p>
+
+<p>I think it should be done using math, not graphics as you mentioned. </p>
+
+<p>First you should know which square (position on grid) is on start of "blue box" (probably selection box) and end of selection. So now you know an beginning and ending of your list.</p>
+
+<p>Since in your game squares probably have static size (or you zoom camera, but never increase width/height) you can calculate which squares are in your selection box easily.</p>
+
+<p>Now, you know that your squares are 45° moved r/l.</p>
+
+<p>(I'm talking about XNA like coordsys - up left 0,0)</p>
+
+<pre><code>If ( selectedStartSquare.selectionY &lt;= square.height )
+    startY = selectedStartSquare.selectionY
+else startY = selectedStartSquare.selectionY + 1; 
+
+if (selectedEndSquare.selectionY &gt; square.height)
+    endY = -||-.selectionY
+else endY = -||- + 1;
+</code></pre>
+
+<p>this will give you the start and end height indexes of squares. Same thing you need to do for X indexes.</p>
+
+<p>Now you have all you need to get all squares. Go through X from selectedStartSquare.X to endX and trough Y with for loop from selectedStartSquare.Y to endY but change start every time ( startYIndex++ every loop)</p>
+
+<p>This is just a close example since I never worked with Isometric games. This will probably need some tweaking but I "think!!" this should work. (Wrote this before sleep and without even a paper since I was in bed already... good luck)</p>
+
+<p>Sorry for my English, I'm from Croatia so... </p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Klas Lindbäck · 2011-08-10 · <a href="https://stackoverflow.com/a/7018303">original</a></p><p>I think Aleksander has a very good idea on how to solve your problem.</p>
+
+<p>Here is an alternative: </p>
+
+<p>An easy way to reduce the number of grid squares to check is to find the coordinates of the corners of the blue box in grid coords. 
+In your example you would only need to check the squares where <code>1&lt;x&lt;13 and 3&lt;y&lt;16</code>.</p>
+
+<p>alvaro gives a short and concise answer on <a href="http://www.gamedev.net/topic/483716-point-inside-of-rectangle/" rel="nofollow">how to check if a point is inside a box</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Jordan Wallwork · 2011-08-15 · <a href="https://stackoverflow.com/a/7066249">original</a></p><p>Considering the regular layout of the tiles, can't you simply start from the top left corner of the selector box, hittest to find which tile, and then move along to the next tile according to how they are spaced.</p>
+
+<p>For example, if your tiles are 32x16, you would start at the corner, and move along 32, then when you reach the end, go along the next row.</p>
+
+<p><img src="https://i.sstatic.net/yy0hT.png" alt="tile spacing"></p>
+
+<p>eg, in a strange kind of pseudocode...</p>
+
+<pre><code>var altRow = false;
+var selectedTiles = [];
+for (int y = selectorBox.top; y &lt; selectorBox.top+selectorBox.height; y+=TILE_HEIGHT/2) {
+    for (int x = selectorBox.left ; x &lt; selectorBox.left+selectorBox.width; x+= TILE_WIDTH) {
+        selectedTiles.add(tileAtPoint(x + (altRow ? - TILE_WIDTH/2 : 0), y);
+    }
+    altRow = !altRow;
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by nulvinge · 2011-08-15 · <a href="https://stackoverflow.com/a/7070492">original</a></p><p>My approach which I didn't see anyone else do:
+1. Transform your selecting rectangle to the grid (get the tile position of each of the corners)
+2. Now we have a 2d problem, which is: find all points within the transformed rhombus.</p>
+
+<p>This could be done with similar to:
+<a href="http://en.wikipedia.org/wiki/Flood_fill" rel="nofollow">http://en.wikipedia.org/wiki/Flood_fill</a></p>
+
+<p>But maybe something like this is better:</p>
+
+<pre><code>1. Start at the topmost
+2. Go down
+3. Go right until we encounter the edge (can be calculated from the rombus line)
+4. Do the same thing but go left.
+5. Go to 2 until we are at the middle
+6. Go right and down.
+7. Go right until we encouter the edge
+8. Go left and down.
+9. Go left until we encouter the edge
+10. Go to 6 until we are at the bottom
+</code></pre>
+
+<p>At every tile we visit we add that one.</p>
+
+<p>Now the only problem left is to determine if we have encountered an edge...</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by bythenumbers · 2011-08-16 · <a href="https://stackoverflow.com/a/7086594">original</a></p><p>I assume you can get the  coordinates of the selection box's corners mapped to the iso grid squares. This gives you a plotting problem with a simple algebraic test for solution. If we start with the corners in iso-squares (x1,y1) and (x2,y2), we know we need to test along the lines with slope 1 and -1 that go through these points, </p>
+
+<p>so the four lines are y-y1=x-x1, y-y1=x1-x,y-y2=x-x2,y-y2=x2-x. They meet at the iso-squares containing the corners of the selection box you began with.</p>
+
+<p>If we assume for convenience that x2 and y2 are larger than x1 and y1 respectively, we need only iterate over the iso-grid for values from x1 to x2, and y1 to y2, accepting only iso-squares whose y-coordinates are less than the both of the "larger" lines, and smaller than the two "smaller" lines. </p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

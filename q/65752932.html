@@ -1,0 +1,171 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Internal API fetch with getServerSideProps? (Next.js)</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Internal API fetch with getServerSideProps? (Next.js)</h1>
+<p class="meta"><b>54 votes</b> · asked 2021-01-16 by m4tt · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">next.js</span><span class="tag">server-side-rendering</span><span class="tag">fetch-api</span> · <a href="https://stackoverflow.com/questions/65752932/internal-api-fetch-with-getserversideprops-next-js">original on Stack Overflow</a></p>
+<p>I'm new to Next.js and I'm trying to understand the suggested structure and dealing with data between pages or components.</p>
+<p>For instance, inside my page <code>home.js</code>, I fetch an internal API called <code>/api/user.js</code> which returns some user data from MongoDB. I am doing this by using <code>fetch()</code> to call the API route from within <code>getServerSideProps()</code>, which passes various props to the page after some calculations.</p>
+<p>From my understanding, this is good for SEO, since props get fetched/modified server-side and the page gets them ready to render. But then I read in the Next.js documentation that you should not use <code>fetch()</code> to all an API route in <code>getServerSideProps()</code>. So what am I suppose to do to comply to good practice and good SEO?</p>
+<p>The reason I'm not doing the required calculations for <code>home.js</code> in the API route itself is that I need more generic data from this API route, as I will use it in other pages as well.</p>
+<p>I also have to consider caching, which client-side is very straightforward using SWR to fetch an internal API, but server-side I'm not yet sure how to achieve it.</p>
+<p><code>home.js</code>:</p>
+<pre><code>export default function Page({ prop1, prop2, prop3 }) {
+        // render etc.
+}
+
+export async function getServerSideProps(context) {
+  const session = await getSession(context)
+  let data = null
+  var aArray = [], bArray = [], cArray = []
+  const { db } = await connectToDatabase()
+
+  function shuffle(array) {
+    var currentIndex = array.length, temporaryValue, randomIndex;
+    while (0 !== currentIndex) {
+      randomIndex = Math.floor(Math.random() * currentIndex);
+      currentIndex -= 1;
+      temporaryValue = array[currentIndex];
+      array[currentIndex] = array[randomIndex];
+      array[randomIndex] = temporaryValue;
+    }
+    return array;
+  }
+
+  if (session) {
+    const hostname = process.env.NEXT_PUBLIC_SITE_URL
+    const options = { headers: { cookie: context.req.headers.cookie } }
+    const res = await fetch(`${hostname}/api/user`, options)
+    const json = await res.json()
+    if (json.data) { data = json.data }
+
+    // do some math with data ...
+    // connect to MongoDB and do some comparisons, etc.
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>140 votes</b> · ✔ accepted answer · by juliomalves · 2021-01-17 · <a href="https://stackoverflow.com/a/65760948">original</a></p><blockquote>
+<p>But then I read in the Next.js documentation that you should not use <code>fetch()</code> to all an API route in <code>getServerSideProps()</code>.</p>
+</blockquote>
+<p>You want to use the logic that's in your API route directly in <code>getServerSideProps</code>, rather than calling your internal API. That's because <code>getServerSideProps</code> runs on the server just like the API routes (making a request from the server to the server itself would be pointless). You can read from the filesystem or access a database directly from <code>getServerSideProps</code>. Note that this only applies to calls to internal API routes - it's perfectly fine to call external APIs from <code>getServerSideProps</code>.</p>
+<p>From Next.js <a href="https://nextjs.org/docs/basic-features/data-fetching/get-server-side-props#getserversideprops-or-api-routes" rel="noreferrer"><code>getServerSideProps</code></a> documentation:</p>
+<blockquote>
+<p>It can be tempting to reach for an API Route when you want to fetch
+data from the server, then call that API route from
+<code>getServerSideProps</code>. This is an unnecessary and inefficient approach,
+as it will cause an extra request to be made due to both
+<code>getServerSideProps</code> and API Routes running on the server.</p>
+<p>(...) Instead, directly import the logic used inside your API Route
+into <code>getServerSideProps</code>. This could mean calling a CMS, database, or
+other API directly from inside <code>getServerSideProps</code>.</p>
+</blockquote>
+<p>(Note that <a href="https://stackoverflow.com/a/66206394/1870780">the same applies when using <code>getStaticProps</code>/<code>getStaticPaths</code> methods</a>)</p>
+<hr />
+<p>Here's a small refactor example that allows you to have logic from an API route reused in <code>getServerSideProps</code>.</p>
+<p>Let's assume you have this simple API route.</p>
+<pre class="lang-js prettyprint-override"><code>// pages/api/user
+export default async function handler(req, res) {
+    // Using a fetch here but could be any async operation to an external source
+    const response = await fetch(/* external API endpoint */)
+    const jsonData = await response.json()
+    res.status(200).json(jsonData)
+}
+</code></pre>
+<p>You can extract the fetching logic to a separate function (can still keep it in <code>api/user</code> if you want), which is still usable in the API route.</p>
+<pre class="lang-js prettyprint-override"><code>// pages/api/user
+export async function getData() {
+    const response = await fetch(/* external API endpoint */)
+    const jsonData = await response.json()
+    return jsonData
+}
+
+export default async function handler(req, res) {
+    const jsonData = await getData()
+    res.status(200).json(jsonData)
+}
+</code></pre>
+<p>But also allows you to re-use the <code>getData</code> function in <code>getServerSideProps</code>.</p>
+<pre class="lang-js prettyprint-override"><code>// pages/home
+import { getData } from './api/user'
+
+//...
+
+export async function getServerSideProps(context) {
+    const jsonData = await getData()
+    //...
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by H.hashemi · 2022-03-31 · <a href="https://stackoverflow.com/a/71693583">original</a></p><blockquote>
+<p>You want to use the logic that's in your API route directly in
+getServerSideProps, rather than calling your internal API. That's
+because getServerSideProps runs on the server just like the API routes
+(making a request from the server to the server itself would be
+pointless). You can read from the filesystem or access a database
+directly from getServerSideProps</p>
+</blockquote>
+<p>As I admit, what you say is correct but problem still exist. Assume you have your backend written and your api's are secured so fetching out logic from a secured and written backend seems to be annoying and wasting time and energy. Another disadvantage is that by fetching out logic from backend you must rewrite your own code to handle errors and authenticate user's and validate user request's that exist in your written backend. I wonder if it's possible to call api's within nextjs without fetching out logic from middlewars? The answer is positive here is my solution:
+<code>npm i node-mocks-http</code></p>
+<pre><code>import httpMocks from &quot;node-mocks-http&quot;;
+import newsController from &quot;./api/news/newsController&quot;;
+import logger from &quot;../middlewares/logger&quot;;
+import dbConnectMid from &quot;../middlewares/dbconnect&quot;;
+import NewsCard from &quot;../components/newsCard&quot;;
+export default function Home({ news }) {
+  return (
+    &lt;section&gt;
+      &lt;h2&gt;Latest News&lt;/h2&gt;
+      &lt;NewsCard news={news} /&gt;
+    &lt;/section&gt;
+  );
+}
+export async function getServerSideProps() {
+  let req = httpMocks.createRequest();
+  let res = httpMocks.createResponse();
+  async function callMids(req, res, index, ...mids) {
+    index = index || 0;
+    if (index &lt;= mids.length - 1)
+      await mids[index](req, res, () =&gt; callMids(req, res, ++index, ...mids));
+  }
+  await callMids(
+    req,
+    res,
+    null,
+    dbConnectMid,
+    logger,
+    newsController.sendAllNews
+  );
+  return {
+    props: { news: res._getJSONData() },
+  };
+}
+</code></pre>
+<p><strong>important NOTE:</strong> don't forget to use <code>await next()</code> instead of <code>next()</code> if you use my code in all of your middlewares or else you get an error.
+Another solution: next connect has <code>run</code> method that do something like mycode but personally I had some problems with it; here is its link:
+<a href="https://github.com/hoangvvo/next-connect#readme" rel="nofollow noreferrer">next connet run method to call next api's in serverSideProps</a></p>
+</div>
+<div class="ans"><p class="meta"><b>-2 votes</b> · by ChilTest · 2021-06-09 · <a href="https://stackoverflow.com/a/67907673">original</a></p><p>Just try to use <code>useSWR</code>, example below</p>
+<pre><code>import useSWR from 'swr'
+import React from 'react';
+
+//important to return only result, not Promise
+const fetcher = (url) =&gt; fetch(url).then((res) =&gt; res.json());
+
+const Categories = () =&gt; {
+ //getting data and error
+ const { data, error } = useSWR('/api/category/getCategories', fetcher)
+ if (error) return &lt;div&gt;Failed to load&lt;/div&gt;
+ if (!data) return &lt;div&gt;Loading...&lt;/div&gt;
+ if (data){
+   // {data} is completed, it's ok!
+   //your code here to make something with {data}
+   return (
+      &lt;div&gt;
+      //something here, example {data.name}
+      &lt;/div&gt;
+   )
+ }
+}
+
+export default Categories
+</code></pre>
+<p>Please notice, <code>fetch</code> only <a href="https://github.com/node-fetch/node-fetch/issues/481" rel="nofollow noreferrer">supports absolute URLs</a>, it's why I don't like to use it.</p>
+<p>P.S. According to the <a href="https://swr.vercel.app/docs/with-nextjs" rel="nofollow noreferrer">docs</a>, you can even use <code>useSWR</code> with <code>SSR</code>.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

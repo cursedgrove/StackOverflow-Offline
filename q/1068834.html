@@ -1,0 +1,415 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Object comparison in JavaScript</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Object comparison in JavaScript</h1>
+<p class="meta"><b>1516 votes</b> · asked 2009-07-01 by spankmaster79 · <span class="tag">javascript</span><span class="tag">object</span><span class="tag">comparison</span><span class="tag">object-comparison</span> · <a href="https://stackoverflow.com/questions/1068834/object-comparison-in-javascript">original on Stack Overflow</a></p>
+<p>What is the best way to compare objects in JavaScript?</p>
+
+<p>Example:</p>
+
+<pre><code>var user1 = {name : "nerd", org: "dev"};
+var user2 = {name : "nerd", org: "dev"};
+var eq = user1 == user2;
+alert(eq); // gives false
+</code></pre>
+
+<p>I know that <strong>two objects are equal if they refer to the exact same object</strong>, but is there a way to check if they have the same attributes' values?</p>
+
+<p>The following way works for me, but is it the only possibility?</p>
+
+<pre><code>var eq = Object.toJSON(user1) == Object.toJSON(user2);
+alert(eq); // gives true
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>1818 votes</b> · ✔ accepted answer · by crazyx · 2009-07-17 · <a href="https://stackoverflow.com/a/1144249">original</a></p><p>Unfortunately there is no perfect way, unless you use <code>_proto_</code> recursively and access all non-enumerable properties, but this works in Firefox only.</p>
+
+<p>So the best I can do is to guess usage scenarios.</p>
+
+<hr>
+
+<h2><strong>1) Fast and limited.</strong></h2>
+
+<p>Works when you have simple JSON-style objects without methods and DOM nodes inside:</p>
+
+<pre><code> JSON.stringify(obj1) === JSON.stringify(obj2) 
+</code></pre>
+
+<p>The ORDER of the properties IS IMPORTANT, so this method will return false for following objects:</p>
+
+<pre><code> x = {a: 1, b: 2};
+ y = {b: 2, a: 1};
+</code></pre>
+
+<hr>
+
+<h2><strong>2) Slow and more generic.</strong></h2>
+
+<p>Compares objects without digging into prototypes, then compares properties' projections recursively, and also compares constructors.</p>
+
+<p>This is almost correct algorithm:</p>
+
+<pre><code>function deepCompare () {
+  var i, l, leftChain, rightChain;
+
+  function compare2Objects (x, y) {
+    var p;
+
+    // remember that NaN === NaN returns false
+    // and isNaN(undefined) returns true
+    if (isNaN(x) &amp;&amp; isNaN(y) &amp;&amp; typeof x === 'number' &amp;&amp; typeof y === 'number') {
+         return true;
+    }
+
+    // Compare primitives and functions.     
+    // Check if both arguments link to the same object.
+    // Especially useful on the step where we compare prototypes
+    if (x === y) {
+        return true;
+    }
+
+    // Works in case when functions are created in constructor.
+    // Comparing dates is a common scenario. Another built-ins?
+    // We can even handle functions passed across iframes
+    if ((typeof x === 'function' &amp;&amp; typeof y === 'function') ||
+       (x instanceof Date &amp;&amp; y instanceof Date) ||
+       (x instanceof RegExp &amp;&amp; y instanceof RegExp) ||
+       (x instanceof String &amp;&amp; y instanceof String) ||
+       (x instanceof Number &amp;&amp; y instanceof Number)) {
+        return x.toString() === y.toString();
+    }
+
+    // At last checking prototypes as good as we can
+    if (!(x instanceof Object &amp;&amp; y instanceof Object)) {
+        return false;
+    }
+
+    if (x.isPrototypeOf(y) || y.isPrototypeOf(x)) {
+        return false;
+    }
+
+    if (x.constructor !== y.constructor) {
+        return false;
+    }
+
+    if (x.prototype !== y.prototype) {
+        return false;
+    }
+
+    // Check for infinitive linking loops
+    if (leftChain.indexOf(x) &gt; -1 || rightChain.indexOf(y) &gt; -1) {
+         return false;
+    }
+
+    // Quick checking of one object being a subset of another.
+    // todo: cache the structure of arguments[0] for performance
+    for (p in y) {
+        if (y.hasOwnProperty(p) !== x.hasOwnProperty(p)) {
+            return false;
+        }
+        else if (typeof y[p] !== typeof x[p]) {
+            return false;
+        }
+    }
+
+    for (p in x) {
+        if (y.hasOwnProperty(p) !== x.hasOwnProperty(p)) {
+            return false;
+        }
+        else if (typeof y[p] !== typeof x[p]) {
+            return false;
+        }
+
+        switch (typeof (x[p])) {
+            case 'object':
+            case 'function':
+
+                leftChain.push(x);
+                rightChain.push(y);
+
+                if (!compare2Objects (x[p], y[p])) {
+                    return false;
+                }
+
+                leftChain.pop();
+                rightChain.pop();
+                break;
+
+            default:
+                if (x[p] !== y[p]) {
+                    return false;
+                }
+                break;
+        }
+    }
+
+    return true;
+  }
+
+  if (arguments.length &lt; 1) {
+    return true; //Die silently? Don't know how to handle such case, please help...
+    // throw "Need two or more arguments to compare";
+  }
+
+  for (i = 1, l = arguments.length; i &lt; l; i++) {
+
+      leftChain = []; //Todo: this can be cached
+      rightChain = [];
+
+      if (!compare2Objects(arguments[0], arguments[i])) {
+          return false;
+      }
+  }
+
+  return true;
+}
+</code></pre>
+
+<p>Known issues (well, they have very low priority, probably you'll never notice them):</p>
+
+<ul>
+<li>objects with different prototype structure but same projection</li>
+<li>functions may have identical text but refer to different closures</li>
+</ul>
+
+<p><strong>Tests:</strong> passes tests are from <em><a href="https://stackoverflow.com/a/16788517/139361">How to determine equality for two JavaScript objects?</a></em>.</p>
+</div>
+<div class="ans"><p class="meta"><b>233 votes</b> · by Jean Vincent · 2011-07-15 · <a href="https://stackoverflow.com/a/6713782">original</a></p><p>Here is my <strong>ES3</strong> commented solution (gory details after the code):</p>
+
+<pre><code>function object_equals( x, y ) {
+  if ( x === y ) return true;
+    // if both x and y are null or undefined and exactly the same
+
+  if ( ! ( x instanceof Object ) || ! ( y instanceof Object ) ) return false;
+    // if they are not strictly equal, they both need to be Objects
+
+  if ( x.constructor !== y.constructor ) return false;
+    // they must have the exact same prototype chain, the closest we can do is
+    // test there constructor.
+
+  for ( var p in x ) {
+    if ( ! x.hasOwnProperty( p ) ) continue;
+      // other properties were tested using x.constructor === y.constructor
+
+    if ( ! y.hasOwnProperty( p ) ) return false;
+      // allows to compare x[ p ] and y[ p ] when set to undefined
+
+    if ( x[ p ] === y[ p ] ) continue;
+      // if they have the same strict value or identity then they are equal
+
+    if ( typeof( x[ p ] ) !== "object" ) return false;
+      // Numbers, Strings, Functions, Booleans must be strictly equal
+
+    if ( ! object_equals( x[ p ],  y[ p ] ) ) return false;
+      // Objects and Arrays must be tested recursively
+  }
+
+  for ( p in y )
+    if ( y.hasOwnProperty( p ) &amp;&amp; ! x.hasOwnProperty( p ) )
+      return false;
+        // allows x[ p ] to be set to undefined
+
+  return true;
+}
+</code></pre>
+
+<p>In developing this solution, I took a particular look at corner cases, efficiency, yet trying to yield a simple solution that works, hopefully with some elegance. JavaScript allows both <strong><em>null</em></strong> and <strong><em>undefined</em></strong> properties and objects have <strong><em>prototypes chains</em></strong> that can lead to very different behaviors if not checked.</p>
+
+<p>First I have chosen to not extend <strong><em>Object.prototype</em></strong>, mostly because <strong><em>null</em></strong> could not be one of the objects of the comparison and that I believe that <strong><em>null</em></strong> should be a valid object to compare with another. There are also other legitimate concerns noted by others regarding the extension of <strong><em>Object.prototype</em></strong> regarding possible side effects on other's code.</p>
+
+<p>Special care must taken to deal the possibility that JavaScript allows object properties can be set to <strong><em>undefined</em></strong>, i.e. there exists properties which values are set to <strong><em>undefined</em></strong>. The above solution verifies that both objects have the same properties set to <strong><em>undefined</em></strong> to report equality. This can only be accomplished by checking the existence of properties using <strong><em>Object.hasOwnProperty( property_name )</em></strong>. Also note that <strong><em>JSON.stringify()</em></strong> removes properties that are set to <strong><em>undefined</em></strong>, and that therefore comparisons using this form will ignore properties set to the value <strong><em>undefined</em></strong>. </p>
+
+<p>Functions should be considered equal only if they share the same reference, not just the same code, because this would not take into account these functions prototype. So comparing the code string does not work to guaranty that they have the same prototype object.</p>
+
+<p>The two objects should have the same <strong><em>prototype chain</em></strong>, not just the same properties. This can only be tested cross-browser by comparing the <strong><em>constructor</em></strong> of both objects for strict equality. ECMAScript 5 would allow to test their actual prototype using <strong><em>Object.getPrototypeOf()</em></strong>. Some web browsers also offer a <strong>__proto__</strong> property that does the same thing. A possible improvement of the above code would allow to use one of these methods whenever available.</p>
+
+<p>The use of strict comparisons is paramount here because <strong><em>2</em></strong> should not be considered equal to <strong><em>"2.0000"</em></strong>, nor <strong><em>false</em></strong> should be considered equal to <strong><em>null</em></strong>, <strong><em>undefined</em></strong>, or <strong><em>0</em></strong>.</p>
+
+<p>Efficiency considerations lead me to compare for equality of properties as soon as possible. Then, only if that failed, look for the <strong><em>typeof</em></strong> these properties. The speed boost could be significant on large objects with lots of scalar properties.</p>
+
+<p>No more that two loops are required, the first to check properties from the left object, the second to check properties from the right and verify only existence (not value), to catch these properties which are defined with the <strong><em>undefined</em></strong> value.</p>
+
+<p>Overall this code handles most corner cases in only 16 lines of code (without comments).</p>
+
+<hr>
+
+<p><strong>Update (8/13/2015)</strong>. I have implemented a better version, as the function <a href="https://github.com/ReactiveSets/toubkal/blob/master/lib/util/value_equals.js" rel="noreferrer">value_equals()</a> that is faster, handles properly corner cases such as NaN and 0 different than -0, optionally enforcing objects' properties order and testing for cyclic references, backed by more than <a href="https://github.com/ReactiveSets/toubkal/blob/master/test/src/value_equals.coffee" rel="noreferrer">100 automated tests</a> as part of the <a href="https://github.com/ReactiveSets/toubkal" rel="noreferrer">Toubkal</a> project test suite.</p>
+</div>
+<div class="ans"><p class="meta"><b>63 votes</b> · by pincopallo · 2011-05-02 · <a href="https://stackoverflow.com/a/5859028">original</a></p><pre><code>  Utils.compareObjects = function(o1, o2){
+    for(var p in o1){
+        if(o1.hasOwnProperty(p)){
+            if(o1[p] !== o2[p]){
+                return false;
+            }
+        }
+    }
+    for(var p in o2){
+        if(o2.hasOwnProperty(p)){
+            if(o1[p] !== o2[p]){
+                return false;
+            }
+        }
+    }
+    return true;
+};
+</code></pre>
+
+<p>Simple way to compare ONE-LEVEL only objects.</p>
+</div>
+<div class="ans"><p class="meta"><b>23 votes</b> · by annakata · 2009-07-01 · <a href="https://stackoverflow.com/a/1068883">original</a></p><p>Certainly not the only way - you could prototype a method (against Object here but I certainly wouldn't suggest using Object for live code) to replicate C#/Java style comparison methods.</p>
+
+<p>Edit, since a general example seems to be expected:</p>
+
+<pre><code>Object.prototype.equals = function(x)
+{
+    for(p in this)
+    {
+        switch(typeof(this[p]))
+        {
+            case 'object':
+                if (!this[p].equals(x[p])) { return false }; break;
+            case 'function':
+                if (typeof(x[p])=='undefined' || (p != 'equals' &amp;&amp; this[p].toString() != x[p].toString())) { return false; }; break;
+            default:
+                if (this[p] != x[p]) { return false; }
+        }
+    }
+
+    for(p in x)
+    {
+        if(typeof(this[p])=='undefined') {return false;}
+    }
+
+    return true;
+}
+</code></pre>
+
+<p>Note that testing methods with toString() is <em>absolutely not good enough</em> but a method which would be acceptable is very hard because of the problem of whitespace having meaning or not, never mind synonym methods and methods producing the same result with different implementations. <em>And</em> the problems of prototyping against Object in general.</p>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by Eamon Nerbonne · 2011-06-19 · <a href="https://stackoverflow.com/a/6402977">original</a></p><p>The following algorithm will deal with self-referential data structures, numbers, strings, dates, and of course plain nested javascript objects:</p>
+
+<p>Objects are considered equivalent when</p>
+
+<ul>
+<li>They are exactly equal per <code>===</code> (String and Number are unwrapped first to ensure <code>42</code> is equivalent to <code>Number(42)</code>)</li>
+<li>or they are both dates and have the same <code>valueOf()</code></li>
+<li>or they are both of the same type and not null and...
+<ul>
+<li>they are not objects and are equal per <code>==</code> (catches numbers/strings/booleans)</li>
+<li>or, ignoring properties with <code>undefined</code> value they have the same properties all of which are considered recursively equivalent.</li>
+</ul></li>
+</ul>
+
+<p><strong>Functions</strong> are not considered identical by function text.  This test is insufficient because functions may have differing closures.  Functions are only considered equal if <code>===</code> says so (but you could easily extend that equivalent relation should you choose to do so).</p>
+
+<p><strong>Infinite loops</strong>, potentially caused by circular datastructures, are avoided.  When <code>areEquivalent</code> attempts to disprove equality and recurses into an object's properties to do so, it keeps track of the objects for which this sub-comparison is needed.  If equality can be disproved, then some reachable property path differs between the objects, and then there must be a shortest such reachable path, and that shortest reachable path cannot contain cycles present in both paths; i.e. it is OK to assume equality when recursively comparing objects.  The assumption is stored in a property <code>areEquivalent_Eq_91_2_34</code>, which is deleted after use, but if the object graph already contains such a property, behavior is undefined.  The use of such a marker property is necessary because javascript doesn't support dictionaries using arbitrary objects as keys.</p>
+
+<pre><code>function unwrapStringOrNumber(obj) {
+    return (obj instanceof Number || obj instanceof String 
+            ? obj.valueOf() 
+            : obj);
+}
+function areEquivalent(a, b) {
+    a = unwrapStringOrNumber(a);
+    b = unwrapStringOrNumber(b);
+    if (a === b) return true; //e.g. a and b both null
+    if (a === null || b === null || typeof (a) !== typeof (b)) return false;
+    if (a instanceof Date) 
+        return b instanceof Date &amp;&amp; a.valueOf() === b.valueOf();
+    if (typeof (a) !== "object") 
+        return a == b; //for boolean, number, string, xml
+
+    var newA = (a.areEquivalent_Eq_91_2_34 === undefined),
+        newB = (b.areEquivalent_Eq_91_2_34 === undefined);
+    try {
+        if (newA) a.areEquivalent_Eq_91_2_34 = [];
+        else if (a.areEquivalent_Eq_91_2_34.some(
+            function (other) { return other === b; })) return true;
+        if (newB) b.areEquivalent_Eq_91_2_34 = [];
+        else if (b.areEquivalent_Eq_91_2_34.some(
+            function (other) { return other === a; })) return true;
+        a.areEquivalent_Eq_91_2_34.push(b);
+        b.areEquivalent_Eq_91_2_34.push(a);
+
+        var tmp = {};
+        for (var prop in a) 
+            if(prop != "areEquivalent_Eq_91_2_34") 
+                tmp[prop] = null;
+        for (var prop in b) 
+            if (prop != "areEquivalent_Eq_91_2_34") 
+                tmp[prop] = null;
+
+        for (var prop in tmp) 
+            if (!areEquivalent(a[prop], b[prop]))
+                return false;
+        return true;
+    } finally {
+        if (newA) delete a.areEquivalent_Eq_91_2_34;
+        if (newB) delete b.areEquivalent_Eq_91_2_34;
+    }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by mhoms · 2010-10-03 · <a href="https://stackoverflow.com/a/3849480">original</a></p><p>I wrote this piece of code for object comparison, and it seems to work. check the assertions:</p>
+
+<pre><code>
+function countProps(obj) {
+    var count = 0;
+    for (k in obj) {
+        if (obj.hasOwnProperty(k)) {
+            count++;
+        }
+    }
+    return count;
+};
+
+function objectEquals(v1, v2) {
+
+    if (typeof(v1) !== typeof(v2)) {
+        return false;
+    }
+
+    if (typeof(v1) === "function") {
+        return v1.toString() === v2.toString();
+    }
+
+    if (v1 instanceof Object && v2 instanceof Object) {
+        if (countProps(v1) !== countProps(v2)) {
+            return false;
+        }
+        var r = true;
+        for (k in v1) {
+            r = objectEquals(v1[k], v2[k]);
+            if (!r) {
+                return false;
+            }
+        }
+        return true;
+    } else {
+        return v1 === v2;
+    }
+}
+
+assert.isTrue(objectEquals(null,null));
+assert.isFalse(objectEquals(null,undefined));
+
+assert.isTrue(objectEquals("hi","hi"));
+assert.isTrue(objectEquals(5,5));
+assert.isFalse(objectEquals(5,10));
+
+assert.isTrue(objectEquals([],[]));
+assert.isTrue(objectEquals([1,2],[1,2]));
+assert.isFalse(objectEquals([1,2],[2,1]));
+assert.isFalse(objectEquals([1,2],[1,2,3]));
+
+assert.isTrue(objectEquals({},{}));
+assert.isTrue(objectEquals({a:1,b:2},{a:1,b:2}));
+assert.isTrue(objectEquals({a:1,b:2},{b:2,a:1}));
+assert.isFalse(objectEquals({a:1,b:2},{a:1,b:3}));
+
+assert.isTrue(objectEquals({1:{name:"mhc",age:28}, 2:{name:"arb",age:26}},{1:{name:"mhc",age:28}, 2:{name:"arb",age:26}}));
+assert.isFalse(objectEquals({1:{name:"mhc",age:28}, 2:{name:"arb",age:26}},{1:{name:"mhc",age:28}, 2:{name:"arb",age:27}}));
+
+assert.isTrue(objectEquals(function(x){return x;},function(x){return x;}));
+assert.isFalse(objectEquals(function(x){return x;},function(y){return y+2;}));
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 10 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,141 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Is JavaScript guaranteed to be single-threaded?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Is JavaScript guaranteed to be single-threaded?</h1>
+<p class="meta"><b>698 votes</b> · asked 2010-04-28 by Egor Pavlikhin · <span class="tag">javascript</span><span class="tag">concurrency</span> · <a href="https://stackoverflow.com/questions/2734025/is-javascript-guaranteed-to-be-single-threaded">original on Stack Overflow</a></p>
+<p>JavaScript is known to be single-threaded in all modern browser implementations, but is that specified in any standard or is it just by tradition? Is it totally safe to assume that JavaScript is always single-threaded?</p>
+
+<div class="ans acc"><p class="meta"><b>670 votes</b> · ✔ accepted answer · by bobince · 2010-04-28 · <a href="https://stackoverflow.com/a/2734311">original</a></p><p>That's a good question. I'd love to say “yes”. I can't.</p>
+
+<p>JavaScript is usually considered to have a single thread of execution visible to scripts(*), so that when your inline script, event listener or timeout is entered, you remain completely in control until you return from the end of your block or function.</p>
+
+<p>(*: ignoring the question of whether browsers really implement their JS engines using one OS-thread, or whether other limited threads-of-execution are introduced by WebWorkers.)</p>
+
+<p>However, in reality this <em>isn't quite true</em>, in sneaky nasty ways.</p>
+
+<p>The most common case is immediate events. Browsers will fire these right away when your code does something to cause them:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var l= document.getElementById('log');
+var i= document.getElementById('inp');
+i.onblur= function() {
+    l.value+= 'blur\n';
+};
+setTimeout(function() {
+    l.value+= 'log in\n';
+    l.focus();
+    l.value+= 'log out\n';
+}, 100);
+i.focus();</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;textarea id="log" rows="20" cols="40"&gt;&lt;/textarea&gt;
+&lt;input id="inp"&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<p>Results in <code>log in, blur, log out</code> on all except IE. These events don't just fire because you called <code>focus()</code> directly, they could happen because you called <code>alert()</code>, or opened a pop-up window, or anything else that moves the focus.</p>
+
+<p>This can also result in other events. For example add an <code>i.onchange</code> listener and type something in the input before the <code>focus()</code> call unfocuses it, and the log order is <code>log in, change, blur, log out</code>, except in Opera where it's <code>log in, blur, log out, change</code> and IE where it's (even less explicably) <code>log in, change, log out, blur</code>.</p>
+
+<p>Similarly calling <code>click()</code> on an element that provides it calls the <code>onclick</code> handler immediately in all browsers (at least this is consistent!).</p>
+
+<p>(I'm using the direct <code>on...</code> event handler properties here, but the same happens with <code>addEventListener</code> and <code>attachEvent</code>.)</p>
+
+<p>There's also a bunch of circumstances in which events can fire whilst your code is threaded in, despite you having done <em>nothing</em> to provoke it. An example:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var l= document.getElementById('log');
+document.getElementById('act').onclick= function() {
+    l.value+= 'alert in\n';
+    alert('alert!');
+    l.value+= 'alert out\n';
+};
+window.onresize= function() {
+    l.value+= 'resize\n';
+};</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;textarea id="log" rows="20" cols="40"&gt;&lt;/textarea&gt;
+&lt;button id="act"&gt;alert&lt;/button&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<p>Hit <code>alert</code> and you'll get a modal dialogue box. No more script executes until you dismiss that dialogue, yes? Nope. Resize the main window and you will get <code>alert in, resize, alert out</code> in the textarea.</p>
+
+<p>You might think it's impossible to resize a window whilst a modal dialogue box is up, but not so: in Linux, you can resize the window as much as you like; on Windows it's not so easy, but you can do it by changing the screen resolution from a larger to a smaller one where the window doesn't fit, causing it to get resized.</p>
+
+<p>You might think, well, it's only <code>resize</code> (and probably a few more like <code>scroll</code>) that can fire when the user doesn't have active interaction with the browser because script is threaded. And for single windows you might be right. But that all goes to pot as soon as you're doing cross-window scripting. For all browsers other than Safari, which blocks all windows/tabs/frames when any one of them is busy, you can interact with a document from the code of another document, running in a separate thread of execution and causing any related event handlers to fire.</p>
+
+<p>Places where events that you can cause to be generated can be raised whilst script is still threaded:</p>
+
+<ul>
+<li><p>when the modal popups (<code>alert</code>, <code>confirm</code>, <code>prompt</code>) are open, in all browsers but Opera;</p></li>
+<li><p>during <code>showModalDialog</code> on browsers that support it;</p></li>
+<li><p>the “A script on this page may be busy...” dialogue box, even if you choose to let the script continue to run, allows events like resize and blur to fire and be handled even whilst the script is in the middle of a busy-loop, except in Opera.</p></li>
+<li><p>a while ago for me, in IE with the Sun Java Plugin, calling any method on an applet could allow events to fire and script to be re-entered. This was always a timing-sensitive bug, and it's possible Sun have fixed it since (I certainly hope so).</p></li>
+<li><p>probably more. It's been a while since I tested this and browsers have gained complexity since.</p></li>
+</ul>
+
+<p>In summary, JavaScript appears to most users, most of the time, to have a strict event-driven single thread of execution. In reality, it has no such thing. It is not clear how much of this is simply a bug and how much deliberate design, but if you're writing complex applications, especially cross-window/frame-scripting ones, there is every chance it could bite you — and in intermittent, hard-to-debug ways.</p>
+
+<p>If the worst comes to the worst, you can solve concurrency problems by indirecting all event responses. When an event comes in, drop it in a queue and deal with the queue in order later, in a <code>setInterval</code> function. If you are writing a framework that you intend to be used by complex applications, doing this could be a good move. <code>postMessage</code> will also hopefully soothe the pain of cross-document scripting in the future.</p>
+</div>
+<div class="ans"><p class="meta"><b>123 votes</b> · by Már Örlygsson · 2010-04-28 · <a href="https://stackoverflow.com/a/2734047">original</a></p><p>I'd say yes - because virtually all existing (at least all non-trivial) javascript code would break if a browser's javascript engine were to run it asynchronously.</p>
+
+<p>Add to that the fact that <a href="http://www.whatwg.org/specs/web-workers/current-work/" rel="noreferrer">HTML5 already specifies Web Workers</a> (an explicit, standardized API for multi-threading javascript code) introducing multi-threading into the basic Javascript would be mostly pointless.</p>
+
+<p>(<strong>Note to others commenters:</strong> Even though <code>setTimeout/setInterval</code>, HTTP-request onload events (XHR), and UI events (click, focus, etc.) provide a crude impression of multi-threadedness - they are still all executed along a single timeline - one at a time - so even if we don't know their execution order beforehand, there's no need to worry about external conditions changing during the execution of an event handler, timed function or XHR callback.)</p>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by spender · 2010-04-28 · <a href="https://stackoverflow.com/a/2734046">original</a></p><p>Yes, although you can still suffer some of the issues of concurrent programming (mainly race conditions) when using any of the asynchronous APIs such as setInterval and xmlhttp callbacks.</p>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by Marinos An · 2016-12-12 · <a href="https://stackoverflow.com/a/41103250">original</a></p><p>I would say that the <strong>specification does not prevent</strong> someone from <strong>creating an engine</strong> that <strong>runs</strong> javascript on <strong>multiple threads</strong>, requiring the code to perform synchronization for accessing shared object state.</p>
+<p>I think the single-threaded <strong>non-blocking paradigm</strong> came out of the need to run javascript in <strong>browsers</strong> where ui should never block.</p>
+<p><strong>Nodejs</strong> has followed the <strong>browsers' approach</strong>.</p>
+<p><a href="https://github.com/mozilla/rhino" rel="nofollow noreferrer">Rhino</a> engine however, <strong>supports running js code in different threads</strong>. The executions cannot share context, but they can share scope.
+For this specific case the documentation states:</p>
+<blockquote>
+<p>...&quot;Rhino guarantees that accesses to properties of JavaScript objects are atomic across threads, but doesn't make any more guarantees for scripts executing in the same scope at the same time.If two scripts use the same scope simultaneously, <strong>the scripts are responsible for coordinating any accesses to shared variables</strong>.&quot;</p>
+</blockquote>
+<p>From reading Rhino documentation I conclude that that it can be possible for someone to write a javascript api that also spawns new javascript threads, but the api would be rhino-specific (e.g. node can only spawn a new process).</p>
+<p>I imagine that even for an engine that supports multiple threads in javascript there should be compatibility with scripts that do not consider multi-threading or blocking.</p>
+<p>Concearning <strong>browsers</strong> and <strong>nodejs</strong> the way I see it is:</p>
+<ul>
+<li>
+<ol>
+<li>Is <strong>all js</strong> code executed in a <strong>single thread</strong>? : <strong>Yes.</strong></li>
+</ol>
+</li>
+<li>
+<ol start="2">
+<li>Can <strong>js</strong> code cause <strong>other threads to run</strong>? : <strong>Yes.</strong></li>
+</ol>
+</li>
+<li>
+<ol start="3">
+<li>Can these threads <strong>mutate js execution context</strong>?: <strong>No.</strong> But they can (directly/indirectly(?)) append to the <strong>event queue</strong> from which
+<strong>listeners</strong> can <strong>mutate execution context</strong>. But don't be fooled, listeners run <strong>atomically on the main thread</strong> again.</li>
+</ol>
+</li>
+</ul>
+<p>So, in case of browsers and nodejs (and probably a lot of other engines) <strong>javascript is not multithreaded but the engines themselves are</strong>.</p>
+<hr />
+<h3>Update about web-workers:</h3>
+<p>The presence of web-workers justifies further that javascript can be multi-threaded, in the sense that someone can create code in javascript that will run on a separate thread.</p>
+<p><strong>However: web-workers do not curry the problems of traditional threads</strong> who can share execution context. <strong>Rules 2 and 3 above still apply</strong>, but this time the threaded code is created by the user (js code writer) in javascript.</p>
+<p>The only thing to <strong>consider</strong> is the number of spawned threads, from an <strong>efficiency</strong> (and <strong>not concurrency</strong>) point of view. See below:</p>
+<p><a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers#About_thread_safety" rel="nofollow noreferrer">About thread safety</a>:</p>
+<blockquote>
+<p>The Worker interface spawns real OS-level threads, and mindful programmers may be concerned that concurrency can cause “interesting” effects in your code if you aren't careful.</p>
+<p>However, since web workers have carefully <strong>controlled communication points</strong> with other threads, it's actually very <strong>hard to cause concurrency problems</strong>. There's no access to non-threadsafe components or the DOM. And you have to pass specific data in and out of a thread through serialized objects. So you have to work really hard to cause problems in your code.</p>
+</blockquote>
+<hr />
+<h3>P.S.</h3>
+<p>Besides theory, always be prepared about possible corner cases and bugs  described on <a href="https://stackoverflow.com/a/2734311/1555615">the accepted answer</a></p>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by ChessWhiz · 2010-04-28 · <a href="https://stackoverflow.com/a/2734053">original</a></p><p>Yes, although Internet Explorer 9 will compile your Javascript on a separate thread in preparation for execution on the main thread. This doesn't change anything for you as a programmer, though.</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by Bob · 2010-04-28 · <a href="https://stackoverflow.com/a/2734167">original</a></p><p>JavaScript/ECMAScript is designed to live within a host environment. That is, JavaScript doesn't actually <em>do anything</em> unless the host environment decides to parse and execute a given script, and provide environment objects that let JavaScript actually be useful (such as the DOM in browsers).</p>
+
+<p>I think a given function or script block will execute line-by-line and that is guaranteed for JavaScript. However, perhaps a host environment could execute multiple scripts at the same time. Or, a host environment could always provide an object that provides multi-threading. <code>setTimeout</code> and <code>setInterval</code> are examples, or at least pseudo-examples, of a host environment providing a way to do some concurrency (even if it's not exactly concurrency).</p>
+</div>
+<p class="meta">Showing 6 of 13 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

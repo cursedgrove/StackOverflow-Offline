@@ -1,0 +1,103 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ember transition &amp; rendering complete event</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Ember transition &amp; rendering complete event</h1>
+<p class="meta"><b>21 votes</b> · asked 2013-07-02 by Kingpin2k · <span class="tag">javascript</span><span class="tag">ember.js</span><span class="tag">promise</span><span class="tag">transition</span> · <a href="https://stackoverflow.com/questions/17437016/ember-transition-rendering-complete-event">original on Stack Overflow</a></p>
+<p>Is there any event fired stating the transition/rendering has completed (and the dom is visible/ready).</p>
+
+<p>setupcontroller/activate are before the dom is built/rendered</p>
+
+<p>didInsertElement gets fired only the first time when I've already inserted an element and I'm just switching the model out underneath it.</p>
+
+<p>What I'm really looking for is the transition is complete event</p>
+
+<p>I guess I can do this, but I was kind of hoping it was already built in...</p>
+
+<pre><code>Ember.Router.reopen({
+  didTransition:function(infos) {
+     this._super(infos);
+     console.log('transition complete');  
+  }
+});
+</code></pre>
+
+<p>Even cooler would be a callback to the route that the transition completed for it, I may have to write this and submit a pull request.</p>
+
+<div class="ans acc"><p class="meta"><b>30 votes</b> · ✔ accepted answer · by Kingpin2k · 2013-08-22 · <a href="https://stackoverflow.com/a/18385253">original</a></p><p>There are a couple of different ways you can solve this</p>
+<h2>didInsertElement</h2>
+<p>This is fired when the view is inserted on the first time, but not fired if the model is switched out under the view (because Ember likes to reuse items, since it's cheaper than rebuilding the entire DOM).  Example below.</p>
+<h3>Simple</h3>
+<p>If you only need to do it once, the first time the view is inserted, use <code>didInsertElement</code></p>
+<pre><code>App.FooView = Em.View.extend({
+  setupSomething: function(){
+    console.log('the dom is in place, manipulate');
+  }.on('didInsertElement')
+});
+</code></pre>
+<p>Example: <a href="http://emberjs.jsbin.com/wuxemo/1/edit" rel="noreferrer">http://emberjs.jsbin.com/wuxemo/1/edit</a></p>
+<h3>Complex</h3>
+<p>If you need to schedule something after the DOM has been rendered from the route itself, you can use <code>schedule</code> and insert it into the <code>afterRender</code> queue.</p>
+<pre><code>App.FooRoute = Em.Route.extend({
+  setupController: function(controller, model){
+    this._super('controller', model);
+    Ember.run.schedule('afterRender', this, function () {
+      //Do it here
+    });
+  }
+});
+</code></pre>
+<p>Example: <a href="http://emberjs.jsbin.com/wuxemo/2/edit" rel="noreferrer">http://emberjs.jsbin.com/wuxemo/2/edit</a></p>
+<h2>Transition promise</h2>
+<p>The transition's promise will complete before it's finished rendering items.  But it gives you a hook for when it's done with fetching all of the models and controllers and hooking them up.</p>
+<p>If you want to hook up to the transition event you can do it like so:</p>
+<pre><code>var self = this;
+transitionTo('foo').then(function(){
+    Ember.run.schedule('afterRender', self, function () {
+          //Do it here
+    });
+})
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by Rocky · 2013-08-20 · <a href="https://stackoverflow.com/a/18347035">original</a></p><p>The <code>afterModel</code> hook might work for you:</p>
+
+<pre><code>App.MyRoute = Ember.Route.extend({
+  afterModel: function(model, transition) {
+    transition.then(function() {
+      // Done transitioning
+    });
+  }
+});
+</code></pre>
+
+<p>I tested this using RC-7 with routes that both do and don't have dynamic segments (i.e., a route with a model and a route without a model). It seems to work either way.</p>
+
+<p>See this JSBin for an RC-6 example: <br />
+&nbsp;&nbsp;Output: <a href="http://jsbin.com/OteC/1/" rel="noreferrer">http://jsbin.com/OteC/1/</a> <br />
+&nbsp;&nbsp;Source: <a href="http://jsbin.com/OteC/1/edit?html,js" rel="noreferrer">http://jsbin.com/OteC/1/edit?html,js</a></p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Darshan Sawardekar · 2013-07-02 · <a href="https://stackoverflow.com/a/17441102">original</a></p><p><code>setupController</code> is the last thing that the Router calls before finalizing the transition. And if it completes without errors, as far as Ember is concerned the transition is complete. You actually see this in action by enabling <code>LOG_TRANSITIONS_INTERNAL</code>.</p>
+
+<p>At that point, It doesn't matter if the controller has thrown an error, view has thrown an error, etc. The router has completed transitioning into the target route.</p>
+
+<p>So <code>setupController</code> is the last place in terms of the Router that corresponds to <code>didTransition</code>.</p>
+
+<p>When the content/model backing the controller changes on an existing View, the bindings kick in. Most of the changes that happen to the view at that point are via Metamorphing. </p>
+
+<p>The closest place I can think of to hook into would be <code>View.render</code> which pushes changes into the <code>RenderBuffer</code>. But you still need to account for Metamorphing via mixins that happens here.</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Gabe Rainbow · 2015-04-06 · <a href="https://stackoverflow.com/a/29485090">original</a></p><p>didTransition does exist as you hoped -- but its an action and not a hook</p>
+
+<pre><code>XXRouter
+actions: {
+    didTransition: function() {
+        this.controller.set("hasTransitioned", true); // or whatever is needed?!
+        return true; // Bubble the didTransition event
+    },
+}
+
+
+XXController    
+observeTransition: function() {
+    alert('complete Transition');
+}.observes('hasTransitioned'),
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

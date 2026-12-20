@@ -1,0 +1,272 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>What is the loading and execution order of JavaScript scripts in a web page?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>What is the loading and execution order of JavaScript scripts in a web page?</h1>
+<p class="meta"><b>358 votes</b> · asked 2012-01-24 by Bergi · <span class="tag">javascript</span><span class="tag">load-order</span> · <a href="https://stackoverflow.com/questions/8996852/what-is-the-loading-and-execution-order-of-javascript-scripts-in-a-web-page">original on Stack Overflow</a></p>
+<p>There are so many different ways to include JavaScript in a html page. I know about the following options:</p>
+
+<ul>
+<li>inline code or loaded from external URI</li>
+<li>included in &lt;head> or &lt;body> tag [<a href="https://stackoverflow.com/questions/1213281/does-javascript-have-to-be-in-the-head-tags">1</a>,<a href="https://stackoverflow.com/questions/1362039/style-and-script-tags-in-html-body-why-notder">2</a>]</li>
+<li>having none, <code>defer</code> or <code>async</code> attribute (only external scripts)</li>
+<li>included in static source or added dynamically by other scripts (at different parse states, with different methods)</li>
+</ul>
+
+<p>Not counting browserscripts from the harddisk, javascript:URIs and <code>onEvent</code>-attributes [<a href="http://docstore.mik.ua/orelly/webprog/jscript/ch12_02.htm" rel="noreferrer">3</a>], there are already 16 alternatives to get JS executed and I'm sure I forgot something.</p>
+
+<p>I'm not so concerned with fast (parallel) loading, I'm more curious about the execution order (which may depend on loading order and <a href="http://docstore.mik.ua/orelly/webprog/jscript/ch12_03.htm" rel="noreferrer">document order</a>). <strong>Is there a good</strong> (cross-browser) <strong>reference that covers really all cases?</strong> E.g. <a href="http://www.websiteoptimization.com/speed/tweak/defer/" rel="noreferrer">http://www.websiteoptimization.com/speed/tweak/defer/</a> only deals with 6 of them, and tests mostly old browsers.</p>
+
+<p>As I fear there's not, here is my specific question: I've got some (external) head scripts for initialisation and script loading. Then I've got two static, inline scripts in the end of the body. The first one lets the script loader dynamically append another script element (referencing external js) to the body. The second of the static, inline scripts wants to use js from the added, external script. Can it rely on the other having been executed (and why :-)?</p>
+
+<div class="ans acc"><p class="meta"><b>458 votes</b> · ✔ accepted answer · by jfriend00 · 2012-01-24 · <a href="https://stackoverflow.com/a/8996894">original</a></p><p>If you aren't dynamically loading scripts or marking them as <code>defer</code> or <code>async</code>, then scripts are loaded in the order encountered in the page.  It doesn't matter whether it's an external script or an inline script - they are executed in the order they are encountered in the page.  Inline scripts that come after external scripts are held until all external scripts that came before them have loaded and run.</p>
+
+<p>Async scripts (regardless of how they are specified as async) load and run in an unpredictable order.  The browser loads them in parallel and it is free to run them in whatever order it wants.</p>
+
+<p>There is no predictable order among multiple async things.  If one needed a predictable order, then it would have to be coded in by registering for load notifications from the async scripts and manually sequencing javascript calls when the appropriate things are loaded.</p>
+
+<p>When a script tag is inserted dynamically, how the execution order behaves will depend upon the browser.  You can see how Firefox behaves in <a href="https://developer.mozilla.org/En/HTML/Element/Script" rel="noreferrer">this reference article</a>.  In a nutshell, the newer versions of Firefox default a dynamically added script tag to async unless the script tag has been set otherwise.  </p>
+
+<p>A script tag with <code>async</code> may be run as soon as it is loaded.  In fact, the browser may pause the parser from whatever else it was doing and run that script.  So, it really can run at almost any time.  If the script was cached, it might run almost immediately.  If the script takes awhile to load, it might run after the parser is done.  The one thing to remember with <code>async</code> is that it can run anytime and that time is not predictable.</p>
+
+<p>A script tag with <code>defer</code> waits until the entire parser is done and then runs all scripts marked with <code>defer</code> in the order they were encountered.  This allows you to mark several scripts that depend upon one another as <code>defer</code>.  They will all get postponed until after the document parser is done, but they will execute in the order they were encountered preserving their dependencies.  I think of <code>defer</code> like the scripts are dropped into a queue that will be processed after the parser is done.  Technically, the browser may be downloading the scripts in the background at any time, but they won't execute or block the parser until after the parser is done parsing the page and parsing and running any inline scripts that are not marked <code>defer</code> or <code>async</code>.</p>
+
+<p>Here's a quote from that article:</p>
+
+<blockquote>
+  <p>script-inserted scripts execute asynchronously in IE and WebKit, but
+  synchronously in Opera and pre-4.0 Firefox.</p>
+</blockquote>
+
+<p>The relevant part of the HTML5 spec (for newer compliant browsers) is <a href="http://www.w3.org/TR/html5/scripting-1.html#script" rel="noreferrer">here</a>.  There is a lot written in there about async behavior.  Obviously, this spec doesn't apply to older browsers (or mal-conforming browsers) whose behavior you would probably have to test to determine.</p>
+
+<p>A quote from the HTML5 spec:</p>
+
+<blockquote>
+  <p>Then, the first of the following options that describes the situation
+  must be followed:</p>
+  
+  <p><strong>If the element has a src attribute, and the element has a defer
+  attribute, and the element has been flagged as "parser-inserted", and
+  the element does not have an async attribute</strong> 
+  The element must be added
+  to the end of the list of scripts that will execute when the document
+  has finished parsing associated with the Document of the parser that
+  created the element.</p>
+  
+  <p>The task that the networking task source places on the task queue once
+  the fetching algorithm has completed must set the element's "ready to
+  be parser-executed" flag. The parser will handle executing the script.</p>
+  
+  <p><strong>If the element has a src attribute, and the element has been flagged
+  as "parser-inserted", and the element does not have an async attribute</strong>
+  The element is the pending parsing-blocking script of the Document of
+  the parser that created the element. (There can only be one such
+  script per Document at a time.)</p>
+  
+  <p>The task that the networking task source places on the task queue once
+  the fetching algorithm has completed must set the element's "ready to
+  be parser-executed" flag. The parser will handle executing the script.</p>
+  
+  <p><strong>If the element does not have a src attribute, and the element has been
+  flagged as "parser-inserted", and the Document of the HTML parser or
+  XML parser that created the script element has a style sheet that is
+  blocking scripts</strong> The element is the pending parsing-blocking script of
+  the Document of the parser that created the element. (There can only
+  be one such script per Document at a time.)</p>
+  
+  <p>Set the element's "ready to be parser-executed" flag. The parser will
+  handle executing the script.</p>
+  
+  <p><strong>If the element has a src attribute, does not have an async attribute,
+  and does not have the "force-async" flag set</strong> The element must be added
+  to the end of the list of scripts that will execute in order as soon
+  as possible associated with the Document of the script element at the
+  time the prepare a script algorithm started.</p>
+  
+  <p>The task that the networking task source places on the task queue once
+  the fetching algorithm has completed must run the following steps:</p>
+  
+  <p><strong>If the element is not now the first element in the list of scripts
+  that will execute in order as soon as possible to which it was added
+  above,</strong> then mark the element as ready but abort these steps without
+  executing the script yet.</p>
+  
+  <p>Execution: Execute the script block corresponding to the first script
+  element in this list of scripts that will execute in order as soon as
+  possible.</p>
+  
+  <p>Remove the first element from this list of scripts that will execute
+  in order as soon as possible.</p>
+  
+  <p>If this list of scripts that will execute in order as soon as possible
+  is still not empty and the first entry has already been marked as
+  ready, then jump back to the step labeled execution.</p>
+  
+  <p><strong>If the element has a src attribute</strong> The element must be added to the
+  set of scripts that will execute as soon as possible of the Document
+  of the script element at the time the prepare a script algorithm
+  started.</p>
+  
+  <p>The task that the networking task source places on the task queue once
+  the fetching algorithm has completed must execute the script block and
+  then remove the element from the set of scripts that will execute as
+  soon as possible.</p>
+  
+  <p><strong>Otherwise</strong> The user agent must immediately execute the script block,
+  even if other scripts are already executing.</p>
+</blockquote>
+
+<hr>
+
+<p><strong>What about Javascript module scripts, <code>type="module"</code>?</strong></p>
+
+<p>Javascript now has support for module loading with syntax like this:</p>
+
+<pre><code>&lt;script type="module"&gt;
+  import {addTextToBody} from './utils.mjs';
+
+  addTextToBody('Modules are pretty cool.');
+&lt;/script&gt;
+</code></pre>
+
+<p>Or, with <code>src</code> attribute:</p>
+
+<pre><code>&lt;script type="module" src="http://somedomain.com/somescript.mjs"&gt;
+&lt;/script&gt;
+</code></pre>
+
+<p>All scripts with <code>type="module"</code> are automatically given the <code>defer</code> attribute.  This downloads them in parallel (if not inline) with other loading of the page and then runs them in order, but after the parser is done.</p>
+
+<p>Module scripts can also be given the <code>async</code> attribute which will run inline module scripts as soon as possible, not waiting until the parser is done and not waiting to run the <code>async</code> script in any particular order relative to other scripts.</p>
+
+<p>There's a pretty useful timeline chart that shows fetch and execution of different combinations of scripts, including module scripts here in this article: <a href="https://v8.dev/features/modules#defer" rel="noreferrer">Javascript Module Loading</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>48 votes</b> · by 0DDC0 · 2019-02-20 · <a href="https://stackoverflow.com/a/54799607">original</a></p><p>A great summary by <a href="https://twitter.com/addyosmani" rel="noreferrer">@addyosmani</a>:</p>
+<p><a href="https://i.sstatic.net/lHuHk.png" rel="noreferrer"><img src="https://i.sstatic.net/lHuHk.png" alt="enter image description here" /></a></p>
+<p>[copied from <a href="https://addyosmani.com/blog/script-priorities/" rel="noreferrer">https://addyosmani.com/blog/script-priorities/]</a></p>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by Niet the Dark Absol · 2012-01-24 · <a href="https://stackoverflow.com/a/8996905">original</a></p><p>The browser will execute the scripts in the order it finds them. If you call an external script, it will block the page until the script has been loaded and executed.</p>
+
+<p>To test this fact:</p>
+
+<pre><code>// file: test.php
+sleep(10);
+die("alert('Done!');");
+
+// HTML file:
+&lt;script type="text/javascript" src="test.php"&gt;&lt;/script&gt;
+</code></pre>
+
+<p>Dynamically added scripts are executed as soon as they are appended to the document.</p>
+
+<p>To test this fact:</p>
+
+<pre><code>&lt;!DOCTYPE HTML&gt;
+&lt;html&gt;
+&lt;head&gt;
+    &lt;title&gt;Test&lt;/title&gt;
+&lt;/head&gt;
+&lt;body&gt;
+    &lt;script type="text/javascript"&gt;
+        var s = document.createElement('script');
+        s.type = "text/javascript";
+        s.src = "link.js"; // file contains alert("hello!");
+        document.body.appendChild(s);
+        alert("appended");
+    &lt;/script&gt;
+    &lt;script type="text/javascript"&gt;
+        alert("final");
+    &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+
+<p>Order of alerts is "appended" -> "hello!" -> "final"</p>
+
+<p>If in a script you attempt to access an element that hasn't been reached yet (example: <code>&lt;script&gt;do something with #blah&lt;/script&gt;&lt;div id="blah"&gt;&lt;/div&gt;</code>) then you will get an error.</p>
+
+<p>Overall, yes you can include external scripts and then access their functions and variables, but only if you exit the current <code>&lt;script&gt;</code> tag and start a new one.</p>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by Flion · 2019-06-17 · <a href="https://stackoverflow.com/a/56639925">original</a></p><p>After testing many options I've found that the following simple solution is loading the dynamically loaded scripts in the order in which they are added in all modern browsers</p>
+
+<pre><code>loadScripts(sources) {
+    sources.forEach(src =&gt; {
+        var script = document.createElement('script');
+        script.src = src;
+        script.async = false; //&lt;-- the important part
+        document.body.appendChild( script ); //&lt;-- make sure to append to body instead of head 
+    });
+}
+
+loadScripts(['/scr/script1.js','src/script2.js'])
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Panu Logic · 2021-07-18 · <a href="https://stackoverflow.com/a/68430667">original</a></p><p>I had trouble understanding how to get an embedded module-script to  execute before the onload event happens. The answers above helped a lot but let me add a partial answer about what fixed my particular problem of misunderstanding the &quot;Load and execute order of scripts&quot;.</p>
+<p>I first used ... which caused an odd problem that it worked when loading the page normally, but not when running it in debugger on FireFox. That made debugging very difficult.</p>
+<p>Note: Scripts whose type is &quot;module&quot; always have an implicit &quot;deferred&quot; attribute which means they don't stop the parsing of html, which means the onload-event can happen before the script gets executed. I did not want that. But I did want to use type=&quot;module&quot; to make my un-exported JavaScript functions and variables invisible to other scripts on the same page.</p>
+<p>I tried different options but thanks to the above answers I gained the insight that if you add the async -attribute to a script of type module it means that the script loads asynchronously BUT once it is loaded it executes immediately.</p>
+<p>But in my case this was a script embedded in an HTML page. THEREFORE it meant nothing needed to load &quot;asynchronously&quot;. It was already loaded with the page, since it was embedded in it. Therefore it with this change did get executed immediately -- which is what I wanted.</p>
+<p>So I think it is worthwhile to point out this specific case because it is somewhat counter-intuitive: To get an embedded script executed IMMEDIATELY you must add the ASYNC attribute to its tag.</p>
+<p>Ordinarily one might think that &quot;async&quot; means something happens asynchronously, in indeterminate order, not immediately. But the thing to realize is that &quot;async&quot; causes asynchronous LOADING, but immediate EXECUTION after the loading is complete. And when the script is embedded, no loading needs to be done, and therefore you get immediate execution.</p>
+<p>Summary: Use</p>
+<pre><code>     &lt;script type=&quot;module&quot; async&gt; ... &lt;/script&gt;
+</code></pre>
+<p>to get a module-script embedded to an HTML-page to execute immediately.</p>
+</div>
+<div class="ans"><p class="meta"><b>-1 votes</b> · by AUM SOFTWARE SOLUTIONS · 2022-06-26 · <a href="https://stackoverflow.com/a/72760682">original</a></p><p>Perfect match for your query!</p>
+<p>If none of the solutions worked for you then please refer to the below solution of mine which I have developed from my side.</p>
+<p>I was also looking for the solution but after searching a lot, I summarized my code as below which is working perfectly for me!!</p>
+<p>This is useful when you want functionality such that after previous script has fully loaded then and then only load next script!</p>
+<p>just create a file named jsLoadScripts.js and insert it into the head or at the bottom of the body.</p>
+<pre><code>//From Shree Aum Software Solutions
+//aumsoftwaresolutions@gmail.com
+
+//script incrementor for array
+scriptIncrementor = 0;
+
+//define your script urls here
+let scripts = [
+    &quot;https://ajax.googleapis.com/ajax/libs/jquery/3.5.1/jquery.min.js&quot;,
+    &quot;jsGlobalFunctions.js&quot;,
+    &quot;jsDateParser.js&quot;,
+    &quot;jsErrorLogger.js&quot;,
+    &quot;jsGlobalVariables.js&quot;,
+    &quot;jsAjaxCalls.js&quot;,
+    &quot;jsFieldsValidator.js&quot;,
+    &quot;jsTableClickEvent.js&quot;,
+    &quot;index.js&quot;,
+    &quot;jsOnDocumentReady.js&quot;,
+];
+
+//it starts with the first script and then adds event listener to it. which will load another script on load of it. then this chain goes on and on by adding dynamic event listeners to the next scripts! 
+function initializeScripts() {
+    var script = document.createElement(&quot;script&quot;);
+    script.type = &quot;text/javascript&quot;;
+    script.src = scripts[scriptIncrementor];
+    document.head.appendChild(script);
+    script.addEventListener(&quot;load&quot;, function () {
+        loadNextScript();
+        scriptIncrementor++;
+    });
+}
+
+// this function adds event listener to the scripts passed to it and does not allow next script load until previous one has been loaded!
+function loadNextScript() {
+    if (scriptIncrementor != scripts.length - 1) {
+        var script = document.createElement(&quot;script&quot;);
+        script.type = &quot;text/javascript&quot;;
+        script.src = scripts[scriptIncrementor + 1];
+        document.head.appendChild(script);
+        script.addEventListener(&quot;load&quot;, function () {
+            loadNextScript();
+            scriptIncrementor++;
+        });
+    }
+}
+
+// start fetching your scripts
+window.onload = function () {
+    initializeScripts();
+};
+</code></pre>
+<p>This may cause you some speed related issues so, you can call function <code>initializeScripts()</code> with your custom needs!</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

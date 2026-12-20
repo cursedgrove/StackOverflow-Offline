@@ -1,0 +1,379 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to access the correct `this` inside a callback</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to access the correct `this` inside a callback</h1>
+<p class="meta"><b>1924 votes</b> · asked 2013-11-28 by Felix Kling · <span class="tag">javascript</span><span class="tag">callback</span><span class="tag">this</span> · <a href="https://stackoverflow.com/questions/20279484/how-to-access-the-correct-this-inside-a-callback">original on Stack Overflow</a></p>
+<p>I have a constructor function which registers an event handler:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function MyConstructor(data, transport) {
+    this.data = data;
+    transport.on('data', function () {
+        alert(this.data);
+    });
+}
+
+// Mock transport object
+var transport = {
+    on: function(event, callback) {
+        setTimeout(callback, 1000);
+    }
+};
+
+// called as
+var obj = new MyConstructor('foo', transport);</code></pre>
+</div>
+</div>
+</p>
+<p>However, I'm not able to access the <code>data</code> property of the created object inside the callback. It looks like <code>this</code> does not refer to the object that was created, but to another one.</p>
+<p>I also tried to use an object method instead of an anonymous function:</p>
+<pre><code>function MyConstructor(data, transport) {
+    this.data = data;
+    transport.on('data', this.alert);
+}
+
+MyConstructor.prototype.alert = function() {
+    alert(this.name);
+};
+</code></pre>
+<p>but it exhibits the same problems.</p>
+<p>How can I access the correct object?</p>
+
+<div class="ans acc"><p class="meta"><b>2316 votes</b> · ✔ accepted answer · by Felix Kling · 2013-11-28 · <a href="https://stackoverflow.com/a/20279485">original</a></p><h2>What you should know about <code>this</code></h2>
+<p><code>this</code> (aka &quot;the context&quot;) is a special keyword inside each function and its value only depends on <em>how</em> the function was called, not how/when/where it was defined. It is not affected by lexical scopes like other variables (except for arrow functions, see below). Here are some examples:</p>
+<pre><code>function foo() {
+    console.log(this);
+}
+
+// normal function call
+foo(); // `this` will refer to `window`
+
+// as object method
+var obj = {bar: foo};
+obj.bar(); // `this` will refer to `obj`
+
+// as constructor function
+new foo(); // `this` will refer to an object that inherits from `foo.prototype`
+</code></pre>
+<p>To learn more about <code>this</code>, have a look at the <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/this" rel="noreferrer">MDN documentation</a>.</p>
+<hr />
+<h2>How to refer to the correct <code>this</code></h2>
+<h3>Use <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Functions/Arrow_functions" rel="noreferrer">arrow functions</a></h3>
+<p>ECMAScript 6 introduced <em>arrow functions</em>, which can be thought of as lambda functions. They don't have their own <code>this</code> binding. Instead, <code>this</code> is looked up in scope just like a normal variable. That means you don't have to call <code>.bind</code>. That's not the only special behavior they have, please refer to the MDN documentation for more information.</p>
+<pre><code>function MyConstructor(data, transport) {
+    this.data = data;
+    transport.on('data', () =&gt; alert(this.data));
+}
+</code></pre>
+<h3>Don't use <code>this</code></h3>
+<p>You actually don't want to access <code>this</code> in particular, but <em>the object it refers to</em>. That's why an easy solution is to simply create a new variable that also refers to that object. The variable can have any name, but common ones are <code>self</code> and <code>that</code>.</p>
+<pre><code>function MyConstructor(data, transport) {
+    this.data = data;
+    var self = this;
+    transport.on('data', function() {
+        alert(self.data);
+    });
+}
+</code></pre>
+<p>Since <code>self</code> is a normal variable, it obeys lexical scope rules and is accessible inside the callback. This also has the advantage that you can access the <code>this</code> value of the callback itself.</p>
+<h3>Explicitly set <code>this</code> of the callback - part 1</h3>
+<p>It might look like you have no control over the value of <code>this</code> because its value is set automatically, but that is actually not the case.</p>
+<p>Every function has the method <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/bind" rel="noreferrer"><code>.bind</code> <em><sup>[docs]</sup></em></a>, which returns a new function with <code>this</code> bound to a value. The function has exactly the same behavior as the one you called <code>.bind</code> on, only that <code>this</code> was set by you. No matter how or when that function is called, <code>this</code> will always refer to the passed value.</p>
+<pre><code>function MyConstructor(data, transport) {
+    this.data = data;
+    var boundFunction = (function() { // parenthesis are not necessary
+        alert(this.data);             // but might improve readability
+    }).bind(this); // &lt;- here we are calling `.bind()` 
+    transport.on('data', boundFunction);
+}
+</code></pre>
+<p>In this case, we are binding the callback's <code>this</code> to the value of <code>MyConstructor</code>'s <code>this</code>.</p>
+<p><strong>Note:</strong> When a binding context for jQuery, use <a href="http://api.jquery.com/jQuery.proxy/" rel="noreferrer"><code>jQuery.proxy</code> <em><sup>[docs]</sup></em></a> instead. The reason to do this is so that you don't need to store the reference to the function when unbinding an event callback. jQuery handles that internally.</p>
+<h3>Set <code>this</code> of the callback - part 2</h3>
+<p>Some functions/methods which accept callbacks also accept a value to which the callback's <code>this</code> should refer to. This is basically the same as binding it yourself, but the function/method does it for you. <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/map" rel="noreferrer"><code>Array#map</code> <em><sup>[docs]</sup></em></a> is such a method. Its signature is:</p>
+<pre><code>array.map(callback[, thisArg])
+</code></pre>
+<p>The first argument is the callback and the second argument is the value <code>this</code> should refer to. Here is a contrived example:</p>
+<pre><code>var arr = [1, 2, 3];
+var obj = {multiplier: 42};
+
+var new_arr = arr.map(function(v) {
+    return v * this.multiplier;
+}, obj); // &lt;- here we are passing `obj` as second argument
+</code></pre>
+<p><strong>Note:</strong> Whether or not you can pass a value for <code>this</code> is usually mentioned in the documentation of that function/method. For example, <a href="http://api.jquery.com/jQuery.ajax/" rel="noreferrer">jQuery's <code>$.ajax</code> method <em><sup>[docs]</sup></em></a> describes an option called <code>context</code>:</p>
+<blockquote>
+<p>This object will be made the context of all Ajax-related callbacks.</p>
+</blockquote>
+<hr />
+<h2>Common problem: Using object methods as callbacks/event handlers</h2>
+<p>Another common manifestation of this problem is when an object method is used as callback/event handler. Functions are first-class citizens in JavaScript and the term &quot;method&quot; is just a colloquial term for a function that is a value of an object property. But that function doesn't have a specific link to its &quot;containing&quot; object.</p>
+<p>Consider the following example:</p>
+<pre><code>function Foo() {
+    this.data = 42,
+    document.body.onclick = this.method;
+}
+
+Foo.prototype.method = function() {
+    console.log(this.data);
+};
+</code></pre>
+<p>The function <code>this.method</code> is assigned as click event handler, but if the <code>document.body</code> is clicked, the value logged will be <code>undefined</code>, because inside the event handler, <code>this</code> refers to the <code>document.body</code>, not the instance of <code>Foo</code>.<br />
+As already mentioned at the beginning, what <code>this</code> refers to depends on how the function is <strong>called</strong>, not how it is <strong>defined</strong>.<br />
+If the code was like the following, it might be more obvious that the function doesn't have an implicit reference to the object:</p>
+<pre><code>function method() {
+    console.log(this.data);
+}
+
+
+function Foo() {
+    this.data = 42,
+    document.body.onclick = this.method;
+}
+
+Foo.prototype.method = method;
+</code></pre>
+<p><strong>The solution</strong> is the same as mentioned above: If available, use <code>.bind</code> to explicitly bind <code>this</code> to a specific value</p>
+<pre><code>document.body.onclick = this.method.bind(this);
+</code></pre>
+<p>or explicitly call the function as a &quot;method&quot; of the object, by using an anonymous function as callback / event handler and assign the object (<code>this</code>) to another variable:</p>
+<pre><code>var self = this;
+document.body.onclick = function() {
+    self.method();
+};
+</code></pre>
+<p>or use an arrow function:</p>
+<pre><code>document.body.onclick = () =&gt; this.method();
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>273 votes</b> · by Mohan Dere · 2016-08-13 · <a href="https://stackoverflow.com/a/38931751">original</a></p><p>Here are several ways to access the parent context inside a child context</p>
+<ol>
+<li>You can use the <a href="https://developer.mozilla.org/en/docs/Web/JavaScript/Reference/Global_objects/Function/bind" rel="nofollow noreferrer"><code>bind()</code></a> function.</li>
+<li>Store a reference to context/this inside another variable (see the below example).</li>
+<li>Use ES6 <a href="https://derickbailey.com/2015/09/28/do-es6-arrow-functions-really-solve-this-in-javascript/" rel="nofollow noreferrer">Arrow</a> functions.</li>
+<li>Alter the code, function design, and architecture - for this you should have command over <a href="https://addyosmani.com/resources/essentialjsdesignpatterns/book/" rel="nofollow noreferrer">design patterns</a> in JavaScript.</li>
+</ol>
+<br>
+<ol>
+<li><p>Use the <code>bind()</code> function</p>
+<pre><code>function MyConstructor(data, transport) {
+    this.data = data;
+    transport.on('data', ( function () {
+        alert(this.data);
+    }).bind(this) );
+}
+// Mock transport object
+var transport = {
+    on: function(event, callback) {
+        setTimeout(callback, 1000);
+    }
+};
+// called as
+var obj = new MyConstructor('foo', transport);
+</code></pre>
+<p>If you are using Underscore.js - <a href="http://underscorejs.org/#bind" rel="nofollow noreferrer">http://underscorejs.org/#bind</a></p>
+<pre><code>transport.on('data', _.bind(function () {
+    alert(this.data);
+}, this));
+</code></pre>
+</li>
+<li><p>Store a reference to context/this inside another variable</p>
+<pre><code>function MyConstructor(data, transport) {
+  var self = this;
+  this.data = data;
+  transport.on('data', function() {
+    alert(self.data);
+  });
+}
+</code></pre>
+</li>
+<li><p>Arrow function</p>
+<pre><code>function MyConstructor(data, transport) {
+  this.data = data;
+  transport.on('data', () =&gt; {
+    alert(this.data);
+  });
+}
+</code></pre>
+</li>
+</ol>
+</div>
+<div class="ans"><p class="meta"><b>74 votes</b> · by Guffa · 2014-05-20 · <a href="https://stackoverflow.com/a/23771945">original</a></p><p>It's all in the &quot;magic&quot; syntax of calling a method:</p>
+<pre><code>object.property();
+</code></pre>
+<p>When you get the property from the object and call it in one go, the object will be the context for the method. If you call the same method, but in separate steps, the context is the global scope (window) instead:</p>
+<pre><code>var f = object.property;
+f();
+</code></pre>
+<p>When you get the reference of a method, it's no longer attached to the object. It's just a reference to a plain function. The same happens when you get the reference to use as a callback:</p>
+<pre><code>this.saveNextLevelData(this.setAll);
+</code></pre>
+<p>That's where you would bind the context to the function:</p>
+<pre><code>this.saveNextLevelData(this.setAll.bind(this));
+</code></pre>
+<p>If you are using jQuery you should use the <code>$.proxy</code> method instead, as <code>bind</code> is not supported in all browsers:</p>
+<pre><code>this.saveNextLevelData($.proxy(this.setAll, this));
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>60 votes</b> · by Ashish · 2019-01-30 · <a href="https://stackoverflow.com/a/54439040">original</a></p><p><strong>You</strong> <em><strong>should</strong></em> <strong>know about &quot;this&quot; Keyword.</strong></p>
+<p><strong>As per my view you can implement &quot;this&quot; in three ways</strong>
+<em><strong>(Self|Arrow function|Bind Method)</strong></em></p>
+<p>A function's <code>this</code> keyword behaves a little differently in JavaScript compared to other languages.</p>
+<p>It also has some differences between strict mode and non-strict mode.</p>
+<p>In most cases, the value of this is determined by how a function is called.</p>
+<p>It can't be set by assignment during execution, and it may be different each time the function is called.</p>
+<p>ES5 introduced the bind() method to set the value of a function's <code>this</code> regardless of how it's called,</p>
+<p>And ES2015 introduced arrow functions that don't provide their own <code>this</code> binding (it retains this value of the enclosing lexical context).</p>
+<p><strong>Method1:</strong> Self - Self is being used to maintain a reference to the original this even as the context is changing. It's a technique often used in event handlers (especially in closures).</p>
+<p><strong>Reference</strong>: <em><a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/this" rel="nofollow noreferrer">this</a></em></p>
+<pre><code>function MyConstructor(data, transport) {
+    this.data = data;
+    var self = this;
+    transport.on('data', function () {
+        alert(self.data);
+    });
+}
+</code></pre>
+<p><strong>Method2</strong>: Arrow function - An arrow function expression is a syntactically compact alternative to a regular function expression, although without its own bindings to the this, arguments, super, or new.target keywords.</p>
+<p>Arrow function expressions are ill-suited as methods, and they cannot be used as constructors.</p>
+<p><strong>Reference</strong>: <em><a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Functions/Arrow_functions" rel="nofollow noreferrer">Arrow function expressions</a></em></p>
+<pre><code>  function MyConstructor(data, transport) {
+    this.data = data;
+    transport.on('data',()=&gt; {
+        alert(this.data);
+    });
+}
+</code></pre>
+<p><strong>Method 3</strong>: Bind - The bind() method creates a new function that, when called, has its <code>this</code> keyword set to the provided value with a given sequence of arguments preceding any provided when the new function is called.</p>
+<p><strong>Reference:</strong> <em><a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_objects/Function/bind" rel="nofollow noreferrer">Function.prototype.bind()</a></em></p>
+<pre><code>  function MyConstructor(data, transport) {
+    this.data = data;
+    transport.on('data',(function() {
+        alert(this.data);
+    }).bind(this);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>38 votes</b> · by RobG · 2014-05-31 · <a href="https://stackoverflow.com/a/23975783">original</a></p><h3 id="the-trouble-with-context-3iac">The trouble with &quot;context&quot;</h3>
+<p>The term &quot;context&quot; is sometimes used to refer to the object referenced by <em>this</em>. Its use is inappropriate, because it doesn't fit either semantically or technically with <a href="http://ecma-international.org/ecma-262/5.1/#sec-10.3" rel="nofollow noreferrer">ECMAScript's <em>this</em></a>.</p>
+<p><a href="http://www.oxforddictionaries.com/definition/english/context" rel="nofollow noreferrer">&quot;Context&quot;</a> means the circumstances surrounding something that adds meaning, or some preceding and following information that gives extra meaning. The term &quot;context&quot; is used in ECMAScript to refer to <a href="http://ecma-international.org/ecma-262/5.1/#sec-10.3" rel="nofollow noreferrer"><em>execution context</em></a>, which is all the parameters, scope, and <em>this</em> within the scope of some executing code.</p>
+<p>This is shown in <a href="http://ecma-international.org/ecma-262/5.1/#sec-10.4.2" rel="nofollow noreferrer">ECMA-262 section 10.4.2</a>:</p>
+<blockquote>
+<p>Set the ThisBinding to the same value as the ThisBinding of the
+calling execution context</p>
+</blockquote>
+<p>Which clearly indicates that <em>this</em> is part of an execution context.</p>
+<p>An execution context provides the surrounding information that adds meaning to the code that is being executed. It includes much more information than just the <a href="http://ecma-international.org/ecma-262/5.1/#sec-11.1.1" rel="nofollow noreferrer"><em>thisBinding</em></a>.</p>
+<p>The value of <em>this</em> isn't &quot;context&quot;. It's just one part of an execution context. It's essentially a local variable that can be set by the call to any object and in strict mode, to any value at all.</p>
+</div>
+<div class="ans"><p class="meta"><b>30 votes</b> · by AL-zami · 2017-08-18 · <a href="https://stackoverflow.com/a/45762505">original</a></p><p>First, you need to have a clear understanding of <strong><code>scope</code></strong> and behaviour of the <strong><code>this</code></strong> keyword in the context of <strong><code>scope</code></strong>.</p>
+<p><strong><code>this</code> &amp; <code>scope</code>:</strong></p>
+<hr />
+<p>There are two types of scope in JavaScript. They are:</p>
+<ol>
+<li><p>Global Scope</p>
+</li>
+<li><p>Function Scope</p>
+</li>
+</ol>
+<p>In short, global scope refers to the window object. Variables declared in a global scope are accessible from anywhere.</p>
+<p>On the other hand, function scope resides inside of a function. A variable declared inside a function cannot be accessed from the outside world normally.</p>
+<p>The <strong><code>this</code></strong> keyword in the global scope refers to the window object. <strong><code>this</code></strong> inside a function also refers to the window object. So <strong><code>this</code></strong> will always refer to the window until we find a way to manipulate <strong><code>this</code></strong> to indicate a context of our own choosing.</p>
+<pre class="lang-none prettyprint-override"><code>--------------------------------------------------------------------------------
+-                                                                              -
+-   Global Scope                                                               -
+-   (globally &quot;this&quot; refers to window object)                                  -
+-                                                                              -
+-   function outer_function(callback){                                         -
+-                                                                              -
+-       // Outer function scope                                                -
+-       // Inside the outer function, the &quot;this&quot; keyword                       -
+-       //  refers to window object                                            -
+-       callback() // &quot;this&quot; inside callback also refers to the  window object -
+-   }                                                                          -
+-                                                                              -
+-   function callback_function(){                                              -
+-                                                                              -
+-       // Function to be passed as callback                                   -
+-                                                                              -
+-       // Here &quot;THIS&quot; refers to the window object also                        -
+-   }                                                                          -
+-                                                                              -
+-   outer_function(callback_function)                                          -
+-   // Invoke with callback                                                    -
+-                                                                              -
+--------------------------------------------------------------------------------
+</code></pre>
+<hr />
+<p><strong>Different ways to manipulate <code>this</code> inside callback functions:</strong></p>
+<p>Here I have a constructor function called Person. It has a property called <strong><code>name</code></strong> and four method called <strong><code>sayNameVersion1</code></strong>, <strong><code>sayNameVersion2</code></strong>, <strong><code>sayNameVersion3</code></strong>, and <strong><code>sayNameVersion4</code></strong>. All four of them has one specific task. Accept a callback and invoke it. The callback has a specific task which is to log the name property of an instance of Person constructor function.</p>
+<pre><code>function Person(name){
+
+    this.name = name
+
+    this.sayNameVersion1 = function(callback){
+        callback.bind(this)()
+    }
+    this.sayNameVersion2 = function(callback){
+        callback()
+    }
+
+    this.sayNameVersion3 = function(callback){
+        callback.call(this)
+    }
+
+    this.sayNameVersion4 = function(callback){
+        callback.apply(this)
+    }
+
+}
+
+function niceCallback(){
+
+    // Function to be used as callback
+
+    var parentObject = this
+
+    console.log(parentObject)
+}
+</code></pre>
+<p>Now let's create an instance from person constructor and invoke different versions of <strong><code>sayNameVersionX</code></strong> (X refers to 1,2,3,4) method with <strong><code>niceCallback</code></strong> to see how many ways we can manipulate the <strong><code>this</code></strong> inside callback to refer to the <strong><code>person</code></strong> instance.</p>
+<pre><code>var p1 = new Person('zami') // Create an instance of Person constructor
+</code></pre>
+<p><a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/bind" rel="nofollow noreferrer"><strong>bind:</strong> </a></p>
+<p>What bind do is to create a new function with the <strong><code>this</code></strong> keyword set to the provided value.</p>
+<p><code>sayNameVersion1</code> and <code>sayNameVersion2</code> use bind to manipulate <strong><code>this</code></strong> of the callback function.</p>
+<pre><code>this.sayNameVersion1 = function(callback){
+    callback.bind(this)()
+}
+this.sayNameVersion2 = function(callback){
+    callback()
+}
+</code></pre>
+<p>The first one binds <strong><code>this</code></strong> with a callback inside the method itself. And for the second one, the callback is passed with the object bound to it.</p>
+<pre><code>p1.sayNameVersion1(niceCallback) // pass simply the callback and bind happens inside the sayNameVersion1 method
+
+p1.sayNameVersion2(niceCallback.bind(p1)) // uses bind before passing callback
+</code></pre>
+<hr />
+<p><a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/call" rel="nofollow noreferrer"><strong>call:</strong> </a></p>
+<p>The <strong><code>first argument</code></strong> of the <strong><code>call</code></strong> method is used as <strong><code>this</code></strong> inside the function that is invoked with <strong><code>call</code></strong> attached to it.</p>
+<p><code>sayNameVersion3</code> uses <strong><code>call</code></strong> to manipulate the <strong><code>this</code></strong> to refer to the person object that we created, instead of the window object.</p>
+<pre><code>this.sayNameVersion3 = function(callback){
+    callback.call(this)
+}
+</code></pre>
+<p>And it is called like the following:</p>
+<pre><code>p1.sayNameVersion3(niceCallback)
+</code></pre>
+<hr />
+<p><a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/apply" rel="nofollow noreferrer"><strong>apply:</strong> </a></p>
+<p>Similar to <strong><code>call</code></strong>, the first argument of <strong><code>apply</code></strong> refers to the object that will be indicated by the <strong><code>this</code></strong> keyword.</p>
+<p><code>sayNameVersion4</code> uses <strong><code>apply</code></strong> to manipulate <strong><code>this</code></strong> to refer to a person object</p>
+<pre><code>this.sayNameVersion4 = function(callback){
+    callback.apply(this)
+}
+</code></pre>
+<p>And it is called like the following. Simply the callback is passed,</p>
+<pre><code>p1.sayNameVersion4(niceCallback)
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 16 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

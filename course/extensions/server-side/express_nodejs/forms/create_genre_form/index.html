@@ -1,0 +1,168 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Create Genre form</title><link rel="stylesheet" href="../../../../../../style.css"></head><body data-root="../../../../../../" data-section="course" data-tree="course" data-path="extensions/server-side/express_nodejs/forms/create_genre_form"><main><h1>Create Genre form</h1><p>This sub article shows how we define our page to create <code>Genre</code> objects (this is a good place to start because the <code>Genre</code> has only one field, its <code>name</code>, and no dependencies). Like any other pages, we need to set up routes, controllers, and views.</p>
+<h2 id="import_validation_and_sanitization_methods">Import validation and sanitization methods</h2>
+<p>To use the <em>express-validator</em> in our controllers we have to <em>import</em> the functions we want to use from the <code>'express-validator'</code> module.</p>
+<p>Open <strong>controllers/genreController.js</strong>, and add the following line at the top of the file, before any route handler functions:</p>
+<pre><code class="language-js">import { body, validationResult } from &quot;express-validator&quot;;
+</code></pre>
+<p>This declaration imports the two named exports, <code>body</code> and <code>validationResult</code>, so we can use them directly.</p>
+<h2 id="controllerget_route">Controller—get route</h2>
+<p>Find the exported <code>genreCreateGet()</code> controller method and replace it with the following code.
+This renders the <strong>genre_form.pug</strong> view, passing a title variable.</p>
+<pre><code class="language-js">// Display Genre create form on GET.
+export const genreCreateGet = (req, res, next) =&gt; {
+  res.render(&quot;genre_form&quot;, { title: &quot;Create Genre&quot; });
+};
+</code></pre>
+<h2 id="controllerpost_route">Controller—post route</h2>
+<p>Find the exported <code>genreCreatePost()</code> controller method and replace it with the following code.</p>
+<pre><code class="language-js">// Handle Genre create on POST.
+export const genreCreatePost = [
+  // Validate and sanitize the name field.
+  body(&quot;name&quot;, &quot;Genre name must contain at least 3 characters&quot;)
+    .trim()
+    .isLength({ min: 3 })
+    .escape(),
+
+  // Process request after validation and sanitization.
+  async (req, res, next) =&gt; {
+    // Extract the validation errors from a request.
+    const errors = validationResult(req);
+
+    // Create a genre object with escaped and trimmed data.
+    const genre = new Genre({ name: req.body.name });
+
+    if (!errors.isEmpty()) {
+      // There are errors. Render the form again with sanitized values/error messages.
+      res.render(&quot;genre_form&quot;, {
+        title: &quot;Create Genre&quot;,
+        genre,
+        errors: errors.array(),
+      });
+      return;
+    }
+
+    // Data from form is valid.
+    // Check if Genre with same name already exists.
+    const genreExists = await Genre.findOne({ name: req.body.name })
+      .collation({ locale: &quot;en&quot;, strength: 2 })
+      .exec();
+    if (genreExists) {
+      // Genre exists, redirect to its detail page.
+      res.redirect(genreExists.url);
+      return;
+    }
+
+    // New genre. Save and redirect to its detail page.
+    await genre.save();
+    res.redirect(genre.url);
+  },
+];
+</code></pre>
+<p>The first thing to note is that instead of being a single middleware function (with arguments <code>(req, res, next)</code>) the controller specifies an <em>array</em> of middleware functions.
+The array is passed to the router function and each method is called in order.</p>
+<blockquote>
+<p><strong>Note:</strong>
+This approach is needed, because the validators are middleware functions.</p>
+</blockquote>
+<p>The first method in the array defines a body validator (<code>body()</code>) that validates and sanitizes the field. This uses <code>trim()</code> to remove any trailing/leading whitespace, checks that the <em>name</em> field is not empty, and then uses <code>escape()</code> to remove any dangerous HTML characters.</p>
+<pre><code class="language-js">[
+  // Validate that the name field is not empty.
+  body(&quot;name&quot;, &quot;Genre name must contain at least 3 characters&quot;)
+    .trim()
+    .isLength({ min: 3 })
+    .escape(),
+  // …
+];
+</code></pre>
+<p>After specifying the validators we create a middleware function to extract any validation errors. We use <code>isEmpty()</code> to check whether there are any errors in the validation result. If there are then we render the form again, passing in our sanitized genre object and the array of error messages (<code>errors.array()</code>).</p>
+<pre><code class="language-js">// Process request after validation and sanitization.
+async (req, res, next) =&gt; {
+  // Extract the validation errors from a request.
+  const errors = validationResult(req);
+
+  // Create a genre object with escaped and trimmed data.
+  const genre = new Genre({ name: req.body.name });
+
+  if (!errors.isEmpty()) {
+    // There are errors. Render the form again with sanitized values/error messages.
+    res.render(&quot;genre_form&quot;, {
+      title: &quot;Create Genre&quot;,
+      genre,
+      errors: errors.array(),
+    });
+    return;
+  }
+  // Data from form is valid.
+  // …
+};
+</code></pre>
+<p>If the genre name data is valid then we perform a case-insensitive search to see if a <code>Genre</code> with the same name already exists (as we don't want to create duplicate or near duplicate records that vary only in letter case, such as: &quot;Fantasy&quot;, &quot;fantasy&quot;, &quot;FaNtAsY&quot;, and so on).
+To ignore letter case and accents when searching we chain the <a href="https://mongoosejs.com/docs/api/query.html#Query.prototype.collation()"><code>collation()</code></a> method, specifying the locale of 'en' and strength of 2 (for more information see the MongoDB <a href="https://www.mongodb.com/docs/manual/reference/collation/">Collation</a> topic).</p>
+<p>If a <code>Genre</code> with a matching name already exists we redirect to its detail page.
+If not, we save the new <code>Genre</code> and redirect to its detail page.
+Note that here we <code>await</code> on the result of the database query, following the same pattern as in other route handlers.</p>
+<pre><code class="language-js">// Check if Genre with same name already exists.
+const genreExists = await Genre.findOne({ name: req.body.name })
+  .collation({ locale: &quot;en&quot;, strength: 2 })
+  .exec();
+if (genreExists) {
+  // Genre exists, redirect to its detail page.
+  res.redirect(genreExists.url);
+}
+
+// New genre. Save and redirect to its detail page.
+await genre.save();
+res.redirect(genre.url);
+</code></pre>
+<p>This same pattern is used in all our post controllers: we run validators (with sanitizers), then check for errors and either re-render the form with error information or save the data.</p>
+<h2 id="view">View</h2>
+<p>The same view is rendered in both the <code>GET</code> and <code>POST</code> controllers/routes when we create a new <code>Genre</code> (and later on it is also used when we <em>update</em> a <code>Genre</code>). In the <code>GET</code> case the form is empty, and we just pass a title variable. In the <code>POST</code> case the user has previously entered invalid data—in the <code>genre</code> variable we pass back a sanitized version of the entered data and in the <code>errors</code> variable we pass back an array of error messages.
+The code below shows the controller code for rendering the template in both cases.</p>
+<pre><code class="language-js">// Render the GET route
+res.render(&quot;genre_form&quot;, { title: &quot;Create Genre&quot; });
+
+// Render the POST route
+res.render(&quot;genre_form&quot;, {
+  title: &quot;Create Genre&quot;,
+  genre,
+  errors: errors.array(),
+});
+</code></pre>
+<p>Create <strong>views/genre_form.pug</strong> and paste in the text below.</p>
+<pre><code class="language-pug">extends layout
+
+block content
+
+  h1 #{title}
+
+  form(method='POST')
+    div.form-group
+      label(for='name') Genre:
+      input#name.form-control(type='text', placeholder='Fantasy, Poetry etc.' name='name' required value=(undefined===genre ? '' : genre.name) )
+    button.btn.btn-primary(type='submit') Submit
+
+  if errors
+    ul
+      for error in errors
+        li!= error.msg
+</code></pre>
+<p>Much of this template will be familiar from our previous tutorials. First, we extend the <strong>layout.pug</strong> base template and override the <code>block</code> named '<strong>content</strong>'. We then have a heading with the <code>title</code> we passed in from the controller (via the <code>render()</code> method).</p>
+<p>Next, we have the pug code for our HTML form that uses <code>method=&quot;POST&quot;</code> to send the data to the server, and because the <code>action</code> is an empty string, will send the data to the same URL as the page.</p>
+<p>The form defines a single required field of type &quot;text&quot; called &quot;name&quot;. The default <em>value</em> of the field depends on whether the <code>genre</code> variable is defined. If called from the <code>GET</code> route it will be empty as this is a new form. If called from a <code>POST</code> route it will contain the (invalid) value originally entered by the user.</p>
+<p>The last part of the page is the error code. This prints a list of errors, if the error variable has been defined (in other words, this section will not appear when the template is rendered on the <code>GET</code> route).</p>
+<blockquote>
+<p><strong>Note:</strong>
+This is just one way to render the errors. You can also get the names of the affected fields from the error variable, and use these to control where the error messages are rendered, whether to apply custom CSS, etc.</p>
+</blockquote>
+<h2 id="what_does_it_look_like">What does it look like?</h2>
+<p>Run the application, open your browser to <code>http://localhost:3000/</code>, then select the <em>Create new genre</em> link. If everything is set up correctly, your site should look something like the following screenshot. After you enter a value, it should be saved and you'll be taken to the genre detail page.</p>
+<p><img src="locallibary_express_genre_create_empty.png" alt="Genre Create Page - Express Local Library site" /></p>
+<p>The only error we validate against server-side is that the genre field must have at least three characters. The screenshot below shows what the error list would look like if you supply a genre with only one or two characters (highlighted in yellow).</p>
+<p><img src="locallibary_express_genre_create_error.png" alt="The Create Genre section of the Local library application. The left column has a vertical navigation bar. The right section is the create a new Genre from with a heading that reads 'Create Genre'. There is one input field labeled 'Genre'. There is a submit button at the bottom. There is an error message that reads 'Genre name required' directly below the Submit button. The error message was highlighted by the author of this article. There is no visual indication in the form that the genre is required nor that the error message only appears on error." /></p>
+<blockquote>
+<p><strong>Note:</strong>
+Our validation uses <code>trim()</code> to ensure that whitespace is not accepted as a genre name. We also validate that the field is not empty on the client side by adding the <a href="https://developer.mozilla.org/en-US/docs/Glossary/Boolean/HTML">boolean attribute</a> <code>required</code> to the field definition in the form:</p>
+<pre><code class="language-pug">input#name.form-control(type='text', placeholder='Fantasy, Poetry etc.' name='name' required value=(undefined===genre ? '' : genre.name) )
+</code></pre>
+</blockquote>
+<hr><p class="meta">“Create Genre form” by <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/Express_Nodejs/forms/Create_genre_form/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/Express_Nodejs/forms/Create_genre_form">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../../../nav-course.js"></script><script src="../../../../../../site.js"></script></body></html>

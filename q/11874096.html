@@ -1,0 +1,254 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Parse large JSON file in Nodejs</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Parse large JSON file in Nodejs</h1>
+<p class="meta"><b>150 votes</b> · asked 2012-08-08 by dgh · <span class="tag">javascript</span><span class="tag">json</span><span class="tag">file</span><span class="tag">node.js</span> · <a href="https://stackoverflow.com/questions/11874096/parse-large-json-file-in-nodejs">original on Stack Overflow</a></p>
+<p>I have a file which stores many JavaScript objects in JSON form and I need to read the file, create each of the objects, and do something with them (insert them into a db in my case). The JavaScript objects can be represented a format:</p>
+
+<p><strong>Format A:</strong></p>
+
+<pre><code>[{name: 'thing1'},
+....
+{name: 'thing999999999'}]
+</code></pre>
+
+<p>or <strong>Format B:</strong></p>
+
+<pre><code>{name: 'thing1'}         // &lt;== My choice.
+...
+{name: 'thing999999999'}
+</code></pre>
+
+<p>Note that the <code>...</code> indicates a lot of JSON objects. I am aware I could read the entire file into memory and then use <code>JSON.parse()</code> like this:</p>
+
+<pre><code>fs.readFile(filePath, 'utf-8', function (err, fileContents) {
+  if (err) throw err;
+  console.log(JSON.parse(fileContents));
+});
+</code></pre>
+
+<p>However, the file could be really large, I would prefer to use a stream to accomplish this. The problem I see with a stream is that the file contents could be broken into data chunks at any point, so how can I use <code>JSON.parse()</code> on such objects? </p>
+
+<p>Ideally, each object would be read as a separate data chunk, but I am not sure on <em>how to do that</em>.</p>
+
+<pre><code>var importStream = fs.createReadStream(filePath, {flags: 'r', encoding: 'utf-8'});
+importStream.on('data', function(chunk) {
+
+    var pleaseBeAJSObject = JSON.parse(chunk);           
+    // insert pleaseBeAJSObject in a database
+});
+importStream.on('end', function(item) {
+   console.log("Woot, imported objects into the database!");
+});*/
+</code></pre>
+
+<p>Note, I wish to prevent reading the entire file into memory. Time efficiency does not matter to me. Yes, I could try to read a number of objects at once and insert them all at once, but that's a performance tweak - I need a way that is guaranteed not to cause a memory overload, not matter how many objects are contained in the file. </p>
+
+<p>I can choose to use <code>FormatA</code> or <code>FormatB</code> or maybe something else, just please specify in your answer. Thanks!</p>
+
+<div class="ans acc"><p class="meta"><b>107 votes</b> · ✔ accepted answer · by josh3736 · 2012-08-08 · <a href="https://stackoverflow.com/a/11874688">original</a></p><p>To process a file line-by-line, you simply need to decouple the reading of the file and the code that acts upon that input.  You can accomplish this by buffering your input until you hit a newline.  Assuming we have one JSON object per line (basically, format B):</p>
+
+<pre><code>var stream = fs.createReadStream(filePath, {flags: 'r', encoding: 'utf-8'});
+var buf = '';
+
+stream.on('data', function(d) {
+    buf += d.toString(); // when data is read, stash it in a string buffer
+    pump(); // then process the buffer
+});
+
+function pump() {
+    var pos;
+
+    while ((pos = buf.indexOf('\n')) &gt;= 0) { // keep going while there's a newline somewhere in the buffer
+        if (pos == 0) { // if there's more than one newline in a row, the buffer will now start with a newline
+            buf = buf.slice(1); // discard it
+            continue; // so that the next iteration will start with data
+        }
+        processLine(buf.slice(0,pos)); // hand off the line
+        buf = buf.slice(pos+1); // and slice the processed data off the buffer
+    }
+}
+
+function processLine(line) { // here's where we do something with a line
+
+    if (line[line.length-1] == '\r') line=line.substr(0,line.length-1); // discard CR (0x0D)
+
+    if (line.length &gt; 0) { // ignore empty lines
+        var obj = JSON.parse(line); // parse the JSON
+        console.log(obj); // do something with the data here!
+    }
+}
+</code></pre>
+
+<p>Each time the file stream receives data from the file system, it's stashed in a buffer, and then <code>pump</code> is called.</p>
+
+<p>If there's no newline in the buffer, <code>pump</code> simply returns without doing anything.  More data (and potentially a newline) will be added to the buffer the next time the stream gets data, and then we'll have a complete object.</p>
+
+<p>If there is a newline, <code>pump</code> slices off the buffer from the beginning to the newline and hands it off to <code>process</code>.  It then checks again if there's another newline in the buffer (the <code>while</code> loop).  In this way, we can process all of the lines that were read in the current chunk.</p>
+
+<p>Finally, <code>process</code> is called once per input line.  If present, it strips off the carriage return character (to avoid issues with line endings &ndash; LF vs CRLF), and then calls <code>JSON.parse</code> one the line.  At this point, you can do whatever you need to with your object.</p>
+
+<p>Note that <code>JSON.parse</code> is strict about what it accepts as input; you must quote your identifiers and string values <em>with double quotes</em>.  In other words, <code>{name:'thing1'}</code> will throw an error; you must use <code>{"name":"thing1"}</code>.</p>
+
+<p>Because no more than a chunk of data will ever be in memory at a time, this will be extremely memory efficient.  It will also be extremely fast.  A quick test showed I processed 10,000 rows in under 15ms.</p>
+</div>
+<div class="ans"><p class="meta"><b>48 votes</b> · by user1106925 · 2012-08-08 · <a href="https://stackoverflow.com/a/11874340">original</a></p><p>Just as I was thinking that it would be fun to write a streaming JSON parser, I also thought that maybe I should do a quick search to see if there's one already available.</p>
+
+<p>Turns out there is.</p>
+
+<ul>
+<li><a href="https://github.com/dominictarr/JSONStream" rel="noreferrer">JSONStream</a> <em>"streaming JSON.parse and stringify"</em></li>
+</ul>
+
+<p>Since I just found it, I've obviously not used it, so I can't comment on its quality, but I'll be interested to hear if it works.</p>
+
+<p>It does work consider the following Javascript and <a href="https://underscorejs.org/#isString" rel="noreferrer"><code>_.isString</code></a>:</p>
+
+<pre><code>stream.pipe(JSONStream.parse('*'))
+  .on('data', (d) =&gt; {
+    console.log(typeof d);
+    console.log("isString: " + _.isString(d))
+  });
+</code></pre>
+
+<p>This will log objects as they come in if the stream is an array of objects. Therefore the only thing being buffered is one object at a time.</p>
+</div>
+<div class="ans"><p class="meta"><b>42 votes</b> · by arcseldon · 2014-07-11 · <a href="https://stackoverflow.com/a/24710073">original</a></p><p><strong>As of October 2014</strong>, you can just do something like the following (using JSONStream) - <a href="https://www.npmjs.org/package/JSONStream" rel="noreferrer">https://www.npmjs.org/package/JSONStream</a></p>
+
+<pre><code>var fs = require('fs'),
+    JSONStream = require('JSONStream'),
+
+var getStream() = function () {
+    var jsonData = 'myData.json',
+        stream = fs.createReadStream(jsonData, { encoding: 'utf8' }),
+        parser = JSONStream.parse('*');
+    return stream.pipe(parser);
+}
+
+getStream().pipe(MyTransformToDoWhateverProcessingAsNeeded).on('error', function (err) {
+    // handle any errors
+});
+</code></pre>
+
+<p>To demonstrate with a working example:</p>
+
+<pre><code>npm install JSONStream event-stream
+</code></pre>
+
+<p><strong>data.json:</strong></p>
+
+<pre><code>{
+  "greeting": "hello world"
+}
+</code></pre>
+
+<p><strong>hello.js:</strong></p>
+
+<pre><code>var fs = require('fs'),
+    JSONStream = require('JSONStream'),
+    es = require('event-stream');
+
+var getStream = function () {
+    var jsonData = 'data.json',
+        stream = fs.createReadStream(jsonData, { encoding: 'utf8' }),
+        parser = JSONStream.parse('*');
+    return stream.pipe(parser);
+};
+
+getStream()
+    .pipe(es.mapSync(function (data) {
+        console.log(data);
+    }));
+</code></pre>
+
+<pre><code>$ node hello.js
+// hello world
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>30 votes</b> · by karthick N · 2016-01-27 · <a href="https://stackoverflow.com/a/35043868">original</a></p><p>I had similar requirement, i need to read a large json file in node js and process data in chunks and call a api and save in mongodb.
+inputFile.json is like:</p>
+
+<pre><code>{
+ "customers":[
+       { /*customer data*/},
+       { /*customer data*/},
+       { /*customer data*/}....
+      ]
+}
+</code></pre>
+
+<p>Now i used JsonStream and EventStream to achieve this synchronously.</p>
+
+<pre><code>var JSONStream = require("JSONStream");
+var es = require("event-stream");
+
+fileStream = fs.createReadStream(filePath, { encoding: "utf8" });
+fileStream.pipe(JSONStream.parse("customers.*")).pipe(
+  es.through(function(data) {
+    console.log("printing one customer object read from file ::");
+    console.log(data);
+    this.pause();
+    processOneCustomer(data, this);
+    return data;
+  }),
+  function end() {
+    console.log("stream reading ended");
+    this.emit("end");
+  }
+);
+
+function processOneCustomer(data, es) {
+  DataModel.save(function(err, dataModel) {
+    es.resume();
+  });
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>28 votes</b> · by Evan Siroky · 2016-04-13 · <a href="https://stackoverflow.com/a/36591002">original</a></p><p>I realize that you want to avoid reading the whole JSON file into memory if possible, however if you have the memory available it may not be a bad idea performance-wise.  Using node.js's require() on a json file loads the data into memory really fast.  </p>
+
+<p>I ran two tests to see what the performance looked like on printing out an attribute from each feature from a 81MB geojson file.  </p>
+
+<p>In the 1st test, I read the entire geojson file into memory using <code>var data = require('./geo.json')</code>.  That took 3330 milliseconds and then printing out an attribute from each feature took 804 milliseconds for a grand total of 4134 milliseconds.  However, it appeared that node.js was using 411MB of memory.</p>
+
+<p>In the second test, I used @arcseldon's answer with JSONStream + event-stream.  I modified the JSONPath query to select only what I needed.  This time the memory never went higher than 82MB, however, the whole thing now took 70 seconds to complete!  </p>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by Phil Booth · 2018-04-02 · <a href="https://stackoverflow.com/a/49615684">original</a></p><p>I wrote a module that can do this, called <a href="https://gitlab.com/philbooth/bfj" rel="noreferrer">BFJ</a>. Specifically, the method <code>bfj.match</code> can be used to break up a large stream into discrete chunks of JSON:</p>
+
+<pre><code>const bfj = require('bfj');
+const fs = require('fs');
+
+const stream = fs.createReadStream(filePath);
+
+bfj.match(stream, (key, value, depth) =&gt; depth === 0, { ndjson: true })
+  .on('data', object =&gt; {
+    // do whatever you need to do with object
+  })
+  .on('dataError', error =&gt; {
+    // a syntax error was found in the JSON
+  })
+  .on('error', error =&gt; {
+    // some kind of operational error occurred
+  })
+  .on('end', error =&gt; {
+    // finished processing the stream
+  });
+</code></pre>
+
+<p>Here, <code>bfj.match</code> returns a readable, object-mode stream that will receive the parsed data items, and is passed 3 arguments:</p>
+
+<ol>
+<li><p>A readable stream containing the input JSON.</p></li>
+<li><p>A predicate that indicates which items from the parsed JSON will be pushed to the result stream.</p></li>
+<li><p>An options object indicating that the input is newline-delimited JSON (this is to process format B from the question, it's not required for format A).</p></li>
+</ol>
+
+<p>Upon being called, <code>bfj.match</code> will parse JSON from the input stream depth-first, calling the predicate with each value to determine whether or not to push that item to the result stream. The predicate is passed three arguments:</p>
+
+<ol>
+<li><p>The property key or array index (this will be <code>undefined</code> for top-level items).</p></li>
+<li><p>The value itself.</p></li>
+<li><p>The depth of the item in the JSON structure (zero for top-level items).</p></li>
+</ol>
+
+<p>Of course a more complex predicate can also be used as necessary according to requirements. You can also pass a string or a regular expression instead of a predicate function, if you want to perform simple matches against property keys.</p>
+</div>
+<p class="meta">Showing 6 of 14 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

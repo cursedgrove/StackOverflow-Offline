@@ -1,0 +1,307 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ReactJS: Modeling Bi-Directional Infinite Scrolling</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>ReactJS: Modeling Bi-Directional Infinite Scrolling</h1>
+<p class="meta"><b>119 votes</b> · asked 2014-01-01 by noah · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">infinite-scroll</span><span class="tag">reactjs</span> · <a href="https://stackoverflow.com/questions/20870448/reactjs-modeling-bi-directional-infinite-scrolling">original on Stack Overflow</a></p>
+<p>Our application uses infinite scrolling to navigate large lists of heterogenous items. There are a few wrinkles:</p>
+
+<ul>
+<li>It's common for our users to have a list of 10,000 items and need to scroll through 3k+.</li>
+<li>These are rich items, so we can only have a few hundred in the DOM before browser performance becomes unacceptable.</li>
+<li>The items are of varying heights.</li>
+<li>The items may contain images and we allow the user to jump to a specific date. This is tricky because the user can jump to a point in the list where we need to load images above the viewport, which would push the content down when they load. Failing to handle that means that the user may jump to a date, but then be shifted to an earlier date.</li>
+</ul>
+
+<p>Known, incomplete solutions:</p>
+
+<ul>
+<li><p>(<a href="https://github.com/guillaumervls/react-infinite-scroll" rel="noreferrer">react-infinite-scroll</a>) - This is just a simple "load more when we hit the bottom" component. It does not cull any of the DOM, so it will die on thousands of items.</p></li>
+<li><p>(<a href="http://blog.vjeux.com/2013/javascript/scroll-position-with-react.html" rel="noreferrer">Scroll Position with React</a>) - Shows how to store and restore the scroll position when inserting at the top <strong><em>or</em></strong> inserting at the bottom, but not both together.</p></li>
+</ul>
+
+<p>I'm not looking for the code for a complete solution (although that would be great.) Instead, I'm looking for the "React way" to model this situation. Is scroll position state or not? What state should I be tracking to retain my position in the list?  What state do I need to keep so that I trigger a new render when I scroll near the bottom or top of what is rendered?</p>
+
+<div class="ans acc"><p class="meta"><b>118 votes</b> · ✔ accepted answer · by Vjeux · 2014-01-01 · <a href="https://stackoverflow.com/a/20872497">original</a></p><p>This is a mix of an infinite table and an infinite scroll scenario. The best abstraction I found for this is the following:</p>
+
+<p><strong>Overview</strong></p>
+
+<p>Make a <code>&lt;List&gt;</code> component that takes an array of <strong>all</strong> children. Since we do not render them, it's really cheap to just allocate them and discard them. If 10k allocations is too big, you can instead pass a function that takes a range and return the elements.</p>
+
+<pre><code>&lt;List&gt;
+  {thousandelements.map(function() { return &lt;Element /&gt; })}
+&lt;/List&gt;
+</code></pre>
+
+<p>Your <code>List</code> component is keeping track of what the scroll position is and only renders the children that are in view. It adds a large empty div at the beginning to fake the previous items that are not rendered.</p>
+
+<p>Now, the interesting part is that once an <code>Element</code> component is rendered, you measure its height and store it in your <code>List</code>. This lets you compute the height of the spacer and know how many elements should be displayed in view.</p>
+
+<p><strong>Image</strong></p>
+
+<p>You are saying that when the image are loading they make everything "jump" down. The solution for this is to set the image dimensions in your img tag: <code>&lt;img src="..." width="100" height="58" /&gt;</code>. This way the browser doesn't have to wait to download it before knowing what size it is going to be displayed. This requires some infrastructure but it's really worth it.</p>
+
+<p>If you can't know the size in advance, then add <code>onload</code> listeners to your image and when it is loaded then measure its displayed dimension and update the stored row height and compensate the scroll position.</p>
+
+<p><strong>Jumping at a random element</strong></p>
+
+<p>If you need to jump at a random element in the list that's going to require some trickery with scroll position because you don't know the size of the elements in between. What I suggest you to do is to average the element heights you already have computed and jump to the scroll position of last known height + (number of elements * average).</p>
+
+<p>Since this is not exact it's going to cause issues when you reach back to the last known good position. When a conflict happens, simply change the scroll position to fix it. This is going to move the scroll bar a bit but shouldn't affect him/her too much.</p>
+
+<p><strong>React Specifics</strong></p>
+
+<p>You want to provide a <a href="http://facebook.github.io/react/docs/reconciliation.html#keys" rel="noreferrer">key</a> to all the rendered elements so that they are maintained across renders. There are two strategies: (1) have only n keys (0, 1, 2, ... n) where n is the maximum number of elements you can display and use their position modulo n. (2) have a different key per element. If all the elements share a similar structure it's good to use (1) to reuse their DOM nodes. If they don't then use (2).</p>
+
+<p>I would only have two pieces of React state: the index of the first element and the number of elements being displayed. The current scroll position and the height of all the elements would be directly attached to <code>this</code>. When using <code>setState</code> you are actually doing a rerender which should only happen when the range changes.</p>
+
+<p>Here is an <a href="http://jsfiddle.net/vjeux/KbWJ2/9/" rel="noreferrer">example</a> of infinite list using some of the techniques I describe in this answer. It's going to be some work but React is definitively a good way to implement an infinite list :)</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Gregor · 2015-08-13 · <a href="https://stackoverflow.com/a/31989518">original</a></p><p>have a look at <a href="http://adazzle.github.io/react-data-grid/index.html#" rel="nofollow">http://adazzle.github.io/react-data-grid/index.html#</a>
+This looks like a powerful and performant datagrid with Excel-like features and lazy loading/optimized rendering (for millions of rows) with rich editing features (MIT licenced).
+Not yet tried in our project but will do so pretty soon.</p>
+
+<p>A great resource to search for things like these is also <a href="http://react.rocks/" rel="nofollow">http://react.rocks/</a>
+In this case, a tag search is helpful:
+<a href="http://react.rocks/tag/InfiniteScroll" rel="nofollow">http://react.rocks/tag/InfiniteScroll</a></p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by tnrich · 2015-08-22 · <a href="https://stackoverflow.com/a/32154224">original</a></p><p>I was facing a similar challenge for modeling single-direction infinite scrolling with heterogeneous item heights and so made an npm package out of my solution:</p>
+
+<p><a href="https://www.npmjs.com/package/react-variable-height-infinite-scroller" rel="nofollow">https://www.npmjs.com/package/react-variable-height-infinite-scroller</a></p>
+
+<p>and a demo: <a href="http://tnrich.github.io/react-variable-height-infinite-scroller/" rel="nofollow">http://tnrich.github.io/react-variable-height-infinite-scroller/</a></p>
+
+<p>You can check out the source code for the logic, but I basically followed the recipe @Vjeux outlined in the above answer. I haven't yet tackled jumping to a particular item, but I'm hoping to implement that soon.</p>
+
+<p>Here's the nitty-gritty of what the code currently looks like:</p>
+
+<pre><code>var React = require('react');
+var areNonNegativeIntegers = require('validate.io-nonnegative-integer-array');
+
+var InfiniteScoller = React.createClass({
+  propTypes: {
+    averageElementHeight: React.PropTypes.number.isRequired,
+    containerHeight: React.PropTypes.number.isRequired,
+    preloadRowStart: React.PropTypes.number.isRequired,
+    renderRow: React.PropTypes.func.isRequired,
+    rowData: React.PropTypes.array.isRequired,
+  },
+
+  onEditorScroll: function(event) {
+    var infiniteContainer = event.currentTarget;
+    var visibleRowsContainer = React.findDOMNode(this.refs.visibleRowsContainer);
+    var currentAverageElementHeight = (visibleRowsContainer.getBoundingClientRect().height / this.state.visibleRows.length);
+    this.oldRowStart = this.rowStart;
+    var newRowStart;
+    var distanceFromTopOfVisibleRows = infiniteContainer.getBoundingClientRect().top - visibleRowsContainer.getBoundingClientRect().top;
+    var distanceFromBottomOfVisibleRows = visibleRowsContainer.getBoundingClientRect().bottom - infiniteContainer.getBoundingClientRect().bottom;
+    var rowsToAdd;
+    if (distanceFromTopOfVisibleRows &lt; 0) {
+      if (this.rowStart &gt; 0) {
+        rowsToAdd = Math.ceil(-1 * distanceFromTopOfVisibleRows / currentAverageElementHeight);
+        newRowStart = this.rowStart - rowsToAdd;
+
+        if (newRowStart &lt; 0) {
+          newRowStart = 0;
+        } 
+
+        this.prepareVisibleRows(newRowStart, this.state.visibleRows.length);
+      }
+    } else if (distanceFromBottomOfVisibleRows &lt; 0) {
+      //scrolling down, so add a row below
+      var rowsToGiveOnBottom = this.props.rowData.length - 1 - this.rowEnd;
+      if (rowsToGiveOnBottom &gt; 0) {
+        rowsToAdd = Math.ceil(-1 * distanceFromBottomOfVisibleRows / currentAverageElementHeight);
+        newRowStart = this.rowStart + rowsToAdd;
+
+        if (newRowStart + this.state.visibleRows.length &gt;= this.props.rowData.length) {
+          //the new row start is too high, so we instead just append the max rowsToGiveOnBottom to our current preloadRowStart
+          newRowStart = this.rowStart + rowsToGiveOnBottom;
+        }
+        this.prepareVisibleRows(newRowStart, this.state.visibleRows.length);
+      }
+    } else {
+      //we haven't scrolled enough, so do nothing
+    }
+    this.updateTriggeredByScroll = true;
+    //set the averageElementHeight to the currentAverageElementHeight
+    // setAverageRowHeight(currentAverageElementHeight);
+  },
+
+  componentWillReceiveProps: function(nextProps) {
+    var rowStart = this.rowStart;
+    var newNumberOfRowsToDisplay = this.state.visibleRows.length;
+    this.props.rowData = nextProps.rowData;
+    this.prepareVisibleRows(rowStart, newNumberOfRowsToDisplay);
+  },
+
+  componentWillUpdate: function() {
+    var visibleRowsContainer = React.findDOMNode(this.refs.visibleRowsContainer);
+    this.soonToBeRemovedRowElementHeights = 0;
+    this.numberOfRowsAddedToTop = 0;
+    if (this.updateTriggeredByScroll === true) {
+      this.updateTriggeredByScroll = false;
+      var rowStartDifference = this.oldRowStart - this.rowStart;
+      if (rowStartDifference &lt; 0) {
+        // scrolling down
+        for (var i = 0; i &lt; -rowStartDifference; i++) {
+          var soonToBeRemovedRowElement = visibleRowsContainer.children[i];
+          if (soonToBeRemovedRowElement) {
+            var height = soonToBeRemovedRowElement.getBoundingClientRect().height;
+            this.soonToBeRemovedRowElementHeights += this.props.averageElementHeight - height;
+            // this.soonToBeRemovedRowElementHeights.push(soonToBeRemovedRowElement.getBoundingClientRect().height);
+          }
+        }
+      } else if (rowStartDifference &gt; 0) {
+        this.numberOfRowsAddedToTop = rowStartDifference;
+      }
+    }
+  },
+
+  componentDidUpdate: function() {
+    //strategy: as we scroll, we're losing or gaining rows from the top and replacing them with rows of the "averageRowHeight"
+    //thus we need to adjust the scrollTop positioning of the infinite container so that the UI doesn't jump as we 
+    //make the replacements
+    var infiniteContainer = React.findDOMNode(this.refs.infiniteContainer);
+    var visibleRowsContainer = React.findDOMNode(this.refs.visibleRowsContainer);
+    var self = this;
+    if (this.soonToBeRemovedRowElementHeights) {
+      infiniteContainer.scrollTop = infiniteContainer.scrollTop + this.soonToBeRemovedRowElementHeights;
+    }
+    if (this.numberOfRowsAddedToTop) {
+      //we're adding rows to the top, so we're going from 100's to random heights, so we'll calculate the differenece
+      //and adjust the infiniteContainer.scrollTop by it
+      var adjustmentScroll = 0;
+
+      for (var i = 0; i &lt; this.numberOfRowsAddedToTop; i++) {
+        var justAddedElement = visibleRowsContainer.children[i];
+        if (justAddedElement) {
+          adjustmentScroll += this.props.averageElementHeight - justAddedElement.getBoundingClientRect().height;
+          var height = justAddedElement.getBoundingClientRect().height;
+        }
+      }
+      infiniteContainer.scrollTop = infiniteContainer.scrollTop - adjustmentScroll;
+    }
+
+    var visibleRowsContainer = React.findDOMNode(this.refs.visibleRowsContainer);
+    if (!visibleRowsContainer.childNodes[0]) {
+      if (this.props.rowData.length) {
+        //we've probably made it here because a bunch of rows have been removed all at once
+        //and the visible rows isn't mapping to the row data, so we need to shift the visible rows
+        var numberOfRowsToDisplay = this.numberOfRowsToDisplay || 4;
+        var newRowStart = this.props.rowData.length - numberOfRowsToDisplay;
+        if (!areNonNegativeIntegers([newRowStart])) {
+          newRowStart = 0;
+        }
+        this.prepareVisibleRows(newRowStart , numberOfRowsToDisplay);
+        return; //return early because we need to recompute the visible rows
+      } else {
+        throw new Error('no visible rows!!');
+      }
+    }
+    var adjustInfiniteContainerByThisAmount;
+
+    //check if the visible rows fill up the viewport
+    //tnrtodo: maybe put logic in here to reshrink the number of rows to display... maybe...
+    if (visibleRowsContainer.getBoundingClientRect().height / 2 &lt;= this.props.containerHeight) {
+      //visible rows don't yet fill up the viewport, so we need to add rows
+      if (this.rowStart + this.state.visibleRows.length &lt; this.props.rowData.length) {
+        //load another row to the bottom
+        this.prepareVisibleRows(this.rowStart, this.state.visibleRows.length + 1);
+      } else {
+        //there aren't more rows that we can load at the bottom so we load more at the top
+        if (this.rowStart - 1 &gt; 0) {
+          this.prepareVisibleRows(this.rowStart - 1, this.state.visibleRows.length + 1); //don't want to just shift view
+        } else if (this.state.visibleRows.length &lt; this.props.rowData.length) {
+          this.prepareVisibleRows(0, this.state.visibleRows.length + 1);
+        }
+      }
+    } else if (visibleRowsContainer.getBoundingClientRect().top &gt; infiniteContainer.getBoundingClientRect().top) {
+      //scroll to align the tops of the boxes
+      adjustInfiniteContainerByThisAmount = visibleRowsContainer.getBoundingClientRect().top - infiniteContainer.getBoundingClientRect().top;
+      //   this.adjustmentScroll = true;
+      infiniteContainer.scrollTop = infiniteContainer.scrollTop + adjustInfiniteContainerByThisAmount;
+    } else if (visibleRowsContainer.getBoundingClientRect().bottom &lt; infiniteContainer.getBoundingClientRect().bottom) {
+      //scroll to align the bottoms of the boxes
+      adjustInfiniteContainerByThisAmount = visibleRowsContainer.getBoundingClientRect().bottom - infiniteContainer.getBoundingClientRect().bottom;
+      //   this.adjustmentScroll = true;
+      infiniteContainer.scrollTop = infiniteContainer.scrollTop + adjustInfiniteContainerByThisAmount;
+    }
+  },
+
+  componentWillMount: function(argument) {
+    //this is the only place where we use preloadRowStart
+    var newRowStart = 0;
+    if (this.props.preloadRowStart &lt; this.props.rowData.length) {
+      newRowStart = this.props.preloadRowStart;
+    }
+    this.prepareVisibleRows(newRowStart, 4);
+  },
+
+  componentDidMount: function(argument) {
+    //call componentDidUpdate so that the scroll position will be adjusted properly
+    //(we may load a random row in the middle of the sequence and not have the infinte container scrolled properly initially, so we scroll to the show the rowContainer)
+    this.componentDidUpdate();
+  },
+
+  prepareVisibleRows: function(rowStart, newNumberOfRowsToDisplay) { //note, rowEnd is optional
+    //setting this property here, but we should try not to use it if possible, it is better to use
+    //this.state.visibleRowData.length
+    this.numberOfRowsToDisplay = newNumberOfRowsToDisplay;
+    var rowData = this.props.rowData;
+    if (rowStart + newNumberOfRowsToDisplay &gt; this.props.rowData.length) {
+      this.rowEnd = rowData.length - 1;
+    } else {
+      this.rowEnd = rowStart + newNumberOfRowsToDisplay - 1;
+    }
+    // var visibleRows = this.state.visibleRowsDataData.slice(rowStart, this.rowEnd + 1);
+    // rowData.slice(rowStart, this.rowEnd + 1);
+    // setPreloadRowStart(rowStart);
+    this.rowStart = rowStart;
+    if (!areNonNegativeIntegers([this.rowStart, this.rowEnd])) {
+      var e = new Error('Error: row start or end invalid!');
+      console.warn('e.trace', e.trace);
+      throw e;
+    }
+    var newVisibleRows = rowData.slice(this.rowStart, this.rowEnd + 1);
+    this.setState({
+      visibleRows: newVisibleRows
+    });
+  },
+  getVisibleRowsContainerDomNode: function() {
+    return this.refs.visibleRowsContainer.getDOMNode();
+  },
+
+
+  render: function() {
+    var self = this;
+    var rowItems = this.state.visibleRows.map(function(row) {
+      return self.props.renderRow(row);
+    });
+
+    var rowHeight = this.currentAverageElementHeight ? this.currentAverageElementHeight : this.props.averageElementHeight;
+    this.topSpacerHeight = this.rowStart * rowHeight;
+    this.bottomSpacerHeight = (this.props.rowData.length - 1 - this.rowEnd) * rowHeight;
+
+    var infiniteContainerStyle = {
+      height: this.props.containerHeight,
+      overflowY: "scroll",
+    };
+    return (
+      &lt;div
+        ref="infiniteContainer"
+        className="infiniteContainer"
+        style={infiniteContainerStyle}
+        onScroll={this.onEditorScroll}
+        &gt;
+          &lt;div ref="topSpacer" className="topSpacer" style={{height: this.topSpacerHeight}}/&gt;
+          &lt;div ref="visibleRowsContainer" className="visibleRowsContainer"&gt;
+            {rowItems}
+          &lt;/div&gt;
+          &lt;div ref="bottomSpacer" className="bottomSpacer" style={{height: this.bottomSpacerHeight}}/&gt;
+      &lt;/div&gt;
+    );
+  }
+});
+
+module.exports = InfiniteScoller;
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

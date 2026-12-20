@@ -1,0 +1,359 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Storage Access API</title><link rel="stylesheet" href="../../../style.css"></head><body data-root="../../../" data-section="reference" data-tree="browser" data-path="storage_access_api"><main><h1>Storage Access API</h1><p class="meta"><b>Needs a secure page:</b> works on <code>https://</code> sites and on <code>localhost</code>.</p>
+<p>The Storage Access API provides a way for cross-site content loaded in a third-party context (i.e., embedded in an <a href="../../html/reference/elements/iframe/index.html"><code>&lt;iframe&gt;</code></a>) to gain access to <a href="https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/Third-party_cookies">third-party cookies</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/State_Partitioning#state_partitioning">unpartitioned state</a> that it would typically only have access to in a first-party context (i.e., when loaded directly in a browser tab).</p>
+<p>The Storage Access API is relevant to user agents that, by default, block access to third-party cookies and unpartitioned state to improve privacy (for example, to prevent tracking). There are legitimate uses for third-party cookies and unpartitioned state that we still want to enable, even with these default restrictions in place. Examples include single sign-on (SSO) with federated identity providers (IdPs), or persisting user details such as location data or viewing preferences across different sites.</p>
+<p>The API provides methods that allow embedded resources to check whether they currently have access to third-party cookies and, if not, to request access from the user agent.</p>
+<h2 id="concepts_and_usage">Concepts and usage</h2>
+<p>Browsers implement several storage access features and policies restricting access to third-party cookies and unpartitioned state. These range from giving embedded resources under each top-level origin a unique cookie storage space (<a href="#unpartitioned_versus_partitioned_cookies">partitioned cookies</a>) to outright blocking of cookie access when resources are loaded in a third-party context.</p>
+<p>The semantics around third-party cookie and unpartitioned state blocking features and policies differ from browser to browser, but the core functionality is similar. Cross-site resources embedded in a third-party context are not given access to the same state that they would have access to when loaded in a first-party context. This is done with good intent — browser vendors want to take steps to better protect their user's privacy and security. Examples include leaving them less open to having their activity tracked across different sites, and less vulnerable to exploits such as cross-site request forgery (<a href="https://developer.mozilla.org/en-US/docs/Glossary/CSRF">CSRF</a>).</p>
+<p>However, there are legitimate uses for embedded cross-site content accessing third-party cookies and unpartitioned state, which the above features and policies are known to break. Let's say you've got a series of different sites that provide access to different products — <code>heads-example.com</code>, <code>shoulders-example.com</code>, <code>knees-example.com</code>, and <code>toes-example.com</code>.</p>
+<p>Alternatively, you might separate your content or services into different country domains for localization purposes — <code>example.com</code>, <code>example.ua</code>, <code>example.br</code>, etc. — or in some other way.</p>
+<p>You might have accompanying utility sites with components embedded in all the other sites, for example, to provide SSO (<code>sso-example.com</code>) or general personalization services (<code>services-example.com</code>). These utility sites will want to share their state with the sites they are embedded in via cookies. They cannot share first-party cookies because they are on different domains, and third-party cookies will no longer work in browsers that block them.</p>
+<p>In such situations, site owners often encourage users to add their site as an exception or to disable third-party cookie-blocking policies entirely. Users who wish to continue interacting with their content must significantly relax their blocking policy for resources loaded from all embedded origins and possibly across all websites.</p>
+<p>The Storage Access API is intended to solve this problem; embedded cross-site content can request unrestricted access to third-party cookies and unpartitioned state on a frame-by-frame basis via the <a href="../document/requeststorageaccess/index.html"><code>Document.requestStorageAccess()</code></a> method.
+It can also check whether it already has access via the <a href="../document/hasstorageaccess/index.html"><code>Document.hasStorageAccess()</code></a> method.</p>
+<blockquote>
+<p><strong>Note:</strong>
+The <a href="#storage_access_headers">storage access headers</a> are an HTTP extension to the API that enables a more efficient storage API workflow, and can also be used to activate a previously granted storage access permission for passive resources, such as images.</p>
+</blockquote>
+<h3 id="unpartitioned_versus_partitioned_cookies">Unpartitioned versus partitioned cookies</h3>
+<p>The Storage Access API is only needed to provide access to <em>unpartitioned</em> third-party cookies!
+Unpartitioned cookies are those where all cookies set on the same site are stored in the same cookie jar — the traditional way since the early web.
+Because there is a risk of exposing data intended for one site to other sites, browsers commonly block sending unpartitioned third-party cookies in requests, and don't allow access to them in embedded contexts.</p>
+<p>This is in contrast to <em>partitioned</em> cookies, where embedded resources under each top-level site are given a unique cookie storage space, isolated from those of other sites.
+Since there is no privacy risk, because it is not possible to track users across sites via partitioned cookies, browsers send partitioned cookies in requests and make them available to embedded resources.
+Note however that, because the cookies aren't shared between sites, they are also not automatically synchronized across sites.
+Browsers have various mechanisms to partition third-party cookie access, for example <a href="https://blog.mozilla.org/en/mozilla/firefox-rolls-out-total-cookie-protection-by-default-to-all-users-worldwide/">Firefox Total Cookie Protection</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/Third-party_cookies/Partitioned_cookies">Cookies Having Independent Partitioned State (CHIPS)</a>.</p>
+<p>When we talk about third-party cookies in the context of the Storage Access API, we implicitly mean <em>unpartitioned</em> third-party cookies.</p>
+<h3 id="how_it_works">How it works</h3>
+<p>Third-party content embedded in an <a href="../../html/reference/elements/iframe/index.html"><code>&lt;iframe&gt;</code></a> that needs to access cookie or other unpartitioned state can request access using the Storage Access API as follows:</p>
+<ol>
+<li>
+<p><a href="../document/hasstorageaccess/index.html"><code>Document.hasStorageAccess()</code></a> can be called to check if the embedded content already has access to unpartitioned cookies.</p>
+</li>
+<li>
+<p>If not, <a href="../document/requeststorageaccess/index.html"><code>Document.requestStorageAccess()</code></a> can be called with <a href="https://developer.mozilla.org/en-US/docs/Glossary/transient_activation">transient activation</a> to request the <code>storage-access</code> permission.</p>
+<p>Depending on the browser, the user will be asked whether to grant permission to the requesting embed in slightly different ways.</p>
+<ul>
+<li>Safari shows prompts for all embedded content that has not previously received storage access.</li>
+<li>Firefox only prompts users after an origin has requested storage access on more than a threshold number of sites.</li>
+<li>Chrome shows prompts for all embedded content that has not previously received storage access.
+It will however automatically grant access and skip prompts if the embedded content and embedding site are part of the same <a href="https://privacysandbox.google.com/cookies/related-website-sets-integration">related website set</a>.</li>
+</ul>
+</li>
+<li>
+<p>Permission is granted or denied based on whether the content meets all the security requirements — see <a href="#security_considerations">Security considerations</a> for general requirements, and <a href="#browser-specific_variations">Browser-specific variations</a> for some browser-specific security requirements.
+The <a href="../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a>-based nature of <code>requestStorageAccess()</code> allows you to run code to handle success and failure cases.</p>
+<p>Once permission is granted, a permission key is stored in the browser with the structure <code>&lt;top-level site, embedded site&gt;</code>.
+For example, if the embedding site is <code>embedder.com</code>, and the embed is <code>locator.example.com</code>, the key would be <code>&lt;embedder.com, example.com&gt;</code>.</p>
+<p>This means that permission is granted for unpartitioned cookie access to any page on the <code>example.com</code> site or any of its subdomains embedded in any page on the <code>embedder.com</code> site.
+For example, <code>docs.example.com</code>, <code>profile.example.com</code>, can now call <code>requestStorageAccess()</code> and the promise would fulfill automatically.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Older spec versions used the more specific permission key structure <code>&lt;top-level site, embedded origin&gt;</code>, which meant that same-site, cross-origin embeds didn't match the permission key and had to go through the whole process separately.</p>
+</blockquote>
+</li>
+<li>
+<p>Permission must be explicitly activated for each <em>context</em>.</p>
+<p>When an embed is granted permission, that permission is also activated for the current context.
+However, other contexts, such as new browser tabs or content in other <a href="../../html/reference/elements/iframe/index.html"><code>&lt;iframe&gt;</code></a> elements in the page, have their third-party cookie access blocked by default.
+That means that even if permission is granted, the page will need to load and call <code>requestStorageAccess()</code> to activate the permission.
+If permission has already been granted then a call to <code>requestStorageAccess()</code> will not require transient activation and the promise will fulfill automatically.</p>
+<p>The only exception to the &quot;blocked by default&quot; behavior is if an embed performs a same-origin navigation to reload itself after being granted permission or activating a permission.
+In such cases, the storage access is carried over from the previous navigation.
+This allows the embedded resource to reload itself and gain access to its cookies.</p>
+<blockquote>
+<p><strong>Note:</strong>
+In older spec versions, the access was <em>per-page</em> (Safari is the only browser still using this model). When one embed received third-party cookie access via <code>requestStorageAccess()</code>, all other same-site embeds would automatically receive access.
+This was not desirable behavior from a security standpoint — for example, if <code>shop.example.com</code> embedded <code>locator.users.com</code> to allow users to use their location info while shopping, and <code>locator.users.com</code> called <code>requestStorageAccess()</code>, <code>shop.example.com</code> and any other sites it embeds would be able to access its cookies, but also access cookies from <code>private.users.com</code>, which is not intended to be embedded. <a href="https://github.com/privacycg/storage-access/issues/113">Read more about the motivations</a> behind this change.</p>
+</blockquote>
+</li>
+<li>
+<p>After an embed has activated the storage-access permission it should reload itself.
+The browser will re-request the resource with third-party cookies included, and make them available to the embedded resource once it has loaded. The embed's cross-origin requests follow the <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy">same-origin policy</a>, therefore third-party cookies are sent only with requests to the embedded resource's exact origin. Other origins within the same site wishing to access third-party cookies will need to activate the storage-access permission separately.</p>
+</li>
+</ol>
+<h3 id="storage_access_headers">Storage access headers</h3>
+<p>The API requires that a resource must call <code>requestStorageAccess()</code> for each new context to opt-in to activating the storage-access permission, which must already have been granted.
+This in turn means that the embedded resource must first be requested without cookies and loaded so it can call the method.</p>
+<p>The storage access headers enable a workflow where the server can request that the permission is activated for the context, avoiding an unnecessary additional load of the embedded resource if permission has already been granted.
+The resource must still be loaded in order to request permission the first time.</p>
+<p>There are two headers:</p>
+<ul>
+<li>The browser adds the <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Storage-Access"><code>Sec-Fetch-Storage-Access</code></a> header to requests to indicate the storage access state of the current fetch context, such as whether permission has been activated, granted, or not granted.</li>
+<li>Depending on the storage access state of the request, the server can respond with an <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Activate-Storage-Access"><code>Activate-Storage-Access</code></a> header to request that the browser activate the permission for the context and retry the request with cookies (avoiding it having to load the resource so it can call <code>requestStorageAccess()</code> to achieve the same thing), or activate the permission and load the returned resource.</li>
+</ul>
+<p>The storage access headers can also be used to activate permission for passive resources, such as images, provided the context has already been granted permission.
+This might be used, for example, to serve different images for different users, demographics, or locales.</p>
+<p>The workflows are shown in the <a href="#storage_access_header_sequences">Storage access header sequences</a> section.</p>
+<h3 id="requestresponse_flow">Request/response flow</h3>
+<h4 id="javascript_sequences">JavaScript sequences</h4>
+<p>Consider the example of a library loaded in an <a href="../../html/reference/elements/iframe/index.html"><code>&lt;iframe&gt;</code></a> that needs to be shared across a number of sites and relies on credentials stored in unpartitioned cookies.</p>
+<p>First let's look at the case where permission has not been granted:</p>
+<ol>
+<li>
+<p>The browser requests the resource without including third-party cookies.</p>
+</li>
+<li>
+<p>The server responds with a &quot;fallback&quot; version of content that does not rely on credentials, and that when loaded doesn't have access to its cookies.</p>
+<ul>
+<li>Once loaded, the resource calls <code>requestStorageAccess()</code> with transient activation to request and activate the <code>storage-access</code> permission.</li>
+<li>If permission is granted, the resource will then reload itself.</li>
+</ul>
+</li>
+<li>
+<p>The browser requests the resource again, this time including third-party cookies.</p>
+</li>
+<li>
+<p>The server response includes a &quot;credentialed&quot; version of the resource.</p>
+</li>
+</ol>
+<p>The browser loads the resource, which has access to its own cookies because it has an activated <code>storage-access</code> permission.</p>
+<p><img src="storage_api_no_permission.png" alt="Storage API workflow - without storage-access permission" /></p>
+<!--
+[![](https://mermaid.ink/img/pako:eNqFks1u2zAQhF-F4MkBnEB_lmU1MWC4ufZQo5dGOdDkWiYikSq5StoafveuRCgIHBjVRdrBfrOrIU9cWgW85B5-9WAkfNWidqL9UhlGTyccaqk7YZBtGw0GP-s7cK_ggh56btfrIJbsKX4u2ffB2yNz4G3vJNzv3XpmLJPWvmjwN4ENyC3BwYXgZIR9Z40foaeDaJq9kC-EGqSe54B-swjMEs0m9LHdg2KS2j2NHcfv0DpRw0ZK8H52w940HgdTdML4gWJCon4VqK1haCeMdeBa7T2p14b98FRQagb9h-7BO6zhoLFCeabRQ3Ngs8lZG9n0CvxFEJ9DTK-EuB25kvW0gFYPcZJejTK7jPJ_CYY3C5u_aVUDjpGx3Wbz4S9DaFAZPuc1LcFLdD3MeUsdYij5aZhQcTxCCxUv6VPBQfQNVrwyZ8LoFv20tp1IZ_v6yEs6ak9V3ymB0628UB-VpjN9Fx0YBW5re4O8jFfx6MzLE__NyyRb3aWLokjyPIuyfDHnf6iHxOVimWdFvMyTNCnOc_533CS6W-ZRGhfZooiKKFnFy_M_V38SSw?type=png)](https://mermaid.live/edit#pako:eNqFks1u2zAQhF-F4MkBnEB_lmU1MWC4ufZQo5dGOdDkWiYikSq5StoafveuRCgIHBjVRdrBfrOrIU9cWgW85B5-9WAkfNWidqL9UhlGTyccaqk7YZBtGw0GP-s7cK_ggh56btfrIJbsKX4u2ffB2yNz4G3vJNzv3XpmLJPWvmjwN4ENyC3BwYXgZIR9Z40foaeDaJq9kC-EGqSe54B-swjMEs0m9LHdg2KS2j2NHcfv0DpRw0ZK8H52w940HgdTdML4gWJCon4VqK1haCeMdeBa7T2p14b98FRQagb9h-7BO6zhoLFCeabRQ3Ngs8lZG9n0CvxFEJ9DTK-EuB25kvW0gFYPcZJejTK7jPJ_CYY3C5u_aVUDjpGx3Wbz4S9DaFAZPuc1LcFLdD3MeUsdYij5aZhQcTxCCxUv6VPBQfQNVrwyZ8LoFv20tp1IZ_v6yEs6ak9V3ymB0628UB-VpjN9Fx0YBW5re4O8jFfx6MzLE__NyyRb3aWLokjyPIuyfDHnf6iHxOVimWdFvMyTNCnOc_533CS6W-ZRGhfZooiKKFnFy_M_V38SSw)
+
+sequenceDiagram;
+    participant Client
+    participant Server
+    Client->>Server: [1]: Request resource<br>(no cookies)
+    Server-- >>Client: [2]: Response<br>[fallback content]
+    Note over Client: Embed calls requestStorageAccess() with<br>transient activation to request permission
+    Note over Client: User grants permission<br>Embed reloads itself (request includes cookies)
+    Client->>Server: [3]: Request resource<br>Cookie: userid=123
+    Server-- >>Client: [4]: Response<br>[content]
+    Note over Client: Client loads widget with SAA permission active
+-->
+<p>Now consider the case where permission has been granted but not activated.
+This would happen if you were to open the same URL in a new browser tab, or attempt to embed the same resource from another page in the same site.</p>
+<p>The workflow is almost exactly the same because the resource still needs to be loaded the first time without cookies, and it then needs to call <code>requestStorageAccess()</code> to activate the permission for the context.
+In this case, however, it doesn't need transient activation and can execute on load.</p>
+<p><img src="storage_api_permission.png" alt="Storage API workflow - activate storage-access permission" /></p>
+<!--
+[![](https://mermaid.ink/img/pako:eNqFkk1P4zAQhv-K5VORSpWvJqmBSlWX6x7oDcLBtaepRWJn_cHuUvW_M40BrYpYfLE9nued8WsfqDASKKMOfgXQAn4o3lreXzWa4Bi49UqogWtP1p0C7T_HN2CfwcZ4zLlcLmOQkYf0kZG7k7bzxIIzwQq43trlRBsijHlS4C4iG5FLhKMKwtkIu8FoN0IPO951Wy6eENUecx4j-tN4IAZp8o7e9luQRGC6w7Jj-Y03lrewEgKcm1wQbwgXXj1zZAewvXJOGf1_QQud4dIR5R10OzJ5kyZKiy5IcGdX-mxH_oUd65FjJDiwSt6kWf6lKcW5Kd95EWcSO_-tZAseJ78nm9Xqn5tHN6DRdEpbbIIybwNMaY8Z_LSlh1OFhvo99NBQhksJOx4639BGHxHD_3BvTP9OWhPaPWX4aA53YZBo9dv_OoveSoWv8xG0oCXYtQnaU5YW81GZsgP9Q1lWLGb5vK6zsiySosSzv6ecxayaV2VRp1WZ5Vl9nNKXsZNkVpVJntbFvE7qJFuk1fEVT-z9Kg?type=png)](https://mermaid.live/edit#pako:eNqFkk1P4zAQhv-K5VORSpWvJqmBSlWX6x7oDcLBtaepRWJn_cHuUvW_M40BrYpYfLE9nued8WsfqDASKKMOfgXQAn4o3lreXzWa4Bi49UqogWtP1p0C7T_HN2CfwcZ4zLlcLmOQkYf0kZG7k7bzxIIzwQq43trlRBsijHlS4C4iG5FLhKMKwtkIu8FoN0IPO951Wy6eENUecx4j-tN4IAZp8o7e9luQRGC6w7Jj-Y03lrewEgKcm1wQbwgXXj1zZAewvXJOGf1_QQud4dIR5R10OzJ5kyZKiy5IcGdX-mxH_oUd65FjJDiwSt6kWf6lKcW5Kd95EWcSO_-tZAseJ78nm9Xqn5tHN6DRdEpbbIIybwNMaY8Z_LSlh1OFhvo99NBQhksJOx4639BGHxHD_3BvTP9OWhPaPWX4aA53YZBo9dv_OoveSoWv8xG0oCXYtQnaU5YW81GZsgP9Q1lWLGb5vK6zsiySosSzv6ecxayaV2VRp1WZ5Vl9nNKXsZNkVpVJntbFvE7qJFuk1fEVT-z9Kg)
+
+sequenceDiagram;
+    participant Client
+    participant Server
+    Client->>Server: [1]: Request resource<br>(no cookies)
+    Server-- >>Client: [2]: Response<br>[fallback content]
+    Note over Client: Embed calls requestStorageAccess() to activate permission
+    Note over Client: Embed reloads itself (request includes cookies)
+    Client->>Server: [3]: Request resource<br>Cookie: userid=123
+    Server-- >>Client: [4]: Response<br>[content]
+    Note over Client: Client loads widget with SAA permission active
+-->
+<h4 id="storage_access_header_sequences">Storage access header sequences</h4>
+<p>The storage access headers enable an improved workflow that allows the server to request that the browser activate a permission that has been granted and retry the request with cookies included.
+This avoids the requirement to load the resource to call <code>requestStorageAccess()</code> when the user has already granted permission.</p>
+<blockquote>
+<p><strong>Note:</strong>
+These headers do not provide a mechanism to grant the storage access permission in the first place.
+Permission must always be requested by the embedded resource calling <code>requestStorageAccess()</code> with transient activation.</p>
+</blockquote>
+<p>The <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Storage-Access"><code>Sec-Fetch-Storage-Access</code></a> header is added to requests to indicate the storage access state of the current fetch context, such as whether permission has been activated, granted, or not granted.
+Depending on the storage access state of the request, the server can respond with an <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Activate-Storage-Access"><code>Activate-Storage-Access</code></a> header to request that the browser activate the permission for the context and retry the request with cookies.</p>
+<p>First let's look at the case of attempting to load an embedded resource for a new context that already has permission granted:</p>
+<ol>
+<li>The browser sends a request with <code>Sec-Fetch-Storage-Access: inactive</code> to indicate that the permission is granted but inactive for the context.
+<ul>
+<li>The request will also include the <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Origin"><code>Origin</code></a> header to help the server decide if it wants to activate the permission.</li>
+</ul>
+</li>
+<li>The server can then respond with <code>Activate-Storage-Access: retry</code> to indicate that the browser should activate the permission, and retry the request with cookies.
+<ul>
+<li>The response should also include the <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Vary"><code>Vary: Sec-Fetch-Storage-Access</code></a> header, as it depends on the value of <code>Sec-Fetch-Storage-Access</code>.</li>
+<li>Note that the response doesn't include content.</li>
+</ul>
+</li>
+<li>If the browser retries the request, it adds <code>Sec-Fetch-Storage-Access: active</code> to the request along with the cookies.</li>
+<li>The server then responds with <code>Activate-Storage-Access: load</code>, which tells the browser to load the new version of the library with access to third-party cookies.</li>
+</ol>
+<p><img src="storage_headers_activate_permission.png" alt="Storage access header workflow - activate storage-access permission and retry" /></p>
+<!--
+[![](https://mermaid.ink/img/pako:eNqFkkFP4zAQhf-KNSdWaqq2SWhr2EpVYY_LoRIHCAdjD6m1jd21J0Cp-t-ZJGW1oqJEimw_zXxv_OQdaG8QJET8W6PTeGVVGVR1UTjB30YFstpulCOxWFt0dKwvMTxj6PSuJpnNOlGK--GD5Aqd_ELSq2RJPqgSk7nWGKMU1ilN9hkvH8PsJtjSOikufbuZNdqZ80J7_8di_NE5dOCELTovthixxbzBKMIjh4AUtg3qVoXt16N08N-eUHjmiw94twp1wEcRD22qbRMbDJWN0XrXeChnWkMel1cONJI4e7G0-nSJ45jSkzGdDmnRsqWoIwZrfg5H6ZdRZaeiWntlvk-qqbjX3hETH76JrSFG8WJNiSTaHJbz-X-ZHS5WOOhBybODpFBjDyquUM0Rdo1DAbTCCguQvDX4pOo1FVC4PbfxE7zzvvroDL4uVyCf1Dryqd4YvujhSX9Sr43le_0TAzqDYeFrRyBHk0lLBrmDV5BpOujnwywfTPkfT_PzHmxB5ml_mo6z8ZCFLM8G6b4Hb-0og_5knO_fAfjRIqA?type=png)](https://mermaid.live/edit#pako:eNqFkkFP4zAQhf-KNSdWaqq2SWhr2EpVYY_LoRIHCAdjD6m1jd21J0Cp-t-ZJGW1oqJEimw_zXxv_OQdaG8QJET8W6PTeGVVGVR1UTjB30YFstpulCOxWFt0dKwvMTxj6PSuJpnNOlGK--GD5Aqd_ELSq2RJPqgSk7nWGKMU1ilN9hkvH8PsJtjSOikufbuZNdqZ80J7_8di_NE5dOCELTovthixxbzBKMIjh4AUtg3qVoXt16N08N-eUHjmiw94twp1wEcRD22qbRMbDJWN0XrXeChnWkMel1cONJI4e7G0-nSJ45jSkzGdDmnRsqWoIwZrfg5H6ZdRZaeiWntlvk-qqbjX3hETH76JrSFG8WJNiSTaHJbz-X-ZHS5WOOhBybODpFBjDyquUM0Rdo1DAbTCCguQvDX4pOo1FVC4PbfxE7zzvvroDL4uVyCf1Dryqd4YvujhSX9Sr43le_0TAzqDYeFrRyBHk0lLBrmDV5BpOujnwywfTPkfT_PzHmxB5ml_mo6z8ZCFLM8G6b4Hb-0og_5knO_fAfjRIqA)
+
+sequenceDiagram;
+    participant Client
+    participant Server
+    Client->>Server: [1]: Sec-Fetch-Storage-Access: inactive<br>Origin: <origin><br>(no cookies)
+    Server-- >>Client: [2]: Activate-Storage-Access: retry<br>Vary: Sec-Fetch-Storage-Access
+    Note over Client: Client activates storage-access permission<br>and retries request (with cookies)
+    Client->>Server: [3]: Sec-Fetch-Storage-Access: active<br>Origin: <origin><br>Cookie: userid=123
+    Server-- >>Client: [4]: Activate-Storage-Access: load<br>Vary: Sec-Fetch-Storage-Access<br>[content]
+    Note over Client: Client loads widget with SAA permission active
+-->
+<p>The last state to consider is when loading an embedded resource for which permission has not been granted:</p>
+<blockquote>
+<p><strong>Note:</strong>
+Because we can't use the headers to grant permission, we need to load the resource without cookies so that it can request the permission.
+This is the same sequence as if the headers were not applied.</p>
+</blockquote>
+<ol>
+<li>
+<p>The browser sends a request with <code>Sec-Fetch-Storage-Access: none</code> to indicate that the permission has not been granted.</p>
+</li>
+<li>
+<p>The server then responds with the resource, which when loaded requests permission for secure access with transient activation.
+The <code>Activate-Storage-Access</code> header isn't included in the response, but the server should add <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Vary"><code>Vary: Sec-Fetch-Storage-Access</code></a>.</p>
+<p>After the user has granted (and thereby activated) the permission, the embed reloads itself.</p>
+</li>
+<li>
+<p>The browser adds <code>Sec-Fetch-Storage-Access: active</code> to the request to indicate the context has an activated <code>storage-access</code> permission, and includes the third-party cookies.</p>
+</li>
+<li>
+<p>The server responds with <code>Activate-Storage-Access: load</code>, which tells the browser to load the new version of the library with access to third-party cookies.</p>
+</li>
+</ol>
+<p><img src="storage_headers_no_permission.png" alt="Storage access header workflow - without storage-access permission" /></p>
+<!--
+[![](https://mermaid.ink/img/pako:eNqNk01v2zAMhv-KoFMKxEH8EcfWugBB1h23Q7AdVvegyIwj1JYySW7XBfnvpaxkKBpkmy82X5APyVfygQpdA2XUws8elIBPkjeGdx8qRfDZc-OkkHuuHFm1EpS71NdgnsAEPeREi0UQGbmPHxhmiOgzOLGL1k4b3kC0FAKsZURpBbcbs_hqZCMVI7d6-Fh4baQ0EVo_SrA3gR6gEeJDH8QniP_Ozcv1Jh51v-Vtu-HiEYHKYeVDAH7RDohGJjkD77oN1ERguiXGW2LdCRdooxvyLN3OQ53hyvoqwoWTT9xJrYjT5zKyB9NJa1GdXOv2zWKAditn36R7eJjDQKt5bYl0FtotGZ3RUom2r8G-8-fS_fSv7g9zX_V_NbAZ6XFIWX-Mk_TqKWTYZhlMgIsufgXP-49j-tfphDcJpjzLugE3HAdZL5dvDDwtVik6pg3OTpkzPYxphxnch_TgO1TU7aCDijL8rGHL-9ZVtFJHLMOb_UPr7lxpdN_sKMNrZDHq9zUuevpT3ql3tcS9_ogGVA1mpXvlKEuSZCBTdqC_MMzKSToriiTPs2mWz8b0hbIYxflsnmdFPM-TNCmOY_p7mGQ6mefTNC6yWVmWSZklx1dtqUSP?type=png)](https://mermaid.live/edit#pako:eNqNk01v2zAMhv-KoFMKxEH8EcfWugBB1h23Q7AdVvegyIwj1JYySW7XBfnvpaxkKBpkmy82X5APyVfygQpdA2XUws8elIBPkjeGdx8qRfDZc-OkkHuuHFm1EpS71NdgnsAEPeREi0UQGbmPHxhmiOgzOLGL1k4b3kC0FAKsZURpBbcbs_hqZCMVI7d6-Fh4baQ0EVo_SrA3gR6gEeJDH8QniP_Ozcv1Jh51v-Vtu-HiEYHKYeVDAH7RDohGJjkD77oN1ERguiXGW2LdCRdooxvyLN3OQ53hyvoqwoWTT9xJrYjT5zKyB9NJa1GdXOv2zWKAditn36R7eJjDQKt5bYl0FtotGZ3RUom2r8G-8-fS_fSv7g9zX_V_NbAZ6XFIWX-Mk_TqKWTYZhlMgIsufgXP-49j-tfphDcJpjzLugE3HAdZL5dvDDwtVik6pg3OTpkzPYxphxnch_TgO1TU7aCDijL8rGHL-9ZVtFJHLMOb_UPr7lxpdN_sKMNrZDHq9zUuevpT3ql3tcS9_ogGVA1mpXvlKEuSZCBTdqC_MMzKSToriiTPs2mWz8b0hbIYxflsnmdFPM-TNCmOY_p7mGQ6mefTNC6yWVmWSZklx1dtqUSP)
+
+sequenceDiagram;
+    participant Client
+    participant Server
+    Client->>Server: [1]: Sec-Fetch-Storage-Access: none<br>Origin: <origin><br>(no cookies)
+    Server-- >>Client: [2]: Vary: Sec-Fetch-Storage-Access<br>[fallback content]
+    Note over Client: Embed calls requestStorageAccess() with<br>transient activation to request permission.
+    Note over Client: User grants permission<br>Embed reloads itself (request includes cookies)
+    Client->>Server: [3]: Sec-Fetch-Storage-Access: active<br>Origin: <origin><br>Cookie: userid=123
+    Server-- >>Client: [4]: Activate-Storage-Access: load<br>Vary: Sec-Fetch-Storage-Access<br>[content]
+    Note over Client: Client loads widget with SAA permission active
+-->
+<h2 id="security_considerations">Security considerations</h2>
+<p>Several different security measures could cause a <a href="../document/requeststorageaccess/index.html"><code>Document.requestStorageAccess()</code></a> call to fail.
+Check the below list if you are having trouble getting a request to work:</p>
+<ol>
+<li>
+<p>The permission request must be associated with a user gesture (<a href="https://developer.mozilla.org/en-US/docs/Glossary/transient_activation">transient activation</a>) such as a tap or click.
+This prevents embedded content on the page from spamming the browser or user with excessive access requests.
+Note that this isn't required if:</p>
+<ul>
+<li>Permission to use the API has already been granted to another context with the same <code>&lt;top-level site, embedded site&gt;</code> key.</li>
+<li>The caller is a top-level document or same-site to the top-level document.
+In such cases, <code>requestStorageAccess()</code> probably doesn't need to be called at all.</li>
+</ul>
+</li>
+<li>
+<p>The document and top-level document must not have a <code>null</code> origin.</p>
+</li>
+<li>
+<p>Origins that have never been interacted with as a first party do not have a notion of first-party storage. From the user's perspective, they only have a third-party relationship with that origin. Access requests are automatically denied if the browser detects that the user hasn't interacted with the embedded content in a first-party context recently (in Firefox, &quot;recently&quot; means within 30 days).</p>
+</li>
+<li>
+<p>The document's window must be a <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts">secure context</a>.</p>
+</li>
+<li>
+<p>Sandboxed <a href="../../html/reference/elements/iframe/index.html"><code>&lt;iframe&gt;</code></a>s cannot be granted storage access by default for security reasons.
+To handle this, the API provides the <a href="../../html/reference/elements/iframe/index.html#allow-storage-access-by-user-activation"><code>allow-storage-access-by-user-activation</code></a> <a href="../../html/reference/elements/iframe/index.html#sandbox">sandbox token</a>.
+The <code>&lt;iframe&gt;</code> needs to include this to enable storage access requests, along with <code>allow-scripts</code> and <code>allow-same-origin</code> to allow it to execute a script to call the API and execute it in an origin that can have cookies/state:</p>
+<pre><code class="language-html">&lt;iframe
+  sandbox=&quot;allow-storage-access-by-user-activation
+                allow-scripts
+                allow-same-origin&quot;&gt;
+  …
+&lt;/iframe&gt;
+</code></pre>
+</li>
+<li>
+<p>Usage of this feature may be blocked by a <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy/storage-access"><code>storage-access</code></a> <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy">Permissions Policy</a> set on your server.</p>
+</li>
+</ol>
+<blockquote>
+<p><strong>Note:</strong>
+The document may also be required to pass additional browser-specific checks. Examples: allowlists, blocklists, on-device classification, user settings, anti-<a href="https://developer.mozilla.org/en-US/docs/Web/Security/Attacks/Clickjacking">clickjacking</a> heuristics, or prompting the user for explicit permission.</p>
+</blockquote>
+<h2 id="browser-specific_variations">Browser-specific variations</h2>
+<p>Although the API surface is the same, websites using the Storage Access API should expect differences in the level and extent of third-party cookie access they receive between different browsers, due to differences in their storage access policies.</p>
+<h3 id="chrome">Chrome</h3>
+<ul>
+<li>Cookies must have <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#samesitesamesite-value"><code>SameSite=None</code></a> explicitly set on them, because the default value for Chrome is <code>SameSite=Lax</code> (<code>SameSite=None</code> is the default in Firefox and Safari).</li>
+<li>Cookies must have the <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#secure"><code>Secure</code></a> attribute set on them.</li>
+<li>The storage access grants are phased out after 30 days of browser usage passed without user interaction. Interaction with the embedded content extends this limit by another 30 days. This doesn't occur when <a href="../document/requeststorageaccessfor/index.html"><code>Document.requestStorageAccessFor()</code></a> is called because the user is already on the page.</li>
+</ul>
+<h3 id="firefox">Firefox</h3>
+<ul>
+<li>If the embedded origin <code>tracker.example</code> has already obtained third-party cookie access on the top-level origin <code>foo.example</code>, and the user visits a page from <code>foo.example</code> embedding a page from <code>tracker.example</code> again in less than 30 days, the embedded origin will have third-party cookie access immediately when loading.</li>
+<li>The storage access grants are phased out after 30 calendar days have passed.</li>
+</ul>
+<p>Documentation for Firefox's new storage access policy for blocking tracking cookies includes <a href="https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/Storage_Access_Policy#storage_access_grants">a detailed description</a> of the scope of storage access grants.</p>
+<h3 id="safari">Safari</h3>
+<ul>
+<li>The storage access grants are phased out after 30 days of browser usage passed without user interaction. Successful use of the Storage Access API resets this counter.</li>
+<li>After an embed has activated the storage-access permission and its content has been re-requested, third-party cookies are sent with requests to the embedded resource's <em>site</em> rather than origin. Safari still uses an older design that does not follow the same-origin policy.</li>
+</ul>
+<h2 id="examples">Examples</h2>
+<ul>
+<li>See <a href="using/index.html">Using the Storage Access API</a> for an implementation guide with code examples.</li>
+</ul>
+<h2 id="api_methods">API methods</h2>
+<ul>
+<li><a href="../document/hasstorageaccess/index.html"><code>Document.hasStorageAccess()</code></a>
+<ul>
+<li class="def">Returns a <a href="../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a> that resolves with a boolean value indicating whether the document has access to third-party cookies.</li>
+</ul>
+</li>
+<li><a href="../document/hasunpartitionedcookieaccess/index.html"><code>Document.hasUnpartitionedCookieAccess()</code></a>
+<ul>
+<li class="def">New name for <a href="../document/hasstorageaccess/index.html"><code>Document.hasStorageAccess()</code></a>.</li>
+</ul>
+</li>
+<li><a href="../document/requeststorageaccess/index.html"><code>Document.requestStorageAccess()</code></a>
+<ul>
+<li class="def">Allows content loaded in a third-party context (i.e., embedded in an <a href="../../html/reference/elements/iframe/index.html"><code>&lt;iframe&gt;</code></a>) to request access to third-party cookies and unpartitioned state; returns a <a href="../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a> that resolves if the access was granted, and rejects if access was denied.</li>
+</ul>
+</li>
+<li><a href="../document/requeststorageaccessfor/index.html"><code>Document.requestStorageAccessFor()</code></a> <em>(outdated)</em>
+<ul>
+<li class="def">A non-standard deprecated extension to the Storage Access API that allows top-level sites to request third-party cookie access on behalf of embedded content originating from another site in the same <a href="https://privacysandbox.google.com/cookies/related-website-sets-integration">related website set</a>. Returns a <a href="../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a> that resolves if the access was granted, and rejects if access was denied.</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p><strong>Note:</strong>
+User interaction propagates to the promise returned by these methods, allowing the callers to take actions requiring user interaction without requiring a second click. For example, a caller could open a pop-up window from the resolved promise without triggering Firefox's pop-up blocker.</p>
+</blockquote>
+<h3 id="additions_to_other_apis">Additions to other APIs</h3>
+<ul>
+<li><a href="../permissions/query/index.html"><code>Permissions.query()</code></a>, the <code>&quot;storage-access&quot;</code> feature name
+<ul>
+<li class="def">In supporting browsers, this can query whether third-party cookie access has been granted in general, that is, to another same-site embed. If so, you can call <code>requestStorageAccess()</code> without user interaction, and the promise will resolve automatically.</li>
+</ul>
+</li>
+<li><code>Permissions.query()</code>, the <code>&quot;top-level-storage-access&quot;</code> feature name <em>(experimental)</em>
+<ul>
+<li class="def">A separate feature name used to query whether permission to access third-party cookies has already been granted via <code>requestStorageAccessFor()</code>. If so, you don't need to call <code>requestStorageAccessFor()</code> again.</li>
+</ul>
+</li>
+</ul>
+<h3 id="additions_to_http">Additions to HTTP</h3>
+<h4 id="permissions-policy">Permissions-Policy</h4>
+<ul>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy/storage-access"><code>Permissions-Policy: storage-access</code></a>
+<ul>
+<li class="def">The <code>storage-access</code> <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy"><code>Permissions-Policy</code></a> directive controls whether a document loaded in a third-party context (i.e., embedded in an <a href="../../html/reference/elements/iframe/index.html"><code>&lt;iframe&gt;</code></a>) is allowed to use the storage access API to request access to unpartitioned cookies.</li>
+</ul>
+</li>
+</ul>
+<h4 id="storage_access_headers_2">Storage access headers</h4>
+<ul>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Storage-Access"><code>Sec-Fetch-Storage-Access</code></a>
+<ul>
+<li class="def">Indicates the &quot;storage access status&quot; for the current request context, which will be one of <code>none</code>, <code>inactive</code>, or <code>active</code>.</li>
+</ul>
+</li>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Activate-Storage-Access"><code>Activate-Storage-Access</code></a>
+<ul>
+<li class="def">Used in response to <code>Sec-Fetch-Storage-Access</code> to indicate that the browser can activate an existing permission for secure access and retry the request with cookies, or load a resource with cookie access if it already has an activated permission.</li>
+</ul>
+</li>
+</ul>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://privacycg.github.io/storage-access/#dom-document-hasstorageaccess">privacycg.github.io/storage-access/#dom-document-hasstorageaccess</a></li><li><a href="https://privacycg.github.io/saa-non-cookie-storage/#dom-document-hasunpartitionedcookieaccess">privacycg.github.io/saa-non-cookie-storage/#dom-document-hasunpartitionedcookieaccess</a></li><li><a href="https://privacycg.github.io/storage-access/#dom-document-requeststorageaccess">privacycg.github.io/storage-access/#dom-document-requeststorageaccess</a></li><li><a href="https://privacycg.github.io/storage-access/#permissions-integration">privacycg.github.io/storage-access/#permissions-integration</a></li><li><a href="https://privacycg.github.io/storage-access-headers/#activate-storage-access-header">privacycg.github.io/storage-access-headers/#activate-storage-access-header</a></li><li><a href="https://privacycg.github.io/storage-access-headers/#sec-fetch-storage-access-header">privacycg.github.io/storage-access-headers/#sec-fetch-storage-access-header</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>hasStorageAccess</code></th><td class="yes">✔ Since 119</td><td class="yes">✔ Since 85</td><td class="yes">✔ Since 65</td><td class="yes">✔ Since 11.1</td><td class="yes">✔ Since 120</td><td class="yes">✔ Since 11.3</td></tr><tr><th><code>hasUnpartitionedCookieAccess</code></th><td class="yes">✔ Since 125</td><td class="yes">✔ Since 125</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 125</td><td class="no">✘ No</td></tr><tr><th><code>requestStorageAccess</code></th><td class="yes">✔ Since 119</td><td class="yes">✔ Since 85</td><td class="yes">✔ Since 65</td><td class="yes">✔ Since 11.1</td><td class="yes">✔ Since 120</td><td class="yes">✔ Since 11.3</td></tr><tr><th>Third-party cookies sent only with requests to the calling embed's exact origin, not the whole site.</th><td class="yes">✔ Since 141</td><td class="yes">✔ Since 141</td><td class="yes">✔ Since 140</td><td class="no">✘ No</td><td class="yes">✔ Since 141</td><td class="no">✘ No</td></tr><tr><th><code>types</code> parameter</th><td class="yes">✔ Since 125</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 125</td><td class="no">✘ No</td></tr><tr><th><code>requestStorageAccessFor</code></th><td class="yes">✔ Since 119</td><td class="yes">✔ Since 119</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 119</td><td class="no">✘ No</td></tr><tr><th><code>storage-access</code> permission</th><td class="yes">✔ Since 119</td><td class="yes">✔ Since 85</td><td class="yes">✔ Since 117</td><td class="yes">✔ Since 26.2</td><td class="yes">✔ Since 120</td><td class="yes">✔ Since 26.2</td></tr><tr><th><code>Activate-Storage-Access</code></th><td class="yes">✔ Since 133</td><td class="yes">✔ Since 133</td><td class="yes">✔ Since 147</td><td class="no">✘ No</td><td class="yes">✔ Since 133</td><td class="no">✘ No</td></tr><tr><th><code>Sec-Fetch-Storage-Access</code></th><td class="yes">✔ Since 133</td><td class="yes">✔ Since 133</td><td class="yes">✔ Since 147</td><td class="no">✘ No</td><td class="yes">✔ Since 133</td><td class="no">✘ No</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="using/index.html">Using the Storage Access API</a></li>
+<li><a href="https://webkit.org/blog/8124/introducing-storage-access-api/">Introducing Storage Access API</a> (WebKit blog)</li>
+</ul>
+<hr><p class="meta">“Storage Access API” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Storage_Access_API/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Storage_Access_API">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../nav-browser.js"></script><script src="../../../site.js"></script></body></html>

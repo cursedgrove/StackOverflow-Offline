@@ -1,0 +1,471 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Controlling fps with requestAnimationFrame?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Controlling fps with requestAnimationFrame?</h1>
+<p class="meta"><b>244 votes</b> · asked 2013-11-04 by robert.vinluan · <span class="tag">javascript</span><span class="tag">performance</span><span class="tag">animation</span><span class="tag">canvas</span><span class="tag">requestanimationframe</span> · <a href="https://stackoverflow.com/questions/19764018/controlling-fps-with-requestanimationframe">original on Stack Overflow</a></p>
+<p>It seems like <code>requestAnimationFrame</code> is the de facto way to animate things now. It worked pretty well for me for the most part, but right now I'm trying to do some canvas animations and I was wondering: Is there any way to make sure it runs at a certain fps? I understand that the purpose of rAF is for consistently smooth animations, and I might run the risk of making my animation choppy, but right now it seems to run at drastically different speeds pretty arbitrarily, and I'm wondering if there's a way to combat that somehow.</p>
+<p>I'd use <code>setInterval</code> but I want the optimizations that rAF offers (especially automatically stopping when the tab is in focus).</p>
+<p>In case someone wants to look at my code, it's pretty much:</p>
+<pre><code>animateFlash: function() {
+    ctx_fg.clearRect(0,0,canvasWidth,canvasHeight);
+    ctx_fg.fillStyle = 'rgba(177,39,116,1)';
+    ctx_fg.strokeStyle = 'none';
+    ctx_fg.beginPath();
+    for(var i in nodes) {
+        nodes[i].drawFlash();
+    }
+    ctx_fg.fill();
+    ctx_fg.closePath();
+    var instance = this;
+    var rafID = requestAnimationFrame(function(){
+        instance.animateFlash();
+    })
+
+    var unfinishedNodes = nodes.filter(function(elem){
+        return elem.timer &lt; timerMax;
+    });
+
+    if(unfinishedNodes.length === 0) {
+        console.log(&quot;done&quot;);
+        cancelAnimationFrame(rafID);
+        instance.animate();
+    }
+}
+</code></pre>
+<p>Where <code>Node.drawFlash()</code> is just some code that determines radius based off a counter variable and then draws a circle.</p>
+
+<div class="ans acc"><p class="meta"><b>287 votes</b> · ✔ accepted answer · by markE · 2013-11-04 · <a href="https://stackoverflow.com/a/19772220">original</a></p><p><strong>How to throttle requestAnimationFrame to a specific frame rate</strong></p>
+
+<p>Demo throttling at 5 FPS: <a href="http://jsfiddle.net/m1erickson/CtsY3/">http://jsfiddle.net/m1erickson/CtsY3/</a></p>
+
+<p>This method works by testing the elapsed time since executing the last frame loop.</p>
+
+<p>Your drawing code executes only when your specified FPS interval has elapsed.</p>
+
+<p>The first part of the code sets some variables used to calculate elapsed time.</p>
+
+<pre><code>var stop = false;
+var frameCount = 0;
+var $results = $("#results");
+var fps, fpsInterval, startTime, now, then, elapsed;
+
+
+// initialize the timer variables and start the animation
+
+function startAnimating(fps) {
+    fpsInterval = 1000 / fps;
+    then = Date.now();
+    startTime = then;
+    animate();
+}
+</code></pre>
+
+<p>And this code is the actual requestAnimationFrame loop which draws at your specified FPS.</p>
+
+<pre><code>// the animation loop calculates time elapsed since the last loop
+// and only draws if your specified fps interval is achieved
+
+function animate() {
+
+    // request another frame
+
+    requestAnimationFrame(animate);
+
+    // calc elapsed time since last loop
+
+    now = Date.now();
+    elapsed = now - then;
+
+    // if enough time has elapsed, draw the next frame
+
+    if (elapsed &gt; fpsInterval) {
+
+        // Get ready for next frame by setting then=now, but also adjust for your
+        // specified fpsInterval not being a multiple of RAF's interval (16.7ms)
+        then = now - (elapsed % fpsInterval);
+
+        // Put your drawing code here
+
+    }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>80 votes</b> · by Luke Taylor · 2016-08-24 · <a href="https://stackoverflow.com/a/39135659">original</a></p><p>I suggest wrapping your call to <code>requestAnimationFrame</code> in a <code>setTimeout</code>:</p>
+<pre><code>const fps = 25;
+function animate() {
+  // perform some animation task here
+
+  setTimeout(() =&gt; {
+    requestAnimationFrame(animate);
+  }, 1000 / fps);
+}
+animate();
+</code></pre>
+<p>You need to call <code>requestAnimationFrame</code> from within <code>setTimeout</code>, rather than the other way around, because <code>requestAnimationFrame</code> schedules your function to run right before the next repaint, and if you delay your update further using <code>setTimeout</code> you will have missed that time window. However, doing the reverse is sound, since you’re simply waiting a period of time before making the request.</p>
+</div>
+<div class="ans"><p class="meta"><b>69 votes</b> · by user1693593 · 2013-11-04 · <a href="https://stackoverflow.com/a/19773537">original</a></p><p><strong>Update 2016/6</strong></p>
+<p>The problem throttling the frame rate is that the screen has a constant update rate, typically 60 FPS.</p>
+<p>If we want 24 fps we will never get the true 24 fps on the screen, we can time it as such but not show it as the monitor can only show synced frames at 15 fps, 30 fps, or 60 fps (some monitors also 120 fps).</p>
+<p>However, for timing purposes we can calculate and update when possible.</p>
+<p>You can build all the logic for controlling the frame rate by encapsulating calculations and callbacks into an object:</p>
+<pre><code>function FpsCtrl(fps, callback) {
+
+    var delay = 1000 / fps,  // calc. time per frame
+        time = null,         // start time
+        frame = -1,          // frame count
+        tref;                // rAF time reference
+
+    function loop(timestamp) {
+        if (time === null) time = timestamp;  // init start time
+        var seg = Math.floor(
+            (timestamp - time) 
+            / delay
+        );                                    // calc frame no.
+        if (seg &gt; frame) {                    // moved to next frame?
+            frame = seg;                  // update
+            callback({                    // callback function
+                time: timestamp,
+                frame: frame
+            })
+        }
+        tref = requestAnimationFrame(loop)
+    }
+}
+</code></pre>
+<p>Then add some controller and configuration code:</p>
+<pre><code>// play status
+this.isPlaying = false;
+
+// set frame-rate
+this.frameRate = function(newfps) {
+    if (!arguments.length) return fps;
+    fps = newfps;
+    delay = 1000 / fps;
+    frame = -1;
+    time = null;
+};
+
+// enable starting/pausing of the object
+this.start = function() {
+    if (!this.isPlaying) {
+        this.isPlaying = true;
+        tref = requestAnimationFrame(loop);
+    }
+};
+
+this.pause = function() {
+    if (this.isPlaying) {
+        cancelAnimationFrame(tref);
+        this.isPlaying = false;
+        time = null;
+        frame = -1;
+    }
+};
+</code></pre>
+<h2>Usage</h2>
+<p>It becomes very simple. Now, all that we have to do is to create an instance by setting callback function and desired frame rate just like this:</p>
+<pre><code>var fc = new FpsCtrl(24, function(e) {
+     // render each frame here
+  });
+</code></pre>
+<p>Then start (which could be the default behavior if desired):</p>
+<pre><code>fc.start();
+</code></pre>
+<p>That's it!  All the logic is handled internally.</p>
+<h2>Demo</h2>
+<pre class="lang-js prettyprint-override"><code>var ctx = c.getContext(&quot;2d&quot;), pTime = 0, mTime = 0, x = 0;
+ctx.font = &quot;20px sans-serif&quot;;
+
+// update canvas with some information and animation
+var fps = new FpsCtrl(12, function(e) {
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.fillText(&quot;FPS: &quot; + fps.frameRate() + 
+                 &quot; Frame: &quot; + e.frame + 
+                 &quot; Time: &quot; + (e.time - pTime).toFixed(1), 4, 30);
+    pTime = e.time;
+    var x = (pTime - mTime) * 0.1;
+    if (x &gt; c.width) mTime = pTime;
+    ctx.fillRect(x, 50, 10, 10)
+})
+
+// start the loop
+fps.start();
+
+// UI
+bState.onclick = function() {
+    fps.isPlaying ? fps.pause() : fps.start();
+};
+
+sFPS.onchange = function() {
+    fps.frameRate(+this.value)
+};
+
+function FpsCtrl(fps, callback) {
+
+    var delay = 1000 / fps,
+        time = null,
+        frame = -1,
+        tref;
+
+    function loop(timestamp) {
+        if (time === null) time = timestamp;
+        var seg = Math.floor((timestamp - time) / delay);
+        if (seg &gt; frame) {
+            frame = seg;
+            callback({
+                time: timestamp,
+                frame: frame
+            })
+        }
+        tref = requestAnimationFrame(loop)
+    }
+
+    this.isPlaying = false;
+    
+    this.frameRate = function(newfps) {
+        if (!arguments.length) return fps;
+        fps = newfps;
+        delay = 1000 / fps;
+        frame = -1;
+        time = null;
+    };
+    
+    this.start = function() {
+        if (!this.isPlaying) {
+            this.isPlaying = true;
+            tref = requestAnimationFrame(loop);
+        }
+    };
+    
+    this.pause = function() {
+        if (this.isPlaying) {
+            cancelAnimationFrame(tref);
+            this.isPlaying = false;
+            time = null;
+            frame = -1;
+        }
+    };
+}
+</code></pre>
+<pre class="lang-css prettyprint-override"><code>body {font:16px sans-serif}
+</code></pre>
+<pre class="lang-html prettyprint-override"><code>&lt;label&gt;Framerate: &lt;select id=sFPS&gt;
+    &lt;option&gt;12&lt;/option&gt;
+    &lt;option&gt;15&lt;/option&gt;
+    &lt;option&gt;24&lt;/option&gt;
+    &lt;option&gt;25&lt;/option&gt;
+    &lt;option&gt;29.97&lt;/option&gt;
+    &lt;option&gt;30&lt;/option&gt;
+    &lt;option&gt;60&lt;/option&gt;
+&lt;/select&gt;&lt;/label&gt;&lt;br&gt;
+&lt;canvas id=c height=60&gt;&lt;/canvas&gt;&lt;br&gt;
+&lt;button id=bState&gt;Start/Stop&lt;/button&gt;
+</code></pre>
+<h2><strong>Old answer</strong></h2>
+<p>The main purpose of <code>requestAnimationFrame</code> is to sync updates to the monitor's refresh rate. This will require you to animate at the FPS of the monitor or a factor of it (ie. 60, 30, 15 FPS for a typical refresh rate @ 60 Hz).</p>
+<p>If you want a more arbitrary FPS, then there is no point using rAF, as the frame rate will never match the monitor's update frequency anyways—just a frame here and there, which simply cannot give you a smooth animation (as with all frame re-timings). And you might as well use <code>setTimeout</code> or <code>setInterval</code> instead.</p>
+<p>This is also a well known problem in the professional video industry when you want to playback a video at a different FPS than the viewer’s device’s refresh rate. Many techniques has been used (such as frame blending and complex re-timing, re-building intermediate frames based on motion vectors, etc.), but with canvas these techniques are not available and the result will always be jerky video.</p>
+<pre><code>var FPS = 24;  /// &quot;silver screen&quot;
+var isPlaying = true;
+
+function loop() {
+    if (isPlaying) setTimeout(loop, 1000 / FPS);
+
+    ... code for frame here
+}
+</code></pre>
+<p>The reason why we place <code>setTimeout</code> <em>first</em> (and why some place <code>rAF</code> first when a polyfill is used) is that this will be more accurate as the <code>setTimeout</code> will queue an event immediately when the loop starts so that no matter how much time the remaining code will use (provided it doesn't exceed the timeout interval) the next call will be at the interval it represents (for pure rAF this is not essential as rAF will try to jump onto the next frame in any case).</p>
+<p>Also worth note: Placing it first will also risk calls stacking up as with <code>setInterval</code>. <code>setInterval</code> may be slightly more accurate for this use.</p>
+<p>And you can use <code>setInterval</code> instead <em>outside</em> the loop to do the same.</p>
+<pre><code>var FPS = 29.97;   /// NTSC
+var rememberMe = setInterval(loop, 1000 / FPS);
+
+function loop() {
+    // … code for frame here
+}
+</code></pre>
+<p>And to stop the loop:</p>
+<pre><code>clearInterval(rememberMe);
+</code></pre>
+<p>In order to reduce frame rate when the tab gets blurred, you can add a factor like this:</p>
+<pre><code>var isFocus = 1;
+var FPS = 25;
+
+function loop() {
+    setTimeout(loop, 1000 / (isFocus * FPS)); /// note the change here
+    // … code for frame here
+}
+
+window.onblur = function() {
+    isFocus = 0.5; /// reduce FPS to half   
+}
+
+window.onfocus = function() {
+    isFocus = 1; /// full FPS
+}
+</code></pre>
+<p>This way you can reduce the FPS to ¼, etc.</p>
+</div>
+<div class="ans"><p class="meta"><b>33 votes</b> · by jdmayfield · 2018-01-23 · <a href="https://stackoverflow.com/a/48412686">original</a></p><p>These are all good ideas in theory, until you go deep.  <strong>The problem is you can't throttle an RAF without de-synchronizing it, defeating it's very purpose for existing.</strong>  <em>So you let it run at full-speed, and update your data in a separate loop</em>, <strong>or even a separate thread!</strong></p>
+
+<p>Yes, I said it.  You <em>can</em> do multi-threaded JavaScript in the browser! </p>
+
+<p>There are two methods I know that work extremely well without jank, using far less juice and creating less heat.  Accurate human-scale timing and machine efficiency are the net result.  </p>
+
+<p>Apologies if this is a little wordy, but here goes...</p>
+
+<hr>
+
+<p><strong>Method 1: Update data via setInterval, and graphics via RAF.</strong></p>
+
+<p>Use a separate setInterval for updating translation and rotation values, physics, collisions, etc.  Keep those values in an object for each animated element.  Assign the transform string to a variable in the object each setInterval 'frame'.  Keep these objects in an array.  Set your interval to your desired fps in ms:  ms=(1000/fps).  This keeps a steady clock that allows the same fps on any device, regardless of RAF speed.  <em>Do not assign the transforms to the elements here!</em></p>
+
+<p>In a requestAnimationFrame loop, iterate through your array with an old-school for loop-- do not use the newer forms here, they are slow!</p>
+
+<pre><code>for(var i=0; i&lt;sprite.length-1; i++){  rafUpdate(sprite[i]);  }
+</code></pre>
+
+<p>In your rafUpdate function, get the transform string from your js object in the array, and its elements id.  You should already have your 'sprite' elements attached to a variable or easily accessible through other means so you don't lose time 'get'-ing them in the RAF.  Keeping them in an object named after their html id's works pretty good.  Set that part up before it even goes into your SI or RAF.</p>
+
+<p>Use the RAF to update your transforms <em>only</em>, use only 3D transforms (even for 2d), and set css "will-change: transform;" on elements that will change.  This keeps your transforms synced to the native refresh rate as much as possible, kicks in the GPU, and tells the browser where to concentrate most.</p>
+
+<p>So you should have something like this pseudocode...</p>
+
+<pre><code>// refs to elements to be transformed, kept in an array
+var element = [
+   mario: document.getElementById('mario'),
+   luigi: document.getElementById('luigi')
+   //...etc.
+]
+
+var sprite = [  // read/write this with SI.  read-only from RAF
+   mario: { id: mario  ....physics data, id, and updated transform string (from SI) here  },
+   luigi: {  id: luigi  .....same  }
+   //...and so forth
+] // also kept in an array (for efficient iteration)
+
+//update one sprite js object
+//data manipulation, CPU tasks for each sprite object
+//(physics, collisions, and transform-string updates here.)
+//pass the object (by reference).
+var SIupdate = function(object){
+  // get pos/rot and update with movement
+  object.pos.x += object.mov.pos.x;  // example, motion along x axis
+  // and so on for y and z movement
+  // and xyz rotational motion, scripted scaling etc
+
+  // build transform string ie
+  object.transform =
+   'translate3d('+
+     object.pos.x+','+
+     object.pos.y+','+
+     object.pos.z+
+   ') '+
+
+   // assign rotations, order depends on purpose and set-up. 
+   'rotationZ('+object.rot.z+') '+
+   'rotationY('+object.rot.y+') '+
+   'rotationX('+object.rot.x+') '+
+
+   'scale3d('.... if desired
+  ;  //...etc.  include 
+}
+
+
+var fps = 30; //desired controlled frame-rate
+
+
+// CPU TASKS - SI psuedo-frame data manipulation
+setInterval(function(){
+  // update each objects data
+  for(var i=0; i&lt;sprite.length-1; i++){  SIupdate(sprite[i]);  }
+},1000/fps); //  note ms = 1000/fps
+
+
+// GPU TASKS - RAF callback, real frame graphics updates only
+var rAf = function(){
+  // update each objects graphics
+  for(var i=0; i&lt;sprite.length-1; i++){  rAF.update(sprite[i])  }
+  window.requestAnimationFrame(rAF); // loop
+}
+
+// assign new transform to sprite's element, only if it's transform has changed.
+rAF.update = function(object){     
+  if(object.old_transform !== object.transform){
+    element[object.id].style.transform = transform;
+    object.old_transform = object.transform;
+  }
+} 
+
+window.requestAnimationFrame(rAF); // begin RAF
+</code></pre>
+
+<p>This keeps your updates to the data objects and transform strings synced to desired 'frame' rate in the SI, and the actual transform assignments in the RAF synced to GPU refresh rate.  So the actual graphics updates are only in the RAF, but the changes to the data, and building the transform string are in the SI, thus no jankies but 'time' flows at desired frame-rate.</p>
+
+<hr>
+
+<p>Flow:</p>
+
+<pre><code>[setup js sprite objects and html element object references]
+
+[setup RAF and SI single-object update functions]
+
+[start SI at percieved/ideal frame-rate]
+  [iterate through js objects, update data transform string for each]
+  [loop back to SI]
+
+[start RAF loop]
+  [iterate through js objects, read object's transform string and assign it to it's html element]
+  [loop back to RAF]
+</code></pre>
+
+<hr>
+
+<p><strong>Method 2.  Put the SI in a web-worker. This one is FAAAST and smooth!</strong></p>
+
+<p>Same as method 1, but put the SI in web-worker.  It'll run on a totally separate thread then, leaving the page to deal only with the RAF and UI.  Pass the sprite array back and forth as a 'transferable object'.  This is buko fast.  It does not take time to clone or serialize, but it's not like passing by reference in that the reference from the other side is destroyed, so you will need to have both sides pass to the other side, and only update them when present, sort of like passing a note back and forth with your girlfriend in high-school.</p>
+
+<p>Only one can read and write at a time.  This is fine so long as they check if it's not undefined to avoid an error.  The RAF is FAST and will kick it back immediately, then go through a bunch of GPU frames just checking if it's been sent back yet.  The SI in the web-worker will have the sprite array most of the time, and will update positional, movement and physics data, as well as creating the new transform string, then pass it back to the RAF in the page.  </p>
+
+<p>This is the fastest way I know to animate elements via script.  The two functions will be running as two separate programs, on two separate threads, taking advantage of multi-core CPU's in a way that a single js script does not.  Multi-threaded javascript animation.</p>
+
+<p>And it will do so smoothly without jank, but at the actual specified frame-rate, with very little divergence.</p>
+
+<hr>
+
+<p>Result:</p>
+
+<p>Either of these two methods will ensure your script will run at the same speed on any PC, phone, tablet, etc (within the capabilities of the device and the browser, of course).</p>
+</div>
+<div class="ans"><p class="meta"><b>15 votes</b> · by Rustem Kakimov · 2018-01-05 · <a href="https://stackoverflow.com/a/48125010">original</a></p><p>How to easily throttle to a specific FPS:</p>
+
+<pre><code>// timestamps are ms passed since document creation.
+// lastTimestamp can be initialized to 0, if main loop is executed immediately
+var lastTimestamp = 0,
+    maxFPS = 30,
+    timestep = 1000 / maxFPS; // ms for each frame
+
+function main(timestamp) {
+    window.requestAnimationFrame(main);
+
+    // skip if timestep ms hasn't passed since last frame
+    if (timestamp - lastTimestamp &lt; timestep) return;
+
+    lastTimestamp = timestamp;
+
+    // draw frame here
+}
+
+window.requestAnimationFrame(main);
+</code></pre>
+
+<p>Source: <a href="http://isaacsukin.com/news/2015/01/detailed-explanation-javascript-game-loops-and-timing" rel="noreferrer">A Detailed Explanation of JavaScript Game Loops and Timing by Isaac Sukin</a></p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by jdmayfield · 2022-07-09 · <a href="https://stackoverflow.com/a/72920397">original</a></p><p>Simplified explanation of earlier answer.  At least if you want real-time, accurate throttling without the janks, or dropping frames like bombs.  GPU and CPU friendly.</p>
+<p><strong>setInterval and setTimeout are both CPU-oriented, not GPU.</strong></p>
+<p><strong>requestAnimationFrame is purely GPU-oriented.</strong></p>
+<p><strong>Run them separately</strong>.  It's simple and not janky.  In your setInterval, update your math and create a little CSS script in a string.  With your RAF loop, only use that script to update the new coordinates of your elements.  <strong>Don't do anything else in the RAF loop.</strong></p>
+<p><strong>The RAF is tied inherently to the GPU.</strong>  Whenever the script does not change (i.e. because the SI is running a gazillion times slower), Chromium-based browsers know they do not need to do anything, because there are no changes.  <em><strong>So the on-the-fly script created each &quot;frame&quot;, say 60 times per second, is still the same for say 1000 RAF GPU frames, but it knows nothing has changed, and the net result is it wastes no energy on this.</strong></em>  If you check in <em><strong>DevTools</strong></em>, you will see <em><strong>your GPU frame-rate registers at the rate delineated by the setInterval</strong></em>.</p>
+<p>Truely, it is just that simple.  Separate them, and they will cooperate.</p>
+<p>No jankies.</p>
+</div>
+<p class="meta">Showing 6 of 15 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

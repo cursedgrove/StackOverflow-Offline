@@ -1,0 +1,130 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to show multiple dialog polyfill?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/popups-and-modals.html">Popups and modals</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to show multiple dialog polyfill?</h1>
+<p class="meta"><b>25 votes</b> · asked 2017-09-28 by Randyka Yudhistira · <span class="tag">javascript</span><span class="tag">dialog</span><span class="tag">modal-dialog</span> · <a href="https://stackoverflow.com/questions/46481542/how-to-show-multiple-dialog-polyfill">original on Stack Overflow</a></p>
+<p>I have script to open dialog polyfill :</p>
+
+<pre><code>window.modalDialog = function (url, arg, opt) {
+        url = url || ''; //URL of a dialog
+        arg = arg || null; //arguments to a dialog
+        opt = opt || 'dialogWidth:300px;dialogHeight:200px'; //options: dialogTop;dialogLeft;dialogWidth;dialogHeight or CSS styles
+
+        var caller = modalDialog.caller.toString();
+        var dialog = document.body.appendChild(document.createElement('dialog'));
+        var splitter = opt.split(",");
+        dialog.setAttribute('style', splitter[0].replace(/dialog/gi, ''));
+        dialog.innerHTML = '&lt;a href="#" id="dialog-close"&gt;&amp;times;&lt;/a&gt;&lt;iframe id="dialog-body" src="' + url + '" style="border: 0; width: 100%; height: 100%;"&gt;&lt;/iframe&gt;';
+        document.getElementById('dialog-body').contentWindow.dialogArguments = arg;
+        document.getElementById('dialog-close').addEventListener('click', function (e) {
+            e.preventDefault();
+            dialog.close();
+        });
+        dialog = document.querySelector('dialog');
+        dialogPolyfill.registerDialog(dialog);
+
+        function addListeners() {
+            document.querySelector('dialog').addEventListener('mousedown', mouseDown, false);
+            window.addEventListener('mouseup', mouseUp, false);
+        }
+
+        function mouseUp()
+        {
+            window.removeEventListener('mousemove', divMove, true);
+        }
+
+        function mouseDown(e) {
+            window.addEventListener('mousemove', divMove, true);
+        }
+
+        function divMove(e) {
+            var div = document.querySelector('dialog');
+            div.style.position = 'absolute';
+            div.style.top = e.clientY + 'px';
+            div.style.left = e.clientX + 'px';
+        }
+
+        addListeners();
+        dialog.showModal();
+        dialog.addEventListener('close', function () {
+            var returnValue = document.getElementById('dialog-body').contentWindow.returnValue;
+            document.body.removeChild(dialog);
+            nextStmts[0] = nextStmts[0].replace(/(window\.)?modalDialog\(.*\)/g, JSON.stringify(returnValue));
+            eval('{\n' + nextStmts.join('\n'));
+        });
+        throw 'Execution stopped until modalDialog is closed';
+    };
+</code></pre>
+
+<p>when I call this script, dialog-body got replaced with new url instead create new dialog. How can i create multiple dialog?</p>
+
+<p><strong>EDIT</strong></p>
+
+<p>My biggest problem is that my dialogs has the same parent (caller), so in dialog polyfill js library, there's script to check if there are dialogs or not in parent document, if yes, then throw warning <code>Failed to execute showModal on dialog: The element is already open, and therefore cannot be opened modally.</code></p>
+
+<p><strong>EDIT</strong></p>
+
+<p>I have created the jsfiddle, but i dont know how to call external source website from jsfiddle.
+<a href="https://jsfiddle.net/godofrayer/gvLpLjkq/" rel="noreferrer">https://jsfiddle.net/godofrayer/gvLpLjkq/</a></p>
+
+<div class="ans"><p class="meta"><b>1 votes</b> · by sweting · 2018-02-12 · <a href="https://stackoverflow.com/a/48756516">original</a></p><p>I modified your example a little bit and now you can open multiple dialogs. 
+The problem was the <code>getElementById</code>. An id has to be unique in a document. So I have organized the dialogs in an array, and the ID-elements now contain the index of the array at the the end of the id: <code>id="dialog-close'+dlgIndex+'"</code>. </p>
+
+<p>My modification is <a href="https://jsfiddle.net/gvLpLjkq/1/" rel="nofollow noreferrer">here</a></p>
+
+<p>Here you can see the main changes:</p>
+
+<pre><code>var dlgs = [];
+    window.showModalDialog = window.showModalDialog || function(url, arg, opt) {
+        url = url || ''; //URL of a dialog
+        arg = arg || null; //arguments to a dialog
+        opt = opt || 'dialogWidth:300px;dialogHeight:200px'; //options: dialogTop;dialogLeft;dialogWidth;dialogHeight or CSS styles        
+        var caller = showModalDialog.caller.toString();
+
+        var dialog = document.body.appendChild(document.createElement('dialog'));
+        // Adds the Dialog to an Array of Dialogs
+        var dlgIndex = dlgs.length;
+        dlgs[dlgIndex] = dialog;
+        dialog.setAttribute('style', opt.replace(/dialog/gi, ''));
+        dialog.innerHTML = '&lt;a href="#" id="dialog-close'+dlgIndex+'" style="position: absolute; top: 0; right: 4px; font-size: 20px; color: #000; text-decoration: none; outline: none;"&gt;&amp;times;&lt;/a&gt;&lt;iframe id="dialog-body'+dlgIndex+'" src="' + url + '" style="border: 0; width: 100%; height: 100%;"&gt;&lt;/iframe&gt;';
+        document.getElementById('dialog-body'+dlgIndex).contentWindow.dialogArguments = arg;
+        document.getElementById('dialog-close'+dlgIndex).addEventListener('click', function(e) {
+            e.preventDefault();
+            dialog.close();
+        });
+        dialog.showModal();
+        //if using yield
+        if(caller.indexOf('yield') &gt;= 0) {
+            return new Promise(function(resolve, reject) {
+                dialog.addEventListener('close', function() {
+                    var returnValue = document.getElementById('dialog-body'+dlgIndex).contentWindow.returnValue;
+                    document.body.removeChild(dialog);
+                    resolve(returnValue);
+                });
+            });
+        }
+        //if using eval
+        var isNext = false;
+        var nextStmts = caller.split('\n').filter(function(stmt) {
+            if(isNext || stmt.indexOf('showModalDialog(') &gt;= 0)
+                return isNext = true;
+            return false;
+        });
+        dialog.addEventListener('close', function() {
+            var returnValue = document.getElementById('dialog-body'+dlgIndex).contentWindow.returnValue;
+            document.body.removeChild(dialog);
+            nextStmts[0] = nextStmts[0].replace(/(window\.)?showModalDialog\(.*\)/g, JSON.stringify(returnValue));
+            eval('{\n' + nextStmts.join('\n'));
+        });
+        //throw 'Execution stopped until showModalDialog is closed';
+    };
+})();
+
+var showDialog = function() {
+    window.showModalDialog("https://heise.de/");
+  console.log("ShowSecond!!!")
+  window.showModalDialog("https://www.heise.de/newsticker/meldung/Einstweilige-Verfuegung-Vodafone-muss-Kinox-to-sperren-3966023.html");
+};
+</code></pre>
+
+<p>Hope this helps. </p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,304 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to access a child&#x27;s state in React</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to access a child&#x27;s state in React</h1>
+<p class="meta"><b>319 votes</b> · asked 2015-01-09 by Maple · <span class="tag">javascript</span><span class="tag">reactjs</span> · <a href="https://stackoverflow.com/questions/27864951/how-to-access-a-childs-state-in-react">original on Stack Overflow</a></p>
+<p>I have the following structure:</p>
+<p><code>FormEditor</code> - holds multiple instances of FieldEditor
+<code>FieldEditor</code> - edits a field of the form and saving various values about it in its state</p>
+<p>When a button is clicked within FormEditor, I want to be able to collect information about the fields from all <code>FieldEditor</code> components, information that's in their state, and have it all within FormEditor.</p>
+<p>I considered storing the information about the fields outside of <code>FieldEditor</code>'s state and put it in <code>FormEditor</code>'s state instead. However, that would require <code>FormEditor</code> to listen to each of its <code>FieldEditor</code> components as they change and store their information in its state.</p>
+<p>Can't I just access the children's state instead? Is it ideal?</p>
+
+<div class="ans acc"><p class="meta"><b>193 votes</b> · ✔ accepted answer · by Markus-ipse · 2015-01-10 · <a href="https://stackoverflow.com/a/27875018">original</a></p><p>If you already have an onChange handler for the individual FieldEditors I don't see why you couldn't just move the state up to the FormEditor component and just pass down a callback from there to the FieldEditors that will update the parent state. That seems like a more React-y way to do it, to me.</p>
+<p>Something along the line of this perhaps:</p>
+<pre class="lang-js prettyprint-override"><code>const FieldEditor = ({ value, onChange, id }) =&gt; {
+  const handleChange = event =&gt; {
+    const text = event.target.value;
+    onChange(id, text);
+  };
+
+  return (
+    &lt;div className=&quot;field-editor&quot;&gt;
+      &lt;input onChange={handleChange} value={value} /&gt;
+    &lt;/div&gt;
+  );
+};
+
+const FormEditor = props =&gt; {
+  const [values, setValues] = useState({});
+  const handleFieldChange = (fieldId, value) =&gt; {
+    setValues({ ...values, [fieldId]: value });
+  };
+
+  const fields = props.fields.map(field =&gt; (
+    &lt;FieldEditor
+      key={field}
+      id={field}
+      onChange={handleFieldChange}
+      value={values[field]}
+    /&gt;
+  ));
+
+  return (
+    &lt;div&gt;
+      {fields}
+      &lt;pre&gt;{JSON.stringify(values, null, 2)}&lt;/pre&gt;
+    &lt;/div&gt;
+  );
+};
+
+// To add the ability to dynamically add/remove fields, keep the list in state
+const App = () =&gt; {
+  const fields = [&quot;field1&quot;, &quot;field2&quot;, &quot;anotherField&quot;];
+
+  return &lt;FormEditor fields={fields} /&gt;;
+};
+</code></pre>
+<p>Original - pre-hooks version:</p>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="false" data-babel="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>class FieldEditor extends React.Component {
+  constructor(props) {
+    super(props);
+    this.handleChange = this.handleChange.bind(this);
+  }
+
+  handleChange(event) {
+    const text = event.target.value;
+    this.props.onChange(this.props.id, text);
+  }
+
+  render() {
+    return (
+      &lt;div className="field-editor"&gt;
+        &lt;input onChange={this.handleChange} value={this.props.value} /&gt;
+      &lt;/div&gt;
+    );
+  }
+}
+
+class FormEditor extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = {};
+
+    this.handleFieldChange = this.handleFieldChange.bind(this);
+  }
+
+  handleFieldChange(fieldId, value) {
+    this.setState({ [fieldId]: value });
+  }
+
+  render() {
+    const fields = this.props.fields.map(field =&gt; (
+      &lt;FieldEditor
+        key={field}
+        id={field}
+        onChange={this.handleFieldChange}
+        value={this.state[field]}
+      /&gt;
+    ));
+
+    return (
+      &lt;div&gt;
+        {fields}
+        &lt;div&gt;{JSON.stringify(this.state)}&lt;/div&gt;
+      &lt;/div&gt;
+    );
+  }
+}
+
+// Convert to a class component and add the ability to dynamically add/remove fields by having it in state
+const App = () =&gt; {
+  const fields = ["field1", "field2", "anotherField"];
+
+  return &lt;FormEditor fields={fields} /&gt;;
+};
+
+ReactDOM.render(&lt;App /&gt;, document.body);</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>221 votes</b> · by Martoid Prime · 2015-03-27 · <a href="https://stackoverflow.com/a/29303324">original</a></p><p>Just before I go into detail about how you can access the state of a child component, please make sure to read <a href="https://stackoverflow.com/a/27875018/4721085">Markus-ipse</a>'s answer regarding a better solution to handle this particular scenario.</p>
+<p>If you do indeed wish to access the state of a component's children, you can assign a property called <code>ref</code> to each child. There are now two ways to implement references: Using <code>React.createRef()</code> and callback refs.</p>
+<h1>Using <code>React.createRef()</code></h1>
+<p>This is currently the recommended way to use references as of React 16.3 (See <a href="https://react.dev/reference/react/createRef#createref" rel="nofollow noreferrer">the documentation</a> for more information). If you're using an earlier version then see below regarding callback references.</p>
+<p>You'll need to create a new reference in the constructor of your parent component and then assign it to a child via the <code>ref</code> attribute.</p>
+<pre><code>class FormEditor extends React.Component {
+  constructor(props) {
+    super(props);
+    this.FieldEditor1 = React.createRef();
+  }
+  render() {
+    return &lt;FieldEditor ref={this.FieldEditor1} /&gt;;
+  }
+}
+</code></pre>
+<p>In order to access this kind of ref, you'll need to use:</p>
+<pre><code>const currentFieldEditor1 = this.FieldEditor1.current;
+</code></pre>
+<p>This will return an instance of the mounted component so you can then use <code>currentFieldEditor1.state</code> to access the state.</p>
+<p>Just a quick note to say that if you use these references on a DOM node instead of a component (e.g. <code>&lt;div ref={this.divRef} /&gt;</code>) then <code>this.divRef.current</code> will return the underlying DOM element instead of a component instance.</p>
+<h1>Callback Refs</h1>
+<p>This property takes a callback function that is passed a reference to the attached component. This callback is executed immediately after the component is mounted or unmounted.</p>
+<p>For example:</p>
+<pre><code>&lt;FieldEditor
+    ref={(fieldEditor1) =&gt; {this.fieldEditor1 = fieldEditor1;}
+    {...props}
+/&gt;
+</code></pre>
+<p>In these examples the reference is stored on the parent component. To call this component in your code, you can use:</p>
+<pre><code>this.fieldEditor1
+</code></pre>
+<p>and then use <code>this.fieldEditor1.state</code> to get the state.</p>
+<p>One thing to note, make sure your child component has rendered before you try to access it ^_^</p>
+<p>As above, if you use these references on a DOM node instead of a component (e.g. <code>&lt;div ref={(divRef) =&gt; {this.myDiv = divRef;}} /&gt;</code>) then <code>this.divRef</code> will return the underlying DOM element instead of a component instance.</p>
+<h1>Further Information</h1>
+<p>If you want to read more about React's ref property, check out <a href="https://facebook.github.io/react/docs/refs-and-the-dom.html" rel="nofollow noreferrer" title="Refs and the DOM">this page</a> from Facebook.</p>
+<p>Make sure you read the &quot;<a href="https://facebook.github.io/react/docs/refs-and-the-dom.html#dont-overuse-refs" rel="nofollow noreferrer" title="Don't Overuse Refs">Don't Overuse Refs</a>&quot; section that says that you shouldn't use the child's <code>state</code> to &quot;make things happen&quot;.</p>
+</div>
+<div class="ans"><p class="meta"><b>52 votes</b> · by Mauricio Avendaño · 2020-05-01 · <a href="https://stackoverflow.com/a/61547777">original</a></p><p>As the previous answers said, try to move the state to a top component and modify the state through callbacks passed to its children.</p>
+<p>In case that you really need to access to a child state that is declared as a functional component (hooks) you can declare a <strong>ref</strong> in the parent component, and then pass it as a <strong>ref</strong> attribute to the child, but you need to use <strong>React.forwardRef</strong> and then the hook <strong>useImperativeHandle</strong> to declare a function you can call in the parent component.</p>
+<p>Take a look at the following example:</p>
+<pre><code>const Parent = () =&gt; {
+    const myRef = useRef();
+    return &lt;Child ref={myRef} /&gt;;
+}
+
+const Child = React.forwardRef((props, ref) =&gt; {
+    const [myState, setMyState] = useState('This is my state!');
+    useImperativeHandle(ref, () =&gt; ({getMyState: () =&gt; {return myState}}), [myState]);
+})
+</code></pre>
+<p>Then you should be able to get myState in the Parent component by calling:</p>
+<p><code>myRef.current.getMyState();</code></p>
+</div>
+<div class="ans"><p class="meta"><b>30 votes</b> · by Josep Vidal · 2020-03-06 · <a href="https://stackoverflow.com/a/60567598">original</a></p><p>It's <strong>2020</strong> and lots of you will come here looking for a similar solution but with <strong>Hooks</strong> (they are great!) and with the latest approaches in terms of code cleanliness and syntax.</p>
+<p>So as previous answers had stated, the best approach to this kind of problem is to hold the state outside of child component <code>fieldEditor</code>. You could do that in multiple ways.</p>
+<p>The most &quot;complex&quot; is with a global context (state) that both parent and children could access and modify. It's a great solution when components are very deep in the tree hierarchy and so it's costly to send props in each level.</p>
+<p>In this case I think it's not worth it, and a more simple approach will bring us the results we want, just using the powerful <code>React.useState()</code>.</p>
+<h3>An approach with a React.useState() hook - way simpler than with Class components</h3>
+<p>As said, we will deal with changes and store the data of our child component <code>fieldEditor</code> in our parent <code>fieldForm</code>. To do that we will send a reference to the function that will deal and apply the changes to the <code>fieldForm</code> state, you could do that with:</p>
+<pre><code>function FieldForm({ fields }) {
+  const [fieldsValues, setFieldsValues] = React.useState({});
+  const handleChange = (event, fieldId) =&gt; {
+    let newFields = { ...fieldsValues };
+    newFields[fieldId] = event.target.value;
+
+    setFieldsValues(newFields);
+  };
+
+  return (
+    &lt;div&gt;
+      {fields.map(field =&gt; (
+        &lt;FieldEditor
+          key={field}
+          id={field}
+          handleChange={handleChange}
+          value={fieldsValues[field]}
+        /&gt;
+      ))}
+      &lt;div&gt;{JSON.stringify(fieldsValues)}&lt;/div&gt;
+    &lt;/div&gt;
+  );
+}
+</code></pre>
+<p>Note that <code>React.useState({})</code> will return an array with position 0 being the value specified on call (Empty object in this case), and position 1 being the reference to the function
+that modifies the value.</p>
+<p>Now with the child component, <code>FieldEditor</code>, you don't even need to create a function with a return statement. A lean constant with an arrow function will do!</p>
+<pre><code>const FieldEditor = ({ id, value, handleChange }) =&gt; (
+  &lt;div className=&quot;field-editor&quot;&gt;
+    &lt;input onChange={event =&gt; handleChange(event, id)} value={value} /&gt;
+  &lt;/div&gt;
+);
+</code></pre>
+<p>Aaaaand we are done, nothing more. With just these two slim functional components we have our end goal &quot;access&quot; our child <code>FieldEditor</code> value and show it off in our parent.</p>
+<p>You could check the accepted answer from 5 years ago and see how Hooks made React code leaner (by a lot!).</p>
+<p>Hope my answer helps you learn and understand more about Hooks, and if you want to check a <a href="https://codesandbox.io/s/interesting-field-zmih5" rel="noreferrer">working example here it is</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Dhana · 2018-07-05 · <a href="https://stackoverflow.com/a/51192414">original</a></p><p>Now you can access the InputField's state which is the child of FormEditor.</p>
+<p>Basically, whenever there is a change in the state of the input field (child), we are getting the value from the event object and then passing this value to the Parent where in the state in the Parent is set.</p>
+<p>On a button click, we are just printing the state of the <em>input</em> fields.</p>
+<p>The key point here is that we are using the props to get the <em>input field's</em> id/value and also to call the functions which are set as attributes on the <em>input field</em> while we generate the reusable child <em>input</em> fields.</p>
+<pre><code>class InputField extends React.Component{
+  handleChange = (event)=&gt; {
+    const val = event.target.value;
+    this.props.onChange(this.props.id , val);
+  }
+
+  render() {
+    return(
+      &lt;div&gt;
+        &lt;input type=&quot;text&quot; onChange={this.handleChange} value={this.props.value}/&gt;
+        &lt;br/&gt;&lt;br/&gt;
+      &lt;/div&gt;
+    );
+  }
+}
+
+
+class FormEditorParent extends React.Component {
+  state = {};
+  handleFieldChange = (inputFieldId , inputFieldValue) =&gt; {
+    this.setState({[inputFieldId]:inputFieldValue});
+  }
+  // On a button click, simply get the state of the input field
+  handleClick = ()=&gt;{
+    console.log(JSON.stringify(this.state));
+  }
+
+  render() {
+    const fields = this.props.fields.map(field =&gt; (
+      &lt;InputField
+        key={field}
+        id={field}
+        onChange={this.handleFieldChange}
+        value={this.state[field]}
+      /&gt;
+    ));
+
+    return (
+      &lt;div&gt;
+        &lt;div&gt;
+          &lt;button onClick={this.handleClick}&gt;Click Me&lt;/button&gt;
+        &lt;/div&gt;
+        &lt;div&gt;
+          {fields}
+        &lt;/div&gt;
+      &lt;/div&gt;
+    );
+  }
+}
+
+const App = () =&gt; {
+  const fields = [&quot;field1&quot;, &quot;field2&quot;, &quot;anotherField&quot;];
+  return &lt;FormEditorParent fields={fields} /&gt;;
+};
+
+ReactDOM.render(&lt;App/&gt;, mountNode);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Ayudh · 2021-12-21 · <a href="https://stackoverflow.com/a/70443467">original</a></p><p>You may access the child state by passing a callback to the child component.</p>
+<pre><code>const Parent = () =&gt; {
+  return (
+    &lt;Child onSubmit={(arg) =&gt; { 
+             console.log('accessing child state from parent callback: ', arg) 
+           }} 
+    /&gt; 
+  )
+}
+
+const Child = ({onSubmit}) =&gt; {
+    const [text, setText] = useState('');
+
+    return (
+      &lt;&gt;
+        &lt;input value={text} onChange={setText}&gt;
+        &lt;button onClick={() =&gt; onSubmit(text)} /&gt;
+      &lt;/&gt;
+    )
+}
+</code></pre>
+<p>Now if you click the button in the child component, you will execute the function passed from the parent and have access to the child component's state variables.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

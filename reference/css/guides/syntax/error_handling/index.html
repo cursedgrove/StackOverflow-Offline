@@ -1,0 +1,134 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CSS error handling</title><link rel="stylesheet" href="../../../../../style.css"></head><body data-root="../../../../../" data-section="reference" data-tree="css" data-path="guides/syntax/error_handling"><main><h1>CSS error handling</h1><p>When an error exists in CSS, such as an invalid value or a missing semicolon, instead of <a href="../../../../javascript/reference/errors/index.html">throwing an error like in JavaScript</a>, the browser (or other user agent) will gracefully recover. Browsers don't provide CSS-related alerts or otherwise indicate errors have occurred in styles. They just discard invalid content and parse subsequent valid styles. This is a feature of CSS, not a bug.</p>
+<p>This guide discusses how CSS <a href="https://developer.mozilla.org/en-US/docs/Glossary/parser">parsers</a> discard invalid CSS.</p>
+<h2 id="css_parser_errors">CSS parser errors</h2>
+<p>When a CSS error is encountered, the browser's <a href="https://developer.mozilla.org/en-US/docs/Glossary/parser">parser</a> ignores the line containing the errors, discarding the minimum amount of CSS code before returning to <a href="https://developer.mozilla.org/en-US/docs/Glossary/parse">parsing</a> the CSS as normal. The &quot;error recovery&quot; is just the ignoring or skipping of invalid content.</p>
+<p>The fact that browsers ignore invalid code enables the use of new CSS features without worrying about anything being broken in older browsers. A browser may not recognize a new feature, but that is okay. The discarding of invalid content without throwing an error allows both old and new syntaxes to coexist in the same ruleset, although bear in mind that they should be specified in that order. For example:</p>
+<pre><code class="language-css">div {
+  display: inline-flex;
+  display: inline flex;
+}
+</code></pre>
+<p>The <a href="../../../reference/properties/display/index.html"><code>display</code></a> property accepts both legacy single value and <a href="../../display/multi-keyword_syntax/index.html">multi-keyword syntax</a>. Browsers will render the old syntax until they recognize the new syntax as valid, at which point the new syntax will override the old. If a user has an old browser, the valid fallback won't get overwritten by the new CSS, because the browser perceives it as invalid.</p>
+<p>The type and amount of CSS that a browser ignores due to an error depends on the type of error. Some common error situations are listed below:</p>
+<ul>
+<li>For <a href="#at-rule_errors">errors in at-rules</a>, whether a single line or the entire at-rule is ignored (fails) depends on the at-rule and the type of error.</li>
+<li>If the <a href="#errors_in_selector_lists">error is an invalid selector</a>, the entire declaration block is ignored.</li>
+<li>An <a href="#errors_within_css_declaration_blocks">error due to a missing semi-colon</a> between property declarations causes an invalid value, in which case, multiple property-value declarations are ignored.</li>
+<li>If the <a href="#errors_within_css_declaration_blocks">error is a property name or value</a>, such as an unrecognized property name or invalid data type, the property-value declaration is ignored. During the <a href="../../cascade/property_value_processing/index.html#filtering">filtering stage</a>, such syntactically invalid declarations are eliminated.</li>
+<li>If the <a href="#errors_with_auto-closed_endings">error is due to a missing end-bracket</a>, the extent of what is ignored depends on the browser's ability to parse the error as nested CSS.</li>
+</ul>
+<p>After parsing each declaration, style rule, at-rule, and so on, the browser checks the parsed content against its expected <a href="#grammar_check">grammar</a> for that construct. If the content does not match the expected grammar for that construct, the browser considers it invalid and ignores it.</p>
+<h3 id="at-rule_errors">At-rule errors</h3>
+<p>The <code>@</code> symbol, known in CSS specifications as an <code>&lt;at-keyword-token&gt;</code>, indicates the beginning of a CSS <a href="../../../reference/at-rules/index.html">at-rule</a>. Once an at-rule begins with the <code>@</code> symbol, nothing is considered invalid from the parser's standpoint. Everything up to the first semi-colon (<code>;</code>) or the opening curly brace (<code>{</code>) is part of the at-rule's prelude. The content of each at-rule is interpreted according to the grammar rules for that particular at-rule.</p>
+<p>Statement at-rules, such as <a href="../../../reference/at-rules/@import/index.html"><code>@import</code></a> and <a href="../../../reference/at-rules/@namespace/index.html"><code>@namespace</code></a> declarations, contain just a prelude. The semicolon ends the at-rule immediately for <a href="../at-rules/index.html#statement_at-rules">statement at-rules</a>. If the contents of the prelude are invalid according to the grammar for that at-rule, the at-rule is ignored, with the browser continuing to parse CSS after it encounters the next semi-colon. For example, if an <code>@import</code> at-rule occurs after any CSS declaration other than <code>@charset</code>, <code>@layer</code> or other <code>@import</code> statements, the <code>@import</code> declaration is ignored.</p>
+<pre><code class="language-css">@import &quot;assets/fonts.css&quot; layer(fonts);
+@namespace svg url(&quot;http://www.w3.org/2000/svg&quot;);
+</code></pre>
+<p>If the parser encounters a curly brace (<code>{</code>) before a semi-colon is encountered, the at-rule is parsed as a block at-rule. <a href="../at-rules/index.html#block_at-rules">Block at-rules</a> like <a href="../../../reference/at-rules/@font-face/index.html"><code>@font-face</code></a> and <a href="../../../reference/at-rules/@keyframes/index.html"><code>@keyframes</code></a>, contain a block of declarations surrounded by curly braces (<code>{}</code>). The opening curly brace informs the browser where the at-rule prelude ends and the at-rule's body starts. The parser looks forward, seeking matching blocks (content surrounded by <code>()</code>, <code>{}</code>, or <code>[]</code>) until it finds a closing curly brace (<code>}</code>) that isn't matched by any other curly braces: this closes the body of the at-rule.</p>
+<p>Different at-rules have different grammar rules, different (or no) descriptors, and different rules for what, if anything, will invalidate the entire at-rule. The expected grammar for <a href="../at-rules/index.html">each at-rule</a> and how errors are handled are documented on the respective at-rule page. The handling of invalid content depends on the error.</p>
+<p>For example, the <code>@font-face</code> rule requires both a <a href="../../../reference/at-rules/@font-face/font-family/index.html"><code>font-family</code></a> and <a href="../../../reference/at-rules/@font-face/src/index.html"><code>src</code></a> descriptor. If either of these is omitted or invalid, the entire <code>@font-face</code> rule is invalid. Including an unrelated descriptor, any other valid font descriptor with an invalid value, or a property style declaration within the <code>@font-face</code> nested block will not invalidate the font declaration. As long as the font name and font source are included and valid, any invalid CSS within the at-rule is ignored, but the <code>@font-face</code> block is still parsed.</p>
+<p>While the grammar of the <code>@keyframes</code> at-rule is very different from the <code>@font-face</code> rule grammar, the type of error still impacts what gets ignored. Important declarations (marked with the <a href="../../../reference/values/important/index.html"><code>important</code></a> flag) and properties that can't be animated are ignored in keyframe rules, but they don't impact other styles declared in the same <a href="../../../reference/selectors/keyframe_selectors/index.html">keyframe selector</a> block. Including an invalid keyframe selector (such as a percentage value less than <code>0%</code> or greater than <code>100%</code>, or a <a href="../../../reference/values/number/index.html"><code>number</code></a> omitting the <code>%</code>) invalidates the keyframe selector list and therefore the style block is ignored. An invalid keyframe selector only invalidates the invalid selector's style block; it does not invalidate the entire <code>@keyframes</code> declaration. Including styles between two keyframe selector blocks, on the other hand, will invalidate the entire <code>@keyframes</code> at-rule.</p>
+<p>Some at-rules are almost always valid. The <a href="../../../reference/at-rules/@layer/index.html"><code>@layer</code></a> at-rule comes in both regular and nested forms. The <code>@layer</code> statement syntax contains just the prelude, ending with a semi-colon. Alternatively, the nested syntax has layer styles nested between curly braces coming after the prelude. Omitting a closing curly brace may be a logic error but is not a syntax error. In the case of a missing closing brace in <code>@layer</code>, any styles coming after where the closing brace should have been are parsed as being in the cascade layer defined in the at-rule's prelude. The CSS is valid as there are no syntax errors; nothing is discarded. A syntax error may cause the named or anonymous layer to be empty, but the layer is still created.</p>
+<h3 id="errors_in_selector_lists">Errors in selector lists</h3>
+<p>There are many ways you might make a mistake writing a selector, but only invalid selectors cause a selector list to be invalid (See <a href="../../../reference/selectors/selector_list/index.html#invalid_selector_list">invalid selector list</a>).</p>
+<p>If you include a <a href="../../../reference/selectors/class_selectors/index.html">class selector</a>, an <a href="../../../reference/selectors/id_selectors/index.html">id_selectors</a>, or a <a href="../../../reference/selectors/type_selectors/index.html">type selector</a> for a class, id, or element (or custom element) that doesn't exist, it may be a logic error but it's not a syntax error. However, if you have a typo in a pseudo-class or a pseudo-element, it might create an invalid selector, which is an error the parser needs to address.</p>
+<p>If a selector list contains any invalid selectors, then the entire style block is ignored. There are exceptions: if the invalid selector is within an <a href="../../../reference/selectors/_colon_is/index.html"><code>:is</code></a> or <a href="../../../reference/selectors/_colon_where/index.html"><code>:where</code></a> pseudo-class (which accept <a href="../../../reference/selectors/selector_list/index.html#forgiving_selector_list">forgiving selector lists</a>) or if the unknown selector is a <a href="#-webkit-_exception"><code>-webkit-</code> prefixed pseudo-element</a>, only the unknown selector is ignored as not matching anything. The selector list is not invalidated.</p>
+<p>Outside of these exceptions, a single invalid or unsupported selector in the selector list will invalidate the entire rule and the entire selector block will be ignored. The browser will then look for the closing curly brace and continue parsing from that point onwards.</p>
+<h4 id="-webkit-_exception"><code>-webkit-</code> exception</h4>
+<p>Due to legacy issues from the overuse of browser-specific prefixes in selectors and <a href="#vendor_prefixes">property names (and values)</a>, browsers avoid excessive invalidation of selector lists by treating all <a href="../../../reference/selectors/pseudo-elements/index.html">pseudo-elements</a> that start with a case-insensitive <code>-webkit-</code> prefix and don't end with <code>()</code> as valid.</p>
+<p>This means that a pseudo-element like <code>::-webkit-works-only-in-samsung</code> will not invalidate a selector list, regardless of which browser the code is running in. In such cases, the pseudo-element may not be recognized or supported by the browser, but it will not cause the entire selector list and its associated style block to be ignored. On the other hand, an unknown prefixed selector with a function notation of <code>::-webkit-imaginary-function()</code> will invalidate the entire selector list, and the browser will ignore the entire selector block.</p>
+<h3 id="errors_within_css_declaration_blocks">Errors within CSS declaration blocks</h3>
+<p>When it comes to CSS properties and values within a declaration block, if either the property or the value is invalid, that property-value pair is ignored and discarded. When a user agent parses or interprets a list of declarations, unknown syntax at any point causes the browser's parser to discard only the current declaration. It then continues parsing CSS after the next semicolon or closing curly bracket is encountered, whichever comes first.</p>
+<p>This example contains an error. The parser ignores the error (and the comments), seeks forward until it encounters a semi-colon, then restarts parsing:</p>
+<pre><code class="language-css-nolint">p {
+  /* Invalid syntax due to missing semi-colon */
+  border-color: red
+  background-color: green;
+
+  /* Valid syntax but likely a logic error */
+  border-width: 100vh;
+}
+</code></pre>
+<p>The reason the first declaration in this selector block is invalid is because the semi-colon is missing and the declaration is not the last one in the selector block. The property missing the semi-colon is ignored, as is the property-value pair following it because the browser only continues parsing after a semi-colon or closing bracket is encountered. Specifically, the <code>border-color</code> value is parsed as <code>red background-color: green;</code> which is not a valid <a href="../../../reference/values/color_value/color/index.html"><code>&lt;color&gt;</code></a> value.</p>
+<p>The <a href="../../../reference/properties/border-width/index.html"><code>border-width</code></a> value of <code>100vh</code> is likely a mistake, but it's not an error. As it is syntactically valid, it will be parsed and applied to the elements matching the selector.</p>
+<h4 id="vendor_prefixes">Vendor prefixes</h4>
+<p>Vendor-prefixed property names and property values, when not understood by a browser, are treated as invalid and ignored. Only the individual rules containing an invalid property or value are ignored. The parser looks for the next semi-colon or closing curly brace and then continues parsing from there.</p>
+<p>You may come across legacy CSS that looks like the following:</p>
+<pre><code class="language-css">/* Prefixed values */
+.wrapper {
+  display: -webkit-box;
+  display: -webkit-flex;
+  display: -ms-flexbox;
+  display: flex;
+  display: block flex;
+}
+/* Prefixed properties */
+.rounded {
+  -webkit-border-radius: 50%;
+  -moz-border-radius: 50%;
+  -ms-border-radius: 50%;
+  -o-border-radius: 50%;
+  border-radius: 50%;
+}
+</code></pre>
+<p>In this example, the last declaration in each block is valid in all browsers — <code>display: flex;</code> and <code>border-radius: 50%;</code>. Because of the <a href="../../../../../course/core/styling_basics/handling_conflicts/index.html#source_order">cascade</a> <a href="../../../../../course/core/styling_basics/cascade_layers/index.html">order of appearance</a> rule, browsers will apply any prefixed declarations they understand, and then override those values with the standard unprefixed version.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Avoid including prefixed properties or property values where possible. If you must use them, declare the prefixed versions before the non-prefixed version as shown above.</p>
+</blockquote>
+<h3 id="errors_with_auto-closed_endings">Errors with auto-closed endings</h3>
+<p>If a stylesheet ends while a rule, declaration, function, string, or comment is still open, the parser will automatically close everything that was left unclosed.</p>
+<blockquote>
+<p><strong>Note:</strong>
+This is true of external style sheets, selector blocks within an HTML <a href="../../../../html/reference/elements/style/index.html"><code>&lt;style&gt;</code></a> element, and inline rules within a <a href="../../../../html/reference/global_attributes/style/index.html"><code>style</code></a> attribute.</p>
+</blockquote>
+<p>If the content between the last semi-colon and the end of the stylesheet is valid, even if incomplete, the CSS will be parsed normally. For example, if you fail to close out a <code>@keyframes</code> declaration before closing your <a href="../../../../html/reference/elements/style/index.html"><code>&lt;style&gt;</code></a>, the animation is still valid.</p>
+<pre><code class="language-html-nolint">&lt;style&gt;
+@keyframes move {
+  100% {
+    transform: translateX(100vw)
+&lt;/style&gt;
+</code></pre>
+<p>Here the <code>move</code> animation is valid. Failing to properly close CSS statements doesn't necessarily make the statements invalid. That said, do not take advantage of CSS's forgiving nature. Always close all of your statements and style blocks. It makes your CSS more readable and maintainable and ensures that the browser parses the CSS as you intended.</p>
+<h4 id="unclosed_comments">Unclosed comments</h4>
+<p>Unclosed comments are logic errors, not syntax errors. If a comment starts with <code>/*</code> but is not closed, all CSS code until a closing delimiter (<code>*/</code>) in a subsequent comment or the end of the stylesheet, whichever comes first, is part of the comment. While an unclosed comment does not invalidate your CSS, it causes the CSS following the opening delimiter (<code>/*</code>) to be ignored.</p>
+<pre><code class="language-html">&lt;style&gt;
+  /* this comment is not closed
+  @keyframes move {
+    0% {transform: translateX(0);}
+    100% {transform: translateX(100vw);}
+  }
+&lt;/style&gt;
+&lt;p style=&quot;/* another unclosed comment&quot;&gt;Parsed as HTML.&lt;/p&gt;
+</code></pre>
+<p>In this example, the two CSS comments are not closed, but the closing <code>&lt;/style&gt;</code> tag closes the first comment and the <code>style</code> attribute's close quote closes the second comment.</p>
+<h2 id="grammar_check">Grammar check</h2>
+<p>After parsing each declaration, style rule, at-rule, etc., the user agent checks to make sure the grammar follows the rules for that declaration. For example, if a property value is of the wrong data type or a descriptor is not valid for the at-rule being described, the content that does not match the expected grammar is deemed invalid and gets ignored.</p>
+<p>Each CSS property accepts specific data types. For example, the <a href="../../../reference/properties/background-color/index.html"><code>background-color</code></a> property accepts either a valid <a href="../../../reference/values/color_value/color/index.html"><code>&lt;color&gt;</code></a> or a CSS global keyword. When the value assigned to a property is of the wrong type, such as <code>background-color: 45deg</code>, the declaration is invalid and therefore ignored.</p>
+<h3 id="invalid_custom_properties">Invalid custom properties</h3>
+<p>Custom properties are generally considered valid when declared, but may create invalid CSS when accessed, i.e., they may be used as a value (via the <a href="../../../reference/values/var/index.html"><code>var</code></a> function) for a property that does not accept that value type. The browser parses each custom property when encountered without regard to where the property is consumed.</p>
+<p>Generally, when a property value is invalid, the declaration is ignored and the property falls back to the last valid value. Invalid computed custom property values, however, work slightly differently.</p>
+<p>When a <code>var()</code> substitution is invalid, the declaration is not ignored and the <a href="../../cascade/property_value_processing/index.html#initial_value">initial</a> or <a href="../../cascade/inheritance/index.html">inherited</a> value of the property is used instead. The property is set to a new value, but possibly not the expected one.</p>
+<p>Let's look at an example to illustrate this behavior:</p>
+<pre><code class="language-css">:root {
+  --theme-color: 45deg;
+}
+body {
+  background-color: var(--theme-color);
+}
+</code></pre>
+<p>In the above code, the custom property declaration is valid. The <code>background-color</code> declaration is also valid at compute time. However, when the browser substitutes the custom property in <code>var(--theme-color)</code> with <code>45deg</code> as a value of the <code>background-color</code> property, the grammar is invalid. An <a href="../../../reference/values/angle/index.html"><code>angle</code></a> is not a valid <code>background-color</code> value. In this case, the declaration is not ignored as invalid. Rather, when a custom property is of the wrong type, if the property is inheritable, the value is inherited from its parent. If the property is not inheritable, the default initial value is used. In the case of <code>background-color</code>, the property value is not an inherited value, so the initial value of <code>transparent</code> is used.</p>
+<p>To better control the way custom properties fall back, use the <a href="../../../reference/at-rules/@property/index.html"><code>@property</code></a> at-rule to define the initial value of the property:</p>
+<pre><code class="language-css">@property --theme-color {
+  syntax: &quot;&lt;color&gt;&quot;;
+  inherits: false;
+  initial-value: rebeccapurple;
+}
+</code></pre>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../index.html">CSS syntax</a> module</li>
+<li><a href="../introduction/index.html">Syntax</a> guide</li>
+<li><a href="../../values_and_units/value_definition_syntax/index.html">Value definition syntax</a></li>
+</ul>
+<hr><p class="meta">“CSS error handling” by <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Syntax/Error_handling/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Syntax/Error_handling">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../../nav-css.js"></script><script src="../../../../../site.js"></script></body></html>

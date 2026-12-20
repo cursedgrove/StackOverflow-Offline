@@ -1,0 +1,179 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>jQuery.parseJSON throws “Invalid JSON” error due to escaped single quote in JSON</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>jQuery.parseJSON throws “Invalid JSON” error due to escaped single quote in JSON</h1>
+<p class="meta"><b>207 votes</b> · asked 2010-02-16 by Felix · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">json</span> · <a href="https://stackoverflow.com/questions/2275359/jquery-parsejson-throws-invalid-json-error-due-to-escaped-single-quote-in-json">original on Stack Overflow</a></p>
+<p>I’m making requests to my server using <code>jQuery.post()</code> and my server is returning JSON objects (like <code>{ "var": "value", ... }</code>). However, if any of the values contains a single quote (properly escaped like <code>\'</code>), jQuery fails to parse an otherwise valid JSON string. Here’s an example of what I mean (<a href="https://i.sstatic.net/jKAtL.png" rel="noreferrer">done in Chrome’s console</a>):</p>
+
+<pre><code>data = "{ \"status\": \"success\", \"newHtml\": \"Hello \\\'x\" }";
+eval("x = " + data); // { newHtml: "Hello 'x", status: "success" }
+
+$.parseJSON(data); // Invalid JSON: { "status": "success", "newHtml": "Hello \'x" }
+</code></pre>
+
+<p>Is this normal? Is there no way to properly pass a single quote via JSON?</p>
+
+<div class="ans acc"><p class="meta"><b>327 votes</b> · ✔ accepted answer · by Justin Ethier · 2010-02-16 · <a href="https://stackoverflow.com/a/2275428">original</a></p><p>According to the state machine diagram on the <a href="http://www.json.org/" rel="noreferrer">JSON website</a>, only escaped double-quote characters are allowed, not single-quotes. Single quote characters do not need to be escaped:</p>
+
+<p><img src="https://i.sstatic.net/15Kqv.gif" alt="http://www.json.org/string.gif"></p>
+
+<p><br />
+<b>Update</b> - More information for those that are interested:</p>
+
+<hr />
+
+<p>Douglas Crockford does not specifically say why the JSON specification does not allow escaped single quotes within strings. However, during his discussion of JSON in <a href="http://oreilly.com/javascript/excerpts/javascript-good-parts/json.html" rel="noreferrer">Appendix E of JavaScript: The Good Parts</a>, he writes:</p>
+
+<blockquote>
+  <p>JSON's design goals were to be minimal, portable, textual, and a subset of JavaScript. The less we need to agree on in order to interoperate, the more easily we can interoperate.</p>
+</blockquote>
+
+<p>So perhaps he decided to only allow strings to be defined using double-quotes since this is one less rule that all JSON implementations must agree on. As a result, it is impossible for a single quote character within a string to accidentally terminate the string, because by definition a string can only be terminated by a double-quote character. Hence there is no need to allow escaping of a single quote character in the formal specification.</p>
+
+<p><hr />
+Digging a little bit deeper, Crockford's <a href="http://www.json.org/java/index.html" rel="noreferrer">org.json</a> implementation of JSON for Java is more permissible and <em>does</em> allow single quote characters:</p>
+
+<blockquote>
+  <p>The texts produced by the toString methods strictly conform to the JSON syntax rules. The constructors are more forgiving in the texts they will accept:</p>
+  
+  <p>...</p>
+  
+  <ul>
+  <li>Strings may be quoted with ' (single quote).</li>
+  </ul>
+</blockquote>
+
+<p>This is confirmed by the <a href="https://github.com/douglascrockford/JSON-java/blob/master/JSONTokener.java" rel="noreferrer">JSONTokener</a> source code. The <code>nextString</code> method accepts escaped single quote characters and treats them just like double-quote characters:</p>
+
+<pre><code>public String nextString(char quote) throws JSONException {
+    char c;
+    StringBuffer sb = new StringBuffer();
+    for (;;) {
+        c = next();
+        switch (c) {
+
+        ...
+
+        case '\\':
+            c = this.next();
+            switch (c) {
+
+            ...
+
+            case '"':
+            case '\'':
+            case '\\':
+            case '/':
+                sb.append(c);
+                break;
+        ...
+</code></pre>
+
+<p>At the top of the method is an informative comment:</p>
+
+<blockquote>
+  <p>The formal JSON format does not allow strings in single quotes, but an implementation is allowed to accept them.</p>
+</blockquote>
+
+<p>So some implementations will accept single quotes - but you should not rely on this. Many popular implementations are quite restrictive in this regard and will reject JSON that contains single quoted strings and/or escaped single quotes.</p>
+
+<hr />
+
+<p>Finally to tie this back to the original question, <a href="http://code.jquery.com/jquery-latest.js" rel="noreferrer"><code>jQuery.parseJSON</code></a> first attempts to use the browser's native JSON parser or a loaded library such as <a href="https://github.com/douglascrockford/JSON-js/blob/master/json2.js" rel="noreferrer">json2.js</a> where applicable (which on a side note is the library the jQuery logic is based on if <code>JSON</code> is not defined). Thus jQuery can only be as permissive as that underlying implementation:</p>
+
+<pre><code>parseJSON: function( data ) {
+    ...
+
+    // Attempt to parse using the native JSON parser first
+    if ( window.JSON &amp;&amp; window.JSON.parse ) {
+        return window.JSON.parse( data );
+    }
+
+    ...
+
+    jQuery.error( "Invalid JSON: " + data );
+},
+</code></pre>
+
+<p>As far as I know these implementations only adhere to the official JSON specification and do not accept single quotes, hence neither does jQuery.</p>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by slf · 2011-09-16 · <a href="https://stackoverflow.com/a/7446361">original</a></p><p>If you need a single quote inside of a string, since \' is undefined by the spec, use <code>\u0027</code>   see <a href="http://www.utf8-chartable.de/">http://www.utf8-chartable.de/</a> for all of them</p>
+
+<p>edit: please excuse my misuse of the word backticks in the comments.  I meant backslash.  My point here is that in the event you have nested strings inside other strings, I think it can be more useful and readable to use unicode instead of lots of backslashes to escape a single quote.  If you are not nested however it truly is easier to just put a plain old quote in there.</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Erik Čerpnjak · 2014-10-30 · <a href="https://stackoverflow.com/a/26647786">original</a></p><p>I understand where the problem lies and when I look at the specs its clear that unescaped single quotes should be parsed correctly.</p>
+
+<p>I am using jquery`s jQuery.parseJSON function to parse the JSON string but still getting the parse error when there is a single quote in the data that is prepared with json_encode.</p>
+
+<p>Could it be a mistake in my implementation that looks like this (PHP - server side):</p>
+
+<pre><code>$data = array();
+
+$elem = array();
+$elem['name'] = 'Erik';
+$elem['position'] = 'PHP Programmer';
+$data[] = json_encode($elem);
+
+$elem = array();
+$elem['name'] = 'Carl';
+$elem['position'] = 'C Programmer';
+$data[] = json_encode($elem);
+
+$jsonString = "[" . implode(", ", $data) . "]";
+</code></pre>
+
+<p>The final step is that I store the JSON encoded string into an JS variable:</p>
+
+<pre><code>&lt;script type="text/javascript"&gt;
+employees = jQuery.parseJSON('&lt;?=$marker; ?&gt;');
+&lt;/script&gt;
+</code></pre>
+
+<p>If I use "" instead of '' it still throws an error.</p>
+
+<p><strong>SOLUTION:</strong></p>
+
+<p>The only thing that worked for me was to use bitmask JSON_HEX_APOS to convert the single quotes like this:</p>
+
+<pre><code>json_encode($tmp, JSON_HEX_APOS);
+</code></pre>
+
+<p>Is there another way of tackle this issue? Is my code wrong or poorly written?</p>
+
+<p>Thanks</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by BehranG BinA · 2012-11-21 · <a href="https://stackoverflow.com/a/13506165">original</a></p><p>When You are sending a single quote in a query</p>
+
+<pre><code>empid = " T'via"
+empid =escape(empid)
+</code></pre>
+
+<p>When You get the value including a single quote</p>
+
+<pre><code>var xxx  = request.QueryString("empid")
+xxx= unscape(xxx)
+</code></pre>
+
+<p>If you want to search/ insert the value which includes a single quote in a query
+<code>xxx=Replace(empid,"'","''")</code></p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by chopstik · 2014-12-11 · <a href="https://stackoverflow.com/a/27436783">original</a></p><p>Striking a similar issue using CakePHP to output a JavaScript script-block using PHP's native <code>json_encode</code>. <code>$contractorCompanies</code> contains values that have single quotation marks and as explained above and expected <code>json_encode($contractorCompanies)</code> doesn't escape them because its valid JSON.</p>
+
+<pre><code>&lt;?php $this-&gt;Html-&gt;scriptBlock("var contractorCompanies = jQuery.parseJSON( '".(json_encode($contractorCompanies)."' );"); ?&gt;
+</code></pre>
+
+<p>By adding addslashes() around the JSON encoded string you then escape the quotation marks allowing Cake / PHP to echo the correct javascript to the browser. JS errors disappear.</p>
+
+<pre><code>&lt;?php $this-&gt;Html-&gt;scriptBlock("var contractorCompanies = jQuery.parseJSON( '".addslashes(json_encode($contractorCompanies))."' );"); ?&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by BoCyrill · 2017-04-13 · <a href="https://stackoverflow.com/a/43403520">original</a></p><p>I was trying to save a JSON object from a XHR request into a HTML5 data-* attribute. I tried many of above solutions with no success.</p>
+
+<p>What I finally end up doing was replacing the single quote <code>'</code> with it code <code>&amp;#39;</code> using a regex after the stringify() method call the following way: </p>
+
+<pre><code>var productToString = JSON.stringify(productObject);
+var quoteReplaced = productToString.replace(/'/g, "&amp;#39;");
+var anchor = '&lt;a data-product=\'' + quoteReplaced + '\' href=\'#\'&gt;' + productObject.name + '&lt;/a&gt;';
+// Here you can use the "anchor" variable to update your DOM element.
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 7 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

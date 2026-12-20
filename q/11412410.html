@@ -1,0 +1,107 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Losing scope when using ng-include</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>Losing scope when using ng-include</h1>
+<p class="meta"><b>183 votes</b> · asked 2012-07-10 by Shlomi Schwartz · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">angularjs</span><span class="tag">angularjs-scope</span><span class="tag">angularjs-ng-include</span> · <a href="https://stackoverflow.com/questions/11412410/losing-scope-when-using-ng-include">original on Stack Overflow</a></p>
+<p>I have this module routes:</p>
+
+<pre><code>var mainModule = angular.module('lpConnect', []).
+    config(['$routeProvider', function ($routeProvider) {
+    $routeProvider.
+        when('/home', {template:'views/home.html', controller:HomeCtrl}).
+        when('/admin', {template:'views/admin.html', controller:AdminCtrl}).
+        otherwise({redirectTo:'/connect'});
+}]);
+</code></pre>
+
+<p>Home HTML:</p>
+
+<pre><code>&lt;div ng-include src="views.partial1"&gt;&lt;/div&gt;
+</code></pre>
+
+<p><code>partial1</code> HTML:</p>
+
+<pre><code>&lt;form ng-submit="addLine()"&gt;
+    &lt;input type="text" ng-model="lineText" size="30" placeholder="Type your message here"&gt;
+&lt;/form&gt;
+</code></pre>
+
+<p><code>HomeCtrl</code>:</p>
+
+<pre><code>function HomeCtrl($scope, $location, $window, $http, Common) {
+    ...
+    $scope.views = {
+        partial1:"views/partial1.html"
+    };
+
+    $scope.addLine = function () {
+        $scope.chat.addLine($scope.lineText);
+        $scope.lines.push({text:$scope.lineText});
+        $scope.lineText = "";
+    };
+...
+}
+</code></pre>
+
+<p>In the <code>addLine</code> function <code>$scope.lineText</code> is <code>undefined</code>, this can be resolved by adding <code>ng-controller="HomeCtrl"</code> to <code>partial1.html</code>, however it causes the controller to be called twice. What am I missing here?</p>
+
+<div class="ans acc"><p class="meta"><b>83 votes</b> · ✔ accepted answer · by Renan Tomal Fernandes · 2012-07-10 · <a href="https://stackoverflow.com/a/11417113">original</a></p><p>This is because of <code>ng-include</code> which creates a new child scope, so <code>$scope.lineText</code> isn’t changed. I think that <code>this</code> refers to the current scope, so <code>this.lineText</code> should be set.</p>
+</div>
+<div class="ans"><p class="meta"><b>259 votes</b> · by Mark Rajcok · 2013-01-03 · <a href="https://stackoverflow.com/a/14146317">original</a></p><p>As @Renan mentioned, ng-include creates a new child scope.  This scope prototypically inherits (see dashed lines below) from the HomeCtrl scope.  <code>ng-model="lineText"</code> actually creates a primitive scope property on the child scope, not HomeCtrl's scope.  This child scope is not accessible to the parent/HomeCtrl scope:</p>
+
+<p><img src="https://i.sstatic.net/IxZOe.png" alt="ng-include scope"></p>
+
+<p>To store what the user typed into HomeCtrl's $scope.lines array, I suggest you pass the value to the addLine function:</p>
+
+<pre><code> &lt;form ng-submit="addLine(lineText)"&gt;
+</code></pre>
+
+<p>In addition, since lineText is owned by the ngInclude scope/partial, I feel it should be responsible for clearing it:</p>
+
+<pre><code> &lt;form ng-submit="addLine(lineText); lineText=''"&gt;
+</code></pre>
+
+<p>Function addLine() would thus become:</p>
+
+<pre><code>$scope.addLine = function(lineText) {
+    $scope.chat.addLine(lineText);
+    $scope.lines.push({
+        text: lineText
+    });
+};
+</code></pre>
+
+<p><a href="http://jsfiddle.net/mrajcok/9krVn/" rel="noreferrer">Fiddle</a>.</p>
+
+<p>Alternatives:</p>
+
+<ul>
+<li>define an object property on HomeCtrl's $scope, and use that in the partial: <code>ng-model="someObj.lineText</code>; <a href="http://jsfiddle.net/mrajcok/9krVn/4/" rel="noreferrer">fiddle</a></li>
+<li>not recommended, this is more of a hack: use $parent in the partial to create/access a <code>lineText</code> property on the HomeCtrl $scope:  <code>ng-model="$parent.lineText"</code>; <a href="http://jsfiddle.net/mrajcok/9krVn/3/" rel="noreferrer">fiddle</a></li>
+</ul>
+
+<p>It is a bit involved to explain why the above two alternatives work, but it is fully explained here: <a href="14049480.html">What are the nuances of scope prototypal / prototypical inheritance in AngularJS?</a></p>
+
+<p>I don't recommend using <code>this</code> in the addLine() function.  It becomes much less clear which scope is being accessed/manipulated.</p>
+</div>
+<div class="ans"><p class="meta"><b>35 votes</b> · by goerwin · 2014-12-04 · <a href="https://stackoverflow.com/a/27309675">original</a></p><p>Instead of using <code>this</code> as the accepted answer suggests, use <code>$parent</code> instead. So in your <code>partial1.html</code>you'll have:</p>
+
+<pre><code>&lt;form ng-submit="$parent.addLine()"&gt;
+    &lt;input type="text" ng-model="$parent.lineText" size="30" placeholder="Type your message here"&gt;
+&lt;/form&gt;
+</code></pre>
+
+<p>If you want to learn more about the scope in <code>ng-include</code> or other directives, check this out: <a href="https://github.com/angular/angular.js/wiki/Understanding-Scopes#ng-include" rel="noreferrer">https://github.com/angular/angular.js/wiki/Understanding-Scopes#ng-include</a></p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by wascou · 2014-12-04 · <a href="https://stackoverflow.com/a/27295489">original</a></p><p>I've figured out how to work around this issue without mixing parent and sub scope data.
+Set a <code>ng-if</code> on the the <code>ng-include</code> element and set it to a scope variable.
+For example :</p>
+
+<pre><code>&lt;div ng-include="{{ template }}" ng-if="show"/&gt;
+</code></pre>
+
+<p>In your controller, when you have set all the data you need in your sub scope, then set show to <code>true</code>. The <code>ng-include</code> will copy at this moment the data set in your scope and set it in your sub scope.</p>
+
+<p>The rule of thumb is to reduce scope data deeper the scope are, else you have this situation.</p>
+
+<p>Max</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

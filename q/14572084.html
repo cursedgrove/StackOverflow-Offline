@@ -1,0 +1,336 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Keep tabbing within modal pane only</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/popups-and-modals.html">Popups and modals</a> · <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Keep tabbing within modal pane only</h1>
+<p class="meta"><b>41 votes</b> · asked 2013-01-28 by Christian Ziebarth · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">html</span> · <a href="https://stackoverflow.com/questions/14572084/keep-tabbing-within-modal-pane-only">original on Stack Overflow</a></p>
+<p>On my current project we have some modal panes that open up on certain actions. I am trying to get it so that when that modal pane is open you can't tab to an element outside of it. The jQuery UI dialog boxes and the Malsup jQuery block plugins seem to do this but I am trying to get just that one feature and apply it in my project and it's not immediately obvious to me how they are doing that.</p>
+
+<p>I've seen that some people are of the opinion that tabbing shouldn't be disabled and I can see that point of view but I am being given the directive to disable it.</p>
+
+<div class="ans"><p class="meta"><b>37 votes</b> · by jfutch · 2014-02-16 · <a href="https://stackoverflow.com/a/21811463">original</a></p><p>This is just expanding on Christian answer, by adding the additional input types and also taking into consideration the shift+tab. </p>
+
+<pre><code>var inputs = $element.find('select, input, textarea, button, a').filter(':visible');
+var firstInput = inputs.first();
+var lastInput = inputs.last();
+
+/*set focus on first input*/
+firstInput.focus();
+
+/*redirect last tab to first input*/
+lastInput.on('keydown', function (e) {
+   if ((e.which === 9 &amp;&amp; !e.shiftKey)) {
+       e.preventDefault();
+       firstInput.focus();
+   }
+});
+
+/*redirect first shift+tab to last input*/
+firstInput.on('keydown', function (e) {
+    if ((e.which === 9 &amp;&amp; e.shiftKey)) {
+        e.preventDefault();
+        lastInput.focus();
+    }
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>15 votes</b> · by Christian Ziebarth · 2013-01-29 · <a href="https://stackoverflow.com/a/14593061">original</a></p><p>I was finally able to accomplish this at least somewhat by giving focus to the first form element within the modal pane when that modal pane is open and then if the Tab key is pressed while focus is on the last form element within the modal pane then the focus goes back to the first form element there rather than to the next element in the DOM that would otherwise receive focus. A lot of this scripting comes from <a href="https://stackoverflow.com/questions/1314450/jquery-how-to-capture-the-tab-keypress-within-a-textbox">jQuery: How to capture the TAB keypress within a Textbox</a>:</p>
+
+<pre><code>$('#confirmCopy :input:first').focus();
+
+$('#confirmCopy :input:last').on('keydown', function (e) { 
+    if ($("this:focus") &amp;&amp; (e.which == 9)) {
+        e.preventDefault();
+        $('#confirmCopy :input:first').focus();
+    }
+});
+</code></pre>
+
+<p>I may need to further refine this to check for the pressing of some other keys, such as arrow keys, but the basic idea is there.</p>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by niall.campbell · 2016-08-09 · <a href="https://stackoverflow.com/a/38865836">original</a></p><p>Good solutions by Christian and jfutch. </p>
+
+<p>Its worth mentioning that there a few pitfalls with hijacking the tab keystroke:</p>
+
+<ul>
+<li>the tabindex attribute might be set on some elements inside the modal pane in such a way that the dom order of elements does not follow the tab order. (Eg. setting tabindex="10" on the last tabbable element can make it first in the tab order)</li>
+<li>If the user interacts with an element outside the modal that doesn't trigger the modal to close you can tab outside the modal window. (Eg. click the location bar and start tabbing back to the page, or open up page landmarks in a screenreader like VoiceOver &amp; navigate to a different part of the page)</li>
+<li>checking if elements are <code>:visible</code> will trigger a reflow if the dom is dirty</li>
+<li>The document might not have a :focussed element. In chrome its possible to change the 'caret' position by clicking on a non-focussable element then pressing tab. Its possible that the user could set the caret position past the last tabbable element.</li>
+</ul>
+
+<p>I think a more robust solution would be to 'hide' the rest of the page by setting tabindex to -1 on all tabbable content, then 'unhide' on close. This will keep the tab order inside the modal window and respect the order set by tabindex.</p>
+
+<pre><code>var focusable_selector = 'a[href], area[href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), iframe, object, embed, *[tabindex], *[contenteditable]';
+
+var hide_rest_of_dom = function( modal_selector ) {
+
+    var hide = [], hide_i, tabindex,
+        focusable = document.querySelectorAll( focusable_selector ),
+        focusable_i = focusable.length,
+        modal = document.querySelector( modal_selector ),
+        modal_focusable = modal.querySelectorAll( focusable_selector );
+
+    /*convert to array so we can use indexOf method*/
+    modal_focusable = Array.prototype.slice.call( modal_focusable );
+    /*push the container on to the array*/
+    modal_focusable.push( modal );
+
+    /*separate get attribute methods from set attribute methods*/
+    while( focusable_i-- ) {
+        /*dont hide if element is inside the modal*/
+        if ( modal_focusable.indexOf(focusable[focusable_i]) !== -1 ) {
+            continue;
+        }
+        /*add to hide array if tabindex is not negative*/
+        tabindex = parseInt(focusable[focusable_i].getAttribute('tabindex'));
+        if ( isNaN( tabindex ) ) {
+            hide.push([focusable[focusable_i],'inline']);
+        } else if ( tabindex &gt;= 0 ) {
+            hide.push([focusable[focusable_i],tabindex]);
+        } 
+
+    }
+
+    /*hide the dom elements*/
+    hide_i = hide.length;
+    while( hide_i-- ) {
+        hide[hide_i][0].setAttribute('data-tabindex',hide[hide_i][1]);
+        hide[hide_i][0].setAttribute('tabindex',-1);
+    }
+
+};
+</code></pre>
+
+<p>To unhide the dom you would just query all elements with the 'data-tabindex' attribute &amp;
+set the tabindex to the attribute value.</p>
+
+<pre><code>var unhide_dom = function() {
+
+    var unhide = [], unhide_i, data_tabindex,
+        hidden = document.querySelectorAll('[data-tabindex]'),
+        hidden_i = hidden.length;
+
+    /*separate the get and set attribute methods*/
+    while( hidden_i-- ) {
+        data_tabindex = hidden[hidden_i].getAttribute('data-tabindex');
+        if ( data_tabindex !== null ) {
+            unhide.push([hidden[hidden_i], (data_tabindex == 'inline') ? 0 : data_tabindex]);
+        }
+    }
+
+    /*unhide the dom elements*/
+    unhide_i = unhide.length;
+    while( unhide_i-- ) {
+        unhide[unhide_i][0].removeAttribute('data-tabindex');
+        unhide[unhide_i][0].setAttribute('tabindex', unhide[unhide_i][1] ); 
+    }
+
+}
+</code></pre>
+
+<p>Making the rest of the dom hidden from aria when the modal is open is slightly easier. Cycle through all the
+ relatives of the modal window &amp; set the aria-hidden attribute to true.</p>
+
+<pre><code>var aria_hide_rest_of_dom = function( modal_selector ) {
+
+    var aria_hide = [],
+        aria_hide_i,
+        modal_relatives = [],
+        modal_ancestors = [],
+        modal_relatives_i,
+        ancestor_el,
+        sibling, hidden,
+        modal = document.querySelector( modal_selector );
+
+
+    /*get and separate the ancestors from the relatives of the modal*/
+    ancestor_el = modal;
+    while ( ancestor_el.nodeType === 1 ) {
+        modal_ancestors.push( ancestor_el );
+        sibling = ancestor_el.parentNode.firstChild;
+        for ( ; sibling ; sibling = sibling.nextSibling ) {
+            if ( sibling.nodeType === 1 &amp;&amp; sibling !== ancestor_el ) {
+                modal_relatives.push( sibling );
+            }
+        }
+        ancestor_el = ancestor_el.parentNode;
+    }
+
+    /*filter out relatives that aren't already hidden*/
+    modal_relatives_i = modal_relatives.length;
+    while( modal_relatives_i-- ) {
+
+        hidden = modal_relatives[modal_relatives_i].getAttribute('aria-hidden');
+        if ( hidden === null || hidden === 'false' ) {
+            aria_hide.push([modal_relatives[modal_relatives_i]]);
+        }
+
+    }
+
+    /*hide the dom elements*/
+    aria_hide_i = aria_hide.length;
+    while( aria_hide_i-- ) {
+
+        aria_hide[aria_hide_i][0].setAttribute('data-ariahidden','false');
+        aria_hide[aria_hide_i][0].setAttribute('aria-hidden','true');
+
+    }       
+
+};
+</code></pre>
+
+<p>Use a similar technique to unhide the aria dom elements when the modal closes. Here its better
+to remove the aria-hidden attribute rather than setting it to false as there might be some conflicting
+css visibility/display rules on the element that take precedence &amp; implementation of aria-hidden
+in such cases is inconsistent across browsers (see <a href="https://www.w3.org/TR/2016/WD-wai-aria-1.1-20160721/#aria-hidden" rel="noreferrer">https://www.w3.org/TR/2016/WD-wai-aria-1.1-20160721/#aria-hidden</a>)</p>
+
+<pre><code>var aria_unhide_dom = function() {
+
+    var unhide = [], unhide_i, data_ariahidden,
+        hidden = document.querySelectorAll('[data-ariahidden]'),
+        hidden_i = hidden.length;
+
+    /*separate the get and set attribute methods*/
+    while( hidden_i-- ) {
+        data_ariahidden = hidden[hidden_i].getAttribute('data-ariahidden');
+        if ( data_ariahidden !== null ) {
+            unhide.push(hidden[hidden_i]);
+        }
+    }
+
+    /*unhide the dom elements*/
+    unhide_i = unhide.length;
+    while( unhide_i-- ) {
+        unhide[unhide_i].removeAttribute('data-ariahidden');
+        unhide[unhide_i].removeAttribute('aria-hidden');
+    }
+
+}
+</code></pre>
+
+<p>Lastly I'd recommend calling these functions after an animation has ended on the element. Below is a 
+abstracted example of calling the functions on transition_end.</p>
+
+<p>I'm using modernizr to detect the transition duration on load. The transition_end event bubbles up
+the dom so it can fire more than once if more than one element is transitioning when the modal
+window opens, so check against the event.target before calling the hide dom functions.</p>
+
+<pre><code>/* this can be run on page load, abstracted from 
+ * http://dbushell.com/2012/12/22/a-responsive-off-canvas-menu-with-css-transforms-and-transitions/
+ */
+var transition_prop = Modernizr.prefixed('transition'),
+    transition_end = (function() {
+        var props = {
+            'WebkitTransition' : 'webkitTransitionEnd',
+            'MozTransition'    : 'transitionend',
+            'OTransition'      : 'oTransitionEnd otransitionend',
+            'msTransition'     : 'MSTransitionEnd',
+            'transition'       : 'transitionend'
+        };
+        return props.hasOwnProperty(transition_prop) ? props[transition_prop] : false;
+    })();
+
+
+/*i use something similar to this when the modal window is opened*/
+var on_open_modal_window = function( modal_selector ) {
+
+    var modal = document.querySelector( modal_selector ),
+        duration = (transition_end &amp;&amp; transition_prop) ? parseFloat(window.getComputedStyle(modal, '')[transition_prop + 'Duration']) : 0;
+
+    if ( duration &gt; 0 ) {
+        $( document ).on( transition_end + '.modal-window', function(event) {
+            /*check if transition_end event is for the modal*/
+            if ( event &amp;&amp; event.target === modal ) {
+                hide_rest_of_dom();
+                aria_hide_rest_of_dom();    
+                /*remove event handler by namespace*/
+                $( document ).off( transition_end + '.modal-window');
+            }               
+        } );
+    } else {
+        hide_rest_of_dom();
+        aria_hide_rest_of_dom();
+    }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Rajesh Jinaga · 2016-11-02 · <a href="https://stackoverflow.com/a/40375126">original</a></p><p>I have just made few changes to Alexander Puchkov's <a href="https://stackoverflow.com/a/21811463/7662085">solution</a>, and made it a JQuery plugin. It solves the problem of dynamic DOM changes in the container. If any control add it to the container on conditional, this works.</p>
+
+<pre><code>(function($) {
+
+    $.fn.modalTabbing = function() {
+
+        var tabbing = function(jqSelector) {
+            var inputs = $(jqSelector).find('select, input, textarea, button, a[href]').filter(':visible').not(':disabled');
+
+            //Focus to first element in the container.
+            inputs.first().focus();
+
+            $(jqSelector).on('keydown', function(e) {
+                if (e.which === 9) {
+
+                    var inputs = $(jqSelector).find('select, input, textarea, button, a[href]').filter(':visible').not(':disabled');
+
+                    /*redirect last tab to first input*/
+                    if (!e.shiftKey) {
+                        if (inputs[inputs.length - 1] === e.target) {
+                            e.preventDefault();
+                            inputs.first().focus();
+                        }
+                    }
+                    /*redirect first shift+tab to last input*/
+                    else {
+                        if (inputs[0] === e.target) {
+                            e.preventDefault();
+                            inputs.last().focus();
+                        }
+                    }
+                }
+            });
+        };
+
+        return this.each(function() {
+            tabbing(this);
+        });
+
+    };
+})(jQuery);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by tennisgent · 2020-10-06 · <a href="https://stackoverflow.com/a/64233701">original</a></p><p>For anyone coming into this more recently like I was, I've taken the approaches outlined above and I've simplified them a bit to make it a bit more digestible. Thanks to @niall.campbell for the suggested approach here.</p>
+<p>The code below can be found in <a href="https://codesandbox.io/s/nervous-feather-num1s?file=/src/index.js" rel="nofollow noreferrer">this CodeSandbox</a> for further reference and for a working example</p>
+<pre class="lang-js prettyprint-override"><code>let tabData = [];
+
+const modal = document.getElementById('modal');
+preventTabOutside(modal);
+
+// should be called when modal opens
+function preventTabOutside(modal) {
+  const tabbableElements = document.querySelectorAll(selector);
+  tabData = Array.from(tabbableElements)
+    // filter out any elements within the modal
+    .filter((elem) =&gt; !modal.contains(elem))
+    // store refs to the element and its original tabindex
+    .map((elem) =&gt; {
+      // capture original tab index, if it exists
+      const tabIndex = elem.hasAttribute(&quot;tabindex&quot;)
+        ? elem.getAttribute(&quot;tabindex&quot;)
+        : null;
+      // temporarily set the tabindex to -1
+      elem.setAttribute(&quot;tabindex&quot;, -1);
+      return { elem, tabIndex };
+    });
+}
+
+// should be called when modal closes
+function enableTabOutside() {
+  tabData.forEach(({ elem, tabIndex }) =&gt; {
+    if (tabIndex === null) {
+      elem.removeAttribute(&quot;tabindex&quot;);
+    } else {
+      elem.setAttribute(&quot;tabindex&quot;, tabIndex);
+    }
+  });
+  tabData = [];
+}
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

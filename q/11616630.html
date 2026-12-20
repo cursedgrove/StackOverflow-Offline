@@ -1,0 +1,224 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How can I print a circular structure in a JSON-like format?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How can I print a circular structure in a JSON-like format?</h1>
+<p class="meta"><b>906 votes</b> · asked 2012-07-23 by Harry · <span class="tag">javascript</span><span class="tag">json</span><span class="tag">node.js</span> · <a href="https://stackoverflow.com/questions/11616630/how-can-i-print-a-circular-structure-in-a-json-like-format">original on Stack Overflow</a></p>
+<p>I have a big object I want to convert to JSON and send. However it has circular structure, so if I try to use <code>JSON.stringify()</code> I'll get:</p>
+<blockquote>
+<p>TypeError: Converting circular structure to JSON</p>
+</blockquote>
+<p>or</p>
+<blockquote>
+<p>TypeError: cyclic object value</p>
+</blockquote>
+<p>I want to toss whatever circular references exist and send whatever can be stringified. How do I do that?</p>
+<p>Thanks.</p>
+<pre><code>var obj = {
+  a: &quot;foo&quot;,
+  b: obj
+}
+</code></pre>
+<p>I want to stringify obj into:</p>
+<pre><code>{&quot;a&quot;:&quot;foo&quot;}
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>769 votes</b> · ✔ accepted answer · by Rob W · 2012-07-23 · <a href="https://stackoverflow.com/a/11616993">original</a></p><p>Use <code>JSON.stringify</code> with a custom replacer. For example:</p>
+
+<pre><code>// Demo: Circular reference
+var circ = {};
+circ.circ = circ;
+
+// Note: cache should not be re-used by repeated calls to JSON.stringify.
+var cache = [];
+JSON.stringify(circ, (key, value) =&gt; {
+  if (typeof value === 'object' &amp;&amp; value !== null) {
+    // Duplicate reference found, discard key
+    if (cache.includes(value)) return;
+
+    // Store value in our collection
+    cache.push(value);
+  }
+  return value;
+});
+cache = null; // Enable garbage collection
+</code></pre>
+
+<p>The replacer in this example is not 100% correct (depending on your definition of "duplicate"). In the following case, a value is discarded:</p>
+
+<pre><code>var a = {b:1}
+var o = {};
+o.one = a;
+o.two = a;
+// one and two point to the same object, but two is discarded:
+JSON.stringify(o, ...);
+</code></pre>
+
+<p>But the concept stands: Use a custom replacer, and keep track of the parsed object values.</p>
+
+<p>As a utility function written in es6:</p>
+
+<pre class="lang-js prettyprint-override"><code>// safely handles circular references
+JSON.safeStringify = (obj, indent = 2) =&gt; {
+  let cache = [];
+  const retVal = JSON.stringify(
+    obj,
+    (key, value) =&gt;
+      typeof value === "object" &amp;&amp; value !== null
+        ? cache.includes(value)
+          ? undefined // Duplicate reference found, discard key
+          : cache.push(value) &amp;&amp; value // Store value in our collection
+        : value,
+    indent
+  );
+  cache = null;
+  return retVal;
+};
+
+// Example:
+console.log('options', JSON.safeStringify(options))
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>926 votes</b> · by Erel Segal-Halevi · 2013-08-21 · <a href="https://stackoverflow.com/a/18354289">original</a></p><p>In Node.js, you can use <a href="https://nodejs.org/api/util.html#utilinspectobject-options" rel="noreferrer">util.inspect(object)</a>. It automatically replaces circular links with &quot;[Circular]&quot;.</p>
+<hr/>
+<p>Albeit being built-in <em>(no installation is required)</em>, you must import it</p>
+<pre><code>import * as util from 'util' // has no default export
+import { inspect } from 'util' // or directly
+// or 
+var util = require('util')
+</code></pre>
+
+<h4>To use it, simply call</h4>
+<pre><code>console.log(util.inspect(myObject))
+</code></pre>
+<p>Also be aware that you can pass options object to inspect <em>(see link above)</em></p>
+<pre><code>inspect(myObject[, options: {showHidden, depth, colors, showProxy, ...moreOptions}])
+</code></pre>
+<br/>
+<hr/>
+<p><em>Please, read and give kudos to commenters below...</em></p>
+</div>
+<div class="ans"><p class="meta"><b>293 votes</b> · by Klesun · 2018-12-11 · <a href="https://stackoverflow.com/a/53731154">original</a></p><p>I wonder why nobody posted the <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Errors/Cyclic_object_value#Examples" rel="noreferrer">proper solution from MDN page</a> yet...</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const circularReference = {otherData: 123};
+circularReference.myself = circularReference;
+
+const getCircularReplacer = () =&gt; {
+  const seen = new WeakSet();
+  return (key, value) =&gt; {
+    if (typeof value === "object" &amp;&amp; value !== null) {
+      if (seen.has(value)) {
+        return;
+      }
+      seen.add(value);
+    }
+    return value;
+  };
+};
+
+const stringified = JSON.stringify(circularReference, getCircularReplacer());
+
+console.log(stringified);</code></pre>
+</div>
+</div>
+</p>
+<p>Seen values should be stored <em>in a set</em>, not in array (replacer gets called <strong>on every element</strong>). Using an array would result in quadratic <code>O((N^2 + N)/2)</code> complexity instead of linear <code>O(N)</code>!</p>
+<p>Note, like in the accepted answer, this solution removes <em>all repeating values</em>, not just the circular ones.</p>
+</div>
+<div class="ans"><p class="meta"><b>86 votes</b> · by user1541685 · 2016-07-22 · <a href="https://stackoverflow.com/a/38531585">original</a></p><p>just do </p>
+
+<pre><code>npm i --save circular-json
+</code></pre>
+
+<p>then in your js file</p>
+
+<pre><code>const CircularJSON = require('circular-json');
+...
+const json = CircularJSON.stringify(obj);
+</code></pre>
+
+<p><a href="https://github.com/WebReflection/circular-json" rel="noreferrer">https://github.com/WebReflection/circular-json</a></p>
+
+<p>NOTE: I have nothing to do with this package. But I do use it for this.</p>
+
+<h1>Update 2020</h1>
+
+<p>Please note CircularJSON is in maintenance only and <strong><a href="https://github.com/WebReflection/flatted" rel="noreferrer">flatted</a></strong> is its successor.</p>
+</div>
+<div class="ans"><p class="meta"><b>51 votes</b> · by guy mograbi · 2013-07-21 · <a href="https://stackoverflow.com/a/17773553">original</a></p><p>I really liked Trindaz's solution - more verbose, however it had some bugs. I fixed them for whoever likes it too.</p>
+
+<p>Plus, I added a length limit on my cache objects. </p>
+
+<p>If the object I am printing is really big - I mean infinitely big - I want to limit my algorithm.  </p>
+
+<pre><code>JSON.stringifyOnce = function(obj, replacer, indent){
+    var printedObjects = [];
+    var printedObjectKeys = [];
+
+    function printOnceReplacer(key, value){
+        if ( printedObjects.length &gt; 2000){ // browsers will not print more than 20K, I don't see the point to allow 2K.. algorithm will not be fast anyway if we have too many objects
+        return 'object too long';
+        }
+        var printedObjIndex = false;
+        printedObjects.forEach(function(obj, index){
+            if(obj===value){
+                printedObjIndex = index;
+            }
+        });
+
+        if ( key == ''){ //root element
+             printedObjects.push(obj);
+            printedObjectKeys.push("root");
+             return value;
+        }
+
+        else if(printedObjIndex+"" != "false" &amp;&amp; typeof(value)=="object"){
+            if ( printedObjectKeys[printedObjIndex] == "root"){
+                return "(pointer to root)";
+            }else{
+                return "(see " + ((!!value &amp;&amp; !!value.constructor) ? value.constructor.name.toLowerCase()  : typeof(value)) + " with key " + printedObjectKeys[printedObjIndex] + ")";
+            }
+        }else{
+
+            var qualifiedKey = key || "(empty key)";
+            printedObjects.push(value);
+            printedObjectKeys.push(qualifiedKey);
+            if(replacer){
+                return replacer(key, value);
+            }else{
+                return value;
+            }
+        }
+    }
+    return JSON.stringify(obj, printOnceReplacer, indent);
+};
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>48 votes</b> · by Nux · 2014-02-19 · <a href="https://stackoverflow.com/a/21875464">original</a></p><p>Note that there is also a <code>JSON.decycle</code> method implemented by Douglas Crockford. See his
+<a href="https://github.com/douglascrockford/JSON-js/blob/master/cycle.js" rel="noreferrer">cycle.js</a>. This allows you to stringify almost any standard structure:</p>
+
+<pre><code>var a = [];
+a[0] = a;
+a[1] = 123;
+console.log(JSON.stringify(JSON.decycle(a)));
+// result: '[{"$ref":"$"},123]'.
+</code></pre>
+
+<p>You can also recreate original object with <code>retrocycle</code> method. So you don't have to remove cycles from objects to stringify them.</p>
+
+<p>However this will <strong>not</strong> work for DOM Nodes (which are typical cause of cycles in real life use-cases). For example this will throw:</p>
+
+<pre><code>var a = [document.body];
+console.log(JSON.stringify(JSON.decycle(a)));
+</code></pre>
+
+<p>I've made a fork to solve that problem (see my <a href="https://github.com/Eccenux/JSON-js/blob/master/cycle.js" rel="noreferrer">cycle.js fork</a>). This should work fine:</p>
+
+<pre><code>var a = [document.body];
+console.log(JSON.stringify(JSON.decycle(a, true)));
+</code></pre>
+
+<p>Note that in my fork <code>JSON.decycle(variable)</code> works as in the original and will throw an exception when the <code>variable</code> contain DOM nodes/elements.</p>
+
+<p>When you use <code>JSON.decycle(variable, true)</code> you accept the fact that the result will not be reversible (retrocycle will not re-create DOM nodes). DOM elements should be identifiable to some extent though. For example if a <code>div</code> element has an id then it will be replaced with a string <code>"div#id-of-the-element"</code>.</p>
+</div>
+<p class="meta">Showing 6 of 32 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

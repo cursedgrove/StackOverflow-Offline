@@ -1,0 +1,132 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Node.js on multi-core machines</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Node.js on multi-core machines</h1>
+<p class="meta"><b>715 votes</b> · asked 2010-03-05 by zaharpopov · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">node-cluster</span> · <a href="https://stackoverflow.com/questions/2387724/node-js-on-multi-core-machines">original on Stack Overflow</a></p>
+<p><a href="http://en.wikipedia.org/wiki/Node.js" rel="noreferrer">Node.js</a> looks interesting, <strong>BUT</strong> I must be missing something - isn't Node.js tuned only to run on a single process and thread?</p>
+<p>Then how does it scale for multi-core CPUs and multi-CPU servers? After all, it is great to make a single-threaded server as fast as possible, but for high loads I would want to use several CPUs. And the same goes for making applications faster - seems today the way is use multiple CPUs and parallelize the tasks.</p>
+<p>How does Node.js fit into this picture? Is its idea to somehow distribute multiple instances or what?</p>
+
+<div class="ans"><p class="meta"><b>778 votes</b> · by Dave Dopson · 2011-12-30 · <a href="https://stackoverflow.com/a/8685968">original</a></p><h2>[<em>This post is up-to-date as of 2012-09-02 (newer than above).</em>]</h2>
+
+<p>Node.js absolutely does scale on multi-core machines.</p>
+
+<p>Yes, Node.js is one-thread-per-process. This is a very deliberate design decision and eliminates the need to deal with locking semantics. If you don't agree with this, you probably don't yet realize just how insanely hard it is to debug multi-threaded code.  For a deeper explanation of the Node.js process model and why it works this way (and why it will NEVER support multiple threads), read <a href="1884724.html">my other post</a>.</p>
+
+<h2>So how do I take advantage of my 16 core box?</h2>
+
+<p>Two ways:</p>
+
+<ul>
+<li>For big heavy compute tasks like image encoding, Node.js can fire up child processes or send messages to additional worker processes. In this design, you'd have one thread managing the flow of events and N processes doing heavy compute tasks and chewing up the other 15 CPUs.</li>
+<li>For scaling throughput on a webservice, you should run multiple Node.js servers on one box, one per core and split request traffic between them. This provides excellent CPU-affinity and will scale throughput nearly linearly with core count.</li>
+</ul>
+
+<hr>
+
+<h2>Scaling throughput on a webservice</h2>
+
+<p>Since v6.0.X Node.js has included <a href="http://nodejs.org/docs/latest/api/cluster.html" rel="noreferrer">the cluster module</a> straight out of the box, which makes it easy to set up multiple node workers that can listen on a single port. Note that this is NOT the same as the older learnboost "cluster" module available through <a href="http://en.wikipedia.org/wiki/Npm_%28software%29" rel="noreferrer">npm</a>.</p>
+
+<pre><code>if (cluster.isMaster) {
+  // Fork workers.
+  for (var i = 0; i &lt; numCPUs; i++) {
+    cluster.fork();
+  }
+} else {
+  http.Server(function(req, res) { ... }).listen(8000);
+}
+</code></pre>
+
+<p>Workers will compete to accept new connections, and the least loaded process is most likely to win. It works pretty well and can scale up throughput quite well on a multi-core box.</p>
+
+<p>If you have enough load to care about multiple cores, then you are going to want to do a few more things too:</p>
+
+<ol>
+<li><p>Run your Node.js service behind a web-proxy like <a href="http://en.wikipedia.org/wiki/Nginx" rel="noreferrer">Nginx</a> or <a href="http://en.wikipedia.org/wiki/Apache_HTTP_Server" rel="noreferrer">Apache</a> - something that can do connection throttling (unless you want overload conditions to bring the box down completely), rewrite URLs, serve static content, and proxy other sub-services.</p></li>
+<li><p>Periodically recycle your worker processes. For a long-running process, even a small memory leak will eventually add up.</p></li>
+<li><p>Setup log collection / monitoring</p></li>
+</ol>
+
+<hr>
+
+<p>PS: There's a discussion between Aaron and Christopher in the comments of another post (as of this writing, its the top post). A few comments on that:</p>
+
+<ul>
+<li>A shared socket model is very convenient for allowing multiple processes to listen on a single port and compete to accept new connections. Conceptually, you could think of preforked Apache doing this with the significant caveat that each process will only accept a single connection and then die. The efficiency loss for Apache is in the overhead of forking new processes and has nothing to do with the socket operations.</li>
+<li>For Node.js, having N workers compete on a single socket is an extremely reasonable solution. The alternative is to set up an on-box front-end like Nginx and have that proxy traffic to the individual workers, alternating between workers for assigning new connections. The two solutions have very similar performance characteristics. And since, as I mentioned above, you will likely want to have Nginx (or an alternative) fronting your node service anyways, the choice here is really between:</li>
+</ul>
+
+<p>Shared Ports: <code>nginx (port 80) --> Node_workers x N (sharing port 3000 w/ Cluster)</code></p>
+
+<p>vs</p>
+
+<p>Individual Ports: <code>nginx (port 80) --> {Node_worker (port 3000), Node_worker (port 3001), Node_worker (port 3002), Node_worker (port 3003) ...}</code></p>
+
+<p>There are arguably some benefits to the individual ports setup (potential to have less coupling between processes, have more sophisticated load-balancing decisions, etc.), but it is definitely more work to set up and the built-in cluster module is a low-complexity alternative that works for most people.</p>
+</div>
+<div class="ans"><p class="meta"><b>50 votes</b> · by Chandra Sekar · 2010-03-09 · <a href="https://stackoverflow.com/a/2414806">original</a></p><p>One method would be to run multiple instances of node.js on the server and then put a load balancer (preferably a non-blocking one like nginx) in front of them.</p>
+</div>
+<div class="ans"><p class="meta"><b>34 votes</b> · by broofa · 2010-12-09 · <a href="https://stackoverflow.com/a/4398339">original</a></p><p>Ryan Dahl answers this question in <a href="http://www.youtube.com/watch?v=F6k8lTrAE2g&amp;feature=youtube_gdata" rel="noreferrer">the tech talk he gave at Google</a> last summer.  To paraphrase, "just run multiple node processes and use something sensible to allow them to communicate. e.g. sendmsg()-style IPC or traditional RPC".</p>
+
+<p><s>If you want to get your hands dirty right away, check out the <s><a href="https://github.com/davglass/spark2" rel="noreferrer">spark2</a></s> <a href="https://github.com/indexzero/forever" rel="noreferrer">Forever</a> module.  It makes spawning multiple node processes trivially easy.  It handles setting up port sharing, so they can each accept connections to the same port, and also auto-respawning if you want to make sure a process is restarted if/when it dies.</s></p>
+
+<p><strong>UPDATE - 10/11/11</strong>: Consensus in the node community seems to be that <a href="http://learnboost.github.com/cluster/" rel="noreferrer">Cluster</a> is now the preferred module for managing multiple node instances per machine.  <a href="https://github.com/indexzero/forever" rel="noreferrer">Forever</a> is also worth a look.</p>
+</div>
+<div class="ans"><p class="meta"><b>31 votes</b> · by Sergey Zhukov · 2014-04-27 · <a href="https://stackoverflow.com/a/23328525">original</a></p><p>You can use <strong>cluster</strong> module. Check <a href="https://devcenter.heroku.com/articles/node-cluster" rel="noreferrer">this</a>.</p>
+
+<pre><code>var cluster = require('cluster');
+var http = require('http');
+var numCPUs = require('os').cpus().length;
+
+if (cluster.isMaster) {
+    // Fork workers.
+    for (var i = 0; i &lt; numCPUs; i++) {
+        cluster.fork();
+    }
+
+    cluster.on('exit', function(worker, code, signal) {
+        console.log('worker ' + worker.process.pid + ' died');
+    });
+} else {
+    // Workers can share any TCP connection
+    // In this case its a HTTP server
+    http.createServer(function(req, res) {
+        res.writeHead(200);
+        res.end("hello world\n");
+    }).listen(8000);
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by Toumi · 2015-10-02 · <a href="https://stackoverflow.com/a/32909987">original</a></p><p>Node Js supports clustering to take full advantage of your CPU. If you are not running it with cluster, then probably you are wasting your hardware capabilities.</p>
+<p>Clustering in Node.js allows you to create separate processes which can share same server port. For example, if we run one HTTP server on port 3000, it is one server running on single thread on single core of processor.</p>
+<p>Code shown below allow you to cluster your application. This code is official code represented by Node.js.</p>
+<pre><code>var cluster = require('cluster');
+var numCPUs = require('os').cpus().length;
+
+if (cluster.isMaster) {
+    // Fork workers.
+    for (var i = 0; i &lt; numCPUs; i++) {
+        cluster.fork();
+    }
+
+    Object.keys(cluster.workers).forEach(function(id) {
+        console.log(&quot;I am running with ID : &quot; + cluster.workers[id].process.pid);
+    });
+
+    cluster.on('exit', function(worker, code, signal) {
+        console.log('worker ' + worker.process.pid + ' died');
+    });
+} else {
+
+    //Do further processing.
+}
+</code></pre>
+<p>Check this article for the full <a href="https://codeforgeek.com/cluster-node-js-performance/" rel="nofollow noreferrer">tutorial</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>15 votes</b> · by Alister · 2016-11-21 · <a href="https://stackoverflow.com/a/40730666">original</a></p><p>The <a href="https://nodejs.org/api/cluster.html" rel="noreferrer">cluster</a> module allows you to utilise all cores of your machine. In fact you can take advantage of this in just 2 commands and without touching your code using a very popular process manager <a href="http://pm2.keymetrics.io/docs/usage/cluster-mode/" rel="noreferrer">pm2</a>.</p>
+
+<pre><code>npm i -g pm2
+pm2 start app.js -i max
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 17 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

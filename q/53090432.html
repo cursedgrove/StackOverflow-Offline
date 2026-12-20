@@ -1,0 +1,450 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>React hooks - right way to clear timeouts and intervals</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>React hooks - right way to clear timeouts and intervals</h1>
+<p class="meta"><b>258 votes</b> · asked 2018-10-31 by ZiiMakc · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">settimeout</span><span class="tag">react-hooks</span> · <a href="https://stackoverflow.com/questions/53090432/react-hooks-right-way-to-clear-timeouts-and-intervals">original on Stack Overflow</a></p>
+<p>I don't understand why is when I use <code>setTimeout</code> function my react component start to infinite console.log. Everything is working, but PC start to lag as hell.
+Some people saying that function in timeout changing my state and that rerender component, that sets new timer and so on. Now I need to understand how to clear it's right.</p>
+
+<pre><code>export default function Loading() {
+  // if data fetching is slow, after 1 sec i will show some loading animation
+  const [showLoading, setShowLoading] = useState(true)
+  let timer1 = setTimeout(() =&gt; setShowLoading(true), 1000)
+
+  console.log('this message will render  every second')
+  return 1
+}
+</code></pre>
+
+<p>Clear in different version of code not helping to:</p>
+
+<pre><code>const [showLoading, setShowLoading] = useState(true)
+  let timer1 = setTimeout(() =&gt; setShowLoading(true), 1000)
+  useEffect(
+    () =&gt; {
+      return () =&gt; {
+        clearTimeout(timer1)
+      }
+    },
+    [showLoading]
+  )
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>410 votes</b> · ✔ accepted answer · by ZiiMakc · 2018-10-31 · <a href="https://stackoverflow.com/a/53090848">original</a></p><p>Defined <code>return () =&gt; { /*code/* }</code> function inside <code>useEffect</code> runs every time <code>useEffect</code> runs (except first render on component mount) and on component unmount (if you don't display component any more).</p>
+<h3>This is a working way to use and clear timeouts or intervals:</h3>
+<p><a href="https://codesandbox.io/s/sharp-agnesi-7h4v6?fontsize=14&amp;hidenavigation=1&amp;theme=dark" rel="nofollow noreferrer">Sandbox example</a>.</p>
+<pre><code>import { useState, useEffect } from &quot;react&quot;;
+
+const delay = 5;
+
+export default function App() {
+  const [show, setShow] = useState(false);
+
+  useEffect(
+    () =&gt; {
+      let timer1 = setTimeout(() =&gt; setShow(true), delay * 1000);
+
+      // this will clear Timeout
+      // when component unmount like in willComponentUnmount
+      // and show will not change to true
+      return () =&gt; {
+        clearTimeout(timer1);
+      };
+    },
+    // useEffect will run only one time with empty []
+    // if you pass a value to array,
+    // like this - [data]
+    // than clearTimeout will run every time
+    // this value changes (useEffect re-run)
+    []
+  );
+
+  return show ? (
+    &lt;div&gt;show is true, {delay}seconds passed&lt;/div&gt;
+  ) : (
+    &lt;div&gt;show is false, wait {delay}seconds&lt;/div&gt;
+  );
+}
+</code></pre>
+<h3>If you need to clear timeouts or intervals in another component:</h3>
+<p><a href="https://codesandbox.io/s/aged-bird-417os?file=/src/App.js:0-891" rel="nofollow noreferrer">Sandbox example.</a></p>
+<pre><code>import { useState, useEffect, useRef } from &quot;react&quot;;
+
+const delay = 1;
+
+export default function App() {
+  const [counter, setCounter] = useState(0);
+  const timer = useRef(null); // we can save timer in useRef and pass it to child
+
+  useEffect(() =&gt; {
+    // useRef value stored in .current property
+    timer.current = setInterval(() =&gt; setCounter((v) =&gt; v + 1), delay * 1000);
+
+    // clear on component unmount
+    return () =&gt; {
+      clearInterval(timer.current);
+    };
+  }, []);
+
+  return (
+    &lt;div&gt;
+      &lt;div&gt;Interval is working, counter is: {counter}&lt;/div&gt;
+      &lt;Child counter={counter} currentTimer={timer.current} /&gt;
+    &lt;/div&gt;
+  );
+}
+
+function Child({ counter, currentTimer }) {
+  // this will clearInterval in parent component after counter gets to 5
+  useEffect(() =&gt; {
+    if (counter &lt; 5) return;
+
+    clearInterval(currentTimer);
+  }, [counter, currentTimer]);
+
+  return null;
+}
+</code></pre>
+<p><a href="https://overreacted.io/making-setinterval-declarative-with-react-hooks/" rel="nofollow noreferrer">Article from Dan Abramov</a>.</p>
+<h3>If you need to clear timeouts or intervals in useCallback:</h3>
+<pre><code>function TimeoutComponent() {
+  const [message, setMessage] = useState('');
+  const timeoutRef = React.useRef(null);
+
+  const startTimeout = useCallback(() =&gt; {
+    // Clear any existing timeout
+    if (timeoutRef.current) {
+      clearTimeout(timeoutRef.current);
+    }
+    
+    // Set new timeout
+    timeoutRef.current = setTimeout(() =&gt; {
+      setMessage('Timeout completed!');
+    }, 2000);
+  }, []);
+
+  // Cleanup on unmount
+  useEffect(() =&gt; {
+    return () =&gt; {
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current);
+      }
+    };
+  }, []);
+
+  return (
+    &lt;div&gt;
+      &lt;button onClick={startTimeout}&gt;Start Timeout&lt;/button&gt;
+      &lt;p&gt;{message}&lt;/p&gt;
+    &lt;/div&gt;
+  );
+}
+
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>73 votes</b> · by Danziger · 2019-12-10 · <a href="https://stackoverflow.com/a/59274757">original</a></p><p>The problem is you are calling <code>setTimeout</code> outside <code>useEffect</code>, so you are setting a new timeout every time the component is rendered, which will eventually be invoked again and change the state, forcing the component to re-render again, which will set a new timeout, which...</p>
+<p>So, as you have already found out, the way to use <code>setTimeout</code> or <code>setInterval</code> with hooks is to wrap them in <code>useEffect</code>, like so:</p>
+<pre><code>React.useEffect(() =&gt; {
+    const timeoutID = window.setTimeout(() =&gt; {
+        ...
+    }, 1000);
+
+    return () =&gt; window.clearTimeout(timeoutID );
+}, []);
+</code></pre>
+<p>As <code>deps = []</code>, <code>useEffect</code>'s callback will only be called once. Then, the callback you return will be called when the component is unmounted.</p>
+<p>Anyway, I would encourage you to create your own <code>useTimeout</code> hook so that you can DRY and simplify your code by using <code>setTimeout</code> <a href="https://en.wikipedia.org/wiki/Declarative_programming" rel="noreferrer">declaratively</a>, as Dan Abramov suggests for <code>setInterval</code> in <a href="https://overreacted.io/making-setinterval-declarative-with-react-hooks/" rel="noreferrer">Making setInterval Declarative with React Hooks</a>, which is quite similar:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="true">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function useTimeout(callback, delay) {
+  const timeoutRef = React.useRef();
+  const callbackRef = React.useRef(callback);
+
+  // Remember the latest callback:
+  //
+  // Without this, if you change the callback, when setTimeout kicks in, it
+  // will still call your old callback.
+  //
+  // If you add `callback` to useEffect's deps, it will work fine but the
+  // timeout will be reset.
+
+  React.useEffect(() =&gt; {
+    callbackRef.current = callback;
+  }, [callback]);
+
+  // Set up the timeout:
+
+  React.useEffect(() =&gt; {
+    if (typeof delay === 'number') {
+      timeoutRef.current = window.setTimeout(() =&gt; callbackRef.current(), delay);
+
+      // Clear timeout if the components is unmounted or the delay changes:
+      return () =&gt; window.clearTimeout(timeoutRef.current);
+    }
+  }, [delay]);
+
+  // In case you want to manually clear the timeout from the consuming component...:
+  return timeoutRef;
+}
+
+const App = () =&gt; {
+  const [isLoading, setLoading] = React.useState(true);
+  const [showLoader, setShowLoader] = React.useState(false);
+  
+  // Simulate loading some data:
+  const fakeNetworkRequest = React.useCallback(() =&gt; {
+    setLoading(true);
+    setShowLoader(false);
+    
+    // 50% of the time it will display the loder, and 50% of the time it won't:
+    window.setTimeout(() =&gt; setLoading(false), Math.random() * 4000);
+  }, []);
+  
+  // Initial data load:
+  React.useEffect(fakeNetworkRequest, []);
+        
+  // After 2 second, we want to show a loader:
+  useTimeout(() =&gt; setShowLoader(true), isLoading ? 2000 : null);
+
+  return (&lt;React.Fragment&gt;
+    &lt;button onClick={ fakeNetworkRequest } disabled={ isLoading }&gt;
+      { isLoading ? 'LOADING... 📀' : 'LOAD MORE 🚀' }
+    &lt;/button&gt;
+    
+    { isLoading &amp;&amp; showLoader ? &lt;div className="loader"&gt;&lt;span className="loaderIcon"&gt;📀&lt;/span&gt;&lt;/div&gt; : null }
+    { isLoading ? null : &lt;p&gt;Loaded! ✨&lt;/p&gt; }
+  &lt;/React.Fragment&gt;);
+}
+
+ReactDOM.render(&lt;App /&gt;, document.querySelector('#app'));</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>body,
+button {
+  font-family: monospace;
+}
+
+body, p {
+  margin: 0;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 100vh;
+}
+
+button {
+  margin: 32px 0;
+  padding: 8px;
+  border: 2px solid black;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+.loader {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 128px;
+  background: white;
+}
+
+.loaderIcon {
+  animation: spin linear infinite .25s;
+}
+
+@keyframes spin {
+  from { transform:rotate(0deg) }
+  to { transform:rotate(360deg) }
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://unpkg.com/react@16.7.0-alpha.0/umd/react.development.js"&gt;&lt;/script&gt;
+&lt;script src="https://unpkg.com/react-dom@16.7.0-alpha.0/umd/react-dom.development.js"&gt;&lt;/script&gt;
+
+&lt;div id="app"&gt;&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+<p>Apart from producing simpler and cleaner code, this allows you to automatically clear the timeout by passing <code>delay = null</code> and also returns the timeout ID, in case you want to cancel it yourself manually (that's not covered in Dan's posts).</p>
+<p>If you are looking for a similar answer for <code>setInterval</code> rather than <code>setTimeout</code>, check this out: <a href="https://stackoverflow.com/a/59274004/3723993">https://stackoverflow.com/a/59274004/3723993</a>.</p>
+<p>You can also find declarative version of <code>setTimeout</code> and <code>setInterval</code>, <code>useTimeout</code> and <code>useInterval</code>, a few additional hooks written in TypeScript in <a href="https://www.npmjs.com/package/@swyg/corre" rel="noreferrer">https://www.npmjs.com/package/@swyg/corre</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by Gabriel Petersson · 2020-11-24 · <a href="https://stackoverflow.com/a/64983274">original</a></p><p>I wrote a react hook to never again have to deal with timeouts.
+works just like React.useState():</p>
+<p><strong>New answer</strong></p>
+<pre><code>const [showLoading, setShowLoading] = useTimeoutState(false)
+
+// sets loading to true for 1000ms, then back to false
+setShowLoading(true, { timeout: 1000})
+</code></pre>
+<pre><code>export const useTimeoutState = &lt;T&gt;(
+  defaultState: T
+): [T, (action: SetStateAction&lt;T&gt;, opts?: { timeout: number }) =&gt; void] =&gt; {
+  const [state, _setState] = useState&lt;T&gt;(defaultState);
+  const [currentTimeoutId, setCurrentTimeoutId] = useState&lt;
+    NodeJS.Timeout | undefined
+  &gt;();
+
+  const setState = useCallback(
+    (action: SetStateAction&lt;T&gt;, opts?: { timeout: number }) =&gt; {
+      if (currentTimeoutId != null) {
+        clearTimeout(currentTimeoutId);
+      }
+
+      _setState(action);
+
+      const id = setTimeout(() =&gt; _setState(defaultState), opts?.timeout);
+      setCurrentTimeoutId(id);
+    },
+    [currentTimeoutId, defaultState]
+  );
+  return [state, setState];
+};
+</code></pre>
+<p><strong>Old answer</strong></p>
+<pre><code>const [showLoading, setShowLoading] = useTimeoutState(false, {timeout: 5000})
+
+// will set show loading after 5000ms
+setShowLoading(true)
+// overriding and timeouts after 1000ms
+setShowLoading(true, { timeout: 1000})
+</code></pre>
+<p>Setting multiple states will refresh the timeout and it will timeout after the same ms that the last <code>setState</code> set.</p>
+<p>Vanilla js (not tested, typescript version is):</p>
+<pre><code>import React from &quot;react&quot;
+
+// sets itself automatically to default state after timeout MS. good for setting timeouted states for risky requests etc.
+export const useTimeoutState = (defaultState, opts) =&gt; {
+  const [state, _setState] = React.useState(defaultState)
+  const [currentTimeoutId, setCurrentTimeoutId] = React.useState()
+
+  const setState = React.useCallback(
+    (newState: React.SetStateAction, setStateOpts) =&gt; {
+      clearTimeout(currentTimeoutId) // removes old timeouts
+      newState !== state &amp;&amp; _setState(newState)
+      if (newState === defaultState) return // if already default state, no need to set timeout to set state to default
+      const id = setTimeout(
+        () =&gt; _setState(defaultState),
+        setStateOpts?.timeout || opts?.timeout
+      ) 
+      setCurrentTimeoutId(id)
+    },
+    [currentTimeoutId, state, opts, defaultState]
+  )
+  return [state, setState]
+}
+</code></pre>
+<p>Typescript:</p>
+<pre><code>import React from &quot;react&quot;
+interface IUseTimeoutStateOptions {
+  timeout?: number
+}
+// sets itself automatically to default state after timeout MS. good for setting timeouted states for risky requests etc.
+export const useTimeoutState = &lt;T&gt;(defaultState: T, opts?: IUseTimeoutStateOptions) =&gt; {
+  const [state, _setState] = React.useState&lt;T&gt;(defaultState)
+  const [currentTimeoutId, setCurrentTimeoutId] = React.useState&lt;number | undefined&gt;()
+  // todo: change any to React.setStateAction with T
+  const setState = React.useCallback(
+    (newState: React.SetStateAction&lt;any&gt;, setStateOpts?: { timeout?: number }) =&gt; {
+      clearTimeout(currentTimeoutId) // removes old timeouts
+      newState !== state &amp;&amp; _setState(newState)
+      if (newState === defaultState) return // if already default state, no need to set timeout to set state to default
+      const id = setTimeout(
+        () =&gt; _setState(defaultState),
+        setStateOpts?.timeout || opts?.timeout
+      ) as number
+      setCurrentTimeoutId(id)
+    },
+    [currentTimeoutId, state, opts, defaultState]
+  )
+  return [state, setState] as [
+    T,
+    (newState: React.SetStateAction&lt;T&gt;, setStateOpts?: { timeout?: number }) =&gt; void
+  ]
+}```
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by Adi Dasler · 2021-07-27 · <a href="https://stackoverflow.com/a/68542129">original</a></p><p>If your <strong>timeout is in the &quot;if construction&quot;</strong> try this:</p>
+<pre><code>useEffect(() =&gt; {
+    let timeout;
+
+    if (yourCondition) {
+      timeout = setTimeout(() =&gt; {
+        // your code
+      }, 1000);
+    } else {
+      // your code
+    }
+
+    return () =&gt; {
+      clearTimeout(timeout);
+    };
+  }, [yourDeps]);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by Gautaman E · 2022-05-05 · <a href="https://stackoverflow.com/a/72127682">original</a></p><p>Trigger api every 10 seconds:</p>
+<pre><code>useEffect(() =&gt; {
+  const timer = window.setInterval(() =&gt; {
+    // function of api call 
+  }, 1000);
+
+  return () =&gt; { 
+    window.clearInterval(timer);
+  }
+}, [])
+</code></pre>
+<p>if any state change:</p>
+<pre><code>useEffect(() =&gt; {
+  // add condition to state if needed
+  const timer = window.setInterval(() =&gt; {
+    // function of api call 
+  }, 1000);
+
+  return () =&gt; { 
+    window.clearInterval(timer);
+  }
+}, [state])
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Yangshun Tay · 2018-11-12 · <a href="https://stackoverflow.com/a/53257955">original</a></p><p>Your computer was lagging because you probably forgot to pass in the empty array as the second argument of <code>useEffect</code> and was triggering a <code>setState</code> within the callback. That causes an infinite loop because <code>useEffect</code> is triggered on renders.</p>
+
+<p>Here's a working way to set a timer on mount and clearing it on unmount:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="true">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function App() {
+  React.useEffect(() =&gt; {
+    const timer = window.setInterval(() =&gt; {
+      console.log('1 second has passed');
+    }, 1000);
+    return () =&gt; { // Return callback to run on unmount.
+      window.clearInterval(timer);
+    };
+  }, []); // Pass in empty array to run useEffect only on mount.
+
+  return (
+    &lt;div&gt;
+      Timer Example
+    &lt;/div&gt;
+  );
+}
+
+ReactDOM.render(
+  &lt;div&gt;
+    &lt;App /&gt;
+  &lt;/div&gt;,
+  document.querySelector("#app")
+);</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://unpkg.com/react@16.7.0-alpha.0/umd/react.development.js"&gt;&lt;/script&gt;
+&lt;script src="https://unpkg.com/react-dom@16.7.0-alpha.0/umd/react-dom.development.js"&gt;&lt;/script&gt;
+
+&lt;div id="app"&gt;&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<p class="meta">Showing 6 of 11 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

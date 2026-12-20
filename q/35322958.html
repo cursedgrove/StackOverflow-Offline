@@ -1,0 +1,448 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Can I use webpack to generate CSS and JS separately?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../css.html">CSS</a></p>
+<h1>Can I use webpack to generate CSS and JS separately?</h1>
+<p class="meta"><b>123 votes</b> · asked 2016-02-10 by Brent Traut · <span class="tag">javascript</span><span class="tag">css</span><span class="tag">webpack</span><span class="tag">build</span> · <a href="https://stackoverflow.com/questions/35322958/can-i-use-webpack-to-generate-css-and-js-separately">original on Stack Overflow</a></p>
+<p>I have:</p>
+
+<ol>
+<li>JS files that I want to bundle.</li>
+<li>LESS files that I want to compile down to CSS (resolving @imports into a single bundle).</li>
+</ol>
+
+<p>I was hoping to specify these as two separate inputs and have two separate outputs (likely via extract-text-webpack-plugin). Webpack has all the proper plugins/loaders to do compilation, but it doesn't seem to like the separation.</p>
+
+<p>I've seen examples of people requiring their LESS files directly from JS, such as <code>require('./app.less');</code>, for no other reason than to tell webpack to include those files into the bundle. This allows you to only have a single entry point, but it seems really wrong to me -- why would I require LESS in my JS when it has nothing to do with my JS code?</p>
+
+<p>I tried using multiple entry points, handing both the entry JS and main LESS file in, but when using multiple entry points, webpack generates a bundle that doesn't execute the JS on load -- it bundles it all, but doesn't know what should be executed on startup.</p>
+
+<p>Am I just using webpack wrong? Should I run separate instances of webpack for these separate modules? Should I even be using webpack for non-JS assets if I'm not going to mix them into my JS?</p>
+
+<div class="ans acc"><p class="meta"><b>33 votes</b> · ✔ accepted answer · by Brendan Gannon · 2016-02-11 · <a href="https://stackoverflow.com/a/35347634">original</a></p><blockquote>
+  <p>Should I even be using webpack for non-JS assets if I'm not going to mix them into my JS?</p>
+</blockquote>
+
+<p>Maybe not. Webpack is definitely js-centric, with the implicit assumption that what you're building is a js application. Its implementation of <code>require()</code> allows you to treat everything as a module (including Sass/LESS partials, JSON, pretty much anything), and automatically does your dependency management for you (everything that you <code>require</code> is bundled, and nothing else).</p>
+
+<blockquote>
+  <p>why would I require LESS in my JS when it has nothing to do with my JS code?</p>
+</blockquote>
+
+<p>People do this because they're defining a piece of their application (e.g. a React component, a Backbone View) with js. That piece of the application has CSS that goes with it. Depending on some external CSS resource that's built separately and not directly referenced from the js module is fragile, harder to work with, and can lead to styles getting out of date, etc. Webpack encourages you to keep everything modular, so you have a CSS (Sass, whatever) partial that goes with that js component, and the js component <code>require()</code>s it to make the dependency clear (to you and to the build tool, which never builds styles you don't need). </p>
+
+<p>I don't know if you could use webpack to bundle CSS on its own (when the CSS files aren't referenced from any js). I'm sure you could wire something up with plugins, etc., but not sure it's possible out of the box. If you do reference the CSS files from your js, you can easily bundle the CSS into a separate file with the Extract Text plugin, as you say. </p>
+</div>
+<div class="ans"><p class="meta"><b>28 votes</b> · by random-forest-cat · 2019-12-08 · <a href="https://stackoverflow.com/a/59237067">original</a></p><h1>webpack 4 solution with mini-css-extract plugin</h1>
+
+<p><a href="https://github.com/webpack-contrib/extract-text-webpack-plugin/issues/749" rel="noreferrer">the webpack team recommends using mini-css-extract over the extract text plugin</a> </p>
+
+<p>this solution allows you to create a separate chunk containing only your css entries: </p>
+
+<pre><code>const path = require('path');
+const MiniCssExtractPlugin = require('mini-css-extract-plugin');
+
+function recursiveIssuer(m) {
+  if (m.issuer) {
+    return recursiveIssuer(m.issuer);
+  } else if (m.name) {
+    return m.name;
+  } else {
+    return false;
+  }
+}
+
+module.exports = {
+  entry: {
+    foo: path.resolve(__dirname, 'src/foo'),
+    bar: path.resolve(__dirname, 'src/bar'),
+  },
+  optimization: {
+    splitChunks: {
+      cacheGroups: {
+        fooStyles: {
+          name: 'foo',
+          test: (m, c, entry = 'foo') =&gt;
+            m.constructor.name === 'CssModule' &amp;&amp; recursiveIssuer(m) === entry,
+          chunks: 'all',
+          enforce: true,
+        },
+        barStyles: {
+          name: 'bar',
+          test: (m, c, entry = 'bar') =&gt;
+            m.constructor.name === 'CssModule' &amp;&amp; recursiveIssuer(m) === entry,
+          chunks: 'all',
+          enforce: true,
+        },
+      },
+    },
+  },
+  plugins: [
+    new MiniCssExtractPlugin({
+      filename: '[name].css',
+    }),
+  ],
+  module: {
+    rules: [
+      {
+        test: /\.css$/,
+        use: [MiniCssExtractPlugin.loader, 'css-loader'],
+      },
+    ],
+  },
+};
+</code></pre>
+
+<p>Here is a more contrived example using mutliple entries from one of my personal projects: </p>
+
+<pre><code>const ManifestPlugin = require('webpack-manifest-plugin')
+const webpack = require('webpack')
+const path = require('path')
+const MiniCssExtractPlugin = require('mini-css-extract-plugin')
+const VENDOR = path.join(__dirname, 'node_modules')
+const LOCAL_JS = path.join(__dirname, 'app/assets/js')
+const LOCAL_SCSS = path.join(__dirname, 'app/assets/scss')
+const BUILD_DIR = path.join(__dirname, 'public/dist')
+const EXTERNAL = path.join(__dirname, 'public/external')
+
+function recursiveIssuer(m) {
+  if (m.issuer) {
+    return recursiveIssuer(m.issuer);
+  } else if (m.name) {
+    return m.name;
+  } else {
+    return false;
+  }
+}
+
+module.exports = {
+  entry: {
+    vendor: [
+      `${VENDOR}/jquery/dist/jquery.js`,
+      `${VENDOR}/codemirror/lib/codemirror.js`,
+      `${VENDOR}/codemirror/mode/javascript/javascript.js`,
+      `${VENDOR}/codemirror/mode/yaml/yaml.js`,
+      `${VENDOR}/zeroclipboard/dist/ZeroClipboard.js`,
+    ],
+    app: [
+      `${LOCAL_JS}/utils.js`,
+      `${LOCAL_JS}/editor.js`,
+      `${LOCAL_JS}/clipboard.js`,
+      `${LOCAL_JS}/fixtures.js`,
+      `${LOCAL_JS}/ui.js`,
+      `${LOCAL_JS}/data.js`,
+      `${LOCAL_JS}/application.js`,
+      `${LOCAL_JS}/google.js`
+    ],
+    'appStyles': [
+      `${EXTERNAL}/montserrat.css`,
+      `${EXTERNAL}/icons.css`,
+      `${VENDOR}/purecss/pure-min.css`,
+      `${VENDOR}/purecss/grids-core-min.css`,
+      `${VENDOR}/purecss/grids-responsive-min.css`,
+      `${VENDOR}/codemirror/lib/codemirror.css`,
+      `${VENDOR}/codemirror/theme/monokai.css`,
+    ]
+  },
+  optimization: {
+    splitChunks: {
+      cacheGroups: {
+        appStyles: {
+          name: 'appStyles',
+          test: (m, c, entry = 'appStyles') =&gt;
+            m.constructor.name === 'CssModule' &amp;&amp; recursiveIssuer(m) === entry,
+          chunks: 'all',
+          enforce: true,
+        },
+      },
+    },
+  },
+  module:  {
+    rules: [
+      {
+        test: /\.js$/,
+        exclude: /node_modules/,
+        use: [ 'script-loader'],
+      },
+      {
+        test: /\.(scss|css)$/,
+        use: [
+          MiniCssExtractPlugin.loader,
+          'css-loader',
+        ],
+      },
+    ],
+  },
+  mode: 'development',
+  resolve: {
+    extensions: ['.js', '.css', '.scss']
+  },
+  output: {
+    path: BUILD_DIR,
+    filename: "[name].[chunkhash].js",
+  },
+  plugins: [
+    new ManifestPlugin(),
+    new MiniCssExtractPlugin({
+      filename: '[name].css'
+    }),
+  ]
+};
+</code></pre>
+
+<p>I realize this approach is not very modular, but it should give you a foundation to build from and is an excellent strategy for adopting webpack in projects where you do not wish to inter-mix javascript and css. </p>
+
+<p>The downside to this approach is that css-loader still generates an additional javascript file (whether you choose to use it or not), <a href="https://github.com/webpack-contrib/mini-css-extract-plugin/issues/151" rel="noreferrer">this will supposedly be fixed in webpack 5</a>. </p>
+
+<blockquote>
+  <p>Should I even be using webpack for non-JS assets if I'm not going to mix them into my JS?</p>
+</blockquote>
+
+<p>I don't see anything wrong with this but ultimately it depends on your tolerance for managing multiple build systems. To me this feels like overkill, so my preference is to remain in the webpack ecosystem. </p>
+
+<p>For more information on the strategies outlined above, please see <a href="https://github.com/webpack-contrib/mini-css-extract-plugin#extracting-css-based-on-entry" rel="noreferrer">https://github.com/webpack-contrib/mini-css-extract-plugin#extracting-css-based-on-entry</a></p>
+</div>
+<div class="ans"><p class="meta"><b>23 votes</b> · by bdmason · 2016-07-07 · <a href="https://stackoverflow.com/a/38249018">original</a></p><p>A separate CSS bundle can be generated without using <code>require('main/less)</code> in any of your JS, but as Brendan pointed out in the first part of his answer Webpack isn't designed for a global CSS bundle to go alongside modular JS, however there are a couple of options.</p>
+
+<p>The first is to add an extra entry point for main.less, then use the Extract Text plugin to create the CSS bundle:</p>
+
+<pre><code>var webpack = require('webpack'),
+    ExtractTextPlugin = require("extract-text-webpack-plugin");
+
+module.exports = {
+    entry: {
+        home: [
+            'js/common',
+            'js/homepage'
+        ],
+        style: [
+            'styles/main.less'
+        ]
+    },
+    output: {
+        path: 'dist',
+        filename: "[name].min.js"
+    },
+    resolve: {
+        extensions: ["", ".js"]
+    },
+    module: {
+        loaders: [{
+            test: /\.less$/,
+            loader: ExtractTextPlugin.extract("style", "css", "less")
+        }]
+    },
+    plugins: [
+        new ExtractTextPlugin("[name].min.css", {
+            allChunks: true
+        })
+    ]
+};
+</code></pre>
+
+<p>The problem with this method is you also generate an unwanted JS file as well as the bundle, in this example: <code>style.js</code> which is just an empty Webpack module.</p>
+
+<p>Another option is to add the main less file to an existing Webpack entry point:</p>
+
+<pre><code>var webpack = require('webpack'),
+    ExtractTextPlugin = require("extract-text-webpack-plugin");
+
+module.exports = {
+    entry: {
+        home: [
+            'js/common',
+            'js/homepage',
+            'styles/main.less'
+        ],
+    },
+    output: {
+        path: 'dist',
+        filename: "[name].min.js"
+    },
+    resolve: {
+        extensions: ["", ".js"]
+    },
+    module: {
+        loaders: [{
+            test: /\.less$/,
+            loader: ExtractTextPlugin.extract("style", "css", "less")
+        }]
+    },
+    plugins: [
+        new ExtractTextPlugin("[name].min.css", {
+            allChunks: true
+        })
+    ]
+};
+</code></pre>
+
+<p>This is ideal if you have only 1 entry point, but if you have more, then your Webpack config will look a bit odd as you'll have to arbitrarily choose which entry point to add the main less file to.</p>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Gilad Barner · 2016-07-24 · <a href="https://stackoverflow.com/a/38551926">original</a></p><p>To further clarify bdmason's former answer - it seems the desirable configuration would be to create a JS and CSS bundle for each page, like so:</p>
+
+<pre><code> entry: {
+        Home: ["./path/to/home.js", "./path/to/home.less"],
+        About: ["./path/to/about.js", "./path/to/about.less"]
+    }
+</code></pre>
+
+<p>And then use the <code>[name]</code> switch:</p>
+
+<pre><code>output: {
+        path: "path/to/generated/bundles",
+        filename: "[name].js"
+    },
+plugins: new ExtractTextPlugin("[name].css")
+</code></pre>
+
+<p>Full configuration - with some additions not connected to the question (we're actually using SASS instead of LESS):</p>
+
+<pre><code>var ExtractTextPlugin = require("extract-text-webpack-plugin");
+var debug = process.env.NODE_ENV !== "production";
+var webpack = require('webpack');
+require('babel-polyfill');
+
+module.exports = [{
+    devtool: debug ? "inline-sourcemap" : null,
+    entry: {
+        Home: ['babel-polyfill', "./home.js","path/to/HomeRootStyle.scss"],
+        SearchResults: ['babel-polyfill', "./searchResults.js","path/to/SearchResultsRootStyle.scss"]
+    },
+    module: {
+        loaders: [
+            {
+                test: /\.jsx?$/,
+                exclude: /(node_modules|bower_components)/,
+                loader: 'babel-loader',
+                query: {
+                    presets: ['react', 'es2015'],
+                    plugins: ['react-html-attrs', 'transform-class-properties', 'transform-decorators-legacy']
+                }
+            },
+            {
+                test: /\.scss$/,
+                loader: ExtractTextPlugin.extract("style-loader","css-raw-loader!sass-loader")
+            }
+        ]
+    },
+    output: {
+        path: "./res/generated",
+        filename: "[name].js"
+    },
+    plugins: debug ? [new ExtractTextPlugin("[name].css")] : [
+        new ExtractTextPlugin("[name].css"),
+        new webpack.DefinePlugin({
+            'process.env':{
+                'NODE_ENV': JSON.stringify('production')
+            }
+        }),
+        new webpack.optimize.UglifyJsPlugin({
+            compress:{
+                warnings: true
+            }
+        })
+    ]
+}
+];
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by geochanto · 2018-12-05 · <a href="https://stackoverflow.com/a/53640518">original</a></p><p>Yes, this is possible but like others said you will need additional packages to do so (see devDependencies under package.json). here is the sample code that I used to compile my bootstrap SCSS --> CSS and Bootstrap JS --> JS.</p>
+
+<p><strong>webpack.config.js:</strong></p>
+
+<pre><code>module.exports = {
+    mode: process.env.NODE_ENV === 'production' ? 'production' : 'development',
+    entry: ['./src/app.js', './src/scss/app.scss'],
+    output: {
+    path: path.resolve(__dirname, 'lib/modules/theme/public'),
+    filename: 'js/bootstrap.js'
+    },
+    module: {
+        rules: [
+            {
+                test: /\.scss$/,
+                use: [
+                    {
+                        loader: 'file-loader',
+                        options: {
+                            name: 'css/bootstrap.css',
+                        }
+                    },
+                    {
+                        loader: 'extract-loader'
+                    },
+                    {
+                        loader: 'css-loader?-url'
+                    },
+                    {
+                        loader: 'postcss-loader'
+                    },
+                    {
+                        loader: 'sass-loader'
+                    }
+                ]
+            }
+        ]
+    }
+};
+</code></pre>
+
+<p><strong>additional postcss.config.js file:</strong></p>
+
+<pre><code>module.exports = {
+    plugins: {
+        'autoprefixer': {}
+    }
+}
+</code></pre>
+
+<p><strong>package.json:</strong></p>
+
+<pre><code>{
+  "main": "app.js",
+  "scripts": {
+    "build": "webpack",
+    "start": "node app.js"
+  },
+  "author": "P'unk Avenue",
+  "license": "MIT",
+  "dependencies": {
+    "bootstrap": "^4.1.3",
+  },
+  "devDependencies": {
+    "autoprefixer": "^9.3.1",
+    "css-loader": "^1.0.1",
+    "exports-loader": "^0.7.0",
+    "extract-loader": "^3.1.0",
+    "file-loader": "^2.0.0",
+    "node-sass": "^4.10.0",
+    "popper.js": "^1.14.6",
+    "postcss-cli": "^6.0.1",
+    "postcss-loader": "^3.0.0",
+    "sass-loader": "^7.1.0",
+    "style-loader": "^0.23.1",
+    "webpack": "^4.26.1",
+    "webpack-cli": "^3.1.2"
+  }
+}
+</code></pre>
+
+<p>See the tutorial here: <a href="https://florianbrinkmann.com/en/4240/sass-webpack" rel="noreferrer">https://florianbrinkmann.com/en/4240/sass-webpack</a></p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Repastificationer · 2020-04-21 · <a href="https://stackoverflow.com/a/61342453">original</a></p><p>Like others mentioned you can use a plugin.</p>
+
+<p><code>ExtractTextPlugin</code> is deprecated. </p>
+
+<p>You can use the currently recommended <code>MiniCssExtractPlugin</code> in your webpack configuration:</p>
+
+<pre class="lang-js prettyprint-override"><code>module.exports = {
+     entry: {
+        home: ['index.js', 'index.less']
+     },
+     plugins: [
+            new MiniCssExtractPlugin({
+                filename: '[name].css',
+            }),
+     ]
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 8 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

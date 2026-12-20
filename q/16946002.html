@@ -1,0 +1,129 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JavaScript Time Zone is wrong for past Daylight Saving Time transition rules</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>JavaScript Time Zone is wrong for past Daylight Saving Time transition rules</h1>
+<p class="meta"><b>30 votes</b> · asked 2013-06-05 by Brian · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">google-chrome</span><span class="tag">firefox</span><span class="tag">timezone</span> · <a href="https://stackoverflow.com/questions/16946002/javascript-time-zone-is-wrong-for-past-daylight-saving-time-transition-rules">original on Stack Overflow</a></p>
+<p>In 2007, the days that we switch to daylight savings time changed.  Any date that falls within the extend range of DST prior to that change is reporting an incorrect timezone offset in Chrome and Firefox.  It's like Firefox and Chrome don't pay attention to the fact that DST used to have different days.</p>
+
+<p>If you run the following script it will report an offset of 240 minutes.  That's incorrect, it should report 300 minutes.  IE10 does this correctly.  Does anyone know of a fix?</p>
+
+<pre><code>alert(new Date('11/04/2004').getTimezoneOffset());
+</code></pre>
+
+<p>UPDATE:</p>
+
+<p>Here's an interesting piece of code I just hacked together (see below).  It's really surprising how far off most of the dates are in every browser but IE.  Compare the begin and end dates to this: <a href="http://www.timeanddate.com/worldclock/timezone.html?n=77&amp;syear=2000">http://www.timeanddate.com/worldclock/timezone.html?n=77&amp;syear=2000</a></p>
+
+<p>I ended up just replacing Date's prototype for getTimezoneOffset with my own that calculates it based on a hard-coded table.  That works for us because we only do business in the U.S.  It's about the worst possible solution I can imagine though...</p>
+
+<pre><code>&lt;!DOCTYPE html&gt;
+&lt;html&gt;
+    &lt;head&gt;
+        &lt;title&gt;Moment Test&lt;/title&gt;
+        &lt;script src="http://cdnjs.cloudflare.com/ajax/libs/moment.js/2.0.0/moment.min.js"&gt;&lt;/script&gt;
+        &lt;script src="http://code.jquery.com/jquery-1.10.1.min.js"&gt;&lt;/script&gt;
+        &lt;script&gt;
+var lastOffset = null;
+var $tbody = null;
+var endDate = new Date('01/01/2021');
+
+function addDate(d) {
+    if($tbody === null)
+        $tbody = $('#dates');
+
+    var offset = d.getTimezoneOffset();
+    var s = '';
+    if(lastOffset != offset) {
+        if(lastOffset != null)
+            s = '&lt;tr style="background-color: red;"&gt;';
+        lastOffset = offset;
+    }
+    else {
+        s = '&lt;tr&gt;';
+    }
+    var m = new moment(d);
+    s += '&lt;td&gt;' + m.format('YYYY-MM-DD') + '&lt;/td&gt;&lt;td&gt;' + m.format('YYYY-MM-DDTHH:mm:ssZ') + '&lt;/td&gt;&lt;td&gt;' + m.format('YYYY-MM-DDTHH:mm:ss') + '&lt;/td&gt;&lt;td&gt;' + offset + '&lt;/td&gt;&lt;/tr&gt;';
+    $tbody.append($(s));
+    d.setDate(d.getDate() + 1);
+
+    if(d &lt; endDate)
+        window.setTimeout(function(){addDate(d)}, 0);
+}
+
+        &lt;/script&gt;
+    &lt;/head&gt;
+    &lt;body&gt;
+        &lt;button onclick="addDate(new Date('01/01/1980'));"&gt;Fill Table&lt;/button&gt;
+        &lt;table border="1"&gt;
+            &lt;thead&gt;&lt;tr&gt;&lt;th&gt;Date&lt;/th&gt;&lt;th&gt;Date 2&lt;/th&gt;&lt;th&gt;Date 3&lt;/th&gt;&lt;th&gt;TZ Offset&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+            &lt;tbody id='dates'&gt;&lt;/tbody&gt;
+        &lt;/table&gt;
+    &lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>38 votes</b> · ✔ accepted answer · by Jeff Walden · 2013-06-05 · <a href="https://stackoverflow.com/a/16951442">original</a></p><p>It's actually specified behavior to use the current DST rules, and to ignore the ones in place at the particular date/time being examined.  See <a href="http://es5.github.io/#x15.9.1.8">ES5 15.9.1.8</a>:</p>
+
+<p>"The implementation of ECMAScript should not try to determine whether the exact time was subject to daylight saving time, but just whether daylight saving time would have been in effect if the current daylight saving time algorithm had been used at the time. This avoids complications such as taking into account the years that the locale observed daylight saving time year round."</p>
+
+<p>The rules are: apply the current DST rules, to whatever time was specified.  This results in arrant nonsense behavior, but it's what ECMAScript requires.</p>
+
+<p>It's possible -- likely, even -- that this behavior will change in a future version of ECMAScript, to require actual DST rules at all points in time be used.  This wasn't required initially because of the burden of shipping tzdata that it imposes on implementers.  The language has become important enough, however, that probably everyone will just have to suck it up in the long run.  But the change could be years away for all I know, so don't hold your breath on it.</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Matt Johnson-Pint · 2013-06-05 · <a href="https://stackoverflow.com/a/16948735">original</a></p><p>I have confirmed that this is a true bug in JavaScript.</p>
+
+<ul>
+<li>Tested with common US time zones that follow daylight saving time
+
+<ul>
+<li>Eastern, Central, Mountain, Pacific</li>
+</ul></li>
+<li>Tested in Chrome, Firefox, Safari and failed (latest versions)</li>
+<li>Tested in IE 6, 7, 8, 9 and failed.</li>
+<li>Tested in IE 10 and passed (not affected).</li>
+<li>Tested on Windows 7, 8 and Mac OSX.</li>
+</ul>
+
+<p><strong>This is pretty troubling. Does anyone know the root cause?</strong></p>
+
+<p>I thought it might be a WebKit bug, but Firefox uses Gecko.</p>
+
+<p>I checked various issue lists and couldn't find this particular problem anywhere.  Perhaps I missed something.  I'm not sure where to file a bug report, since it affects multiple places.</p>
+
+<p>Perhaps it is a core JavaScript bug?  I really find it hard to believe that something this basic has been overlooked by a unit test.</p>
+
+<p>I thought perhaps it was just affecting Windows systems, due to the OS having Windows timezones instead of TZDB, but that doesn't appear to be the case since it happens on Mac as well.</p>
+
+<p>We all know JavaScript dates are screwy, but I thought we could at least depend on this.  You don't even have to look at the offset, or involve parsing.  Just check the value of:</p>
+
+<pre><code>new Date(2004,10,4)  // recall, js months are 0-11, so this is Nov. 4 2004.
+</code></pre>
+
+<p>In 2004 in the United States, daylight saving time ended on October 31 at at 2:00 AM, when the clocks rolled back to 1:00 AM.  So by Nov 4th, they should certainly all be on standard time, but they're not!  For example, in Chrome dev tools on the console, with clock set to US Eastern time zone:</p>
+
+<pre><code>&gt; new Date(2004,10,7,0,0)
+  Sun Nov 07 2004 00:00:00 GMT-0400 (Eastern Daylight Time)
+
+&gt; new Date(2004,10,7,1,0)
+  Sun Nov 07 2004 01:00:00 GMT-0500 (Eastern Standard Time)
+</code></pre>
+
+<p>It's putting the transition date on Nov 7th.  That's the following the "First Sunday in November" rule that is presently in effect, but in 2004 the rule should have been the old one of "Last Sunday in October".</p>
+
+<p><strong>UPDATE 1</strong></p>
+
+<p>It does not appear limited to the browser.  <strong>It also fails in Node.js</strong></p>
+
+<p><img src="https://i.sstatic.net/PpbUv.png" alt="Node.js Screenshot"></p>
+
+<p>And just to prove that IE is fine, here is the output from IE10:</p>
+
+<p><img src="https://i.sstatic.net/GwKpV.png" alt="IE10 Screenshot"></p>
+
+<p>Interesting that IE and Firefox resolve the 1:00 ambiguity as Daylight Time while Chrome resolves it as Standard Time, but that is a separate issue.  It does pick the correct transition date.</p>
+
+<p><strong>UPDATE 2</strong></p>
+
+<p>It's worth mentioning that in the latest Firefox 21, this issue does happen, but it presents itself differently because it's compounded by <a href="https://stackoverflow.com/q/16903678/634824">another issue</a> that switches daylight for standard names, even though the correct offset is used.  In otherwords, on Firefox, the output is like this:</p>
+
+<p><img src="https://i.sstatic.net/HTcqr.png" alt="Firefox Screenshot"></p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

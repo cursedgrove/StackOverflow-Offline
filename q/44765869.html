@@ -1,0 +1,322 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Server Side Validation with .NET WebAPI</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/forms-and-buttons.html">Forms and buttons</a> · <a href="../css.html">CSS</a></p>
+<h1>Server Side Validation with .NET WebAPI</h1>
+<p class="meta"><b>8 votes</b> · asked 2017-06-26 by Grizzly · <span class="tag">c#</span><span class="tag">css</span><span class="tag">validation</span><span class="tag">asp.net-web-api</span><span class="tag">asp.net-mvc-5</span> · <a href="https://stackoverflow.com/questions/44765869/server-side-validation-with-net-webapi">original on Stack Overflow</a></p>
+<p>For arguments sake let's say that I am on the Create View.  If I left all of the textboxes empty and hit submit, I would get returned the same form but with validation messages under each textbox that was required, and that was done by client side validation.  Now, when that happens, each textbox is decorated with a class name called <code>input-validation-error</code>, and if I style that I can make the box turn red to make it stand out more to the user.</p>
+
+<p>But now, let's say that one of the textboxes requires an email address.  Email addresses are unique so in my webapi controller I have this:</p>
+
+<pre><code>// POST: api/ControllerName
+[ResponseType(typeof(TestObject))]
+public IHttpActionResult PostTestObject(TestObject testObject)
+{
+    if (!ModelState.IsValid)
+    {
+        return BadRequest(ModelState);
+    }
+
+    if (
+        db.TestObjects.Any(
+            x =&gt;
+                x.Email.Equals(testObject.Email, StringComparison.CurrentCultureIgnoreCase) &amp;&amp;
+                x.ID != testObject.ID))
+    {
+            ModelState.AddModelError("Email", "This Email Already Exists!");
+            return BadRequest(ModelState);
+    }
+
+    db.TestObjects.Add(testObject);
+    db.SaveChanges();
+
+    return CreatedAtRoute("DefaultApi", new { id = testObject.ID }, testObject);
+}
+</code></pre>
+
+<p>In my Create View I have this to display that exception message:</p>
+
+<pre><code>.error(function (jqXHR, textStatus, errorThrown) {
+    var status = capitalizeFirstLetter(textStatus);
+    var error = $.parseJSON(jqXHR.responseText);
+    toastr.error(status + " - " + error.exceptionMessage);
+ });
+</code></pre>
+
+<p>This displays the exception message in a toastr notification.  But it doesn't give the email textbox a class name of <code>input-validation-error</code>, and I would like it to so that it will display the textbox in red.</p>
+
+<p>Is there a way in WebApi controller methods to return something that will add that class to that textbox?  I know in regular .Net controllers I could do</p>
+
+<pre><code>ModelState.AddModelError("Email", "This email already exists!")
+return View(testObject);
+</code></pre>
+
+<p>That would return the view with that textbox having the css class name.</p>
+
+<p>Any help is appreciated.</p>
+
+<p>Based on Nkosi's answer below:</p>
+
+<p>When I <code>console.log(JSON.stringify(error));</code></p>
+
+<p>The response is this:</p>
+
+<pre><code>{"$id":"1","message":"The request is invalid.","modelState":
+{"$id":"2","email":["This Email Already Exists!"]}} 
+</code></pre>
+
+<p>Okay, so I have changed the formatting to fit the JSON response, and I have also changed the <code>var id</code> line to <code>var id = "#" + key.replace('$', '');</code></p>
+
+<p>Now I am receiving an error on <code>valmsg.text(value.join());</code> saying <code>Object doesn't support property or method 'join'</code>.. so I consoled the value and it is <code>2</code>.. not <code>"This Email Already Exists!"</code></p>
+
+<p><strong>UPDATE</strong></p>
+
+<pre><code>.error(function (jqXHR, textStatus, errorThrown) {
+    var error = jqXHR.responseJSON;
+    console.log(JSON.stringify(error));
+    var message = error.message;
+    var modelState = error.modelState;
+
+    $.each(modelState,
+        function (key, value) {
+            var id = "#" + key.replace('$', '');
+            var input = $(id);
+            console.log(id); // result is #id
+            if (input) { // if element exists
+                input.addClass('input-validation-error');
+            }
+            //get validation message
+            var valmsg = $("[data-valmsg-for='" + key + "']");
+            if (valmsg) {
+                valmsg.text(value.join()); // Object doesn't support property or method 'join'
+                valmsg.removeClass("field-validation-valid");
+                valmsg.addClass("field-validation-error");
+            }
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>2 votes</b> · ✔ accepted answer · by Nkosi · 2017-06-29 · <a href="https://stackoverflow.com/a/44836850">original</a></p><h2>UPDATE</h2>
+
+<p>based on this sample data</p>
+
+<pre><code>{"$id":"1","message":"The request is invalid.","modelState":
+{"$id":"2","email":["This Email Already Exists!"]}} 
+</code></pre>
+
+<p>The snippet to highlight the invalid elements would become</p>
+
+<pre><code>var handleError = function (jqXHR, textStatus, errorThrown) {
+    var error = jqXHR.responseJSON;        
+    var message = error.message;
+    var modelState = error.modelState;
+    //highlight invalid fields                    
+    $.each(modelState, function (key, value) {
+        var id = "#" + key; //construct id
+        var input = $(id); //get the element
+        if(input) { //if element exists
+            input.addClass('input-validation-error'); //update class
+        }            
+    });
+}
+</code></pre>
+
+<hr>
+
+<h2>Original</h2>
+
+<p>The following POC was used to demonstrate the original issue</p>
+
+<p><em>WebApi</em></p>
+
+<pre><code>[HttpGet]
+[Route("testobject")]
+public IHttpActionResult TestObject() {
+    ModelState.AddModelError("Email", "This Email Already Exists!");
+    return BadRequest(ModelState);
+}
+</code></pre>
+
+<p><em>MVC Controller</em></p>
+
+<pre><code>[HttpGet, Route("")]
+public ActionResult Index() {
+    var model = new TestVM();
+    return View(model);
+}
+</code></pre>
+
+<p><em>MVC View: Index</em></p>
+
+<pre><code>@model TestVM
+@{
+    ViewBag.Title = "Index";
+}
+&lt;div class="container"&gt;
+    &lt;div class="form-group"&gt;
+        @Html.LabelFor(m =&gt; m.Email)
+        @Html.TextBoxFor(model =&gt; model.Email, new { data_bind = "value: Email", @class = "form-control" })
+        @Html.ValidationMessageFor(model =&gt; model.Email)
+    &lt;/div&gt;
+    &lt;button type="button" data-bind="click: testEmail" class="btn btn-success submit"&gt;Test&lt;/button&gt;
+&lt;/div&gt;
+
+@section Scripts {
+    @Scripts.Render("~/bundles/jqueryval", "~/bundles/knockout")
+    &lt;script type="text/javascript"&gt;
+        //Pay no attention to this. custom strongly typed helper for routes
+        var url = '@(Url.HttpRouteUrl&lt;TestsApiController&gt;(c =&gt; c.TestObject()))';
+        $(function () {
+            /*using knockout for binding*/
+            function viewModel() {
+                var self = this;
+                //properties
+                self.Email = ko.observable(@(Model.Email));
+                //methods
+                self.testEmail = function () {
+                    $.ajax({
+                        url: url,
+                        type: 'Get',
+                        contentType: 'application/json',
+                        dataType: 'json',
+                        success: handleResponse,
+                        error: handleError,
+                    });
+                };
+
+                var handleError = function (jqXHR, textStatus, errorThrown) {
+                    var error = jqXHR.responseJSON;
+                    console.log(JSON.stringify(error));
+                    var message = error.Message;
+                    var modelState = error.ModelState;
+                    //highlight invalid fields                    
+                    $.each(modelState, function (key, value) {
+                        var id = "#" + key;
+                        $(id).addClass('input-validation-error');
+                        //get validation message
+                        var valmsg = $("[data-valmsg-for='" + key + "']");
+                        if (valmsg) {
+                            valmsg.text(value.join());
+                            valmsg.removeClass("field-validation-valid");
+                            valmsg.addClass("field-validation-error");
+                        }
+                    });
+                }
+
+                var handleResponse = function (data) {
+                    //No-op
+                };
+            }
+            var vm = new viewModel();
+            ko.applyBindings(vm);
+        });
+
+    &lt;/script&gt;
+}
+</code></pre>
+
+<p>Using the above proof of concept based on the original example in the question, the resulting model returned looked like this.</p>
+
+<pre><code>{"Message":"The request is invalid.","ModelState":{"Email":["This Email Already Exists!"]}}
+</code></pre>
+
+<p>Focusing primarily on handling the error response returned I was able to achieve the desired behavior using the following structure.</p>
+
+<pre><code>var handleError = function (jqXHR, textStatus, errorThrown) {
+    var error = jqXHR.responseJSON;
+    console.log(JSON.stringify(error));
+    //logs {"Message":"The request is invalid.","ModelState":{"Email":["This Email Already Exists!"]}}
+    var message = error.Message;
+    var modelState = error.ModelState;
+    //highlight invalid fields                    
+    $.each(modelState, function (key, value) {
+        var id = "#" + key;
+        $(id).addClass('input-validation-error');
+        //get validation message
+        var valmsg = $("[data-valmsg-for='" + key + "']");
+        if (valmsg) {
+            valmsg.text(value.join());
+            valmsg.removeClass("field-validation-valid");
+            valmsg.addClass("field-validation-error");
+        }
+    });
+}
+</code></pre>
+
+<p>The above when executed resulted in</p>
+
+<p><img src="https://i.sstatic.net/dS8Qf.png" alt="image"></p>
+
+<p>From a view that had the following</p>
+
+<pre><code>&lt;div class="container"&gt;
+    &lt;div class="form-group"&gt;
+        @Html.LabelFor(m =&gt; m.Email)
+        @Html.TextBoxFor(model =&gt; model.Email, new { data_bind = "value: Email", @class = "form-control" })
+        @Html.ValidationMessageFor(model =&gt; model.Email)
+    &lt;/div&gt;
+    &lt;button type="button" data-bind="click: testEmail" class="btn btn-success submit"&gt;Test&lt;/button&gt;
+&lt;/div&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Sanish Joseph · 2017-06-26 · <a href="https://stackoverflow.com/a/44766263">original</a></p><p>Did you try   </p>
+
+<p><code>return BadRequest("This Email Already Exists!");</code> </p>
+
+<p>another version of BadRequest instead of throwing exception?</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Rory · 2017-06-29 · <a href="https://stackoverflow.com/a/44831581">original</a></p><p>When your view/html calls the Web API method then Web API basically has no idea your page or input boxes even exist. It purely gets some input and returns some output. In this case because you've thrown an exception in Web API the http response is then an error code 500 for a "internal server error". This would cause the xhr error handler to run. It's not ideal because of something else ever went wrong (database down, client connection dropped, etc) you will be displaying the email validation error.
+A better idea would be to return a more informative response giving results of validation on each field, but then you need a response type with a bit more in it than a TestObject, something like a Result where result has some fields for validation errors.</p>
+
+<p>As a quick workaround you will probably want to use some front end UI library to manually add that class to the field. 
+Example in JQuery, just before/after your toastr line:</p>
+
+<p><code>$('#emailfield').addClass('input-validation-error')</code></p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Ravikumar · 2017-06-30 · <a href="https://stackoverflow.com/a/44848205">original</a></p><p>You should have to add <code>input-validation-error</code> class in your .error function to desired text box or control.</p>
+
+<p>register following script to validate</p>
+
+<pre><code>$(".selector").validate({
+    highlight: function(element, errorClass) {
+        // Override the default behavior here
+    }
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Alexander Higgins · 2017-06-30 · <a href="https://stackoverflow.com/a/44856920">original</a></p><p>If you are returning in your controller:</p>
+
+<pre><code>ModelState.AddModelError("Email", "This Email Already Exists!");
+return BadRequest(ModelState);
+</code></pre>
+
+<p>Then the json returned should be:</p>
+
+<pre><code>{"Email":["This Email Already Exists!"]}
+</code></pre>
+
+<p>In the HTML output on your view, you should have an an input for which will have the name attribute set to Email:</p>
+
+<pre><code>&lt;input name="Email" type="text" /&gt;
+</code></pre>
+
+<p>Similarly, all other keys in the error JSON will have a matching form controls with the name attributes matching those keys.</p>
+
+<p>So in your error function, you can loop through the keys and apply the appropriate CSS class:</p>
+
+<pre><code>.error(function (jqXHR, textStatus, errorThrown) {
+    var error = $.parseJSON(jqXHR.responseText);
+    $(error).each(function(i,e)
+    {
+        $('[name="' + e + '"]').addClass('input-validation-error');
+    });
+
+ });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Roman Koliada · 2017-07-03 · <a href="https://stackoverflow.com/a/44886340">original</a></p><p>I would recommend you to use <a href="https://github.com/JeremySkinner/FluentValidation" rel="nofollow noreferrer">FluentValidation</a>.</p>
+
+<p>Check this great <a href="https://www.exceptionnotfound.net/custom-validation-in-asp-net-web-api-with-fluentvalidation/" rel="nofollow noreferrer">article</a>.</p>
+
+<p>So using this approach you will be able to move your validation logic out from the controller and make error responses follow the pattern. </p>
+
+<p>But in order to add css classes on the client side you will have to replace <code>public List&lt;string&gt; Errors { get; set; }</code> in <code>ResponsePackeage</code> with <code>public Dictionary&lt;string, string&gt; Errors { get; set; }</code> where key will be a property name and the value will be a related error message.</p>
+
+<p>Good luck!</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

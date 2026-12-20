@@ -1,0 +1,124 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Better way to disable console inside unit tests</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Better way to disable console inside unit tests</h1>
+<p class="meta"><b>290 votes</b> · asked 2017-06-09 by Apidcloud · <span class="tag">javascript</span><span class="tag">jestjs</span> · <a href="https://stackoverflow.com/questions/44467657/better-way-to-disable-console-inside-unit-tests">original on Stack Overflow</a></p>
+<p>I wonder if there is a better way to disable console errors inside a <em>specific</em> Jest test (i.e. restore the original console before/after each test).</p>
+<p>Here is my current approach:</p>
+<pre><code>describe(&quot;Some description&quot;, () =&gt; {
+  let consoleSpy;
+
+  beforeEach(() =&gt; {
+    if (typeof consoleSpy === &quot;function&quot;) {
+      consoleSpy.mockRestore();
+    }
+  });
+
+  test(&quot;Some test that should not output errors to jest console&quot;, () =&gt; {
+    expect.assertions(2);
+
+    consoleSpy = jest.spyOn(console, &quot;error&quot;).mockImplementation();
+ 
+    // some function that uses console error
+    expect(someFunction).toBe(&quot;X&quot;);
+    expect(consoleSpy).toHaveBeenCalled();
+  });
+
+  test(&quot;Test that has console available&quot;, () =&gt; {
+    // shows up during jest watch test, just as intended
+    console.error(&quot;test&quot;);
+  });
+});
+</code></pre>
+<p>Is there a cleaner way of accomplishing the same thing? I would like to avoid <code>spyOn</code>, but <code>mockRestore</code> only seems to work with it.</p>
+
+<div class="ans"><p class="meta"><b>396 votes</b> · by Raja Jaganathan · 2018-03-31 · <a href="https://stackoverflow.com/a/49591765">original</a></p><p>For particular spec file, Andreas's is good enough. Below setup will suppress <code>console.log</code> statements for all test suites,</p>
+<pre><code>jest --silent
+</code></pre>
+<p>(or)</p>
+<p>To customize <code>warn, info and debug</code> you can use below setup</p>
+<p><strong><strong>tests</strong>/setup.js</strong> <em>or</em> <strong>jest-preload.js</strong> configured in <code>setupFilesAfterEnv </code></p>
+<pre class="lang-js prettyprint-override"><code>global.console = {
+  ...console,
+  // uncomment to ignore a specific log level
+  log: jest.fn(),
+  debug: jest.fn(),
+  info: jest.fn(),
+  // warn: jest.fn(),
+  // error: jest.fn(),
+};
+</code></pre>
+<p><strong>jest.config.js</strong></p>
+<pre><code>module.exports = {
+    verbose: true,
+    setupFilesAfterEnv: [&quot;&lt;rootDir&gt;/__tests__/setup.js&quot;],
+};
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>201 votes</b> · by Constantin · 2019-11-05 · <a href="https://stackoverflow.com/a/58717352">original</a></p><p>If you want to silence only a specific test:</p>
+<p>JavaScript</p>
+<pre><code>test('silence specific test', () =&gt; {
+  const spy = jest.spyOn(console, 'warn').mockImplementation(() =&gt; {});
+  
+  // Your test logic here
+  
+  spy.mockRestore();
+});
+</code></pre>
+<p>If you want to silence the entire file:</p>
+<p>JavaScript</p>
+<pre><code>beforeEach(() =&gt; {
+  jest.spyOn(console, 'warn').mockImplementation(() =&gt; {});
+  jest.spyOn(console, 'error').mockImplementation(() =&gt; {});
+});
+
+afterEach(() =&gt; {
+  jest.restoreAllMocks();
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>89 votes</b> · by Andreas Köberle · 2017-06-11 · <a href="https://stackoverflow.com/a/44493045">original</a></p><p>As every test file runs in its own thread there is no need to restore it if you want to disable it for all test in one file. For the same reason you can also just write </p>
+
+<pre><code>console.log = jest.fn()
+expect(console.log).toHaveBeenCalled();
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>30 votes</b> · by nickb · 2018-05-02 · <a href="https://stackoverflow.com/a/50142813">original</a></p><p>I found that the answer above re: suppressing <code>console.log</code> across all test suites threw errors when any other <code>console</code> methods (e.g. <code>warn</code>, <code>error</code>) were called since it was replacing the entire global <code>console</code> object.</p>
+
+<p>This somewhat similar approach worked for me with Jest 22+:</p>
+
+<h3>package.json</h3>
+
+<pre><code>"jest": {
+  "setupFiles": [...],
+  "setupTestFrameworkScriptFile": "&lt;rootDir&gt;/jest/setup.js",
+  ...
+}
+</code></pre>
+
+<h3>jest/setup.js</h3>
+
+<pre><code>jest.spyOn(global.console, 'log').mockImplementation(() =&gt; jest.fn());
+</code></pre>
+
+<p>Using this method, only <code>console.log</code> is mocked and other <code>console</code> methods are unaffected.</p>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by Michael Liquori · 2019-06-05 · <a href="https://stackoverflow.com/a/56464730">original</a></p><p>To me a more clear/clean way (reader needs little knowledge of the jest API to understand what is happening), is to just manually do what mockRestore does:</p>
+
+<pre><code>// at start of test you want to suppress
+const consoleLog = console.log;
+console.log = jest.fn();
+
+// at end of test
+console.log = consoleLog;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Dmitry Grinko · 2021-03-19 · <a href="https://stackoverflow.com/a/66704852">original</a></p><pre class="lang-js prettyprint-override"><code>beforeAll(() =&gt; {
+    jest.spyOn(console, 'log').mockImplementation(() =&gt; {});
+    jest.spyOn(console, 'error').mockImplementation(() =&gt; {});
+    jest.spyOn(console, 'warn').mockImplementation(() =&gt; {});
+    jest.spyOn(console, 'info').mockImplementation(() =&gt; {});
+    jest.spyOn(console, 'debug').mockImplementation(() =&gt; {});
+});
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 15 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

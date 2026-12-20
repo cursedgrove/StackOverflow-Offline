@@ -1,0 +1,236 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Handle file download from Ajax POST</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Handle file download from Ajax POST</h1>
+<p class="meta"><b>504 votes</b> · asked 2013-04-18 by Pavle Predic · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">ajax</span> · <a href="https://stackoverflow.com/questions/16086162/handle-file-download-from-ajax-post">original on Stack Overflow</a></p>
+<p>I have a JavaScript application that sends an Ajax <a href="https://en.wikipedia.org/wiki/POST_%28HTTP%29" rel="nofollow noreferrer">POST</a> requests to a certain URL. The response might be a JSON string, or it might be a file (as an attachment). I can easily detect <em>Content-Type</em> and <em>Content-Disposition</em> in my Ajax call, but once I detect that the response contains a file, how do I offer the client to download it? I've read a number of similar questions here, but none of them provide the answer I'm looking for.</p>
+<p>Please, please, please do not post answers suggesting that I shouldn't use Ajax for this, or that I should redirect the browser, because none of those is an option. Using a plain <a href="https://en.wikipedia.org/wiki/HTML_form" rel="nofollow noreferrer">HTML form</a> is also not an option. What I do need is to show a download dialog to the client. Can this be done and how?</p>
+
+<div class="ans acc"><p class="meta"><b>126 votes</b> · ✔ accepted answer · by user571545 · 2013-04-18 · <a href="https://stackoverflow.com/a/16086435">original</a></p><p>Create a form, use the POST method, and submit the form. There isn't any need for an iframe.  When the server page responds to the request, write a response header for the <a href="https://en.wikipedia.org/wiki/MIME" rel="nofollow noreferrer">MIME</a> type of the file, and it will present a download dialog. I've done this a number of times.</p>
+<p>You want <em>content-type</em> of <em>application/download</em>, Just search for how to provide a download for whatever language you're using.</p>
+</div>
+<div class="ans"><p class="meta"><b>672 votes</b> · by Jonathan Amend · 2014-05-21 · <a href="https://stackoverflow.com/a/23797348">original</a></p><p>Don't give up so quickly, because this can be done (in modern browsers) using parts of the FileAPI:</p>
+<pre><code>var xhr = new XMLHttpRequest();
+xhr.open('POST', url, true);
+xhr.responseType = 'blob';
+xhr.onload = function () {
+    if (this.status === 200) {
+        var blob = this.response;
+        var filename = &quot;&quot;;
+        var disposition = xhr.getResponseHeader('Content-Disposition');
+        if (disposition &amp;&amp; disposition.indexOf('attachment') !== -1) {
+            var filenameRegex = /filename[^;=\n]*=((['&quot;]).*?\2|[^;\n]*)/;
+            var matches = filenameRegex.exec(disposition);
+            if (matches != null &amp;&amp; matches[1]) filename = matches[1].replace(/['&quot;]/g, '');
+        }
+
+        if (typeof window.navigator.msSaveBlob !== 'undefined') {
+            // IE workaround for &quot;HTML7007: One or more blob URLs were revoked by closing the blob for which they were created. These URLs will no longer resolve as the data backing the URL has been freed.&quot;
+            window.navigator.msSaveBlob(blob, filename);
+        } else {
+            var URL = window.URL || window.webkitURL;
+            var downloadUrl = URL.createObjectURL(blob);
+
+            if (filename) {
+                // use HTML5 a[download] attribute to specify filename
+                var a = document.createElement(&quot;a&quot;);
+                // safari doesn't support this yet
+                if (typeof a.download === 'undefined') {
+                    window.location.href = downloadUrl;
+                } else {
+                    a.href = downloadUrl;
+                    a.download = filename;
+                    document.body.appendChild(a);
+                    a.click();
+                }
+            } else {
+                window.location.href = downloadUrl;
+            }
+
+            setTimeout(function () { URL.revokeObjectURL(downloadUrl); }, 100); // cleanup
+        }
+    }
+};
+xhr.setRequestHeader('Content-type', 'application/x-www-form-urlencoded');
+xhr.send($.param(params, true));
+</code></pre>
+<p>Or if using jQuery.ajax:</p>
+<pre><code>$.ajax({
+    type: &quot;POST&quot;,
+    url: url,
+    data: params,
+    xhrFields: {
+        responseType: 'blob' // to avoid binary data being mangled on charset conversion
+    },
+    success: function(blob, status, xhr) {
+        // check for a filename
+        var filename = &quot;&quot;;
+        var disposition = xhr.getResponseHeader('Content-Disposition');
+        if (disposition &amp;&amp; disposition.indexOf('attachment') !== -1) {
+            var filenameRegex = /filename[^;=\n]*=((['&quot;]).*?\2|[^;\n]*)/;
+            var matches = filenameRegex.exec(disposition);
+            if (matches != null &amp;&amp; matches[1]) filename = matches[1].replace(/['&quot;]/g, '');
+        }
+
+        if (typeof window.navigator.msSaveBlob !== 'undefined') {
+            // IE workaround for &quot;HTML7007: One or more blob URLs were revoked by closing the blob for which they were created. These URLs will no longer resolve as the data backing the URL has been freed.&quot;
+            window.navigator.msSaveBlob(blob, filename);
+        } else {
+            var URL = window.URL || window.webkitURL;
+            var downloadUrl = URL.createObjectURL(blob);
+
+            if (filename) {
+                // use HTML5 a[download] attribute to specify filename
+                var a = document.createElement(&quot;a&quot;);
+                // safari doesn't support this yet
+                if (typeof a.download === 'undefined') {
+                    window.location.href = downloadUrl;
+                } else {
+                    a.href = downloadUrl;
+                    a.download = filename;
+                    document.body.appendChild(a);
+                    a.click();
+                }
+            } else {
+                window.location.href = downloadUrl;
+            }
+
+            setTimeout(function () { URL.revokeObjectURL(downloadUrl); }, 100); // cleanup
+        }
+    }
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>51 votes</b> · by Naren Yellavula · 2016-07-04 · <a href="https://stackoverflow.com/a/38179502">original</a></p><p>I faced the same issue and successfully solved it. My use case is this.</p>
+<p>Post JSON data to the server and receive an Excel file.
+That Excel file is created by the server and returned as a response to the client. Download that response as a file with a custom name in the browser</p>
+<pre class="lang-javascript prettyprint-override"><code>$(&quot;#my-button&quot;).on(&quot;click&quot;, function() {
+
+    // Data to post
+    data = {
+        ids: [1, 2, 3, 4, 5]
+    };
+
+    // Use XMLHttpRequest instead of jQuery $ajax
+    xhttp = new XMLHttpRequest();
+    xhttp.onreadystatechange = function() {
+        var a;
+        if (xhttp.readyState === 4 &amp;&amp; xhttp.status === 200) {
+
+            // Trick for making a downloadable link
+            a = document.createElement('a');
+            a.href = window.URL.createObjectURL(xhttp.response);
+
+            // Give the filename you wish to download to
+            a.download = &quot;test-file.xls&quot;;
+            a.style.display = 'none';
+            document.body.appendChild(a);
+            a.click();
+        }
+    };
+
+    // Post data to the URL which handles the POST request
+    xhttp.open(&quot;POST&quot;, excelDownloadUrl);
+    xhttp.setRequestHeader(&quot;Content-Type&quot;, &quot;application/json&quot;);
+
+    // You should set responseType as a blob for binary responses
+    xhttp.responseType = 'blob';
+    xhttp.send(JSON.stringify(data));
+});
+</code></pre>
+<p>The above snippet is just doing the following:</p>
+<ul>
+<li>Posting an array as JSON to the server using <a href="https://en.wikipedia.org/wiki/XMLHttpRequest" rel="nofollow noreferrer">XMLHttpRequest</a>.</li>
+<li>After fetching content as a blob(binary), we are creating a downloadable URL and attaching it to invisible &quot;a&quot; link then clicking it.</li>
+</ul>
+<p>Here we need to carefully set few things at the server side. I set few headers in the Python <a href="https://en.wikipedia.org/wiki/Django_%28web_framework%29" rel="nofollow noreferrer">Django</a> HttpResponse. You need to set them accordingly if you use other programming languages.</p>
+<pre class="lang-python prettyprint-override"><code># In Python Django code
+response = HttpResponse(file_content, content_type=&quot;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet&quot;)
+</code></pre>
+<p>Since I download a <em>.xls</em> file (Excel) here, I adjusted <em>contentType</em> to the above one. You need to set it according to your file type. You can use this technique to download any kind of file.</p>
+</div>
+<div class="ans"><p class="meta"><b>36 votes</b> · by Mayur Padshala · 2017-08-30 · <a href="https://stackoverflow.com/a/45968028">original</a></p><p>Here is how I got this working
+<a href="https://stackoverflow.com/a/27563953/2845977">https://stackoverflow.com/a/27563953/2845977</a></p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>$.ajax({
+  url: '&lt;URL_TO_FILE&gt;',
+  success: function(data) {
+    var blob=new Blob([data]);
+    var link=document.createElement('a');
+    link.href=window.URL.createObjectURL(blob);
+    link.download="&lt;FILENAME_TO_SAVE_WITH_EXTENSION&gt;";
+    link.click();
+  }
+});</code></pre>
+</div>
+</div>
+</p>
+<h2>Updated answer using <a href="http://danml.com/download.html" rel="noreferrer">download.js</a></h2>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>$.ajax({
+  url: '&lt;URL_TO_FILE&gt;',
+  success: download.bind(true, "&lt;FILENAME_TO_SAVE_WITH_EXTENSION&gt;", "&lt;FILE_MIME_TYPE&gt;")
+});</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>35 votes</b> · by Robin van Baalen · 2013-04-18 · <a href="https://stackoverflow.com/a/16086443">original</a></p><p>What server-side language are you using? In my application, I can easily download a file from an Ajax call by setting the correct headers in PHP's response:</p>
+<h2>Setting headers server-side</h2>
+<pre><code>header(&quot;HTTP/1.1 200 OK&quot;);
+header(&quot;Pragma: public&quot;);
+header(&quot;Cache-Control: must-revalidate, post-check=0, pre-check=0&quot;);
+
+// The optional second 'replace' parameter indicates whether the header
+// should replace a previous similar header, or add a second header of
+// the same type. By default it will replace, but if you pass in FALSE
+// as the second argument you can force multiple headers of the same type.
+header(&quot;Cache-Control: private&quot;, false);
+
+header(&quot;Content-type: &quot; . $mimeType);
+
+// $strFileName is, of course, the filename of the file being downloaded.
+// This won't have to be the same name as the actual file.
+header(&quot;Content-Disposition: attachment; filename=\&quot;{$strFileName}\&quot;&quot;);
+
+header(&quot;Content-Length: &quot; . mb_strlen($strFile));
+
+// $strFile is a binary representation of the file that is being downloaded.
+echo $strFile;
+</code></pre>
+<p>This will in fact 'redirect' the browser to this download page, but as <a href="16086162.html">user571545 already said</a> in his/her comment, it won't navigate away from the current page.</p>
+<p>It's all about setting the correct headers so I'm sure you'll find a suitable solution for the server-side language you're using if it's not PHP.</p>
+<h2>Handling the response client side</h2>
+<p>Assuming you already know how to make an Ajax call, on the client side you execute an Ajax request to the server. The server then generates a link from where this file can be downloaded, e.g. the 'forward' URL where you want to point to.
+For example, the server responds with:</p>
+<pre><code>{
+    status: 1, // OK
+    // Unique one-time download token. It is not required, of course.
+    message: 'http://yourwebsite.com/getdownload/ska08912dsa'
+}
+</code></pre>
+<p>When processing the response, you inject an <code>iframe</code> in your body and set the <code>iframe</code>'s SRC to the URL you just received like this (using jQuery for the ease of this example):</p>
+<pre><code>$(&quot;body&quot;).append(&quot;&lt;iframe src='&quot; + data.message +
+  &quot;' style='display: none;' &gt;&lt;/iframe&gt;&quot;);
+</code></pre>
+<p>If you've set the correct headers as shown above, the iframe will force a download dialog without navigating the browser away from the current page.</p>
+<h2>Note</h2>
+<p>Extra addition in relation to your question; I think it's best to always return JSON when requesting stuff with Ajax technology. After you've received the JSON response, you can then decide client-side what to do with it. Maybe, for example, later on you want the user to click a download link to the URL instead of forcing the download directly, in your current setup you would have to update both client and server-side to do so.</p>
+</div>
+<div class="ans"><p class="meta"><b>30 votes</b> · by Tim Hettler · 2016-03-07 · <a href="https://stackoverflow.com/a/35851873">original</a></p><p>For those looking for a solution from an <a href="https://en.wikipedia.org/wiki/Angular_(web_framework)" rel="nofollow noreferrer">Angular</a> perspective, this worked for me:</p>
+<pre><code>$http.post(
+  'url',
+  {},
+  {responseType: 'arraybuffer'}
+).then(function (response) {
+  var headers = response.headers();
+  var blob = new Blob([response.data],{type:headers['content-type']});
+  var link = document.createElement('a');
+  link.href = window.URL.createObjectURL(blob);
+  link.download = &quot;Filename&quot;;
+  link.click();
+});
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 22 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

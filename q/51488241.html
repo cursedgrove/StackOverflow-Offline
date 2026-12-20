@@ -1,0 +1,151 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ag-Grid: How to save and reload column order</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Ag-Grid: How to save and reload column order</h1>
+<p class="meta"><b>23 votes</b> · asked 2018-07-23 by tolsen64 · <span class="tag">javascript</span><span class="tag">ag-grid</span> · <a href="https://stackoverflow.com/questions/51488241/ag-grid-how-to-save-and-reload-column-order">original on Stack Overflow</a></p>
+<p>Using Ag-Grid, users can drag columns to order them the way they like.  I need to allow the user to save their column order (to an SQL backend) so that it becomes the default column order for them. I was trying to get the column names like this:</p>
+
+<pre><code>var cols = schedGridOptions.columnApi.getAllColumns();
+for (col in cols) {
+    var colDef = col.getColDef();
+    console.log(colDef.headerName);
+}
+</code></pre>
+
+<p>This was an example I found for setting the header name, so I tried to adapt it to getting the header name. But I get this error:</p>
+
+<blockquote>
+  <p>JavaScript runtime error: Object doesn't support property or method
+  'getColDef'</p>
+</blockquote>
+
+<p>Perhaps I'm not doing this correctly? I'm fairly new at using Ag-Grid. Looking for suggestions.</p>
+
+<div class="ans acc"><p class="meta"><b>45 votes</b> · ✔ accepted answer · by Alien Technology · 2018-07-24 · <a href="https://stackoverflow.com/a/51502986">original</a></p><p>You are looking for setColumnState() and getColumnState(). See the docs at <a href="https://www.ag-grid.com/javascript-grid-column-api/" rel="noreferrer">https://www.ag-grid.com/javascript-grid-column-api/</a></p>
+<p>In your grid options, set up event handlers for gridReady and columnMoved.  <a href="https://www.ag-grid.com/javascript-grid-events/" rel="noreferrer">https://www.ag-grid.com/javascript-grid-events/</a></p>
+<p>Something like:</p>
+<pre><code>gridOptions = {
+   rowData: myRowDataSource,
+   columnDefs: myColumns,
+   onGridReady: onGridReady,
+   onColumnMoved: onColumnMoved,
+}
+</code></pre>
+<p>On the column moved event, save the columnState.  Here's an example saved to local storage.  Change it to save to your database.</p>
+<pre><code>onColumnMoved(params) {
+  var columnState = JSON.stringify(params.columnApi.getColumnState());
+  localStorage.setItem('myColumnState', columnState);
+}
+</code></pre>
+<p>On the grid ready event, get and restore the grid State.  Again, change this to pull from your database.</p>
+<pre><code>onGridReady(params) {
+    var columnState = JSON.parse(localStorage.getItem('myColumnState'));
+    if (columnState) {
+      params.columnApi.applyColumnState({state:columnState, applyOrder:true});
+    }
+}
+</code></pre>
+<p>Updated answer based on comments from @Sebastian and @jsN00b.</p>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Roland · 2019-07-31 · <a href="https://stackoverflow.com/a/57287276">original</a></p><blockquote>
+  <p><strong><code>onColumnMoved</code> will fire every time the column is moving but the drag didn't stopped.</strong></p>
+</blockquote>
+
+<p>Using <code>onColumnMoved</code> is not performant at all.</p>
+
+<p>If you care about performance you should use <code>onDragStopped</code></p>
+
+<pre><code>gridOptions.onDragStopped = function (params) {
+  const colIds = params.columnApi.getAllDisplayedColumns().map(col =&gt; col.colId)
+  console.log(colIds) // all visible colIds with the visible order
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by NearHuscarl · 2020-08-17 · <a href="https://stackoverflow.com/a/63448891">original</a></p><p>My answer is a small improvement of @roli's answer. The event will only be fired if the column order has been changed after the operation. If the user drags and decides to stop and drops the column at the same index as before, the event will not be fired.</p>
+<p><a href="https://i.sstatic.net/YOcBY.gif" rel="noreferrer"><img src="https://i.sstatic.net/YOcBY.gif" alt="enter image description here" /></a></p>
+<p>The code below is the implementation in <code>react</code>. The idea is simple: Store the column order as a list of colId when the drag started and compare it to the final column order when the drag stopped. The event will only be fired when there is a different between the 2 order.</p>
+<pre><code>function useDragColumnChange(cb: (e: DragStoppedEvent) =&gt; void) {
+  const columnOrderRef = React.useRef&lt;string[]&gt;([])
+  const onDragStarted = (e: DragStartedEvent) =&gt; {
+    columnOrderRef.current = e.columnApi.getColumnState().map(c =&gt; c.colId);
+  }
+  const onDragStopped = (e: DragStoppedEvent) =&gt; {
+    const newColumnOrder = e.columnApi.getColumnState().map(c =&gt; c.colId);
+    const sameOrder = columnOrderRef.current.every(
+      (c, i) =&gt; c === newColumnOrder[i]
+    );
+
+    if (!sameOrder) {
+      cb(e);
+    }
+  }
+
+  return { onDragStarted, onDragStopped };
+}
+</code></pre>
+<h2>Usage</h2>
+<pre><code>// in render()
+
+const { onDragStarted, onDragStopped } = useDragColumnChange(e =&gt; console.log('Saving new column order!'))
+
+return (
+  &lt;AgGridReact
+    ...
+    onDragStarted={onDragStarted}
+    onDragStopped={onDragStopped}
+  /&gt;
+);
+</code></pre>
+<h2>Live Demo</h2>
+<p><a href="https://codesandbox.io/s/column-reorder-event-qzxrd?file=/src/Grid.tsx" rel="noreferrer"><img src="https://codesandbox.io/static/img/play-codesandbox.svg" alt="Edit Column Reorder Event" /></a></p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by ramaeon2 · 2022-04-25 · <a href="https://stackoverflow.com/a/71995915">original</a></p><ul>
+<li>Hi the below code worked for me.
+Working Stackblitz Repo.
+<a href="https://stackblitz.com/edit/angular-ivy-eyhjfn" rel="nofollow noreferrer">https://stackblitz.com/edit/angular-ivy-eyhjfn</a></li>
+</ul>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code> gridOptions: GridOptions ={
+  onDragStopped:(
+    event: DragStoppedEvent  
+  ) =&gt;  this.test(event)  
+  }
+  
+  test(params){
+let columnDragState = params.columnApi.getColumnState();
+console.log(columnDragState, "columnDragState")
+const colIds = params.columnApi.getAllDisplayedColumns().map(e=&gt;{
+  return e.colDef
+});
+console.log(colIds)
+
+  let arr3 = colIds.map((item, i) =&gt; Object.assign({}, item, columnDragState[i]));
+  console.log(arr3)
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;ag-grid-angular
+    style="width: 1500px; height: 750px; padding-top: 10px;"
+    class="ag-theme-alpine"
+    [columnDefs]="columnDefs"
+    (gridReady)="onGridReady($event)"
+    [rowDragManaged]="true"
+    
+    [gridOptions]="gridOptions"
+    [rowData]="rowData"
+&gt;
+&lt;/ag-grid-angular&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by KARTHIKEYAN.A · 2022-11-29 · <a href="https://stackoverflow.com/a/74622472">original</a></p><p>In the following way we can update the column orders manually using <strong>onColumnMoved</strong> or  <strong>onDragStopped</strong> event</p>
+<pre><code>const onDragStopped = useCallback(params =&gt; {
+    if (params.target.childElementCount &gt; 1) {
+        const colIds = params.columnApi.getAllDisplayedColumns().map(col =&gt; col.colId) // get new order 
+        const value = columns.sort((a, b) =&gt; colIds.indexOf(a.colId) - colIds.indexOf(b.colId)) // apply the new order
+        if (gridParams) {
+        setColumns(value) // update the new order
+    }
+}
+}, [ gridParams, setColumns ])
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,131 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Why was the arguments.callee.caller property deprecated in JavaScript?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Why was the arguments.callee.caller property deprecated in JavaScript?</h1>
+<p class="meta"><b>228 votes</b> · asked 2008-09-19 by pcorcoran · <span class="tag">javascript</span><span class="tag">ecma262</span><span class="tag">arguments-object</span> · <a href="https://stackoverflow.com/questions/103598/why-was-the-arguments-callee-caller-property-deprecated-in-javascript">original on Stack Overflow</a></p>
+<p>Why was the <code>arguments.callee.caller</code> property deprecated in JavaScript?</p>
+
+<p>It was added and then deprecated in JavaScript, but it was omitted altogether by ECMAScript.  Some browser (Mozilla, IE) have always supported it and don't have any plans on the map to remove support.  Others (Safari, Opera) have adopted support for it, but support on older browsers is unreliable.</p>
+
+<p>Is there a good reason to put this valuable functionality in limbo?</p>
+
+<p>(Or alternately, is there a better way to grab a handle on the calling function?)</p>
+
+<div class="ans acc"><p class="meta"><b>266 votes</b> · ✔ accepted answer · by olliej · 2008-10-24 · <a href="https://stackoverflow.com/a/235760">original</a></p><p>Early versions of JavaScript did not allow named function expressions, and because of that we could not make a recursive function expression:</p>
+
+<pre><code> // This snippet will work:
+ function factorial(n) {
+     return (!(n&gt;1))? 1 : factorial(n-1)*n;
+ }
+ [1,2,3,4,5].map(factorial);
+
+
+ // But this snippet will not:
+ [1,2,3,4,5].map(function(n) {
+     return (!(n&gt;1))? 1 : /* what goes here? */ (n-1)*n;
+ });
+</code></pre>
+
+<p>To get around this, <code>arguments.callee</code> was added so we could do:</p>
+
+<pre><code> [1,2,3,4,5].map(function(n) {
+     return (!(n&gt;1))? 1 : arguments.callee(n-1)*n;
+ });
+</code></pre>
+
+<p>However this was actually a really bad solution as this (in conjunction with other arguments, callee, and caller issues) make inlining and tail recursion impossible in the general case (you can achieve it in select cases through tracing etc, but even the best code is sub optimal due to checks that would not otherwise be necessary).  The other major issue is that the recursive call will get a different <code>this</code> value, for example:</p>
+
+<pre><code>var global = this;
+var sillyFunction = function (recursed) {
+    if (!recursed)
+        return arguments.callee(true);
+    if (this !== global)
+        alert("This is: " + this);
+    else
+        alert("This is the global");
+}
+sillyFunction();
+</code></pre>
+
+<p>Anyhow, EcmaScript 3 resolved these issues by allowing named function expressions, e.g.:</p>
+
+<pre><code> [1,2,3,4,5].map(function factorial(n) {
+     return (!(n&gt;1))? 1 : factorial(n-1)*n;
+ });
+</code></pre>
+
+<p>This has numerous benefits:</p>
+
+<ul>
+<li><p>The function can be called like any other from inside your code.</p></li>
+<li><p>It does not pollute the namespace.</p></li>
+<li><p>The value of <code>this</code> does not change.</p></li>
+<li><p>It's more performant (accessing the <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Functions_and_function_scope/arguments" rel="noreferrer">arguments object</a> is expensive).</p></li>
+</ul>
+
+<h3>Whoops,</h3>
+
+<p>Just realised that in addition to everything else the question was about <code>arguments.callee.caller</code>, or more specifically <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/caller" rel="noreferrer"><code>Function.caller</code></a>.</p>
+
+<p>At any point in time you can find the deepest caller of any function on the stack, and as I said above, looking at the call stack has one single major effect: It makes a large number of optimizations impossible, or much much more difficult.</p>
+
+<p>Eg. if we can't guarantee that a function <code>f</code> will not call an unknown function, then it is not possible to inline <code>f</code>. Basically it means that any call site that may have been trivially inlinable accumulates a large number of guards, take:</p>
+
+<pre><code> function f(a, b, c, d, e) { return a ? b * c : d * e; }
+</code></pre>
+
+<p>If the js interpreter cannot guarantee that all the provided arguments are numbers at the point that the call is made, it needs to either insert checks for all the arguments before the inlined code, or it cannot inline the function.</p>
+
+<p>Now in this particular case a smart interpreter should be able to rearrange the checks to be more optimal and not check any values that would not be used.  However in many cases that's just not possible and therefore it becomes impossible to inline.</p>
+</div>
+<div class="ans"><p class="meta"><b>91 votes</b> · by James Wheare · 2009-08-26 · <a href="https://stackoverflow.com/a/1335595">original</a></p><p><code>arguments.call<b>ee</b>.call<b>er</b></code> is <b>not</b> deprecated, though it does make use of the <a href="https://developer.mozilla.org/en/Core_JavaScript_1.5_Reference/Global_Objects/Function/caller" rel="noreferrer"><code>Function.call<b>er</b></code></a> property. (<a href="https://developer.mozilla.org/En/Core_JavaScript_1.5_Reference/Functions_and_function_scope/arguments/callee" rel="noreferrer"><code>arguments.call<b>ee</b></code></a> will just give you a reference to the current function)</p>
+
+<ul>
+<li><code>Function.call<b>er</b></code>, though non-standard according to ECMA3, is implemented across <b>all current major browsers</b>.</li>
+<li><a href="https://developer.mozilla.org/En/Core_JavaScript_1.5_Reference/Functions_and_function_scope/arguments/caller" rel="noreferrer"><code>arguments.call<b>er</b></code></a> <b>is</b> deprecated in favour of <code>Function.call<b>er</b></code>, and isn't implemented in some current major browsers (e.g. Firefox 3).</li>
+</ul>
+
+<p>So the situation is less than ideal, but if you want to access the calling function in Javascript across all major browsers, you can use the <code>Function.call<b>er</b></code> property, either accessed directly on a named function reference, or from within an anonymous function via the <code>arguments.call<b>ee</b></code> property.</p>
+</div>
+<div class="ans"><p class="meta"><b>28 votes</b> · by Zach · 2008-09-19 · <a href="https://stackoverflow.com/a/103961">original</a></p><p>It is better to use <strong>named functions</strong> than arguments.callee:</p>
+
+<pre><code> function foo () {
+     ... foo() ...
+ }
+</code></pre>
+
+<p>is better than</p>
+
+<pre><code> function () {
+     ... arguments.callee() ...
+ }
+</code></pre>
+
+<p>The named function will have access to its caller through the <strong><a href="http://developer.mozilla.org/en/Core_JavaScript_1.5_Reference/Global_Objects/Function/caller" rel="noreferrer">caller</a></strong> property:</p>
+
+<pre><code> function foo () {
+     alert(foo.caller);
+ }
+</code></pre>
+
+<p>which is better than</p>
+
+<pre><code> function foo () {
+     alert(arguments.callee.caller);
+ }
+</code></pre>
+
+<p>The deprecation is due to current ECMAScript <a href="http://wiki.ecmascript.org/doku.php?id=es3.1:design_principles" rel="noreferrer">design principles</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by perona chan · 2023-05-15 · <a href="https://stackoverflow.com/a/76255873">original</a></p><p>It still works in js <code>strict mode</code> / type=&quot;module&quot; by using <code>new Function</code>. but detected malware by <code>kapersky</code> anti virus</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script type="module"&gt;
+let fn = new Function(`e`,`
+   new Function('console.log(arguments.callee.caller)')()
+`)
+fn(5)
+&lt;/script&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

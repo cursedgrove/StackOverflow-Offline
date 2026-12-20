@@ -1,0 +1,149 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DisposableStack.prototype.move()</title><link rel="stylesheet" href="../../../../../../style.css"></head><body data-root="../../../../../../" data-section="reference" data-tree="javascript" data-path="reference/global_objects/disposablestack/move"><main><h1>DisposableStack.prototype.move()</h1><p>The <strong><code>move()</code></strong> method of <a href="../index.html"><code>DisposableStack</code></a> instances creates a new <code>DisposableStack</code> instance that contains the same disposers as this stack, and then marks this stack as disposed, without calling any disposers.</p>
+<h2 id="syntax">Syntax</h2>
+<pre><code class="language-js-nolint">move()
+</code></pre>
+<h3 id="parameters">Parameters</h3>
+<p>None.</p>
+<h3 id="return_value">Return value</h3>
+<p>A new <a href="../index.html"><code>DisposableStack</code></a> instance.</p>
+<h3 id="exceptions">Exceptions</h3>
+<ul>
+<li><a href="../../referenceerror/index.html"><code>ReferenceError</code></a>
+<ul>
+<li class="def">Thrown if the stack is already disposed.</li>
+</ul>
+</li>
+</ul>
+<h2 id="description">Description</h2>
+<p>The primary purpose of <code>move()</code> is to enable transferring responsibility for disposal out of the current scope. For example, your function can claim ownership of some resources and dispose them if an error occurs; if everything completes successfully, then you return these resources and transfer ownership to the caller.</p>
+<p>When using <code>move()</code> to transfer ownership, calling <code>move()</code> should be the very last step in your control flow, because there will be no owner in between your code dropping ownership via <code>move()</code> and the caller picking up ownership from the return value.</p>
+<pre><code class="language-js">let resource1;
+
+function init() {
+  using disposer = new DisposableStack();
+  resource1 = disposer.use(getResource1());
+  // ...
+  // Drop ownership immediately before returning
+  return disposer.move();
+}
+
+// Pick up ownership immediately after returning
+using disposer = init();
+</code></pre>
+<pre><code class="language-js">let resource1;
+
+function init() {
+  using disposer = new DisposableStack();
+  resource1 = disposer.use(getResource1());
+  // ...
+  const newDisposer = disposer.move();
+  // If someone adds code in between these lines and an error occurs,
+  // there would be no owner to free resource1
+  return newDisposer;
+}
+
+using disposer = init();
+</code></pre>
+<p>Also be cautious with the following pattern, although using the &quot;good&quot; pattern may be very awkward in many cases:</p>
+<pre><code class="language-js">function init() {
+  using disposer = new DisposableStack();
+  const resource1 = disposer.use(getResource1());
+  // ...
+  return { disposer: disposer.move(), resource1 };
+}
+
+const { resource1, ...rest } = init();
+// If someone adds code in between these lines and an error occurs,
+// there would be no owner to free resource1
+using disposer = rest.disposer;
+</code></pre>
+<p><code>move()</code> can also be used for conditional disposal in cases where you may sometimes not want to dispose the resources at all. For example:</p>
+<pre><code class="language-js">using disposer = new DisposableStack();
+const server = disposer.use(makeServer());
+await server.init();
+if (server.ready) {
+  // Successfully initialized server; it now should live through the rest
+  // of the program. Drop its disposer and don't pick it up. It will no
+  // longer be disposed at all.
+  disposer.move();
+}
+// If we reach the end of the scope without running disposer.move(),
+// then server isn't ready for any reason, and we dispose its resources
+// by disposing the disposer.
+</code></pre>
+<h2 id="examples">Examples</h2>
+<h3 id="claiming_ownership_of_a_stack">Claiming ownership of a stack</h3>
+<pre><code class="language-js">function consumeStack(stack) {
+  using newStack = stack.move(); // newStack now owns the disposers
+  console.log(stack.disposed); // true
+  console.log(newStack.disposed); // false
+  // newStack is disposed here immediately before the function exits
+}
+
+const stack = new DisposableStack();
+console.log(stack.disposed); // false
+consumeStack(stack);
+console.log(stack.disposed); // true
+</code></pre>
+<h3 id="allowing_resources_to_be_disposed_within_two_code_paths">Allowing resources to be disposed within two code paths</h3>
+<p>The major use case of <code>move()</code> is when you have one or more resources which could either be disposed right here or could be persisted for later use. In this case, you can put the resources in a <code>DisposableStack</code> and then call <code>move()</code> when you need to persist the resources for later usage.</p>
+<pre><code class="language-js">class PluginHost {
+  #disposed = false;
+  #disposables;
+  #channel;
+  #socket;
+
+  constructor() {
+    // Create a DisposableStack that is disposed when the constructor exits.
+    // If construction succeeds, we move everything out of `disposer` and into
+    // `#disposables` to be disposed later.
+    using disposer = new DisposableStack();
+
+    // Create an IPC adapter around process.send/process.on(&quot;message&quot;).
+    // When disposed, it unsubscribes from process.on(&quot;message&quot;).
+    this.#channel = disposer.use(new NodeProcessIpcChannelAdapter(process));
+
+    // Create a pseudo-websocket that sends and receives messages over
+    // a NodeJS IPC channel.
+    this.#socket = disposer.use(new NodePluginHostIpcSocket(this.#channel));
+
+    // If we made it here, then there were no errors during construction and
+    // we can safely move the disposables out of `disposer` and into `#disposables`.
+    this.#disposables = disposer.move();
+
+    // If construction failed, then `disposer` would be disposed before reaching
+    // the line above. Event handlers would be removed, allowing `#channel` and
+    // `#socket` to be GC'd.
+  }
+
+  [Symbol.dispose]() {
+    if (this.#disposed) {
+      return;
+    }
+    this.#disposed = true;
+    // Put `this.#disposables` into a `using` variable, so it is automatically
+    // disposed when the function exits.
+    using disposables = this.#disposables;
+
+    // NOTE: we can free `#socket` and `#channel` here since they will be
+    // disposed by the call to `disposables[Symbol.dispose]()`, below.
+    // This isn't strictly a requirement for every disposable, but is
+    // good housekeeping since these objects will no longer be useable.
+    this.#socket = undefined;
+    this.#channel = undefined;
+    this.#disposables = undefined;
+  }
+}
+</code></pre>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://tc39.es/proposal-async-explicit-resource-management/#sec-disposablestack.prototype.move">tc39.es/proposal-async-explicit-resource-management/#sec-disposablestack.prototype.move</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>move</code></th><td class="yes">✔ Since 134</td><td class="yes">✔ Since 134</td><td class="yes">✔ Since 141</td><td class="yes">✔ Since 27.3</td><td class="yes">✔ Since 134</td><td class="yes">✔ Since 27.3</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="https://core-js.io/docs/features/ecmascript/explicit-resource-management">Polyfill of <code>DisposableStack.prototype.move</code> in <code>core-js</code></a></li>
+<li><a href="../../../../guide/resource_management/index.html">JavaScript resource management</a></li>
+<li><a href="../index.html"><code>DisposableStack</code></a></li>
+<li><a href="../dispose/index.html"><code>DisposableStack.prototype.dispose()</code></a></li>
+</ul>
+<hr><p class="meta">“DisposableStack.prototype.move()” by <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DisposableStack/move/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DisposableStack/move">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../../../nav-javascript.js"></script><script src="../../../../../../site.js"></script></body></html>

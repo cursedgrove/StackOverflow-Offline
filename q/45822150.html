@@ -1,0 +1,154 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to listen to the window scroll event in a VueJS component?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to listen to the window scroll event in a VueJS component?</h1>
+<p class="meta"><b>118 votes</b> · asked 2017-08-22 by jeerbl · <span class="tag">javascript</span><span class="tag">vue.js</span><span class="tag">vuejs2</span> · <a href="https://stackoverflow.com/questions/45822150/how-to-listen-to-the-window-scroll-event-in-a-vuejs-component">original on Stack Overflow</a></p>
+<p>I want to listen to the window scroll event in my Vue component. Here is what I tried so far:</p>
+
+<pre><code>&lt;my-component v-on:scroll="scrollFunction"&gt;
+    ...
+&lt;/my-component&gt;
+</code></pre>
+
+<p>With the <code>scrollFunction(event)</code> being defined in my component methods but it doesn't seem to work.</p>
+
+<p>Anyone has any idea how to do this?</p>
+
+<p>Thanks!</p>
+
+<div class="ans acc"><p class="meta"><b>248 votes</b> · ✔ accepted answer · by jeerbl · 2017-08-22 · <a href="https://stackoverflow.com/a/45822151">original</a></p><p>Actually I found a solution. I'm adding an event listener on the <code>scroll</code> event when the component is created and removing the event listener when the component is destroyed.</p>
+<pre><code>export default {
+  created () {
+    window.addEventListener('scroll', this.handleScroll);
+  },
+  unmounted () {
+    window.removeEventListener('scroll', this.handleScroll);
+  },
+  methods: {
+    handleScroll (event) {
+      // Any code to be executed when the window is scrolled
+    }
+  }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>54 votes</b> · by agm1984 · 2019-03-17 · <a href="https://stackoverflow.com/a/55210137">original</a></p><p>In my experience, using an event listener on scroll can create a lot of noise due to piping into that event stream, which can cause performance issues if you are executing a bulky <code>handleScroll</code> function.</p>
+<p>I often use the technique shown here in the highest rated answer, but I add debounce on top of it, usually about <code>100ms</code> yields good performance to UX ratio.</p>
+<p>Here is an example using the top-rated answer with Lodash debounce added:</p>
+<pre><code>import debounce from 'lodash/debounce';
+
+export default {
+  methods: {
+    handleScroll(event) {
+      // Any code to be executed when the window is scrolled
+      this.isUserScrolling = (window.scrollY &gt; 0);
+      console.log('calling handleScroll');
+    }
+  },
+
+  mounted() {
+    this.handleDebouncedScroll = debounce(this.handleScroll, 100);
+    window.addEventListener('scroll', this.handleDebouncedScroll);
+  },
+
+  beforeDestroy() {
+    // I switched the example from `destroyed` to `beforeDestroy`
+    // to exercise your mind a bit. This lifecycle method works too.
+    window.removeEventListener('scroll', this.handleDebouncedScroll);
+  }
+}
+</code></pre>
+<p>Try changing the value of <code>100</code> to <code>0</code> and <code>1000</code> so you can see the difference in how/when <code>handleScroll</code> is called.</p>
+<p>BONUS: You can also accomplish this in an even more concise and reuseable manner with a library like <code>vue-scroll</code>. It is a great use case for you to learn about custom directives in Vue if you haven't seen those yet. Check out <a href="https://github.com/wangpin34/vue-scroll" rel="noreferrer">https://github.com/wangpin34/vue-scroll</a>.</p>
+<p>This is also a great tutorial by Sarah Drasner in the Vue docs: <a href="https://v2.vuejs.org/v2/cookbook/creating-custom-scroll-directives.html" rel="noreferrer">https://v2.vuejs.org/v2/cookbook/creating-custom-scroll-directives.html</a></p>
+<h1>For Vue 3 users</h1>
+<p>In vue3 you should use unmounted or beforeUnmount, instead of <code>beforeDestroy</code>.</p>
+<p><a href="https://stackoverflow.com/questions/62743811/lifecycle-hook-beforedestroy-is-not-emitted-in-vue3">Lifecycle hook beforeDestroy is not emitted in Vue3</a></p>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by HalfWebDev · 2018-10-19 · <a href="https://stackoverflow.com/a/52888594">original</a></p><p>Here's what works directly with Vue custom components.</p>
+
+<pre><code> &lt;MyCustomComponent nativeOnScroll={this.handleScroll}&gt;
+</code></pre>
+
+<p>or </p>
+
+<pre><code>&lt;my-component v-on:scroll.native="handleScroll"&gt;
+</code></pre>
+
+<p>and define a method for handleScroll. Simple!</p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by Loilo · 2019-03-26 · <a href="https://stackoverflow.com/a/55356150">original</a></p><p>I've been in the need for this feature many times, therefore I've extracted it into a <a href="https://v2.vuejs.org/v2/guide/mixins.html" rel="nofollow noreferrer">mixin</a>. It can be used like this:</p>
+<pre><code>import windowScrollPosition from 'path/to/mixin.js'
+
+new Vue({
+  mixins: [ windowScrollPosition('position') ]
+})
+</code></pre>
+<p>This creates a reactive <code>position</code> property (can be named whatever we like) on the Vue instance. The property contains the window scroll position as an <code>[x,y]</code> array.</p>
+<p>Feel free to play around with <a href="https://codesandbox.io/s/kokw326jrv" rel="nofollow noreferrer">this CodeSandbox demo</a>.</p>
+<p>Here's the code of the mixin. It's thoroughly commentated, so it should not be too hard to get an idea how it works:</p>
+<pre><code>function windowScrollPosition(propertyName) {
+  return {
+    data() {
+      return {
+        // Initialize scroll position at [0, 0]
+        [propertyName]: [0, 0]
+      }
+    },
+    created() {
+      // Only execute this code on the client side, server sticks to [0, 0]
+      if (!this.$isServer) {
+        this._scrollListener = () =&gt; {
+          // window.pageX/YOffset is equivalent to window.scrollX/Y, but works in IE
+          // We round values because high-DPI devies can provide some really nasty subpixel values
+          this[propertyName] = [
+            Math.round(window.pageXOffset),
+            Math.round(window.pageYOffset)
+          ]
+        }
+
+        // Call listener once to detect initial position
+        this._scrollListener()
+
+        // When scrolling, update the position
+        window.addEventListener('scroll', this._scrollListener)
+      }
+    },
+    beforeDestroy() {
+      // Detach the listener when the component is gone
+      window.removeEventListener('scroll', this._scrollListener)
+    }
+  }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by Eduardo Martins · 2019-09-14 · <a href="https://stackoverflow.com/a/57940560">original</a></p><p>I think the best approach is just add ".passive"</p>
+
+<pre><code>v-on:scroll.passive='handleScroll'
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by Federico Moretti · 2020-05-23 · <a href="https://stackoverflow.com/a/61972650">original</a></p><p>I know this is an old question, but I found a better solution with <a href="https://v2.vuejs.org/v2/guide/custom-directive.html" rel="nofollow noreferrer">Vue.js 2.0+ Custom Directives</a>: I needed to bind the scroll event too, then I implemented this.</p>
+<p>First of, using <code>@vue/cli</code>, add the custom directive to <code>src/main.js</code> (before the Vue.js instance) or wherever you initiate it:</p>
+<pre><code>Vue.directive('scroll', {
+  inserted: function(el, binding) {
+    let f = function(evt) {
+      if (binding.value(evt, el)) {
+        window.removeEventListener('scroll', f);
+      }
+    }
+    window.addEventListener('scroll', f);
+  }
+});
+</code></pre>
+<p>Then, add the custom <code>v-scroll</code> directive to the element and/or the component you want to bind on. Of course you have to insert a dedicated method: I used <code>handleScroll</code> in my example.</p>
+<pre><code>&lt;my-component v-scroll=&quot;handleScroll&quot;&gt;&lt;/my-component&gt;
+</code></pre>
+<p>Last, add your method to the component.</p>
+<pre><code>methods: {
+  handleScroll: function() {
+    // your logic here
+  }
+}
+</code></pre>
+<p>You don’t have to care about the Vue.js lifecycle anymore here, because the custom directive itself does.</p>
+</div>
+<p class="meta">Showing 6 of 13 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

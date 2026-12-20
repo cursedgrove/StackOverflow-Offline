@@ -1,0 +1,143 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Optimizing canvas</title><link rel="stylesheet" href="../../../../../style.css"></head><body data-root="../../../../../" data-section="reference" data-tree="browser" data-path="canvas_api/tutorial/optimizing_canvas"><main><h1>Optimizing canvas</h1><p>The <a href="../../../../html/reference/elements/canvas/index.html"><code>&lt;canvas&gt;</code></a> element is one of the most widely used tools for rendering 2D graphics on the web. However, when websites and apps push the Canvas API to its limits, performance begins to suffer. This article provides suggestions for optimizing your use of the canvas element to ensure that your graphics perform well.</p>
+<h2 id="performance_tips">Performance tips</h2>
+<p>The following is a collection of tips to improve canvas performance.</p>
+<h3 id="pre-render_similar_primitives_or_repeating_objects_on_an_offscreen_canvas">Pre-render similar primitives or repeating objects on an offscreen canvas</h3>
+<p>Many animations draw the same shapes in every frame, such as a background that doesn't move, or a character built from several paths and fills that only changes position. Repeating all of those drawing operations in each frame wastes time, because they produce the same result every time.</p>
+<p>Instead, you can draw these parts once on an <em>offscreen canvas</em>, which is a canvas that isn't displayed on the page. Then, in each frame, copy the result to your visible canvas with a single call to <a href="../../../canvasrenderingcontext2d/drawimage/index.html"><code>drawImage()</code></a>, and draw only the parts that change on top of it. One <code>drawImage()</code> call is usually much faster than repeating the drawing operations it replaces.</p>
+<p>One way to create an offscreen canvas is to create a <code>&lt;canvas&gt;</code> element and not add it to the document:</p>
+<pre><code class="language-js">// Pre-render the object once, on a canvas that isn't added to the page
+const spriteCanvas = document.createElement(&quot;canvas&quot;);
+spriteCanvas.width = 64;
+spriteCanvas.height = 64;
+const spriteCtx = spriteCanvas.getContext(&quot;2d&quot;);
+spriteCtx.fillStyle = &quot;orange&quot;;
+spriteCtx.beginPath();
+spriteCtx.arc(32, 32, 32, 0, 2 * Math.PI);
+spriteCtx.fill();
+
+// In each animation frame, copy it to the visible canvas
+ctx.drawImage(spriteCanvas, x, y);
+</code></pre>
+<p>If the pre-rendered image won't change, convert the offscreen canvas's content to an <a href="../../../imagebitmap/index.html"><code>ImageBitmap</code></a> when you've finished drawing it, and draw that bitmap in each frame instead of the offscreen canvas. An <code>ImageBitmap</code> holds a finished image that's ready to be drawn to a canvas quickly, and its content can't change after it's created. Because the browser knows the image will never change, it can keep it in whatever form is fastest to draw, without checking for updates. A canvas can be drawn into at any time, so the browser can't make that assumption about its content.</p>
+<p>To convert a <code>&lt;canvas&gt;</code> element, pass it to <a href="../../../window/createimagebitmap/index.html"><code>createImageBitmap()</code></a>, which returns a <a href="../../../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a> that resolves to an <code>ImageBitmap</code>:</p>
+<pre><code class="language-js">const sprite = await createImageBitmap(spriteCanvas);
+
+// In each animation frame, draw the bitmap instead of the canvas
+ctx.drawImage(sprite, x, y);
+</code></pre>
+<p>You can also pre-render into an <a href="../../../offscreencanvas/index.html"><code>OffscreenCanvas</code></a> object, which is a canvas that's never displayed and doesn't need a <code>&lt;canvas&gt;</code> element. When you've finished drawing, call its <a href="../../../offscreencanvas/transfertoimagebitmap/index.html"><code>transferToImageBitmap()</code></a> method. This returns the rendered image as an <code>ImageBitmap</code> right away, without a promise, and leaves the offscreen canvas blank, so you can reuse it to pre-render the next object. The canvas's context keeps its drawing settings, such as <code>fillStyle</code> and any transforms, so reset any that the next object doesn't need:</p>
+<pre><code class="language-js">// Pre-render the object once
+const offscreen = new OffscreenCanvas(64, 64);
+const offscreenCtx = offscreen.getContext(&quot;2d&quot;);
+offscreenCtx.fillStyle = &quot;orange&quot;;
+offscreenCtx.beginPath();
+offscreenCtx.arc(32, 32, 32, 0, 2 * Math.PI);
+offscreenCtx.fill();
+const sprite = offscreen.transferToImageBitmap();
+
+// Draw the bitmap as often as needed, for example in each animation frame
+ctx.drawImage(sprite, x, y);
+</code></pre>
+<p>When you no longer need a bitmap, call <a href="../../../imagebitmap/close/index.html"><code>ImageBitmap.close()</code></a> to free its graphics resources immediately. Otherwise, they stay in use until the <a href="https://developer.mozilla.org/en-US/docs/Glossary/Garbage_collection">garbage collector</a> frees them. A closed bitmap can't be drawn again.</p>
+<h3 id="prepare_images_in_advance_with_createimagebitmap">Prepare images in advance with <code>createImageBitmap()</code></h3>
+<p>You can also turn image files into <code>ImageBitmap</code> objects, because <code>createImageBitmap()</code> accepts other image sources too, such as an <a href="../../../htmlimageelement/index.html"><code>HTMLImageElement</code></a> or a <a href="../../../blob/index.html"><code>Blob</code></a>. When the source is a <code>Blob</code>, such as an image file fetched with <a href="../../../window/fetch/index.html"><code>fetch()</code></a>, the image is read and decoded without blocking the <a href="https://developer.mozilla.org/en-US/docs/Glossary/Main_thread">main thread</a>, so your page stays responsive while images load. Create your bitmaps before your animation starts, so they're ready to draw in each frame:</p>
+<pre><code class="language-js">async function startAnimation() {
+  // Fetch and decode the sprite before the animation starts
+  const response = await fetch(&quot;sprite.png&quot;);
+  if (!response.ok) {
+    throw new Error(`HTTP error: ${response.status}`);
+  }
+  const sprite = await createImageBitmap(await response.blob());
+
+  function draw() {
+    ctx.drawImage(sprite, x, y);
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+}
+
+startAnimation();
+</code></pre>
+<p><code>createImageBitmap()</code> is also available in <a href="../../../web_workers_api/index.html">web workers</a>, as <a href="../../../workerglobalscope/createimagebitmap/index.html"><code>WorkerGlobalScope.createImageBitmap()</code></a>, and <code>ImageBitmap</code> objects are <a href="../../../web_workers_api/transferable_objects/index.html">transferable</a>. This means you can do all of the fetching and decoding in a worker, then transfer the finished bitmaps to the main thread to draw. You can also draw them in the worker using an <code>OffscreenCanvas</code>.</p>
+<h3 id="avoid_floating-point_coordinates_and_use_integers_instead">Avoid floating-point coordinates and use integers instead</h3>
+<p>Sub-pixel rendering occurs when you render objects on a canvas without whole values.</p>
+<pre><code class="language-js">ctx.drawImage(myImage, 0.3, 0.5);
+</code></pre>
+<p>This forces the browser to do extra calculations to create the anti-aliasing effect. To avoid this, make sure to round all co-ordinates used in calls to <a href="../../../canvasrenderingcontext2d/drawimage/index.html"><code>drawImage()</code></a> using <a href="../../../../javascript/reference/global_objects/math/floor/index.html"><code>Math.floor()</code></a>, for example.</p>
+<h3 id="dont_scale_images_in_drawimage">Don't scale images in <code>drawImage</code></h3>
+<p>Cache various sizes of your images on an offscreen canvas when loading as opposed to constantly scaling them in <a href="../../../canvasrenderingcontext2d/drawimage/index.html"><code>drawImage()</code></a>.</p>
+<h3 id="use_multiple_layered_canvases_for_complex_scenes">Use multiple layered canvases for complex scenes</h3>
+<p>In your application, you may find that some objects need to move or change frequently, while others remain relatively static. A possible optimization in this situation is to layer your items using multiple <code>&lt;canvas&gt;</code> elements.</p>
+<p>For example, let's say you have a game with a UI on top, the gameplay action in the middle, and a static background on the bottom. In this case, you could split your game into three <code>&lt;canvas&gt;</code> layers. The UI would change only upon user input, the gameplay layer would change with every new frame, and the background would remain generally unchanged.</p>
+<pre><code class="language-html">&lt;div id=&quot;stage&quot;&gt;
+  &lt;canvas id=&quot;ui-layer&quot; width=&quot;480&quot; height=&quot;320&quot;&gt;&lt;/canvas&gt;
+  &lt;canvas id=&quot;game-layer&quot; width=&quot;480&quot; height=&quot;320&quot;&gt;&lt;/canvas&gt;
+  &lt;canvas id=&quot;background-layer&quot; width=&quot;480&quot; height=&quot;320&quot;&gt;&lt;/canvas&gt;
+&lt;/div&gt;
+</code></pre>
+<pre><code class="language-css">#stage {
+  width: 480px;
+  height: 320px;
+  position: relative;
+  border: 2px solid black;
+}
+
+canvas {
+  position: absolute;
+}
+#ui-layer {
+  z-index: 3;
+}
+#game-layer {
+  z-index: 2;
+}
+#background-layer {
+  z-index: 1;
+}
+</code></pre>
+<h3 id="use_plain_css_for_large_background_images">Use plain CSS for large background images</h3>
+<p>If you have a static background image, you can draw it onto a plain <a href="../../../../html/reference/elements/div/index.html"><code>&lt;div&gt;</code></a> element using the CSS <a href="../../../../css/reference/properties/background/index.html"><code>background</code></a> property and position it under the canvas. This will negate the need to render the background to the canvas on every tick.</p>
+<h3 id="scaling_canvas_using_css_transforms">Scaling canvas using CSS transforms</h3>
+<p><a href="../../../../css/guides/transforms/using/index.html">CSS transforms</a> are faster since they use the GPU. The best case is to not scale the canvas, or have a smaller canvas and scale up rather than a bigger canvas and scale down.</p>
+<pre><code class="language-js">const scaleX = window.innerWidth / canvas.width;
+const scaleY = window.innerHeight / canvas.height;
+
+const scaleToFit = Math.min(scaleX, scaleY);
+const scaleToCover = Math.max(scaleX, scaleY);
+
+stage.style.transformOrigin = &quot;0 0&quot;; // Scale from top left
+stage.style.transform = `scale(${scaleToFit})`;
+</code></pre>
+<h3 id="turn_off_transparency">Turn off transparency</h3>
+<p>If your application uses canvas and doesn't need a transparent backdrop, set the <code>alpha</code> option to <code>false</code> when creating a drawing context with <a href="../../../htmlcanvaselement/getcontext/index.html"><code>HTMLCanvasElement.getContext()</code></a>. This information can be used internally by the browser to optimize rendering.</p>
+<pre><code class="language-js">const ctx = canvas.getContext(&quot;2d&quot;, { alpha: false });
+</code></pre>
+<h3 id="scaling_for_high_resolution_displays">Scaling for high resolution displays</h3>
+<p>You may find that canvas items appear blurry on higher-resolution displays. While many solutions may exist, a simple first step is to scale the canvas size up and down simultaneously, using its attributes, styling, and its context's scale.</p>
+<pre><code class="language-js">// Get the DPR and size of the canvas
+const dpr = window.devicePixelRatio;
+const rect = canvas.getBoundingClientRect();
+
+// Set the &quot;actual&quot; size of the canvas
+canvas.width = rect.width * dpr;
+canvas.height = rect.height * dpr;
+
+// Scale the context to ensure correct drawing operations
+ctx.scale(dpr, dpr);
+
+// Set the &quot;drawn&quot; size of the canvas
+canvas.style.width = `${rect.width}px`;
+canvas.style.height = `${rect.height}px`;
+</code></pre>
+<h3 id="more_tips">More tips</h3>
+<ul>
+<li>Batch canvas calls together. For example, draw a polyline instead of multiple separate lines.</li>
+<li>Avoid unnecessary canvas state changes.</li>
+<li>Render screen differences only, not the whole new state.</li>
+<li>Avoid the <a href="../../../canvasrenderingcontext2d/shadowblur/index.html"><code>shadowBlur</code></a> property whenever possible.</li>
+<li>Avoid <a href="../drawing_text/index.html">text rendering</a> whenever possible.</li>
+<li>Try different ways to clear the canvas (<a href="../../../canvasrenderingcontext2d/clearrect/index.html"><code>clearRect()</code></a> vs. <a href="../../../canvasrenderingcontext2d/fillrect/index.html"><code>fillRect()</code></a> vs. resizing the canvas).</li>
+<li>With animations, use <a href="../../../window/requestanimationframe/index.html"><code>Window.requestAnimationFrame()</code></a> instead of <a href="../../../window/setinterval/index.html"><code>setInterval()</code></a>.</li>
+<li>Be careful with heavy physics libraries.</li>
+</ul>
+<hr><p class="meta">“Optimizing canvas” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API/Tutorial/Optimizing_canvas/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API/Tutorial/Optimizing_canvas">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../../nav-browser.js"></script><script src="../../../../../site.js"></script></body></html>

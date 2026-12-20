@@ -1,0 +1,149 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Why does .json() return a promise, but not when it passes through .then()?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Why does .json() return a promise, but not when it passes through .then()?</h1>
+<p class="meta"><b>252 votes</b> · asked 2016-05-31 by haveacigaro · <span class="tag">javascript</span><span class="tag">asynchronous</span><span class="tag">promise</span><span class="tag">fetch-api</span> · <a href="https://stackoverflow.com/questions/37555031/why-does-json-return-a-promise-but-not-when-it-passes-through-then">original on Stack Overflow</a></p>
+<p>I've been messing around with the <code>fetch()</code> api recently, and noticed something which was a bit quirky. </p>
+
+<pre><code>let url = "http://jsonplaceholder.typicode.com/posts/6";
+
+let iterator = fetch(url);
+
+iterator
+  .then(response =&gt; {
+      return {
+          data: response.json(),
+          status: response.status
+      }
+  })
+  .then(post =&gt; document.write(post.data));
+;
+</code></pre>
+
+<p><code>post.data</code> returns a <code>Promise</code> object.
+<a href="http://jsbin.com/wofulo/2/edit?js,output" rel="noreferrer">http://jsbin.com/wofulo/2/edit?js,output</a></p>
+
+<p>However if it is written as:</p>
+
+<pre><code>let url = "http://jsonplaceholder.typicode.com/posts/6";
+
+let iterator = fetch(url);
+
+iterator
+  .then(response =&gt; response.json())
+  .then(post =&gt; document.write(post.title));
+;
+</code></pre>
+
+<p><code>post</code> here is a standard <code>Object</code> which you can access the title attribute.
+<a href="http://jsbin.com/wofulo/edit?js,output" rel="noreferrer">http://jsbin.com/wofulo/edit?js,output</a></p>
+
+<p>So my question is: why does <code>response.json</code> return a promise in an object literal, but return the value if just returned?</p>
+
+<div class="ans acc"><p class="meta"><b>295 votes</b> · ✔ accepted answer · by Bergi · 2016-05-31 · <a href="https://stackoverflow.com/a/37555432">original</a></p><blockquote>
+<p>Why does <code>response.json</code> return a promise?</p>
+</blockquote>
+<p>Because you receive the <code>response</code> as soon as all headers have arrived. Calling <code>.json()</code> gets you another promise for the body of the http response that is yet to be loaded. See also <a href="32721850.html">Why is the response object from JavaScript fetch API a promise?</a>.</p>
+<blockquote>
+<p>Why do I get the value if I return the promise from the <code>then</code> handler?</p>
+</blockquote>
+<p>Because <a href="https://stackoverflow.com/a/22562045/1048572">that's how promises work</a>. The ability to return promises from the callback and get them adopted is their most relevant feature, it makes them chainable without nesting.</p>
+<p>You can use</p>
+<pre><code>fetch(url).then(response =&gt; 
+    response.json().then(data =&gt; ({
+        data: data,
+        status: response.status
+    })
+).then(res =&gt; {
+    console.log(res.status, res.data.title)
+}));
+</code></pre>
+<p>or any other of the <a href="28250680.html">approaches to access previous promise results in a .then() chain</a> to get the response status after having awaited the json body. Modern version using <code>await</code> (inside an <code>async</code> function):</p>
+<pre><code>const response = await fetch(url);
+const data = await response.json();
+console.log(response.status, data.title);
+</code></pre>
+<p>Also, you might want to check the status (or just <code>.ok</code>) <em>before</em> reading the response, it might not be JSON at all.</p>
+</div>
+<div class="ans"><p class="meta"><b>26 votes</b> · by Jonathan Lonowski · 2016-05-31 · <a href="https://stackoverflow.com/a/37555309">original</a></p><p>This difference is due to the behavior of Promises more than <code>fetch()</code> specifically.</p>
+
+<p>When a <code>.then()</code> callback returns an additional <code>Promise</code>, the next <code>.then()</code> callback in the chain is essentially bound to that Promise, receiving its resolve or reject fulfillment and value.</p>
+
+<p>The 2nd snippet could also have been written as:</p>
+
+<pre><code>iterator.then(response =&gt;
+    response.json().then(post =&gt; document.write(post.title))
+);
+</code></pre>
+
+<p>In both this form and yours, the value of <code>post</code> is provided by the Promise returned from <code>response.json()</code>.</p>
+
+<hr>
+
+<p>When you return a plain <code>Object</code>, though, <code>.then()</code> considers that a successful result and resolves itself immediately, similar to:</p>
+
+<pre><code>iterator.then(response =&gt;
+    Promise.resolve({
+      data: response.json(),
+      status: response.status
+    })
+    .then(post =&gt; document.write(post.data))
+);
+</code></pre>
+
+<p><code>post</code> in this case is simply the <code>Object</code> you created, which holds a <code>Promise</code> in its <code>data</code> property. The wait for that promise to be fulfilled is still incomplete.</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by jcroll · 2016-09-21 · <a href="https://stackoverflow.com/a/39621502">original</a></p><p>In addition to the above answers here is how you might handle a 500 series response from your api where you receive an error message encoded in json:</p>
+
+<pre><code>function callApi(url) {
+  return fetch(url)
+    .then(response =&gt; {
+      if (response.ok) {
+        return response.json().then(response =&gt; ({ response }));
+      }
+
+      return response.json().then(error =&gt; ({ error }));
+    })
+  ;
+}
+
+let url = 'http://jsonplaceholder.typicode.com/posts/6';
+
+const { response, error } = callApi(url);
+if (response) {
+  // handle json decoded response
+} else {
+  // handle json decoded 500 series response
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Gera Zenobi · 2017-11-26 · <a href="https://stackoverflow.com/a/47502609">original</a></p><p>Also, what helped me understand this particular scenario that you described is the Promise API <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/then#return_value" rel="nofollow noreferrer">documentation</a>, specifically where it explains how the promised returned by the <code>then</code> method will be resolved differently depending on what the <strong>handler fn</strong> returns:</p>
+<blockquote>
+<p>if the handler function:</p>
+<ul>
+<li>returns a value: p gets fulfilled with the returned value as its value.</li>
+<li>doesn't return anything: p gets fulfilled with undefined as its value.</li>
+<li>throws an error: p gets rejected with the thrown error as its value.</li>
+<li>returns an already fulfilled promise: p gets fulfilled with that promise's value as its value.</li>
+<li>returns an already rejected promise: p gets rejected with that promise's value as its value.</li>
+<li>returns another pending promise: p is pending and becomes fulfilled/rejected with that promise's value as its value immediately after that promise becomes fulfilled/rejected.</li>
+</ul>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>-3 votes</b> · by Zowy · 2022-06-01 · <a href="https://stackoverflow.com/a/72463227">original</a></p><p>The <em>json()</em> method is available on all <em>fetch()</em> function. The <em>json()</em> method returns a <em>Promise</em>. Remember, when returning a <em>Promise</em>, it is still <strong>pending</strong> because it is asynchronous (assuming the data is not there yet). So to get the data <strong>AFTER</strong> using the <em>json()</em> method, you need to use another <em>then()</em> method so it will just return the data after it arrives.</p>
+<p>To answer your question, It is what it is, its just the way of doing that.</p>
+<p>Its like Promise ---&gt; Another Promise ----&gt; data</p>
+</div>
+<div class="ans"><p class="meta"><b>-3 votes</b> · by Pranav Chandra · 2024-03-27 · <a href="https://stackoverflow.com/a/78230652">original</a></p><pre><code>iterator
+  .then(response =&gt; {
+      return {
+          data: response.json(),
+          status: response.status
+      }
+  })
+  .then(post =&gt; document.write(post.data));
+;
+</code></pre>
+<p>when you use <code>data: response.json()</code>, you are not returning a resolved/rejected response that would be a normal JS object or an error. Since response.json() returns a promise and on returning that you get the resolved state. Where post.data is the <strong>promise object</strong>.</p>
+<p>when you write <code>return response.json()</code> you get access to the resolved response with the title property in the returned normal JS object.</p>
+</div>
+<p class="meta">Showing 6 of 7 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

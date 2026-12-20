@@ -1,0 +1,504 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Set cursor position on contentEditable &lt;div&gt;</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>Set cursor position on contentEditable &lt;div&gt;</h1>
+<p class="meta"><b>156 votes</b> · asked 2009-07-25 by GONeale · <span class="tag">javascript</span><span class="tag">jquery</span><span class="tag">html</span><span class="tag">contenteditable</span><span class="tag">cursor-position</span> · <a href="https://stackoverflow.com/questions/1181700/set-cursor-position-on-contenteditable-div">original on Stack Overflow</a></p>
+<p>I am after a definitive, cross-browser solution to set the cursor/caret position to the last known position when a contentEditable='on' &lt;div> regains focus.  It appears default functionality of a content editable div is to move the caret/cursor to the beginning of the text in the div each time you click on it, which is undesirable.</p>
+
+<p>I believe I would have to store in a variable the current cursor position when they are leaving focus of the div, and then re-set this when they have focus inside again, but I have not been able to put together, or find a working code sample yet.</p>
+
+<p>If anybody has any thoughts, working code snippets or samples I'd be happy to see them.</p>
+
+<p>I don't really have any code yet but here is what I do have:</p>
+
+<pre><code>&lt;script type="text/javascript"&gt;
+// jQuery
+$(document).ready(function() {
+   $('#area').focus(function() { .. }  // focus I would imagine I need.
+}
+&lt;/script&gt;
+&lt;div id="area" contentEditable="true"&gt;&lt;/div&gt;
+</code></pre>
+
+<p><em>PS. I have tried this resource but it appears it does not work for a &lt;div>.  Perhaps only for textarea (<a href="https://stackoverflow.com/questions/1125292/how-to-move-cursor-to-end-of-contenteditable-entity">How to move cursor to end of contenteditable entity</a>)</em></p>
+
+<div class="ans acc"><p class="meta"><b>60 votes</b> · ✔ accepted answer · by eyelidlessness · 2009-07-28 · <a href="https://stackoverflow.com/a/1192681">original</a></p><p>This is compatible with the standards-based browsers, but will probably fail in IE. I'm providing it as a starting point. IE doesn't support DOM Range.</p>
+
+<pre><code>var editable = document.getElementById('editable'),
+    selection, range;
+
+// Populates selection and range variables
+var captureSelection = function(e) {
+    // Don't capture selection outside editable region
+    var isOrContainsAnchor = false,
+        isOrContainsFocus = false,
+        sel = window.getSelection(),
+        parentAnchor = sel.anchorNode,
+        parentFocus = sel.focusNode;
+
+    while(parentAnchor &amp;&amp; parentAnchor != document.documentElement) {
+        if(parentAnchor == editable) {
+            isOrContainsAnchor = true;
+        }
+        parentAnchor = parentAnchor.parentNode;
+    }
+
+    while(parentFocus &amp;&amp; parentFocus != document.documentElement) {
+        if(parentFocus == editable) {
+            isOrContainsFocus = true;
+        }
+        parentFocus = parentFocus.parentNode;
+    }
+
+    if(!isOrContainsAnchor || !isOrContainsFocus) {
+        return;
+    }
+
+    selection = window.getSelection();
+
+    // Get range (standards)
+    if(selection.getRangeAt !== undefined) {
+        range = selection.getRangeAt(0);
+
+    // Get range (Safari 2)
+    } else if(
+        document.createRange &amp;&amp;
+        selection.anchorNode &amp;&amp;
+        selection.anchorOffset &amp;&amp;
+        selection.focusNode &amp;&amp;
+        selection.focusOffset
+    ) {
+        range = document.createRange();
+        range.setStart(selection.anchorNode, selection.anchorOffset);
+        range.setEnd(selection.focusNode, selection.focusOffset);
+    } else {
+        // Failure here, not handled by the rest of the script.
+        // Probably IE or some older browser
+    }
+};
+
+// Recalculate selection while typing
+editable.onkeyup = captureSelection;
+
+// Recalculate selection after clicking/drag-selecting
+editable.onmousedown = function(e) {
+    editable.className = editable.className + ' selecting';
+};
+document.onmouseup = function(e) {
+    if(editable.className.match(/\sselecting(\s|$)/)) {
+        editable.className = editable.className.replace(/ selecting(\s|$)/, '');
+        captureSelection();
+    }
+};
+
+editable.onblur = function(e) {
+    var cursorStart = document.createElement('span'),
+        collapsed = !!range.collapsed;
+
+    cursorStart.id = 'cursorStart';
+    cursorStart.appendChild(document.createTextNode('—'));
+
+    // Insert beginning cursor marker
+    range.insertNode(cursorStart);
+
+    // Insert end cursor marker if any text is selected
+    if(!collapsed) {
+        var cursorEnd = document.createElement('span');
+        cursorEnd.id = 'cursorEnd';
+        range.collapse();
+        range.insertNode(cursorEnd);
+    }
+};
+
+// Add callbacks to afterFocus to be called after cursor is replaced
+// if you like, this would be useful for styling buttons and so on
+var afterFocus = [];
+editable.onfocus = function(e) {
+    // Slight delay will avoid the initial selection
+    // (at start or of contents depending on browser) being mistaken
+    setTimeout(function() {
+        var cursorStart = document.getElementById('cursorStart'),
+            cursorEnd = document.getElementById('cursorEnd');
+
+        // Don't do anything if user is creating a new selection
+        if(editable.className.match(/\sselecting(\s|$)/)) {
+            if(cursorStart) {
+                cursorStart.parentNode.removeChild(cursorStart);
+            }
+            if(cursorEnd) {
+                cursorEnd.parentNode.removeChild(cursorEnd);
+            }
+        } else if(cursorStart) {
+            captureSelection();
+            var range = document.createRange();
+
+            if(cursorEnd) {
+                range.setStartAfter(cursorStart);
+                range.setEndBefore(cursorEnd);
+
+                // Delete cursor markers
+                cursorStart.parentNode.removeChild(cursorStart);
+                cursorEnd.parentNode.removeChild(cursorEnd);
+
+                // Select range
+                selection.removeAllRanges();
+                selection.addRange(range);
+            } else {
+                range.selectNode(cursorStart);
+
+                // Select range
+                selection.removeAllRanges();
+                selection.addRange(range);
+
+                // Delete cursor marker
+                document.execCommand('delete', false, null);
+            }
+        }
+
+        // Call callbacks here
+        for(var i = 0; i &lt; afterFocus.length; i++) {
+            afterFocus[i]();
+        }
+        afterFocus = [];
+
+        // Register selection again
+        captureSelection();
+    }, 10);
+};
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>106 votes</b> · by Nico Burns · 2010-07-23 · <a href="https://stackoverflow.com/a/3323835">original</a></p><p><strong>This solution works in all major browsers:</strong></p>
+
+<p><code>saveSelection()</code> is attached to the <code>onmouseup</code> and <code>onkeyup</code> events of the div and saves the selection to the variable <code>savedRange</code>.</p>
+
+<p><code>restoreSelection()</code> is attached to the <code>onfocus</code> event of the div and reselects the selection saved in <code>savedRange</code>.</p>
+
+<p>This works perfectly unless you want the selection to be restored when the user clicks the div aswell (which is a bit unintuitative as normally you expect the cursor to go where you click but code included for completeness)</p>
+
+<p>To achieve this the <code>onclick</code> and <code>onmousedown</code> events are canceled by the function <code>cancelEvent()</code> which is a cross browser function to cancel the event. The <code>cancelEvent()</code> function also runs the <code>restoreSelection()</code> function because as the click event is cancelled the div doesn't receive focus and therefore nothing is selected at all unless this functions is run.</p>
+
+<p>The variable <code>isInFocus</code> stores whether it is in focus and is changed to "false" <code>onblur</code> and "true" <code>onfocus</code>. This allows click events to be cancelled only if the div is not in focus (otherwise you would not be able to change the selection at all).</p>
+
+<p>If you wish to the selection to be change when the div is focused by a click, and not restore the selection <code>onclick</code> (and only when focus is given to the element programtically using <code>document.getElementById("area").focus();</code> or similar then simply remove the <code>onclick</code> and <code>onmousedown</code> events. The <code>onblur</code> event and the <code>onDivBlur()</code> and <code>cancelEvent()</code> functions can also safely be removed in these circumstances.</p>
+
+<p>This code should work if dropped directly into the body of an html page if you want to test it quickly:</p>
+
+<pre><code>&lt;div id="area" style="width:300px;height:300px;" onblur="onDivBlur();" onmousedown="return cancelEvent(event);" onclick="return cancelEvent(event);" contentEditable="true" onmouseup="saveSelection();" onkeyup="saveSelection();" onfocus="restoreSelection();"&gt;&lt;/div&gt;
+&lt;script type="text/javascript"&gt;
+var savedRange,isInFocus;
+function saveSelection()
+{
+    if(window.getSelection)//non IE Browsers
+    {
+        savedRange = window.getSelection().getRangeAt(0);
+    }
+    else if(document.selection)//IE
+    { 
+        savedRange = document.selection.createRange();  
+    } 
+}
+
+function restoreSelection()
+{
+    isInFocus = true;
+    document.getElementById("area").focus();
+    if (savedRange != null) {
+        if (window.getSelection)//non IE and there is already a selection
+        {
+            var s = window.getSelection();
+            if (s.rangeCount &gt; 0) 
+                s.removeAllRanges();
+            s.addRange(savedRange);
+        }
+        else if (document.createRange)//non IE and no selection
+        {
+            window.getSelection().addRange(savedRange);
+        }
+        else if (document.selection)//IE
+        {
+            savedRange.select();
+        }
+    }
+}
+//this part onwards is only needed if you want to restore selection onclick
+var isInFocus = false;
+function onDivBlur()
+{
+    isInFocus = false;
+}
+
+function cancelEvent(e)
+{
+    if (isInFocus == false &amp;&amp; savedRange != null) {
+        if (e &amp;&amp; e.preventDefault) {
+            //alert("FF");
+            e.stopPropagation(); // DOM style (return false doesn't always work in FF)
+            e.preventDefault();
+        }
+        else {
+            window.event.cancelBubble = true;//IE stopPropagation
+        }
+        restoreSelection();
+        return false; // false = IE style
+    }
+}
+&lt;/script&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by Tim Down · 2009-08-14 · <a href="https://stackoverflow.com/a/1279158">original</a></p><p><strong>Update</strong></p>
+
+<p>I've written a cross-browser range and selection library called <a href="http://code.google.com/p/rangy" rel="nofollow noreferrer">Rangy</a> that incorporates an improved version of the code I posted below. You can use the <a href="http://code.google.com/p/rangy/wiki/SelectionSaveRestoreModule" rel="nofollow noreferrer">selection save and restore module</a> for this particular question, although I'd be tempted to use something like <a href="1181700.html">@Nico Burns's answer</a> if you're not doing anything else with selections in your project and don't need the bulk of a library.</p>
+
+<p><strong>Previous answer</strong></p>
+
+<p><strike>You can use IERange (<a href="http://code.google.com/p/ierange/" rel="nofollow noreferrer">http://code.google.com/p/ierange/</a>) to convert IE's TextRange into something like a DOM Range and use it in conjunction with something like eyelidlessness's starting point. Personally I would only use the algorithms from IERange that do the Range &lt;-> TextRange conversions rather than use the whole thing. And IE's selection object doesn't have the focusNode and anchorNode properties but you should be able to just use the Range/TextRange obtained from the selection instead.</p>
+
+<p>I might put something together to do this, will post back here if and when I do.</p>
+
+<p>EDIT:</p>
+
+<p>I've created a demo of a script that does this. It works in everything I've tried it in so far except for a bug in Opera 9, which I haven't had time to look into yet. Browsers it works in are IE 5.5, 6 and 7, Chrome 2, Firefox 2, 3 and 3.5, and Safari 4, all on Windows.</p>
+
+<p><a href="http://www.timdown.co.uk/code/selections/" rel="nofollow noreferrer">http://www.timdown.co.uk/code/selections/</a></p>
+
+<p>Note that selections may be made backwards in browsers so that the focus node is at the start of the selection and hitting the right or left cursor key will move the caret to a position relative to the start of the selection. I don't think it is possible to replicate this when restoring a selection, so the focus node is always at the end of the selection.</p>
+
+<p>I will write this up fully at some point soon.</strike></p>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Zane Claes · 2012-12-24 · <a href="https://stackoverflow.com/a/14022827">original</a></p><p>I had a related situation, where I specifically needed to set the cursor position to the END of a contenteditable div. I didn't want to use a full fledged library like Rangy, and many solutions were far too heavyweight. </p>
+
+<p>In the end, I came up with this simple jQuery function to set the carat position to the end of a contenteditable div:</p>
+
+<pre><code>$.fn.focusEnd = function() {
+    $(this).focus();
+    var tmp = $('&lt;span /&gt;').appendTo($(this)),
+        node = tmp.get(0),
+        range = null,
+        sel = null;
+
+    if (document.selection) {
+        range = document.body.createTextRange();
+        range.moveToElementText(node);
+        range.select();
+    } else if (window.getSelection) {
+        range = document.createRange();
+        range.selectNode(node);
+        sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+    }
+    tmp.remove();
+    return this;
+}
+</code></pre>
+
+<p>The theory is simple: append a span to the end of the editable, select it, and then remove the span - leaving us with a cursor at the end of the div. You could adapt this solution to insert the span wherever you want, thus putting the cursor at a specific spot.</p>
+
+<p>Usage is simple:</p>
+
+<pre><code>$('#editable').focusEnd();
+</code></pre>
+
+<p>That's it!</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Gatsbimantico · 2013-04-22 · <a href="https://stackoverflow.com/a/16155522">original</a></p><p>I took Nico Burns's answer and made it using jQuery:</p>
+
+<ul>
+<li>Generic: For every <code>div contentEditable="true"</code></li>
+<li>Shorter</li>
+</ul>
+
+<p><i>You'll need jQuery 1.6 or higher:</i></p>
+
+<pre><code>savedRanges = new Object();
+$('div[contenteditable="true"]').focus(function(){
+    var s = window.getSelection();
+    var t = $('div[contenteditable="true"]').index(this);
+    if (typeof(savedRanges[t]) === "undefined"){
+        savedRanges[t]= new Range();
+    } else if(s.rangeCount &gt; 0) {
+        s.removeAllRanges();
+        s.addRange(savedRanges[t]);
+    }
+}).bind("mouseup keyup",function(){
+    var t = $('div[contenteditable="true"]').index(this);
+    savedRanges[t] = window.getSelection().getRangeAt(0);
+}).on("mousedown click",function(e){
+    if(!$(this).is(":focus")){
+        e.stopPropagation();
+        e.preventDefault();
+        $(this).focus();
+    }
+});
+</code></pre>
+
+<p><div class="snippet" data-lang="js" data-hide="true">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>savedRanges = new Object();
+$('div[contenteditable="true"]').focus(function(){
+    var s = window.getSelection();
+    var t = $('div[contenteditable="true"]').index(this);
+    if (typeof(savedRanges[t]) === "undefined"){
+        savedRanges[t]= new Range();
+    } else if(s.rangeCount &gt; 0) {
+        s.removeAllRanges();
+        s.addRange(savedRanges[t]);
+    }
+}).bind("mouseup keyup",function(){
+    var t = $('div[contenteditable="true"]').index(this);
+    savedRanges[t] = window.getSelection().getRangeAt(0);
+}).on("mousedown click",function(e){
+    if(!$(this).is(":focus")){
+        e.stopPropagation();
+        e.preventDefault();
+        $(this).focus();
+    }
+});</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>div[contenteditable] {
+    padding: 1em;
+    font-family: Arial;
+    outline: 1px solid rgba(0,0,0,0.5);
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://ajax.googleapis.com/ajax/libs/jquery/2.1.1/jquery.min.js"&gt;&lt;/script&gt;
+&lt;div contentEditable="true"&gt;&lt;/div&gt;
+&lt;div contentEditable="true"&gt;&lt;/div&gt;
+&lt;div contentEditable="true"&gt;&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by mkaj · 2013-08-17 · <a href="https://stackoverflow.com/a/18286630">original</a></p><p>After playing around I've modified eyelidlessness' answer above and made it a jQuery plugin so you can just do one of these:</p>
+
+<pre><code>var html = "The quick brown fox";
+$div.html(html);
+
+// Select at the text "quick":
+$div.setContentEditableSelection(4, 5);
+
+// Select at the beginning of the contenteditable div:
+$div.setContentEditableSelection(0);
+
+// Select at the end of the contenteditable div:
+$div.setContentEditableSelection(html.length);
+</code></pre>
+
+<p>Excuse the long code post, but it may help someone:</p>
+
+<pre><code>$.fn.setContentEditableSelection = function(position, length) {
+    if (typeof(length) == "undefined") {
+        length = 0;
+    }
+
+    return this.each(function() {
+        var $this = $(this);
+        var editable = this;
+        var selection;
+        var range;
+
+        var html = $this.html();
+        html = html.substring(0, position) +
+            '&lt;a id="cursorStart"&gt;&lt;/a&gt;' +
+            html.substring(position, position + length) +
+            '&lt;a id="cursorEnd"&gt;&lt;/a&gt;' +
+            html.substring(position + length, html.length);
+        console.log(html);
+        $this.html(html);
+
+        // Populates selection and range variables
+        var captureSelection = function(e) {
+            // Don't capture selection outside editable region
+            var isOrContainsAnchor = false,
+                isOrContainsFocus = false,
+                sel = window.getSelection(),
+                parentAnchor = sel.anchorNode,
+                parentFocus = sel.focusNode;
+
+            while (parentAnchor &amp;&amp; parentAnchor != document.documentElement) {
+                if (parentAnchor == editable) {
+                    isOrContainsAnchor = true;
+                }
+                parentAnchor = parentAnchor.parentNode;
+            }
+
+            while (parentFocus &amp;&amp; parentFocus != document.documentElement) {
+                if (parentFocus == editable) {
+                    isOrContainsFocus = true;
+                }
+                parentFocus = parentFocus.parentNode;
+            }
+
+            if (!isOrContainsAnchor || !isOrContainsFocus) {
+                return;
+            }
+
+            selection = window.getSelection();
+
+            // Get range (standards)
+            if (selection.getRangeAt !== undefined) {
+                range = selection.getRangeAt(0);
+
+                // Get range (Safari 2)
+            } else if (
+                document.createRange &amp;&amp;
+                selection.anchorNode &amp;&amp;
+                selection.anchorOffset &amp;&amp;
+                selection.focusNode &amp;&amp;
+                selection.focusOffset
+            ) {
+                range = document.createRange();
+                range.setStart(selection.anchorNode, selection.anchorOffset);
+                range.setEnd(selection.focusNode, selection.focusOffset);
+            } else {
+                // Failure here, not handled by the rest of the script.
+                // Probably IE or some older browser
+            }
+        };
+
+        // Slight delay will avoid the initial selection
+        // (at start or of contents depending on browser) being mistaken
+        setTimeout(function() {
+            var cursorStart = document.getElementById('cursorStart');
+            var cursorEnd = document.getElementById('cursorEnd');
+
+            // Don't do anything if user is creating a new selection
+            if (editable.className.match(/\sselecting(\s|$)/)) {
+                if (cursorStart) {
+                    cursorStart.parentNode.removeChild(cursorStart);
+                }
+                if (cursorEnd) {
+                    cursorEnd.parentNode.removeChild(cursorEnd);
+                }
+            } else if (cursorStart) {
+                captureSelection();
+                range = document.createRange();
+
+                if (cursorEnd) {
+                    range.setStartAfter(cursorStart);
+                    range.setEndBefore(cursorEnd);
+
+                    // Delete cursor markers
+                    cursorStart.parentNode.removeChild(cursorStart);
+                    cursorEnd.parentNode.removeChild(cursorEnd);
+
+                    // Select range
+                    selection.removeAllRanges();
+                    selection.addRange(range);
+                } else {
+                    range.selectNode(cursorStart);
+
+                    // Select range
+                    selection.removeAllRanges();
+                    selection.addRange(range);
+
+                    // Delete cursor marker
+                    document.execCommand('delete', false, null);
+                }
+            }
+
+            // Register selection again
+            captureSelection();
+        }, 10);
+    });
+};
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 9 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

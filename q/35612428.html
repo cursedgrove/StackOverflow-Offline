@@ -1,0 +1,407 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Call async/await functions in parallel</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Call async/await functions in parallel</h1>
+<p class="meta"><b>923 votes</b> · asked 2016-02-24 by Victor Marchuk · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">asynchronous</span><span class="tag">ecmascript-6</span><span class="tag">babeljs</span> · <a href="https://stackoverflow.com/questions/35612428/call-async-await-functions-in-parallel">original on Stack Overflow</a></p>
+<p>As far as I understand, in ES7/ES2016 putting multiple <code>await</code>'s in code will work similar to chaining <code>.then()</code> with promises, meaning that they will execute one after the other rather than in parallel. So, for example, we have this code:</p>
+<pre><code>await someCall();
+await anotherCall();
+</code></pre>
+<p>Do I understand it correctly that <code>anotherCall()</code> will be called only when <code>someCall()</code> is completed? What is the most elegant way of calling them in parallel?</p>
+<p>I want to use it in Node, so maybe there's a solution with async library?</p>
+<p>EDIT: I'm not satisfied with the solution provided in this question: <a href="https://stackoverflow.com/questions/24193595/slowdown-due-to-non-parallel-awaiting-of-promises-in-async-generators">Slowdown due to non-parallel awaiting of promises in async generators</a>, because it uses generators and I'm asking about a more general use case.</p>
+
+<div class="ans acc"><p class="meta"><b>1468 votes</b> · ✔ accepted answer · by madox2 · 2016-02-24 · <a href="https://stackoverflow.com/a/35612484">original</a></p><p>You can await on <code>Promise.all()</code>:</p>
+<pre><code>await Promise.all([someCall(), anotherCall()]);
+</code></pre>
+<p>To store the results:</p>
+<pre><code>let [someResult, anotherResult] = await Promise.all([someCall(), anotherCall()]);
+</code></pre>
+<p>Note that <code>Promise.all</code> fails fast, which means that as soon as one of the promises supplied to it rejects, then the entire thing rejects.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const happy = (v, ms) =&gt; new Promise((resolve) =&gt; setTimeout(() =&gt; resolve(v), ms))
+const sad = (v, ms) =&gt; new Promise((_, reject) =&gt; setTimeout(() =&gt; reject(v), ms))
+
+Promise.all([happy('happy', 100), sad('sad', 50)])
+  .then(console.log).catch(console.log) // 'sad'</code></pre>
+</div>
+</div>
+</p>
+<p>If, instead, you want to wait for all the promises to either fulfill or reject, then you can use <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/allSettled" rel="noreferrer"><code>Promise.allSettled</code></a>. Note that Internet Explorer does not natively support this method.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const happy = (v, ms) =&gt; new Promise((resolve) =&gt; setTimeout(() =&gt; resolve(v), ms))
+const sad = (v, ms) =&gt; new Promise((_, reject) =&gt; setTimeout(() =&gt; reject(v), ms))
+
+Promise.allSettled([happy('happy', 100), sad('sad', 50)])
+  .then(console.log) // [{ "status":"fulfilled", "value":"happy" }, { "status":"rejected", "reason":"sad" }]</code></pre>
+</div>
+</div>
+</p>
+<blockquote>
+<p><strong>Note:</strong> If you use <code>Promise.all</code> actions that managed to finish before rejection happen are not rolled back, so you may need to take care of such situation. For example
+if you have 5 actions, 4 quick, 1 slow and slow rejects. Those 4
+actions may be already executed so you may need to roll back. In such situation consider using <code>Promise.allSettled</code> while it will provide exact detail which action failed and which not.</p>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>172 votes</b> · by Haven · 2017-08-19 · <a href="https://stackoverflow.com/a/45772148">original</a></p><p><strong>TL;DR</strong></p>
+
+<p>Use <code>Promise.all</code> for the parallel function calls, the answer behaviors not correctly when the error occurs.</p>
+
+<hr>
+
+<p>First, execute <em>all</em> the asynchronous calls at once and obtain all the <code>Promise</code> objects. Second, use <code>await</code> on the <code>Promise</code> objects. This way, while you wait for the first <code>Promise</code> to resolve the other asynchronous calls are still progressing. Overall, you will only wait for as long as the slowest asynchronous call. For example:</p>
+
+<pre><code>// Begin first call and store promise without waiting
+const someResult = someCall();
+
+// Begin second call and store promise without waiting
+const anotherResult = anotherCall();
+
+// Now we await for both results, whose async processes have already been started
+const finalResult = [await someResult, await anotherResult];
+
+// At this point all calls have been resolved
+// Now when accessing someResult| anotherResult,
+// you will have a value instead of a promise
+</code></pre>
+
+<p>JSbin example: <a href="http://jsbin.com/xerifanima/edit?js,console" rel="noreferrer">http://jsbin.com/xerifanima/edit?js,console</a></p>
+
+<p><strong>Caveat:</strong> It doesn't matter if the <code>await</code> calls are on the same line or on different lines, so long as the first <code>await</code> call happens <em>after</em> all of the asynchronous calls. See JohnnyHK's comment.</p>
+
+<hr>
+
+<p><strong>Update:</strong> this answer has a different timing in error handling according to the <a href="https://stackoverflow.com/questions/46889290/waiting-for-more-than-one-concurrent-await-operation">@bergi's answer</a>, it does <strong>NOT</strong> throw out the error as the error occurs but after all the promises are executed. 
+I compare the result with @jonny's tip: <code>[result1, result2] = Promise.all([async1(), async2()])</code>, check the following code snippet</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const correctAsync500ms = () =&gt; {
+  return new Promise(resolve =&gt; {
+    setTimeout(resolve, 500, 'correct500msResult');
+  });
+};
+
+const correctAsync100ms = () =&gt; {
+  return new Promise(resolve =&gt; {
+    setTimeout(resolve, 100, 'correct100msResult');
+  });
+};
+
+const rejectAsync100ms = () =&gt; {
+  return new Promise((resolve, reject) =&gt; {
+    setTimeout(reject, 100, 'reject100msError');
+  });
+};
+
+const asyncInArray = async (fun1, fun2) =&gt; {
+  const label = 'test async functions in array';
+  try {
+    console.time(label);
+    const p1 = fun1();
+    const p2 = fun2();
+    const result = [await p1, await p2];
+    console.timeEnd(label);
+  } catch (e) {
+    console.error('error is', e);
+    console.timeEnd(label);
+  }
+};
+
+const asyncInPromiseAll = async (fun1, fun2) =&gt; {
+  const label = 'test async functions with Promise.all';
+  try {
+    console.time(label);
+    let [value1, value2] = await Promise.all([fun1(), fun2()]);
+    console.timeEnd(label);
+  } catch (e) {
+    console.error('error is', e);
+    console.timeEnd(label);
+  }
+};
+
+(async () =&gt; {
+  console.group('async functions without error');
+  console.log('async functions without error: start')
+  await asyncInArray(correctAsync500ms, correctAsync100ms);
+  await asyncInPromiseAll(correctAsync500ms, correctAsync100ms);
+  console.groupEnd();
+
+  console.group('async functions with error');
+  console.log('async functions with error: start')
+  await asyncInArray(correctAsync500ms, rejectAsync100ms);
+  await asyncInPromiseAll(correctAsync500ms, rejectAsync100ms);
+  console.groupEnd();
+})();</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>135 votes</b> · by Jonathan Potter · 2017-12-20 · <a href="https://stackoverflow.com/a/47915332">original</a></p><p><strong>Update:</strong></p>
+
+<p>The original answer makes it difficult (and in some cases impossible) to correctly handle promise rejections. The correct solution is to use <code>Promise.all</code>:</p>
+
+<pre><code>const [someResult, anotherResult] = await Promise.all([someCall(), anotherCall()]);
+</code></pre>
+
+<p><strong>Original answer:</strong></p>
+
+<p>Just make sure you call both functions before you await either one:</p>
+
+<pre><code>// Call both functions
+const somePromise = someCall();
+const anotherPromise = anotherCall();
+
+// Await both promises    
+const someResult = await somePromise;
+const anotherResult = await anotherPromise;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>47 votes</b> · by MarcL · 2019-02-27 · <a href="https://stackoverflow.com/a/54906564">original</a></p><p>There is another way without Promise.all() to do it in parallel:</p>
+
+<p>First, we have 2 functions to print numbers:</p>
+
+<pre><code>function printNumber1() {
+   return new Promise((resolve,reject) =&gt; {
+      setTimeout(() =&gt; {
+      console.log("Number1 is done");
+      resolve(10);
+      },1000);
+   });
+}
+
+function printNumber2() {
+   return new Promise((resolve,reject) =&gt; {
+      setTimeout(() =&gt; {
+      console.log("Number2 is done");
+      resolve(20);
+      },500);
+   });
+}
+</code></pre>
+
+<p>This is sequential:</p>
+
+<pre><code>async function oneByOne() {
+   const number1 = await printNumber1();
+   const number2 = await printNumber2();
+} 
+//Output: Number1 is done, Number2 is done
+</code></pre>
+
+<p>This is parallel:</p>
+
+<pre><code>async function inParallel() {
+   const promise1 = printNumber1();
+   const promise2 = printNumber2();
+   const number1 = await promise1;
+   const number2 = await promise2;
+}
+//Output: Number2 is done, Number1 is done
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>28 votes</b> · by Alex Dresko · 2019-10-07 · <a href="https://stackoverflow.com/a/58271804">original</a></p><p>In my case, I have several tasks I want to execute in parallel, but I need to do something different with the result of those tasks.</p>
+<pre><code>function wait(ms, data) {
+    console.log('Starting task:', data, ms);
+    return new Promise(resolve =&gt; setTimeout(resolve, ms, data));
+}
+
+var tasks = [
+    async () =&gt; {
+        var result = await wait(1000, 'moose');
+        // do something with result
+        console.log(result);
+    },
+    async () =&gt; {
+        var result = await wait(500, 'taco');
+        // do something with result
+        console.log(result);
+    },
+    async () =&gt; {
+        var result = await wait(5000, 'burp');
+        // do something with result
+        console.log(result);
+    }
+]
+
+await Promise.all(tasks.map(p =&gt; p()));
+console.log('done');
+</code></pre>
+<p>And the output:</p>
+<pre><code>Starting task: moose 1000
+Starting task: taco 500
+Starting task: burp 5000
+taco
+moose
+burp
+done
+</code></pre>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>(async function(){
+function wait(ms, data) {
+    console.log('Starting task:', data, ms);
+    return new Promise(resolve =&gt; setTimeout(resolve, ms, data));
+}
+
+var tasks = [
+    async () =&gt; {
+        var result = await wait(1000, 'moose');
+        // do something with result
+        console.log(result);
+    },
+    async () =&gt; {
+        var result = await wait(500, 'taco');
+        // do something with result
+        console.log(result);
+    },
+    async () =&gt; {
+        var result = await wait(5000, 'burp');
+        // do something with result
+        console.log(result);
+    }
+]
+
+await Promise.all(tasks.map(p =&gt; p()));
+console.log('done');
+})();</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>24 votes</b> · by SkarXa · 2018-09-25 · <a href="https://stackoverflow.com/a/52492446">original</a></p><p>I've created <a href="https://gist.github.com/aescarcha/61b1cb64515686f23fcfa9490db31dda" rel="noreferrer">a gist</a> testing some different ways of resolving promises, with results. It may be helpful to see the options that work.</p>
+<p>Edit: Gist content as per <a href="https://stackoverflow.com/users/10504469/jin-lee">Jin Lee</a>'s comment</p>
+<pre><code>// Simple gist to test parallel promise resolution when using async / await
+
+function promiseWait(time) {
+  return new Promise((resolve, reject) =&gt; {
+    setTimeout(() =&gt; {
+        resolve(true);
+    }, time);
+});
+}
+
+
+async function test() {
+    return [
+    await promiseWait(1000),
+    await promiseWait(5000),
+    await promiseWait(9000),
+    await promiseWait(3000),
+    ]
+}
+
+async function test2() {
+    return {
+        'aa': await promiseWait(1000),
+        'bb': await promiseWait(5000),
+        'cc': await promiseWait(9000),
+        'dd': await promiseWait(3000),
+    }
+}
+
+async function test3() {
+    return await {
+        'aa': promiseWait(1000),
+        'bb': promiseWait(5000),
+        'cc': promiseWait(9000),
+        'dd': promiseWait(3000),
+    }
+}
+
+async function test4() {
+    const p1 =  promiseWait(1000);
+    const p2 =  promiseWait(5000);
+    const p3 =  promiseWait(9000);
+    const p4 =  promiseWait(3000);
+    return {
+        'aa': await p1,
+        'bb': await p2,
+        'cc': await p3,
+        'dd': await p4,
+    };
+}
+
+async function test5() {
+    return await Promise.all([
+                             await promiseWait(1000),
+                             await promiseWait(5000),
+                             await promiseWait(9000),
+                             await promiseWait(3000),
+                             ]);
+}
+
+async function test6() {
+    return await Promise.all([
+                             promiseWait(1000),
+                             promiseWait(5000),
+                             promiseWait(9000),
+                             promiseWait(3000),
+                             ]);
+}
+
+async function test7() {
+    const p1 =  promiseWait(1000);
+    const p2 =  promiseWait(5000);
+    const p3 =  promiseWait(9000);
+    return {
+        'aa': await p1,
+        'bb': await p2,
+        'cc': await p3,
+        'dd': await promiseWait(3000),
+    };
+}
+
+let start = Date.now();
+
+test().then((res) =&gt; {
+    console.log('Test Done, elapsed', (Date.now() - start) / 1000, res);
+
+    start = Date.now();
+    test2().then((res) =&gt; {
+        console.log('Test2 Done, elapsed', (Date.now() - start) / 1000, res);
+
+        start = Date.now();
+        test3().then((res) =&gt; {
+            console.log('Test3 Done, elapsed', (Date.now() - start) / 1000, res);
+
+            start = Date.now();
+            test4().then((res) =&gt; {
+                console.log('Test4 Done, elapsed', (Date.now() - start) / 1000, res);
+
+                start = Date.now();
+                test5().then((res) =&gt; {
+                    console.log('Test5 Done, elapsed', (Date.now() - start) / 1000, res);
+
+                    start = Date.now();
+                    test6().then((res) =&gt; {
+                        console.log('Test6 Done, elapsed', (Date.now() - start) / 1000, res);
+                    });
+
+                    start = Date.now();
+                    test7().then((res) =&gt; {
+                        console.log('Test7 Done, elapsed', (Date.now() - start) / 1000, res);
+                    });
+                });
+            });
+
+        });
+    });
+
+});
+/*
+Test Done, elapsed 18.006 [ true, true, true, true ]
+Test2 Done, elapsed 18.009 { aa: true, bb: true, cc: true, dd: true }
+Test3 Done, elapsed 0 { aa: Promise { &lt;pending&gt; },
+  bb: Promise { &lt;pending&gt; },
+  cc: Promise { &lt;pending&gt; },
+  dd: Promise { &lt;pending&gt; } }
+Test4 Done, elapsed 9 { aa: true, bb: true, cc: true, dd: true }
+Test5 Done, elapsed 18.008 [ true, true, true, true ]
+Test6 Done, elapsed 9.003 [ true, true, true, true ]
+Test7 Done, elapsed 12.007 { aa: true, bb: true, cc: true, dd: true }
+*/
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 12 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

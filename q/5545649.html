@@ -1,0 +1,333 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Can I combine :nth-child() or :nth-of-type() with an arbitrary selector?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../css.html">CSS</a></p>
+<h1>Can I combine :nth-child() or :nth-of-type() with an arbitrary selector?</h1>
+<p class="meta"><b>157 votes</b> · asked 2011-04-04 by atanamir · <span class="tag">css</span><span class="tag">css-selectors</span> · <a href="https://stackoverflow.com/questions/5545649/can-i-combine-nth-child-or-nth-of-type-with-an-arbitrary-selector">original on Stack Overflow</a></p>
+<p>Is there a way to select every nth child <em>that matches (or does not match) an arbitrary selector</em>?  For example, I want to select every odd table row, but within a subset of the rows:</p>
+
+<pre class="lang-css prettyprint-override"><code>table.myClass tr.row:nth-child(odd) {
+  ...
+}
+</code></pre>
+
+<pre class="lang-html prettyprint-override"><code>&lt;table class="myClass"&gt;
+  &lt;tr&gt;
+    &lt;td&gt;Row
+  &lt;tr class="row"&gt; &lt;!-- I want this --&gt;
+    &lt;td&gt;Row
+  &lt;tr class="row"&gt;
+    &lt;td&gt;Row
+  &lt;tr class="row"&gt; &lt;!-- And this --&gt;
+    &lt;td&gt;Row
+&lt;/table&gt;
+</code></pre>
+
+<p>But <code>:nth-child()</code> just seems to count all the <code>tr</code> elements regardless of whether or not they're of the "row" class, so I end up with the one <em>even</em> "row" element instead of the two I'm looking for. The same thing happens with <code>:nth-of-type()</code>.</p>
+
+<p>Can someone explain why?</p>
+
+<div class="ans acc"><p class="meta"><b>189 votes</b> · ✔ accepted answer · by BoltClock · 2011-04-04 · <a href="https://stackoverflow.com/a/5546296">original</a></p><p><a href="https://caniuse.com/css-nth-child-of" rel="noreferrer">The support of the new syntax</a> is pretty good now so you can use:</p>
+<pre class="lang-css prettyprint-override"><code>table.myClass tr:nth-child(odd of .row)
+</code></pre>
+<hr />
+<p>This is a very common problem that arises due to a misunderstanding of how <code>:nth-child(An+B)</code> and <code>:nth-of-type()</code> work.</p>
+<p>In Selectors Level 3, the <a href="https://www.w3.org/TR/selectors-3/#nth-child-pseudo" rel="noreferrer"><code>:nth-child()</code> pseudo-class</a> counts elements among <em>all</em> of their siblings under the same parent. It does not count only the siblings that match the rest of the selector.</p>
+<p>Similarly, the <a href="https://www.w3.org/TR/selectors-3/#nth-of-type-pseudo" rel="noreferrer"><code>:nth-of-type()</code> pseudo-class</a> counts siblings sharing the same element type, which refers to the tag name in HTML, and not the rest of the selector.</p>
+<p>This also means that if all the children of the same parent are of the same element type, for example in the case of a table body whose only children are <code>tr</code> elements or a list element whose only children are <code>li</code> elements, then <code>:nth-child()</code> and <code>:nth-of-type()</code> will behave identically, i.e. for every value of An+B, <code>:nth-child(An+B)</code> and <code>:nth-of-type(An+B)</code> will match the same set of elements.</p>
+<p>In fact, all simple selectors in a given compound selector, including pseudo-classes such as <code>:nth-child()</code> and <code>:not()</code>, work <em>independently</em> of one another, rather than looking at the <em>subset</em> of elements that are matched by the rest of the selector.</p>
+<p>This also implies that <strong>there is no notion of order among simple selectors within each individual compound selector</strong><sup>1</sup>, which means for example the following two selectors are equivalent:</p>
+<pre><code>table.myClass tr.row:nth-child(odd)
+table.myClass tr:nth-child(odd).row
+</code></pre>
+<p>Translated to English, they both mean:</p>
+<blockquote>
+<p>Select any <code>tr</code> element that matches all of the following independent conditions:</p>
+<ul>
+<li>it is an odd-numbered child of its parent;</li>
+<li>it has the class &quot;row&quot;; and</li>
+<li>it is a descendant of a <code>table</code> element that has the class &quot;myClass&quot;.</li>
+</ul>
+</blockquote>
+<p><sup>(you'll notice my use of an unordered list here, just to drive the point home)</sup></p>
+<p>Selectors level 4 seeks to rectify this limitation by allowing <a href="https://www.w3.org/TR/selectors-4/#nth-child-pseudo" rel="noreferrer"><code>:nth-child(An+B of S)</code></a><sup>2</sup> to accept an arbitrary selector argument S, again due to how selectors operate independently of one another in a compound selector as dictated by the existing selector syntax. So in your case, it would look like this:</p>
+<pre><code>table.myClass tr:nth-child(odd of .row)
+</code></pre>
+<p>You can also use a script to filter elements and apply styles or extra class names accordingly. For example, the following is a common workaround using jQuery (assuming there is only one row group populated with <code>tr</code> elements within the table):</p>
+<pre><code>$('table.myClass').each(function() {
+  // Note that, confusingly, jQuery's filter pseudos are 0-indexed
+  // while CSS :nth-child() is 1-indexed
+  $('tr.row:even').addClass('odd');
+});
+</code></pre>
+<p>With the corresponding CSS:</p>
+<pre><code>table.myClass tr.row.odd {
+  ...
+}
+</code></pre>
+<p>If you're using automated testing tools such as Selenium or scraping HTML with tools like BeautifulSoup, many of these tools allow XPath as an alternative:</p>
+<pre class="lang-none prettyprint-override"><code>//table[contains(concat(' ', @class, ' '), ' myClass ')]//tr[contains(concat(' ', @class, ' '), ' row ')][position() mod 2)=1]
+</code></pre>
+<p>Other solutions using different technologies are left as an exercise to the reader; this is just a brief, contrived example for illustration.</p>
+<hr />
+<p><sup>1</sup> <sub>If you specify a type or universal selector, it must come first. This does not change how selectors fundamentally work, however; it's nothing more than a syntactic quirk.</sub></p>
+<p><sup>2</sup> <sub>This was originally proposed as <code>:nth-match()</code>, however because it still counts an element relative only to its siblings, and not to every other element that matches the given selector, it has since as of 2014 been repurposed as an extension to the existing <code>:nth-child()</code> instead.</sub></p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Gabriele Petrioli · 2011-04-04 · <a href="https://stackoverflow.com/a/5545753">original</a></p><p>Not really..</p>
+
+<p><a href="http://www.w3.org/TR/css3-selectors/#nth-child-pseudo" rel="nofollow">quote from the docs</a></p>
+
+<blockquote>
+  <p>The <code>:nth-child</code> pseudo-class matches an
+  element that has an+b-1 <strong>siblings
+  before it in the document tree</strong>, for a
+  given positive or zero value for n,
+  and has a parent element.</p>
+</blockquote>
+
+<p>It is a selector of its own and does not combine with classes. In your rule it just has to satisfy both selector at the same time, so it will show the <code>:nth-child(even)</code> table rows if they also happen to have the <code>.row</code> class.</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by InSync · 2023-03-23 · <a href="https://stackoverflow.com/a/75827187">original</a></p><h1>2023 answer: Now you can!</h1>
+<pre class="lang-css prettyprint-override"><code>table.myClass tr:nth-child(odd of .row) {}
+</code></pre>
+<p>Generalized version (<a href="https://www.w3.org/TR/2022/WD-selectors-4-20221111/#the-nth-child-pseudo" rel="noreferrer">spec</a>):</p>
+<pre class="lang-css prettyprint-override"><code>:nth-child(&lt;nth&gt; [of &lt;selector&gt;]?) {}
+</code></pre>
+<p>...in which <code>&lt;nth&gt;</code> is <code>2</code>, <code>3n + 1</code>, <code>-n + 3</code>, <code>odd</code> or <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/:nth-child#syntax" rel="noreferrer">other valid values</a> and <code>&lt;selector&gt;</code> is a list of selectors, which may be complex.</p>
+<p>At the time of writing, this feature is only supported in Chrome 111+ (2023/03/07, also for Android), Firefox 113+ (2023/05/09, also for Android), Edge 111+ (2023/03/13) and Safari 9+ (2015/10/01, also for iOS), <a href="https://caniuse.com/css-nth-child-of" rel="noreferrer">according to caniuse.com</a>.</p>
+<p>Try it:</p>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="false" data-babel="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-css lang-css prettyprint-override"><code>/*** First example ***/
+
+/* All odds (2n + 1) */
+#example-1 &gt; :nth-child(odd of .foo) {
+  background: red;
+}
+
+/* Odd evens (4n + 2) */
+/* Note how .foo:not(...) is evaluated first */
+#example-1 &gt; :nth-child(odd of .foo:not(:nth-child(odd of .foo))) {
+  background: yellow;
+}
+
+/*** Second example ***/
+
+/* This works */
+#example-2 &gt; :nth-of-type(3) {
+  background: red;
+}
+
+/* This too */
+#example-2 &gt; :nth-child(4 of div) {
+  background: yellow;
+}
+
+/* And so will this */
+#example-2 &gt; :nth-last-child(11 of div) {
+  background: green;
+}
+
+/* Use :nth-last-child() to select from last */
+/* First 2 of last 3 of &lt;div&gt;s */
+#example-2 &gt; :nth-child(-n + 2 of :nth-last-child(-n + 3 of div)) {
+  background: cyan;
+}
+
+/* 1st, 4th, 7th... from last */
+#example-2 &gt; :nth-last-child(3n + 1 of div) {
+  text-decoration: underline;
+}
+
+/* ...of which odd elements will be selected */
+#example-2 &gt; :nth-last-child(odd of :nth-last-child(3n + 1)) {
+  outline: 3px solid black;
+}
+
+/*** Other styles ***/
+
+.flex {
+  display: flex;
+  flex-flow: row wrap;
+}
+
+.grid {
+  display: grid;
+  grid-template: repeat(5, 1fr) / repeat(5, 1fr);
+}
+
+.flex &gt; div,
+.grid &gt; div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100px;
+  width: 100px;
+  text-align: center;
+}
+
+/* 2nd, 3rd, 4th... of both .flex and .grid */
+body &gt; :nth-child(n + 2 of .flex, .grid) {
+  gap: 10px;
+}
+
+/* First 1 of [2nd, 3rd, 4th...] &lt;div&gt;s */
+body &gt; :nth-child(-n + 1 of :nth-child(n + 2 of div)) &gt; div {
+  background: #ddd;
+}
+
+/* 2nd of last 2 of [1st, 2nd, 3rd...] non-&lt;script&gt; from last */
+/* ...which means 1st from last */
+:nth-child(odd of :nth-last-child(-n + 3 of body &gt; :not(script))) &gt; .foo {
+  border-radius: 50%;
+}
+:nth-child(odd of :nth-last-child(-n + 3 of body &gt; :not(script))) &gt; .foo::after {
+  content: '.foo';
+  display: block;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div class="flex" id="example-1"&gt;
+  &lt;div&gt;odd&lt;/div&gt;
+  &lt;div&gt;even&lt;/div&gt;
+  &lt;div class="foo"&gt;1st odd&lt;/div&gt;
+  &lt;div class="foo"&gt;1st even&lt;/div&gt;
+  &lt;div class="foo"&gt;2nd odd&lt;/div&gt;
+  &lt;div class="foo"&gt;2nd even&lt;/div&gt;
+  &lt;div class="foo"&gt;3rd odd&lt;/div&gt;
+  &lt;div class="foo"&gt;3rd even&lt;/div&gt;
+&lt;/div&gt;
+
+&lt;hr&gt;
+
+&lt;div class="flex" id="example-2"&gt;
+  &lt;div&gt;1 (15)&lt;/div&gt;
+  &lt;div class="foo"&gt;2 (14)&lt;/div&gt;
+  &lt;div&gt;3 (13)&lt;/div&gt;
+  &lt;div class="foo"&gt;4 (12)&lt;/div&gt;
+  &lt;div&gt;5 (11)&lt;/div&gt;
+  &lt;div&gt;6 (10)&lt;/div&gt;
+  &lt;div class="foo"&gt;7 (9)&lt;/div&gt;
+  &lt;div&gt;8 (8)&lt;/div&gt;
+  &lt;div&gt;9 (7)&lt;/div&gt;
+  &lt;div class="foo"&gt;10 (6)&lt;/div&gt;
+  &lt;div class="foo"&gt;11 (5)&lt;/div&gt;
+  &lt;div&gt;12 (4)&lt;/div&gt;
+  &lt;div class="foo"&gt;13 (3)&lt;/div&gt;
+  &lt;div&gt;14 (2)&lt;/div&gt;
+  &lt;div&gt;15 (1)&lt;/div&gt;
+&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Gaurav Aggarwal · 2016-08-04 · <a href="https://stackoverflow.com/a/38765104">original</a></p><p><code>nth-of-type</code> works according to the index of same type of the element but <code>nth-child</code> works only according to index no matter what type of siblings elements are.</p>
+
+<p><strong>For example</strong></p>
+
+<pre><code>&lt;div class="one"&gt;...&lt;/div&gt;
+&lt;div class="two"&gt;...&lt;/div&gt;
+&lt;div class="three"&gt;...&lt;/div&gt;
+&lt;div class="four"&gt;...&lt;/div&gt;
+&lt;div class="five"&gt;...&lt;/div&gt;
+&lt;div class="rest"&gt;...&lt;/div&gt;
+&lt;div class="rest"&gt;...&lt;/div&gt;
+&lt;div class="rest"&gt;...&lt;/div&gt;
+&lt;div class="rest"&gt;...&lt;/div&gt;
+&lt;div class="rest"&gt;...&lt;/div&gt;
+</code></pre>
+
+<p>Suppose in above html we want to hide all the elements having rest class.</p>
+
+<p>In this case <code>nth-child</code> and <code>nth-of-type</code> will work exactly same as all the element are of same type that is <code>&lt;div&gt;</code> so css should be</p>
+
+<pre><code>.rest:nth-child(6), .rest:nth-child(7), .rest:nth-child(8), .rest:nth-child(9), .rest:nth-child(10){
+    display:none;
+}
+</code></pre>
+
+<p><strong>OR</strong></p>
+
+<pre><code>.rest:nth-of-type(6), .rest:nth-of-type(7), .rest:nth-of-type(8), .rest:nth-of-type(9), .rest:nth-of-type(10){
+    display:none;
+}
+</code></pre>
+
+<p><strong>Now you must be wondering what is the difference between <code>nth-child</code> and <code>nth-of-type</code> so this is the difference</strong></p>
+
+<p>Suppose the html is </p>
+
+<pre><code>&lt;div class="one"&gt;...&lt;/div&gt;
+&lt;div class="two"&gt;...&lt;/div&gt;
+&lt;div class="three"&gt;...&lt;/div&gt;
+&lt;div class="four"&gt;...&lt;/div&gt;
+&lt;div class="five"&gt;...&lt;/div&gt;
+&lt;p class="rest"&gt;...&lt;/p&gt;
+&lt;p class="rest"&gt;...&lt;/p&gt;
+&lt;p class="rest"&gt;...&lt;/p&gt;
+&lt;p class="rest"&gt;...&lt;/p&gt;
+&lt;p class="rest"&gt;...&lt;/p&gt;
+</code></pre>
+
+<p>In the above html the type of <code>.rest</code> element is different from others <code>.rest</code> are paragraphs and others are div so in this case if you use <code>nth-child</code> you have to write like this</p>
+
+<pre><code>.rest:nth-child(6), .rest:nth-child(7), .rest:nth-child(8), .rest:nth-child(9), .rest:nth-child(10){
+    display:none;
+}
+</code></pre>
+
+<p><strong>but if you use nth-of-type</strong> css can be this</p>
+
+<pre><code>.rest:nth-of-type(1), .rest:nth-of-type(2), .rest:nth-of-type(3), .rest:nth-of-type(4), .rest:nth-of-type(5){
+    display:none;
+}
+</code></pre>
+
+<blockquote>
+  <p>As type of <code>.rest</code> element is <code>&lt;p&gt;</code> so here <code>nth-of-type</code> is detecting the type of <code>.rest</code> and then he applied css on the 1st, 2nd, 3rd, 4th, 5th element of <code>&lt;p&gt;</code>.</p>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by the8472 · 2016-11-04 · <a href="https://stackoverflow.com/a/40433093">original</a></p><p>You may be able to do that with xpath. something like <code>//tr[contains(@class, 'row') and position() mod 2 = 0]</code> might work. There are other SO questions expanding on the details how to match classes more precisely.</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Pocketninja · 2019-04-23 · <a href="https://stackoverflow.com/a/55823866">original</a></p><p>Here is your answer</p>
+
+<pre><code>&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="UTF-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;TEST&lt;/title&gt;
+
+  &lt;style&gt;
+
+    .block {
+      background: #fc0;
+      margin-bottom: 10px;
+      padding: 10px;
+    }
+    /* .large &gt; .large-item:nth-of-type(n+5) {
+      background: #f00;
+    } */
+
+    .large-item ~ .large-item ~ .large-item ~ .large-item ~ .large-item {
+      background: #f00;
+    }
+
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+
+&lt;h1&gt;Should be the 6th Hello Block that start red&lt;/h1&gt;
+&lt;div class="small large"&gt;
+  &lt;div class="block small-item"&gt;Hello block 1&lt;/div&gt;
+  &lt;div class="block small-item large-item"&gt;Hello block 2&lt;/div&gt;
+  &lt;div class="block small-item large-item"&gt;Hello block 3&lt;/div&gt;
+  &lt;div class="block small-item large-item"&gt;Hello block 4&lt;/div&gt;
+  &lt;div class="block small-item large-item"&gt;Hello block 5&lt;/div&gt;
+  &lt;div class="block small-item large-item"&gt;Hello block 6&lt;/div&gt;
+  &lt;div class="block small-item large-item"&gt;Hello block 7&lt;/div&gt;
+  &lt;div class="block small-item large-item"&gt;Hello block 8&lt;/div&gt;
+&lt;/div&gt;
+
+&lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 10 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,136 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HTTP Authorization Header in EventSource (Server Sent Events)</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>HTTP Authorization Header in EventSource (Server Sent Events)</h1>
+<p class="meta"><b>120 votes</b> · asked 2015-01-27 by Alvaro Luis Bustamante · <span class="tag">javascript</span><span class="tag">angularjs</span><span class="tag">html</span><span class="tag">http</span><span class="tag">websocket</span> · <a href="https://stackoverflow.com/questions/28176933/http-authorization-header-in-eventsource-server-sent-events">original on Stack Overflow</a></p>
+<p>I need to set an Authorization header to an HTML5 EventSource. As Server Sent Events seems to be disused since Websockets appeared, I cannot find any useful documentation. The approach I have already found is to pass the authorization data within the url... but I don't like this method.</p>
+
+<p>I am using AngularJS and set interceptors on $httpProvider, but the EventSource is not intercepted by AngularJS, so I cannot add any header.</p>
+
+<div class="ans"><p class="meta"><b>42 votes</b> · by McFly · 2016-02-20 · <a href="https://stackoverflow.com/a/35531681">original</a></p><p>I realize your post was over a year ago, but I found myself in the same boat with now good answers.  I'm hoping this may help someone, or at least give them some ideas...</p>
+
+<p>Cookies seem easy enough, but what happens if someone is blocking cookies?  I would have to prompt them to enable cookies to use the site.  At that point they start to wonder if they can trust the site since they disabled cookies for 'security reasons'.  All the while, I want cookies enabled for security reasons!</p>
+
+<p>Using AJAX, one can easily POST authentication data over SSL, but that's just not possible with SSE.  I've seen many posts where people then say, "just use the querystring", but I don't want to compromise a customer's security by sending the auth data in plain text (example.com/stream?sessionID=idvalue) which someone could snoop.</p>
+
+<p>After racking my brain for a couple hours I realized that I CAN accomplish the the overall goal without compromising the customer's auth data.  Just to clarify, I haven't discovered some way to POST when establishing an EventSource connection, but it does allow the browser to securely pass an authentication token with the EventSource each time it reconnects.  They key is to get the desired sessionID/token into the lastEventID.</p>
+
+<p>The user can authenticate as usual with a username/password (or by AJAX POSTing a token you keep in localstorage).  The AJAX auth process will pass back a JSON object with a short-lived-token (expires in 60 seconds, or when used) which would be saved in your desired backend (eg: mySQL) along with a longer-lasting token.  At this point you initiate your SSE connection like:</p>
+
+<pre><code>    qString = "?slt=" + "value-that-expires-within-seconds";
+    streamURL = "http://example.com/stream.php";
+    var streamSource = new EventSource(streamURL + qString);
+
+    streamSource.addEventListener('auth',function(e) {
+        var authStatus = JSON.parse(e.data);
+        if (authStatus.session !== 'valid') {
+            qString = "";
+            streamSource.close();
+        }
+    })
+</code></pre>
+
+<p>In the corresponding PHP you would do something like this:</p>
+
+<pre><code>        header("Content-Type: text/event-stream\n");
+        ob_end_flush();
+        ob_start();
+
+        if (isThisShortLivedTokenValid($_GET["slt"])) {
+            // The short-lived-token is still valid... so we will lookup
+            // the value of the corresponding longer-lasting token and
+            // IMMEDIATELY invalidate the short-lived-token in the db.
+            sendMsg($realToken,'auth','session','valid');
+            exit;
+        } else if (isThisRealTokenValid($_SERVER["HTTP_LAST_EVENT_ID"])){
+            while (1) {
+                // normal code goes here
+                // if ($someCondition == 'newDataAvailable') sendMsg($realToken,'chat','msg-id','msg-content');
+            }
+        } else {
+            http_response_code(404); // stop the browser from reconnecting.
+            exit; //quit the PHP script and don't send anything.
+        }
+
+
+        function sendMsg($id, $event, $key, $val) {
+            echo "{" . PHP_EOL;
+            echo "event: " . $event . PHP_EOL;
+            echo "id: $id" . PHP_EOL;
+            echo 'data: {"' . $key . '" : "' . $val . '"}' . PHP_EOL;
+            echo "}" . PHP_EOL;
+            echo PHP_EOL;
+            ob_flush();
+            flush();
+        }
+
+        function isThisShortLivedTokenValid($sltValue) {
+            //stuff to connect to DB and determine if the
+            //value is still valid for authentication
+            return $dbResult == $sltValue ? TRUE : FALSE;
+        }
+</code></pre>
+
+<p>SSE connects with the short-lived-token, PHP validates against the short-lived-token and deletes it from the DB so it will never be able to AUTH again.  This is somewhat similar when you get texted a 6-digit code to login to online banking.  We use PHP to push the REAL token (that expires much later) which we retrieved from the database as the event ID.  It's not really necessary for Javascript to do anything with this event-- the server will end the connection automatically, but you can listen to the event if you want to do more with it.</p>
+
+<p>At this point, the SSE connection has ended since PHP finished the script.  However, the browser will automatically reestablish the connection (usually with 3 seconds).  This time, it will send the lastEventId... which we set to the token value before we dropped the connection.  On the next connection, this value will be used as our token and the app will run as expected.  It's not really necessary to drop the connection as long as you start using the real token as the event-ID when you send messages/events.  This token value is transmitted completely encrypted over SSL both when the browser receives it, and in every subsequent connection to the server.  The value that was transmitted 'in the clear' was expired within seconds from when we receive &amp; used it and it can no longer be used by anyone that discovers it.  If someone does attempt to use it they will receive a <strong>404 RESPONSE</strong>.</p>
+
+<p>If you already use the event-stream ID for some other purpose, this may not work 'out of the box' unless you concatenate the auth-token and the previously used value, and split it into variables so it's transparent to the rest of the app.  Something like:</p>
+
+<pre><code>    // when sending data, send both values
+    $sseID = $token_value . "_" . $previouslyUsedID;
+    sendMsg($sseID,'chat','msg-id','msg-content');
+
+    // when a new connection is established, break apart the values
+    $manyIDs = explode("_", $_SERVER["HTTP_LAST_EVENT_ID"])
+    $token_value = $manyIDs[0]
+    $previouslyUsedID = $manyIDs[1]
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>34 votes</b> · by Manoj Shrestha · 2018-11-17 · <a href="https://stackoverflow.com/a/53357141">original</a></p><p>The <code>window.EventSource</code> doesn't seem to support passing additional headers yet. Good news is there are some other popular implementations of <code>EventSource</code> that support additional headers. Some of them are as follows:</p>
+<ul>
+<li><a href="https://github.com/EventSource/eventsource" rel="nofollow noreferrer">eventsource</a></li>
+<li><a href="https://github.com/Yaffle/EventSource" rel="nofollow noreferrer">event-source-polyfill</a></li>
+<li><a href="https://github.com/mpetazzoni/sse.js" rel="nofollow noreferrer">sse.js</a></li>
+</ul>
+<pre class="lang-js prettyprint-override"><code>const eventSource = new EventSource(resoureUrl, {
+            headers: {
+                'Authorization': 'Bearer ' + authorizationToken
+            }
+        });
+
+eventSource.onmessage = result =&gt; {
+    const data = JSON.parse(result.data);
+    console.log('Data: ', data);
+};
+
+eventSource.onerror = err =&gt; {
+    console.log('EventSource error: ', err);
+};
+</code></pre>
+
+</div>
+<div class="ans"><p class="meta"><b>24 votes</b> · by srigi · 2015-04-16 · <a href="https://stackoverflow.com/a/29671057">original</a></p><p>EventSource doesn't have an <a href="https://developer.mozilla.org/en-US/docs/Web/API/EventSource" rel="noreferrer">API</a> for sending HTTP headers to server. I was struggling with this problem too when I was building realtime-chat using SSE.</p>
+
+<p>However I think cookies will be sent automatically if your SSE server is the same server as your authentication server.</p>
+</div>
+<div class="ans"><p class="meta"><b>23 votes</b> · by Steven · 2023-07-04 · <a href="https://stackoverflow.com/a/76617423">original</a></p><p>Since this question was asked a lot has happened in EventSource land.</p>
+<p>All major browsers now <a href="https://caniuse.com/streams" rel="noreferrer">support</a> fetch streams.</p>
+<p>Which means that you can now implement an <code>EventSource</code> on top of those streams.<br />
+This seems to be the <a href="https://github.com/whatwg/html/issues/2177#issuecomment-267270198" rel="noreferrer">main reason</a> why headers where never added to the <code>EventSource</code> spec.</p>
+<p>An example of such a fetch based implementation of <code>EventSource</code> is <a href="https://github.com/Azure/fetch-event-source" rel="noreferrer">https://github.com/Azure/fetch-event-source</a> (<code>npm install @microsoft/fetch-event-source</code>).</p>
+</div>
+<div class="ans"><p class="meta"><b>20 votes</b> · by rafaelzlisboa · 2015-09-07 · <a href="https://stackoverflow.com/a/32440307">original</a></p><p>This polyfill adds Authorization Header support: <a href="https://github.com/Yaffle/EventSource/" rel="noreferrer">https://github.com/Yaffle/EventSource/</a></p>
+
+<p>So you can do:</p>
+
+<pre><code>new EventSource("https://domain/stream", { authorizationHeader: "Bearer ..." });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Jeroen Dragt · 2017-05-09 · <a href="https://stackoverflow.com/a/43872279">original</a></p><p>If you use this fork of the event-source polyfill you will be able to add authorization headers similarly to the way rafaelzlisboa describes: 
+<a href="https://github.com/AlexGalays/EventSource#923b9a0998fcfd7753040e09aa83764b3cc0230d" rel="noreferrer">https://github.com/AlexGalays/EventSource#923b9a0998fcfd7753040e09aa83764b3cc0230d</a></p>
+
+<p>Ï don't know if you can provide the authentication header as a second argument like in rafaelzlisboa's example, I got it to work by creating a headers object, and putting my authorization header in there, like this:</p>
+
+<p><code>new EventSource("https://domain/stream", { headers: { Authorization: Bearer.... }});</code></p>
+</div>
+<p class="meta">Showing 6 of 13 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,191 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Warning: setState(...): Cannot update during an existing state transition with redux/immutable</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Warning: setState(...): Cannot update during an existing state transition with redux/immutable</h1>
+<p class="meta"><b>10 votes</b> · asked 2017-04-08 by Jiew Meng · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">redux</span><span class="tag">react-redux</span> · <a href="https://stackoverflow.com/questions/43303513/warning-setstate-cannot-update-during-an-existing-state-transition-with-r">original on Stack Overflow</a></p>
+<p>I am getting the error </p>
+
+<blockquote>
+  <p>Warning: setState(...): Cannot update during an existing state transition (such as within <code>render</code> or another component's constructor). Render methods should be a pure function of props and state; constructor side-effects are an anti-pattern, but can be moved to <code>componentWillMount</code>.</p>
+</blockquote>
+
+<p>I found the cause to be </p>
+
+<pre><code>const mapStateToProps = (state) =&gt; {
+  return {
+    notifications: state.get("notifications").get("notifications").toJS()
+  }
+}
+</code></pre>
+
+<p>If I do not return notifications there it works. But why is that? </p>
+
+<pre><code>import {connect} from "react-redux"
+import {removeNotification, deactivateNotification} from "./actions"
+import Notifications from "./Notifications.jsx"
+
+const mapStateToProps = (state) =&gt; {
+  return {
+    notifications: state.get("notifications").get("notifications").toJS()
+  }
+}
+
+const mapDispatchToProps = (dispatch) =&gt; {
+  return {
+    closeNotification: (notification) =&gt; {
+      dispatch(deactivateNotification(notification.id))
+      setTimeout(() =&gt; dispatch(removeNotification(notification.id)), 2000)
+    }
+  }
+}
+
+const NotificationsBotBot = connect(mapStateToProps, mapDispatchToProps)(Notifications)
+export default NotificationsBotBot
+
+import React from "react"
+
+class Notifications extends React.Component {
+  render() {
+    return (
+      &lt;div&gt;&lt;/div&gt;
+    )
+  }
+}
+
+export default Notifications
+</code></pre>
+
+<p><strong>UPDATE</strong></p>
+
+<p>On further debugging I found that, the above may not be the root cause after all, I can have the notifications stay but I need to remove <code>dispatch(push("/domains"))</code> my redirect. </p>
+
+<p>This is how I login: </p>
+
+<pre><code>export function doLogin (username, password) {
+  return function (dispatch) {
+    dispatch(loginRequest())
+    console.log("Simulated login with", username, password)
+    setTimeout(() =&gt; {
+      dispatch(loginSuccess(`PLACEHOLDER_TOKEN${Date.now()}`))
+      dispatch(addNotification({
+        children: "Successfully logged in",
+        type: "accept",
+        timeout: 2000,
+        action: "Ok"
+      }))
+      dispatch(push("/domains"))
+    }, 1000)
+  }
+}
+</code></pre>
+
+<p>I find that the dispatch causes the warning, but why? My domains page have nothing much currently: </p>
+
+<pre><code>import {connect} from "react-redux"
+import DomainsIndex from "./DomainsIndex.jsx"
+
+export default connect()(DomainsIndex)
+</code></pre>
+
+<p>DomainsIndex</p>
+
+<pre><code>export default class DomainsIndex extends React.Component {
+  render() {
+    return (
+      &lt;div&gt;
+        &lt;h1&gt;Domains&lt;/h1&gt;
+      &lt;/div&gt;
+    )
+  }
+}
+</code></pre>
+
+<p><strong>UPDATE 2</strong></p>
+
+<p>My <code>App.jsx</code>. <code>&lt;Notifications /&gt;</code> is what displays the notifications</p>
+
+<pre><code>  &lt;Provider store={store}&gt;
+    &lt;ConnectedRouter history={history}&gt;
+      &lt;Layout&gt;
+        &lt;Panel&gt;
+          &lt;Switch&gt;
+            &lt;Route path="/auth" /&gt;
+            &lt;Route component={TopBar} /&gt;
+          &lt;/Switch&gt;
+
+          &lt;Switch&gt;
+            &lt;Route exact path="/" component={Index} /&gt;
+            &lt;Route path="/auth/login" component={LoginBotBot} /&gt;
+            &lt;AuthenticatedRoute exact path="/domains" component={DomainsPage} /&gt;
+            &lt;AuthenticatedRoute exact path="/domain/:id" component={DomainPage} /&gt;
+            &lt;Route component={Http404} /&gt;
+          &lt;/Switch&gt;
+          &lt;Notifications /&gt;
+        &lt;/Panel&gt;
+      &lt;/Layout&gt;
+    &lt;/ConnectedRouter&gt;
+  &lt;/Provider&gt;
+</code></pre>
+
+<div class="ans"><p class="meta"><b>6 votes</b> · by fnune · 2017-04-16 · <a href="https://stackoverflow.com/a/43438560">original</a></p><p>Your <code>dispatch(push('/domains'))</code> comes along other dispatches that set the state for a connected component (presumably one that cares about notifications) that gets remounted/unmounted after the <code>push</code> takes effect.</p>
+
+<p>As a workaround and proof of concept, try defering the <code>dispatch(push('/domains'))</code> call with a nested zero-second <code>setTimeout</code>. This should execute the <code>push</code> after any of the other actions finish (i.e. hopefully a render):</p>
+
+<pre><code>setTimeout(() =&gt; dispatch(push('/domains')), 0)
+</code></pre>
+
+<p>If that works, then you might want to reconsider your component structure. I suppose <code>Notifications</code> is a component you want to mount once and keep it there for the lifetime of the application. Try to avoid remounting it by placing it higher in the component tree, and making it a <code>PureComponent</code> (here are the <a href="https://facebook.github.io/react/docs/react-api.html#react.purecomponent" rel="nofollow noreferrer">docs</a>). Also, if the complexity of your application increases, you should consider using a library to handle async functionality like <a href="https://github.com/redux-saga/redux-saga" rel="nofollow noreferrer">redux-saga</a>.</p>
+
+<p>Even though this warning usually appears because of a misplaced action call (e.g. calling an action on render: <code>onClick={action()}</code> instead of passing as a lambda: <code>onClick={() =&gt; action()}</code>), if your components look like you've mentioned (just rendering a <code>div</code>), then that is not the cause of the problem. </p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Preview · 2017-04-17 · <a href="https://stackoverflow.com/a/43464690">original</a></p><p>I had this issue in the past, and managed to resolve it using <a href="https://github.com/tshelburne/redux-batched-actions" rel="nofollow noreferrer">redux-batched-actions</a>.</p>
+
+<p>It's very useful for use-cases like yours when you dispatch multiples actions at once and you're unsure of when the updates will get triggered, with this, there will be only one single dispatch for multiple actions. In your case it seems that the subsequent <code>addNotification</code> is fine, but the third one is too much, maybe because it interacts with the history api.</p>
+
+<p>I would try to do something like (assuming your setTimeout will be replaced by an api call of course):</p>
+
+<pre><code>import { batchActions } from 'redux-batched-actions'
+
+export function doLogin (username, password) {
+  return function (dispatch) {
+
+    dispatch(loginRequest())
+    console.log("Simulated login with", username, password)
+
+    setTimeout(() =&gt; {
+
+      dispatch(batchActions([
+        loginSuccess(`PLACEHOLDER_TOKEN${Date.now()}`),
+        addNotification({
+          children: "Successfully logged in",
+          type: "accept",
+          timeout: 2000,
+          action: "Ok"
+        }),
+        push("/domains")
+      ]))
+
+    }, 1000)
+  }
+}
+</code></pre>
+
+<p>Note that you'll have to download the package and <code>enableBatching</code> your reducer in your store creation.</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by cabolanoz · 2017-04-18 · <a href="https://stackoverflow.com/a/43483725">original</a></p><p>The reason this is happening is when are you calling the <code>doLogin</code>, if you are calling it from within a <code>constructor</code>. If this is the case try moving it to <code>componentWillMount</code> although you should be calling this method from a button or enter hit in the login form. </p>
+
+<p>This have been documented in <a href="https://github.com/patw0929/react-intl-tel-input/issues/79" rel="nofollow noreferrer">constructor should not mutate</a> If this is not the root of the problem you mind commented each line in doLogin to know exactly which line giving the state problem, my guess would be either the <code>push</code> or the <code>addNotification</code></p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by fkulikov · 2017-04-17 · <a href="https://stackoverflow.com/a/43456539">original</a></p><p>There is not enough info to give a certain answer. But what is for sure is that this warning is raised when you tries to <code>setState</code> inside <code>render</code> method. </p>
+
+<p>Most often it happens when you are calling your handler functions instead of passing them as props to child <code>Component</code>. Like it happened <a href="https://stackoverflow.com/questions/37387351/reactjs-warning-setstate-cannot-update-during-an-existing-state-transiti">here</a> or <a href="https://stackoverflow.com/questions/41426904/es6-warning-setstate-cannot-update-during-an-existing-state-transition">here</a>.</p>
+
+<p>So my advice is to double check which <code>Components</code> are being rendered on your <code>/domains</code> route and how you are passing <code>onChange</code>, <code>onClick</code>, etc. handlers to them and to their children.</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Anshul Sahni · 2017-04-21 · <a href="https://stackoverflow.com/a/43544930">original</a></p><p>In a react component when you call <code>setState({...})</code>, it causes the component to re-render and call all the life cycle methods which are involved in re-rendering of the component and <code>render</code> method is one of them</p>
+
+<p>When in <code>render</code> if you call <code>setState({...})</code> it will cause a re-render and render will be called again and again hence this will trigger an infinite loop inside the javascript eventually leading to crashing of the app</p>
+
+<p>Hence, not only in <code>render</code> but in any life-cycle method which is a part of re-render process <code>setState({...})</code> method shouldn't be called.</p>
+
+<p>In your case the code might be triggering an update in the redux state while the code is still rendering and hence this causes re-render and react shows error</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

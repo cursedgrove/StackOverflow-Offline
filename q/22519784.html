@@ -1,0 +1,419 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How do I convert an existing callback API to promises?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How do I convert an existing callback API to promises?</h1>
+<p class="meta"><b>884 votes</b> · asked 2014-03-19 by Benjamin Gruenbaum · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">callback</span><span class="tag">promise</span><span class="tag">bluebird</span> · <a href="https://stackoverflow.com/questions/22519784/how-do-i-convert-an-existing-callback-api-to-promises">original on Stack Overflow</a></p>
+<p>I want to work with promises but I have a callback API in a format like:</p>
+<p>###1. DOM load or other one time event:</p>
+<pre><code>window.onload; // set to callback
+...
+window.onload = function() {
+
+};
+</code></pre>
+<p>###2. Plain callback:</p>
+<pre><code>function request(onChangeHandler) {
+    ...
+}
+request(function() {
+    // change happened
+    ...
+});
+</code></pre>
+<p>###3. Node style callback (&quot;nodeback&quot;):</p>
+<pre><code>function getStuff(dat, callback) {
+    ...
+}
+getStuff(&quot;dataParam&quot;, function(err, data) {
+    ...
+})
+</code></pre>
+<p>###4. A whole library with node style callbacks:</p>
+<pre><code>API;
+API.one(function(err, data) {
+    API.two(function(err, data2) {
+        API.three(function(err, data3) {
+            ...
+        });
+    });
+});
+</code></pre>
+<p>How do I work with the APIs in promises, how do I &quot;promisify&quot; them?</p>
+
+<div class="ans acc"><p class="meta"><b>877 votes</b> · ✔ accepted answer · by Benjamin Gruenbaum · 2014-03-19 · <a href="https://stackoverflow.com/a/22519785">original</a></p><p>Promises have state, they start as pending and can settle to:</p>
+
+<ul>
+<li><strong>fulfilled</strong> meaning that the computation completed successfully.</li>
+<li><strong>rejected</strong> meaning that the computation failed.</li>
+</ul>
+
+<p>Promise returning functions <a href="https://stackoverflow.com/q/21887856/1048572"><em>should never throw</em></a>, they should return rejections instead. Throwing from a promise returning function will force you to use both a <code>} catch {</code> <em>and</em> a <code>.catch</code>. People using promisified APIs do not expect promises to throw. If you're not sure how async APIs work in JS - please <a href="14220321.html">see this answer</a> first.</p>
+
+<h3>1. DOM load or other one time event:</h3>
+
+<p>So, creating promises generally means specifying when they settle - that means when they move to the fulfilled or rejected phase to indicate the data is available (and can be accessed with <code>.then</code>).</p>
+
+<p>With modern promise implementations that support the <code>Promise</code> constructor like native ES6 promises:</p>
+
+<pre><code>function load() {
+    return new Promise(function(resolve, reject) {
+        window.onload = resolve;
+    });
+}
+</code></pre>
+
+<p>You would then use the resulting promise like so:</p>
+
+<pre><code>load().then(function() {
+    // Do things after onload
+});
+</code></pre>
+
+<p>With libraries that support deferred (Let's use $q for this example here, but we'll also use jQuery later):</p>
+
+<pre><code>function load() {
+    var d = $q.defer();
+    window.onload = function() { d.resolve(); };
+    return d.promise;
+}
+</code></pre>
+
+<p>Or with a jQuery like API, hooking on an event happening once:</p>
+
+<pre><code>function done() {
+    var d = $.Deferred();
+    $("#myObject").once("click",function() {
+        d.resolve();
+    });
+    return d.promise();
+}
+</code></pre>
+
+<h3>2. Plain callback:</h3>
+
+<p>These APIs are rather common since well… callbacks are common in JS. Let's look at the common case of having <code>onSuccess</code> and <code>onFail</code>:</p>
+
+<pre><code>function getUserData(userId, onLoad, onFail) { …
+</code></pre>
+
+<p>With modern promise implementations that support the <code>Promise</code> constructor like native ES6 promises:</p>
+
+<pre><code>function getUserDataAsync(userId) {
+    return new Promise(function(resolve, reject) {
+        getUserData(userId, resolve, reject);
+    });
+}
+</code></pre>
+
+<p>With libraries that support deferred (Let's use jQuery for this example here, but we've also used $q above):</p>
+
+<pre><code>function getUserDataAsync(userId) {
+    var d = $.Deferred();
+    getUserData(userId, function(res){ d.resolve(res); }, function(err){ d.reject(err); });
+    return d.promise();
+}
+</code></pre>
+
+<p>jQuery also offers a <code>$.Deferred(fn)</code> form, which has the advantage of allowing us to write an expression that emulates very closely the <code>new Promise(fn)</code> form, as follows:</p>
+
+<pre><code>function getUserDataAsync(userId) {
+    return $.Deferred(function(dfrd) {
+        getUserData(userId, dfrd.resolve, dfrd.reject);
+    }).promise();
+}
+</code></pre>
+
+<p>Note: Here we exploit the fact that a jQuery deferred's <code>resolve</code> and <code>reject</code> methods are "detachable"; ie. they are bound to the <em>instance</em> of a jQuery.Deferred(). Not all libs offer this feature.</p>
+
+<h3>3. Node style callback ("nodeback"):</h3>
+
+<p>Node style callbacks (nodebacks) have a particular format where the callbacks is always the last argument and its first parameter is an error. Let's first promisify one manually:</p>
+
+<pre><code>getStuff("dataParam", function(err, data) { …
+</code></pre>
+
+<p>To:</p>
+
+<pre><code>function getStuffAsync(param) {
+    return new Promise(function(resolve, reject) {
+        getStuff(param, function(err, data) {
+            if (err !== null) reject(err);
+            else resolve(data);
+        });
+    });
+}
+</code></pre>
+
+<p>With deferreds you can do the following (let's use Q for this example, although Q now supports the new syntax <a href="https://stackoverflow.com/q/28687566/1048572">which you should prefer</a>): </p>
+
+<pre><code>function getStuffAsync(param) {
+    var d = Q.defer();
+    getStuff(param, function(err, data) {
+        if (err !== null) d.reject(err);
+        else d.resolve(data);
+    });
+    return d.promise;   
+}
+</code></pre>
+
+<p>In general, you should not promisify things manually too much, most promise libraries that were designed with Node in mind as well as native promises in Node 8+ have a built in method for promisifying nodebacks. For example</p>
+
+<pre><code>var getStuffAsync = Promise.promisify(getStuff); // Bluebird
+var getStuffAsync = Q.denodeify(getStuff); // Q
+var getStuffAsync = util.promisify(getStuff); // Native promises, node only
+</code></pre>
+
+<h3>4. A whole library with node style callbacks:</h3>
+
+<p>There is no golden rule here, you promisify them one by one. However, some promise implementations allow you to do this in bulk, for example in Bluebird, converting a nodeback API to a promise API is as simple as:</p>
+
+<pre><code>Promise.promisifyAll(API);
+</code></pre>
+
+<p>Or with <em>native promises</em> in <strong>Node</strong>:</p>
+
+<pre><code>const { promisify } = require('util');
+const promiseAPI = Object.entries(API).map(([key, v]) =&gt; ({key, fn: promisify(v)}))
+                         .reduce((o, p) =&gt; Object.assign(o, {[p.key]: p.fn}), {});
+</code></pre>
+
+<p>Notes:</p>
+
+<ul>
+<li>Of course, when you are in a <code>.then</code> handler you do not need to promisify things. Returning a promise from a <code>.then</code> handler will resolve or reject with that promise's value. Throwing from a <code>.then</code> handler is also good practice and will reject the promise - this is the famous promise throw safety. </li>
+<li>In an actual <code>onload</code> case, you should use <code>addEventListener</code> rather than <code>onX</code>.</li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>67 votes</b> · by efkan · 2017-01-02 · <a href="https://stackoverflow.com/a/41427638">original</a></p><p>Today, I can use <code>Promise</code> in <code>Node.js</code> as a plain Javascript method.</p>
+
+<p>A simple and basic example to <code>Promise</code> (with <strong><a href="https://en.wikipedia.org/wiki/KISS_principle" rel="noreferrer">KISS</a></strong> way):</p>
+
+<p><strong>Plain</strong> Javascript Async API code:</p>
+
+<pre><code>function divisionAPI (number, divider, successCallback, errorCallback) {
+
+    if (divider == 0) {
+        return errorCallback( new Error("Division by zero") )
+    }
+
+    successCallback( number / divider )
+
+}
+</code></pre>
+
+<p><strong><code>Promise</code></strong> Javascript Async API code:</p>
+
+<pre><code>function divisionAPI (number, divider) {
+
+    return new Promise(function (fulfilled, rejected) {
+
+        if (divider == 0) {
+            return rejected( new Error("Division by zero") )
+        }
+
+        fulfilled( number / divider )
+
+     })
+
+}
+</code></pre>
+
+<p>(I recommend visiting <a href="http://exploringjs.com/es6/ch_promises.html" rel="noreferrer">this beautiful source</a>)</p>
+
+<p>Also <code>Promise</code> can be used with together <code>async\await</code> in <code>ES7</code> to make the program flow wait for a <code>fullfiled</code> result like the following:</p>
+
+<pre><code>function getName () {
+
+    return new Promise(function (fulfilled, rejected) {
+
+        var name = "John Doe";
+
+        // wait 3000 milliseconds before calling fulfilled() method
+        setTimeout ( 
+            function() {
+                fulfilled( name )
+            }, 
+            3000
+        )
+
+    })
+
+}
+
+
+async function foo () {
+
+    var name = await getName(); // awaits for a fulfilled result!
+
+    console.log(name); // the console writes "John Doe" after 3000 milliseconds
+
+}
+
+
+foo() // calling the foo() method to run the code
+</code></pre>
+
+<p>Another usage with the same code by using <code>.then()</code> method</p>
+
+<pre><code>function getName () {
+
+    return new Promise(function (fulfilled, rejected) {
+
+        var name = "John Doe";
+
+        // wait 3000 milliseconds before calling fulfilled() method
+        setTimeout ( 
+            function() {
+                fulfilled( name )
+            }, 
+            3000
+        )
+
+    })
+
+}
+
+
+// the console writes "John Doe" after 3000 milliseconds
+getName().then(function(name){ console.log(name) })
+</code></pre>
+
+<p><code>Promise</code> can also be used on any platform that is based on Node.js like <code>react-native</code>.</p>
+
+<p><strong>Bonus</strong>: An <strong>hybrid</strong> method <br>
+(The callback method is assumed to have two parameters as error and result)</p>
+
+<pre><code>function divisionAPI (number, divider, callback) {
+
+    return new Promise(function (fulfilled, rejected) {
+
+        if (divider == 0) {
+            let error = new Error("Division by zero")
+            callback &amp;&amp; callback( error )
+            return rejected( error )
+        }
+
+        let result = number / divider
+        callback &amp;&amp; callback( null, result )
+        fulfilled( result )
+
+     })
+
+}
+</code></pre>
+
+<p>The above method can respond result for old fashion callback and Promise usages.</p>
+
+<p>Hope this helps.</p>
+</div>
+<div class="ans"><p class="meta"><b>42 votes</b> · by Siva Kannan · 2017-08-11 · <a href="https://stackoverflow.com/a/45634156">original</a></p><p><strong>Before converting a function as promise In Node.JS</strong></p>
+
+<pre><code>var request = require('request'); //http wrapped module
+
+function requestWrapper(url, callback) {
+    request.get(url, function (err, response) {
+      if (err) {
+        callback(err);
+      }else{
+        callback(null, response);             
+      }      
+    })
+}
+
+
+requestWrapper(url, function (err, response) {
+    console.log(err, response)
+})
+</code></pre>
+
+<p><strong>After Converting It</strong></p>
+
+<pre><code>var request = require('request');
+
+function requestWrapper(url) {
+  return new Promise(function (resolve, reject) { //returning promise
+    request.get(url, function (err, response) {
+      if (err) {
+        reject(err); //promise reject
+      }else{
+        resolve(response); //promise resolve
+      }
+    })
+  })
+}
+
+
+requestWrapper('http://localhost:8080/promise_request/1').then(function(response){
+    console.log(response) //resolve callback(success)
+}).catch(function(error){
+    console.log(error) //reject callback(failure)
+})
+</code></pre>
+
+<p><strong>Incase you need to handle multiple request</strong> </p>
+
+<pre><code>var allRequests = [];
+allRequests.push(requestWrapper('http://localhost:8080/promise_request/1')) 
+allRequests.push(requestWrapper('http://localhost:8080/promise_request/2'))
+allRequests.push(requestWrapper('http://localhost:8080/promise_request/5'))    
+
+Promise.all(allRequests).then(function (results) {
+  console.log(results);//result will be array which contains each promise response
+}).catch(function (err) {
+  console.log(err)
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>32 votes</b> · by Gian Marco · 2017-05-30 · <a href="https://stackoverflow.com/a/44277536">original</a></p><p>Node.js 8.0.0 includes a new <code>util.promisify()</code> API that allows standard Node.js callback style APIs to be wrapped in a function that returns a Promise. An example use of <code>util.promisify()</code> is shown below.</p>
+<pre><code>const fs = require('fs');
+const util = require('util');
+
+const readFile = util.promisify(fs.readFile);
+
+readFile('/some/file')
+  .then((data) =&gt; { /* ... */ })
+  .catch((err) =&gt; { /* ... */ });
+</code></pre>
+<p>See <a href="https://nodejs.org/en/blog/release/v8.0.0/#improved-support-for-promises" rel="nofollow noreferrer">Improved support for Promises</a></p>
+</div>
+<div class="ans"><p class="meta"><b>26 votes</b> · by Leo · 2015-01-13 · <a href="https://stackoverflow.com/a/27935772">original</a></p><p>I don't think the <code>window.onload</code> suggestion by @Benjamin will work all the time, as it doesn't detect whether it is called after the load. I have been bitten by that many times. Here is a version which should always work:</p>
+
+<pre><code>function promiseDOMready() {
+    return new Promise(function(resolve) {
+        if (document.readyState === "complete") return resolve();
+        document.addEventListener("DOMContentLoaded", resolve);
+    });
+}
+promiseDOMready().then(initOnLoad);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>26 votes</b> · by jmnyarega · 2020-09-24 · <a href="https://stackoverflow.com/a/64052334">original</a></p><h2>A simple generic function I normally use.</h2>
+<pre><code>const promisify = (fn, ...args) =&gt; {
+  return new Promise((resolve, reject) =&gt; {
+    fn(...args, (err, data) =&gt; {
+      if (err) {
+        return reject(err);
+      }
+      resolve(data);
+    });
+  });
+};
+</code></pre>
+<h2>How to use it</h2>
+<ul>
+<li>The function <code>promisify</code> accepts a function with a callback:</li>
+</ul>
+<pre class="lang-js prettyprint-override"><code>   const cb = (result) =&gt; `The result is ${result}`;
+
+   const sum = (a, b, cb) =&gt; {
+    const result = a + b;
+    cb(result); // passing args to the callback function
+   }
+
+
+  // using the util
+  promise = promisify(sum, 3, 1, cb);
+  promise.then(x =&gt; console.log(x)) // 4
+</code></pre>
+<p>You are probably not looking for this answer, but this will help understand the inner workings of the available utils</p>
+</div>
+<p class="meta">Showing 6 of 24 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

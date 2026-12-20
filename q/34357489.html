@@ -1,0 +1,217 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calling webpacked code from outside (HTML script tag)</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>Calling webpacked code from outside (HTML script tag)</h1>
+<p class="meta"><b>179 votes</b> · asked 2015-12-18 by Raven · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">typescript</span><span class="tag">webpack</span> · <a href="https://stackoverflow.com/questions/34357489/calling-webpacked-code-from-outside-html-script-tag">original on Stack Overflow</a></p>
+<p>Suppose that I have class like this (written in typescript) and I bundle it with webpack into <code>bundle.js</code>.</p>
+
+<pre><code>export class EntryPoint {
+    static run() {
+        ...
+    }
+}
+</code></pre>
+
+<p>In my index.html I will include the bundle, but then I would also like to call that static method.</p>
+
+<pre><code>&lt;script src="build/bundle.js"&gt;&lt;/script&gt;
+&lt;script&gt;
+    window.onload = function() {
+        EntryPoint.run();
+    }
+&lt;/script&gt;
+</code></pre>
+
+<p>However, the <code>EntryPoint</code> is undefined in this case. How would I call the bundled javascript from another script then?</p>
+
+<p><strong>Added</strong>: <a href="http://pastebin.com/ty3BKhUn" rel="noreferrer">Webpack config file</a>.</p>
+
+<div class="ans acc"><p class="meta"><b>180 votes</b> · ✔ accepted answer · by dreyescat · 2015-12-18 · <a href="https://stackoverflow.com/a/34361312">original</a></p><p>It seems that you want to expose the webpack bundle as a <a href="https://webpack.js.org/configuration/output/#output-library" rel="noreferrer">library</a>. You can configure webpack to expose your library in the global context within a variable of your own, like <code>EntryPoint</code>.</p>
+
+<p>I don't know TypeScript so the example uses plain JavaScript instead. But the important piece here is the webpack configuration file, and specifically the <code>output</code> section:</p>
+
+<h2>webpack.config.js</h2>
+
+<pre><code>module.exports = {
+  entry: './index.js',
+  output: {
+    path: './lib',
+    filename: 'yourlib.js',
+    libraryTarget: 'var',
+    library: 'EntryPoint'
+  }
+};
+</code></pre>
+
+<h2>index.js</h2>
+
+<pre><code>module.exports = {
+  run: function () {
+    console.log('run from library');
+  }
+};
+</code></pre>
+
+<p>Then you will be able to access your library methods like you expect:</p>
+
+<pre><code>&lt;script src="lib/yourlib.js"&gt;&lt;/script&gt;
+&lt;script&gt;
+  window.onload = function () {
+    EntryPoint.run();
+  };
+&lt;/script&gt;
+</code></pre>
+
+<p>Check the <a href="https://gist.github.com/dreyescat/c3fd66ea0f7e97ba5c21" rel="noreferrer">gist</a> with the actual code.</p>
+</div>
+<div class="ans"><p class="meta"><b>63 votes</b> · by Matt · 2015-12-18 · <a href="https://stackoverflow.com/a/34358513">original</a></p><p>I managed to get this working without any further <code>webpack.config.js</code> modifications, by simply using the <code>import</code> statement which I called from my <code>main/index.js</code> file:</p>
+<pre><code>import EntryPoint from './EntryPoint.js';
+window.EntryPoint = EntryPoint;
+</code></pre>
+<p><a href="https://i.sstatic.net/UQ3pC.png" rel="nofollow noreferrer"><img src="https://i.sstatic.net/UQ3pC.png" alt="Console screenshot: EntryPoint.run() showing &quot;Being called...&quot;" /></a></p>
+<p>For reference, here's my <a href="https://gist.github.com/Kanx/e769be42ac5cab22ddb7" rel="nofollow noreferrer"><code>webpack.config.js</code></a> file.</p>
+<p>Initially I tried accomplishing the same using <code>require</code>, however it assigned the module wrapper to <code>window.EntryPoint</code> as opposed to the actual class.</p>
+</div>
+<div class="ans"><p class="meta"><b>24 votes</b> · by Kurt William · 2017-09-29 · <a href="https://stackoverflow.com/a/46493610">original</a></p><p>In my circumstance I was able to call a function from within the bundled JavaScript from another script by writing the function to the window when creating it. </p>
+
+<pre><code>// In the bundled script:
+function foo() {
+    var modal = document.createElement('div');
+}
+// Bind to the window
+window.foo = foo;
+// Then, in the other script where I want to reference the bundled function I just call it as a normal function
+&lt;button onClick="window.foo()"&gt;Click Me&lt;/button&gt;
+</code></pre>
+
+<p>I wasn't able to use Babel so this worked for me.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by StudioTime · 2019-01-29 · <a href="https://stackoverflow.com/a/54435600">original</a></p><p>I had a similar challenge, I wanted to create a bundle for multiple pages within a journey and wanted each page to have it's own entry point into the code, and without a separate bundle for each page.</p>
+
+<p>Here's my approach, which is very similar to Kurt Williams but from a slightly different angle, also without changing webpack config:</p>
+
+<p><strong>JourneyMaster.js</strong></p>
+
+<pre><code>import { getViewData } from './modules/common';
+import { VIEW_DATA_API_URL } from './modules/constants';
+import { createLandingPage, createAnotherPage } from './modules/components/pageBuilder';
+
+window.landingPageInit = () =&gt; {
+    getViewData(VIEW_DATA_API_URL).then(viewData =&gt; {
+        createLandingPage(viewData);
+    });
+};
+
+window.anotherPageInit = () =&gt; {
+    getViewData(VIEW_DATA_API_URL).then(viewData =&gt; {
+        createAnotherPage(viewData);
+    });
+};
+
+// I appreciate the above could be one liners,
+// but readable at a glance is important to me
+</code></pre>
+
+<p>Then an example of how I call these methods at the end of the <code>html</code> page:</p>
+
+<pre><code>&lt;script src="/js/JourneyMaster.js"&gt;&lt;/script&gt;
+&lt;script&gt;window.landingPageInit();&lt;/script&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Balaji · 2020-05-08 · <a href="https://stackoverflow.com/a/61687036">original</a></p><p><strong>WEBPACK.CONFIG.JS</strong></p>
+<p>1.USING UMD</p>
+<pre><code>module.exports={
+            mode:'development',
+            entry:'./yourentry.js',
+            output:{
+                path:path.resolve(__dirname,&quot;dist&quot;),
+                filename:'main.js',
+                publicPath:'/dist/',
+                libraryTarget:'umd', 
+                library:'rstate',
+                umdNamedDefine: true,
+                libraryExport: 'default' 
+            }
+    }
+</code></pre>
+<p>index.html</p>
+<pre><code>&lt;script src=&quot;dist/main.js&quot;&gt;&lt;/script&gt;
+&lt;script&gt;
+  window.onload = function () {
+  rstate()=&gt;{}
+&lt;/script&gt;
+</code></pre>
+<p>main.js</p>
+<pre><code>export default function rstate(){
+console.log(&quot;i called from html&quot;)
+}
+</code></pre>
+<p>2.USING VAR</p>
+<pre><code>module.exports={
+            mode:'development',
+            entry:'./yourentry.js',
+            output:{
+                path:path.resolve(__dirname,&quot;dist&quot;),
+                filename:'main.js',
+                publicPath:'/dist/',
+                libraryTarget:'var', 
+                library: 'EntryPoint'
+            }
+    }
+</code></pre>
+<p>index.html</p>
+<pre><code>&lt;script&gt;
+  window.onload = function () {
+  EntryPoint.rstate()=&gt;{}
+&lt;/script&gt;
+</code></pre>
+<p>main.js</p>
+<pre><code>module.exports={
+    rstate=function(){
+        console.log(&quot;hi module&quot;)
+    }
+}
+</code></pre>
+<p>3.USING AMD as library we use like(for those who want to make lib)</p>
+<pre><code>define(['jquery', './aux-lib.js'], function ($) { ..(1).. });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by TabulaRasa · 2021-02-24 · <a href="https://stackoverflow.com/a/66349131">original</a></p><p>This took me forever to figure out as the accepted answer wasn't working for me. Just make sure the function name is the same as the library in the config and it's bundled with the config specified -- <code>npx webpack --config webpack.config.js --mode=development</code> -- hopefully this saves people a few hours.</p>
+<p><strong>index.js (function to be bundled) &gt;&gt;</strong></p>
+<pre><code>function EntryPoint() {
+    console.log('called from bundle');
+}
+
+module.exports = EntryPoint;
+</code></pre>
+<p><strong>webpack.config.js &gt;&gt;</strong></p>
+<pre><code>const path = require('path');
+
+module.exports = {
+    entry: './src/index.js',
+    output: {
+        filename: 'main.js',
+        path: path.resolve(__dirname, 'dist'),
+        libraryTarget: 'var',
+        library: 'EntryPoint'
+    },
+};
+</code></pre>
+<p><strong>start.html (where the bundled function is called) &gt;&gt;</strong></p>
+<pre><code>&lt;!DOCTYPE html&gt;
+&lt;html lang=&quot;en&quot;&gt;
+  &lt;head&gt;
+    &lt;meta charset=&quot;utf-8&quot;&gt;
+    &lt;title&gt;Azure SDK Storage Example&lt;/title&gt;
+    &lt;script type=&quot;text/javascript&quot; src=&quot;./dist/main.js&quot;&gt;&lt;/script&gt;
+  &lt;/head&gt;
+  &lt;body&gt;
+      &lt;h1&gt;Azure SDK Storage Example&lt;/h1&gt;
+  &lt;/body&gt;
+&lt;/html&gt;
+
+&lt;script&gt;
+ EntryPoint();
+&lt;/script&gt;
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 9 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

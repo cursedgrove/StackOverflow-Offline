@@ -1,0 +1,350 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Make cell readonly in Kendo Grid if condition is met</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Make cell readonly in Kendo Grid if condition is met</h1>
+<p class="meta"><b>26 votes</b> · asked 2014-01-02 by Andrzej · <span class="tag">javascript</span><span class="tag">kendo-ui</span><span class="tag">kendo-grid</span><span class="tag">kendo-asp.net-mvc</span> · <a href="https://stackoverflow.com/questions/20881484/make-cell-readonly-in-kendo-grid-if-condition-is-met">original on Stack Overflow</a></p>
+<p>Let's say I have a data like this:</p>
+
+<pre><code>[
+    {ID: 1, SomeForeignKeyID: 4, IsFkEnabled: true},
+    {ID: 2, SomeForeignKeyID: 9, IsFkEnabled: false}
+]
+</code></pre>
+
+<p>Kendo Grid is using this data:</p>
+
+<pre><code>columns.Bound(m =&gt; m.ID);
+columns.ForeignKey(p =&gt; p.SomeForeignKeyID, ViewBag.ForeignKeys as IEnumerable&lt;object&gt;, "Value", "Name");
+</code></pre>
+
+<p>Here's the problem: how to make ForeignKey column editable, but only in rows, where IsFkEnabled == true? Edit mode is InCell.</p>
+
+<div class="ans acc"><p class="meta"><b>44 votes</b> · ✔ accepted answer · by Lars Höppner · 2014-01-02 · <a href="https://stackoverflow.com/a/20881973">original</a></p><p><strong>Notes:</strong></p>
+
+<ul>
+<li>this solution works for in-cell editing only (inline or popup editing
+require a different approach) </li>
+<li>the first approach can lead to unwanted visual effects (grid
+jumping) under certain circumstances; if you experience that, I
+recommend approach #2</li>
+<li>approach #2 may not work if you want to use the MVC wrappers (although it may be possible to extend Kendo.Mvc.UI.Fluent.GridEventBuilder); in that case, you'll need to bind the edit handler in JS</li>
+</ul>
+
+<p><strong>Approach #1</strong></p>
+
+<p>Use the grid's <a href="http://docs.telerik.com/kendo-ui/api/web/grid#events-edit" rel="noreferrer">edit</a> event and then do something like this:</p>
+
+<pre><code>$("#grid").kendoGrid({
+    dataSource: dataSource,
+    height: "300px",
+    columns: columns,
+    editable: true,
+    edit: function (e) {
+        var fieldName = e.container.find("input").attr("name");
+        // alternative (if you don't have the name attribute in your editable):
+        // var columnIndex = this.cellIndex(e.container);
+        // var fieldName = this.thead.find("th").eq(columnIndex).data("field");
+
+        if (!isEditable(fieldName, e.model)) {
+            this.closeCell(); // prevent editing
+        }
+    }
+});
+
+/**
+ * @returns {boolean} True if the column with the given field name is editable 
+ */
+function isEditable(fieldName, model)  {
+    if (fieldName === "SomeForeignKeyID") {
+        // condition for the field "SomeForeignKeyID" 
+        // (default to true if defining property doesn't exist)
+        return model.hasOwnProperty("IsFkEnabled") &amp;&amp; model.IsFkEnabled;
+    }
+    // additional checks, e.g. to only allow editing unsaved rows:
+    // if (!model.isNew()) { return false; }       
+
+    return true; // default to editable
+}
+</code></pre>
+
+<p><a href="http://jsfiddle.net/lhoeppner/zbnH2/" rel="noreferrer">Demo here</a> (<a href="http://jsfiddle.net/NX96g/3/" rel="noreferrer">updated for Q1 2014</a>)</p>
+
+<p>To use this via the MVC fluent syntax, simply give the anonymous <code>edit</code> function above a name (e.g. <code>onEdit</code>):</p>
+
+<pre><code>function onEdit(e) {
+    var fieldName = e.container.find("input").attr("name");
+    // alternative (if you don't have the name attribute in your editable):
+    // var columnIndex = this.cellIndex(e.container);
+    // var fieldName = this.thead.find("th").eq(columnIndex).data("field");
+
+    if (!isEditable(fieldName, e.model)) {
+        this.closeCell(); // prevent editing
+    }
+}
+</code></pre>
+
+<p>and reference it like this:</p>
+
+<pre><code>@(Html.Kendo().Grid()
+    .Name("Grid")
+    .Events(events =&gt; events.Edit("onEdit"))
+)
+</code></pre>
+
+<p>The disadvantage to this is that the editor gets created first before the edit event is triggered, which can sometimes have undesirable visual effects.</p>
+
+<p><strong>Approach #2</strong></p>
+
+<p>Extend the grid by overriding its <code>editCell</code> method with a variation that triggers a <code>beforeEdit</code> event; for that to work with grid options, you'll also need to override the init method:</p>
+
+<pre><code>var oEditCell = kendo.ui.Grid.fn.editCell;
+var oInit = kendo.ui.Grid.fn.init;
+kendo.ui.Grid = kendo.ui.Grid.extend({
+    init: function () {
+        oInit.apply(this, arguments);
+        if (typeof this.options.beforeEdit === "function") {
+            this.bind("beforeEdit", this.options.beforeEdit.bind(this));
+        }
+    },
+    editCell: function (cell) {
+        var that = this,
+            cell = $(cell),
+            column = that.columns[that.cellIndex(cell)],
+            model = that._modelForContainer(cell),
+            event = {
+                container: cell,
+                model: model,
+                field: column.field
+            };
+
+        if (model &amp;&amp; this.trigger("beforeEdit", event)) {
+            // don't edit if prevented in beforeEdit
+            if (event.isDefaultPrevented()) return;
+        }
+
+        oEditCell.call(this, cell);
+    }
+});
+kendo.ui.plugin(kendo.ui.Grid);
+</code></pre>
+
+<p>then use it similar to #1:</p>
+
+<pre><code>$("#grid").kendoGrid({
+    dataSource: dataSource,
+    height: "300px",
+    columns: columns,
+    editable: true,
+    beforeEdit: function(e) {
+        var columnIndex = this.cellIndex(e.container);
+        var fieldName = this.thead.find("th").eq(columnIndex).data("field");
+
+        if (!isEditable(fieldName, e.model)) {
+            e.preventDefault();
+        }
+    }
+});
+</code></pre>
+
+<p>The difference of this approach is that the editor won't get created (and focused) first. The <code>beforeEdit</code> method is using the same <code>isEditable</code> method from #1.
+See a <a href="http://jsfiddle.net/NX96g/27/" rel="noreferrer">demo for this approach here</a>.</p>
+
+<p>If you want to use this approach with MVC wrappers but don't want / can't extend GridEventBuilder, you can still bind your event handler in JavaScript (place below the grid MVC initializer):</p>
+
+<pre><code>$(function() {
+    var grid = $("#grid").data("kendoGrid");
+    grid.bind("beforeEdit", onEdit.bind(grid));
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by pat capozzi · 2015-05-27 · <a href="https://stackoverflow.com/a/30490681">original</a></p><p>None of these approaches worked for me.  A very simple implentation looks like this</p>
+
+<pre><code>edit: function (e) {
+        e.container.find("input[name='Name']").each(function () { $(this).attr("disabled", "disabled") });       
+    }
+</code></pre>
+
+<p>Where edit is part of the kendo grid declaration and Name is the actual name of the field.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Jayesh Goyani · 2014-01-02 · <a href="https://stackoverflow.com/a/20881892">original</a></p><p>Please try with the below code snippet.</p>
+
+<p><strong>VIEW</strong></p>
+
+<pre><code>&lt;script type="text/javascript"&gt;  
+
+function errorHandler(e) {  
+    if (e.errors) {  
+        var message = "Errors:\n";  
+        $.each(e.errors, function (key, value) {  
+            if ('errors' in value) {  
+                $.each(value.errors, function () {  
+                    message += this + "\n";  
+                });  
+            }  
+        });  
+        alert(message);  
+    }  
+}  
+
+function onGridEdit(arg) {  
+    if (arg.container.find("input[name=IsFkEnabled]").length &gt; 0) {
+        arg.container.find("input[name=IsFkEnabled]").click(function () {
+            if ($(this).is(":checked") == false) {  
+
+            }  
+            else {  
+                arg.model.IsFkEnabled = true;
+                $("#Grid").data("kendoGrid").closeCell(arg.container);  
+                $("#Grid").data("kendoGrid").editCell(arg.container.next());  
+            }  
+        });  
+    }  
+    if (arg.container.find("input[name=FID]").length &gt; 0) {  
+        if (arg.model.IsFkEnabled == false) {
+            $("#Grid").data("kendoGrid").closeCell(arg.container)  
+        }  
+    }  
+}  
+&lt;/script&gt;  
+
+&lt;div&gt;
+@(Html.Kendo().Grid&lt;MvcApplication1.Models.TestModels&gt;()
+    .Name("Grid")
+    .Columns(columns =&gt;
+    {
+        columns.Bound(p =&gt; p.ID);
+        columns.Bound(p =&gt; p.Name);
+        columns.Bound(p =&gt; p.IsFkEnabled);
+        columns.ForeignKey(p =&gt; p.FID,   (System.Collections.IEnumerable)ViewData["TestList"], "Value", "Text");
+
+    })
+    .ToolBar(toolBar =&gt; toolBar.Save())
+    .Editable(editable =&gt; editable.Mode(GridEditMode.InCell))
+    .Pageable()
+    .Sortable()
+    .Scrollable()
+    .Filterable()
+    .Events(e =&gt; e.Edit("onGridEdit"))
+    .DataSource(dataSource =&gt; dataSource
+        .Ajax()
+        .Batch(true)
+        .ServerOperation(false)
+        .Events(events =&gt; events.Error("errorHandler"))
+        .Model(model =&gt;
+        {
+            model.Id(p =&gt; p.ID);
+            model.Field(p =&gt; p.ID).Editable(false);
+        })
+    .Read(read =&gt; read.Action("ForeignKeyColumn_Read", "Home"))
+    .Update(update =&gt; update.Action("ForeignKeyColumn_Update", "Home"))
+    )
+)
+&lt;/div&gt;
+</code></pre>
+
+<p><strong>MODEL</strong></p>
+
+<pre><code>namespace MvcApplication1.Models
+{
+    public class TestModels
+    {
+        public int ID { get; set; }
+        public string Name { get; set; }
+        public bool IsFkEnabled { get; set; }
+        public int FID { get; set; }
+    }
+}
+</code></pre>
+
+<p><strong>CONTROLLER</strong></p>
+
+<pre><code>public class HomeController : Controller
+{
+    public ActionResult Index()
+    {
+
+        List&lt;SelectListItem&gt; items = new List&lt;SelectListItem&gt;();
+
+        for (int i = 1; i &lt; 6; i++)
+        {
+            SelectListItem item = new SelectListItem();
+            item.Text = "text" + i.ToString();
+            item.Value = i.ToString();
+            items.Add(item);
+        }
+
+        ViewData["TestList"] = items;
+
+        return View();
+    }
+
+    public ActionResult ForeignKeyColumn_Read([DataSourceRequest] DataSourceRequest request)
+    {
+        List&lt;TestModels&gt; models = new List&lt;TestModels&gt;();
+
+        for (int i = 1; i &lt; 6; i++)
+        {
+            TestModels model = new TestModels();
+            model.ID = i;
+            model.Name = "Name" + i;
+
+            if (i % 2 == 0)
+            {
+                model.IsFkEnabled = true;
+
+            }
+
+            model.FID = i;
+
+
+            models.Add(model);
+        }
+
+        return Json(models.ToDataSourceResult(request));
+    }
+
+    [AcceptVerbs(HttpVerbs.Post)]
+    public ActionResult ForeignKeyColumn_Update([DataSourceRequest] DataSourceRequest request, [Bind(Prefix = "models")]IEnumerable&lt;TestModels&gt; tests)
+    {
+        if (tests != null &amp;&amp; ModelState.IsValid)
+        {
+            // Save/Update logic comes here  
+        }
+
+        return Json(ModelState.ToDataSourceResult());
+    }
+}
+</code></pre>
+
+<p>If you want to download demo then click <a href="http://jayeshgoyani.blogspot.in/2013/01/set-column-editable-mode-based-on_16.html" rel="nofollow">here</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Vladimir Iliev · 2015-10-18 · <a href="https://stackoverflow.com/a/33196254">original</a></p><p>The simplest way is to use the dataBound event to conditionally apply one of the special CSS classes to the cells that the grid ignore for editing:</p>
+
+<ul>
+<li><p><a href="http://dojo.telerik.com/izOka" rel="nofollow">http://dojo.telerik.com/izOka</a></p>
+
+<pre><code>   dataBound: function(e) {
+      var colIndex = 1;
+
+      var rows = this.table.find("tr:not(.k-grouping-row)");
+      for (var i = 0; i &lt; rows.length; i++) {
+        var row = rows[i];
+        var model = this.dataItem(row);
+
+        if (!model.Discontinued) {
+          var cell = $($(row).find("td")[colIndex]);
+          cell.addClass("k-group-cell");
+        }
+      }
+
+    },
+</code></pre></li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Bhaskar · 2015-11-23 · <a href="https://stackoverflow.com/a/33886167">original</a></p><p>Another approach is to use your own "editor" function for column definition that provides either an input element or a plain div depending on your condition.</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Bhanu Pratap · 2021-09-14 · <a href="https://stackoverflow.com/a/69181424">original</a></p><blockquote>
+<p>Use Template column instead of Bound column</p>
+</blockquote>
+<pre><code>columns.Template(@&lt;text&gt;&lt;/text&gt;).ClientTemplate(&quot;#=Id#&quot;).Title(&quot;Id&quot;);
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

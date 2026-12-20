@@ -1,0 +1,355 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Delaying AngularJS route change until model loaded to prevent flicker</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Delaying AngularJS route change until model loaded to prevent flicker</h1>
+<p class="meta"><b>321 votes</b> · asked 2012-08-15 by Misko Hevery · <span class="tag">javascript</span><span class="tag">angularjs</span><span class="tag">angularjs-routing</span> · <a href="https://stackoverflow.com/questions/11972026/delaying-angularjs-route-change-until-model-loaded-to-prevent-flicker">original on Stack Overflow</a></p>
+<p>I am wondering if there is a way (similar to Gmail) for AngularJS to <strong>delay showing a new route until after each model and its data has been fetched</strong> using its respective services.</p>
+
+<p>For example, if there were a <code>ProjectsController</code> that listed all Projects and <code>project_index.html</code> which was the template that showed these Projects, <code>Project.query()</code> would be fetched completely before showing the new page.</p>
+
+<p>Until then, the old page would still continue to show (for example, if I were browsing another page and then decided to see this Project index).</p>
+
+<div class="ans"><p class="meta"><b>374 votes</b> · by Misko Hevery · 2012-08-15 · <a href="https://stackoverflow.com/a/11972028">original</a></p><p><a href="http://docs.angularjs.org/api/ngRoute.$routeProvider" rel="noreferrer">$routeProvider</a> <a href="http://docs.angularjs.org/api/ngRoute.$routeProvider" rel="noreferrer">resolve</a> property allows delaying of route change until data is loaded.</p>
+
+<p>First define a route with <code>resolve</code> attribute like this.</p>
+
+<pre class="lang-js prettyprint-override"><code>angular.module('phonecat', ['phonecatFilters', 'phonecatServices', 'phonecatDirectives']).
+  config(['$routeProvider', function($routeProvider) {
+    $routeProvider.
+      when('/phones', {
+        templateUrl: 'partials/phone-list.html', 
+        controller: PhoneListCtrl, 
+        resolve: PhoneListCtrl.resolve}).
+      when('/phones/:phoneId', {
+        templateUrl: 'partials/phone-detail.html', 
+        controller: PhoneDetailCtrl, 
+        resolve: PhoneDetailCtrl.resolve}).
+      otherwise({redirectTo: '/phones'});
+}]);
+</code></pre>
+
+<p>notice that the <code>resolve</code> property is defined on route.</p>
+
+<pre class="lang-js prettyprint-override"><code>function PhoneListCtrl($scope, phones) {
+  $scope.phones = phones;
+  $scope.orderProp = 'age';
+}
+
+PhoneListCtrl.resolve = {
+  phones: function(Phone, $q) {
+    // see: https://groups.google.com/forum/?fromgroups=#!topic/angular/DGf7yyD4Oc4
+    var deferred = $q.defer();
+    Phone.query(function(successData) {
+            deferred.resolve(successData); 
+    }, function(errorData) {
+            deferred.reject(); // you could optionally pass error data here
+    });
+    return deferred.promise;
+  },
+  delay: function($q, $defer) {
+    var delay = $q.defer();
+    $defer(delay.resolve, 1000);
+    return delay.promise;
+  }
+}
+</code></pre>
+
+<p>Notice that the controller definition contains a resolve object which declares things which should be available to the controller constructor. Here the <code>phones</code> is injected into the controller and it is defined in the <code>resolve</code> property.</p>
+
+<p>The <code>resolve.phones</code> function is responsible for returning a promise. All of the promises are collected and the route change is delayed until after all of the promises are resolved.</p>
+
+<p>Working demo: <a href="http://mhevery.github.com/angular-phonecat/app/#/phones" rel="noreferrer">http://mhevery.github.com/angular-phonecat/app/#/phones</a>
+Source: <a href="https://github.com/mhevery/angular-phonecat/commit/ba33d3ec2d01b70eb5d3d531619bf90153496831" rel="noreferrer">https://github.com/mhevery/angular-phonecat/commit/ba33d3ec2d01b70eb5d3d531619bf90153496831</a></p>
+</div>
+<div class="ans"><p class="meta"><b>51 votes</b> · by mb21 · 2012-09-10 · <a href="https://stackoverflow.com/a/12360882">original</a></p><p>Here's a minimal working example which works for Angular 1.0.2</p>
+
+<p>Template:</p>
+
+<pre><code>&lt;script type="text/ng-template" id="/editor-tpl.html"&gt;
+    Editor Template {{datasets}}
+&lt;/script&gt;
+
+&lt;div ng-view&gt;
+
+&lt;/div&gt;
+</code></pre>
+
+<p>JavaScript:</p>
+
+<pre><code>function MyCtrl($scope, datasets) {    
+    $scope.datasets = datasets;
+}
+
+MyCtrl.resolve = {
+    datasets : function($q, $http) {
+        var deferred = $q.defer();
+
+        $http({method: 'GET', url: '/someUrl'})
+            .success(function(data) {
+                deferred.resolve(data)
+            })
+            .error(function(data){
+                //actually you'd want deffered.reject(data) here
+                //but to show what would happen on success..
+                deferred.resolve("error value");
+            });
+
+        return deferred.promise;
+    }
+};
+
+var myApp = angular.module('myApp', [], function($routeProvider) {
+    $routeProvider.when('/', {
+        templateUrl: '/editor-tpl.html',
+        controller: MyCtrl,
+        resolve: MyCtrl.resolve
+    });
+});​
+​
+</code></pre>
+
+<p><a href="http://jsfiddle.net/dTJ9N/3/" rel="nofollow noreferrer">http://jsfiddle.net/dTJ9N/3/</a></p>
+
+<p><strong>Streamlined version:</strong></p>
+
+<p>Since $http() already returns a promise (aka deferred), we actually don't need to create our own. So we can simplify MyCtrl. resolve to:</p>
+
+<pre><code>MyCtrl.resolve = {
+    datasets : function($http) {
+        return $http({
+            method: 'GET', 
+            url: 'http://fiddle.jshell.net/'
+        });
+    }
+};
+</code></pre>
+
+<p>The result of $http() contains <em>data</em>, <em>status</em>, <em>headers</em> and <em>config</em> objects, so we need to change the body of MyCtrl to:</p>
+
+<pre><code>$scope.datasets = datasets.data;
+</code></pre>
+
+<p><a href="http://jsfiddle.net/dTJ9N/5/" rel="nofollow noreferrer">http://jsfiddle.net/dTJ9N/5/</a></p>
+</div>
+<div class="ans"><p class="meta"><b>31 votes</b> · by bitwit · 2013-03-14 · <a href="https://stackoverflow.com/a/15418178">original</a></p><p>I see some people asking how to do this using the angular.controller method with minification friendly dependency injection. Since I just got this working I felt obliged to come back and help. Here's my solution (adopted from the original question and Misko's answer):</p>
+
+<pre><code>angular.module('phonecat', ['phonecatFilters', 'phonecatServices', 'phonecatDirectives']).
+  config(['$routeProvider', function($routeProvider) {
+    $routeProvider.
+      when('/phones', {
+        templateUrl: 'partials/phone-list.html', 
+        controller: PhoneListCtrl, 
+        resolve: { 
+            phones: ["Phone", "$q", function(Phone, $q) {
+                var deferred = $q.defer();
+                Phone.query(function(successData) {
+                  deferred.resolve(successData); 
+                }, function(errorData) {
+                  deferred.reject(); // you could optionally pass error data here
+                });
+                return deferred.promise;
+             ]
+            },
+            delay: ["$q","$defer", function($q, $defer) {
+               var delay = $q.defer();
+               $defer(delay.resolve, 1000);
+               return delay.promise;
+              }
+            ]
+        },
+
+        }).
+      when('/phones/:phoneId', {
+        templateUrl: 'partials/phone-detail.html', 
+        controller: PhoneDetailCtrl, 
+        resolve: PhoneDetailCtrl.resolve}).
+      otherwise({redirectTo: '/phones'});
+}]);
+
+angular.controller("PhoneListCtrl", [ "$scope", "phones", ($scope, phones) {
+  $scope.phones = phones;
+  $scope.orderProp = 'age';
+}]);
+</code></pre>
+
+<p>Since this code is derived from the question/most popular answer it is untested, but it should send you in the right direction if you already understand how to make minification friendly angular code. The one part that my own code didn't requires was an injection of "Phone" into the resolve function for 'phones', nor did I use any 'delay' object at all.</p>
+
+<p>I also recommend this youtube video <a href="http://www.youtube.com/watch?v=P6KITGRQujQ&amp;list=UUKW92i7iQFuNILqQOUOCrFw&amp;index=4&amp;feature=plcp">http://www.youtube.com/watch?v=P6KITGRQujQ&amp;list=UUKW92i7iQFuNILqQOUOCrFw&amp;index=4&amp;feature=plcp</a> , which helped me quite a bit</p>
+
+<p>Should it interest you I've decided to also paste my own code (Written in coffeescript) so you can see how I got it working.</p>
+
+<p>FYI, in advance I use a generic controller that helps me do CRUD on several models:</p>
+
+<pre><code>appModule.config ['$routeProvider', ($routeProvider) -&gt;
+  genericControllers = ["boards","teachers","classrooms","students"]
+  for controllerName in genericControllers
+    $routeProvider
+      .when "/#{controllerName}/",
+        action: 'confirmLogin'
+        controller: 'GenericController'
+        controllerName: controllerName
+        templateUrl: "/static/templates/#{controllerName}.html"
+        resolve:
+          items : ["$q", "$route", "$http", ($q, $route, $http) -&gt;
+             deferred = $q.defer()
+             controllerName = $route.current.controllerName
+             $http(
+               method: "GET"
+               url: "/api/#{controllerName}/"
+             )
+             .success (response) -&gt;
+               deferred.resolve(response.payload)
+             .error (response) -&gt;
+               deferred.reject(response.message)
+
+             return deferred.promise
+          ]
+
+  $routeProvider
+    .otherwise
+      redirectTo: '/'
+      action: 'checkStatus'
+]
+
+appModule.controller "GenericController", ["$scope", "$route", "$http", "$cookies", "items", ($scope, $route, $http, $cookies, items) -&gt;
+
+  $scope.items = items
+      #etc ....
+    ]
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Max Hoffmann · 2013-05-26 · <a href="https://stackoverflow.com/a/16759067">original</a></p><p><a href="https://github.com/vojtajina/angular.js/commit/05772e15fbecfdc63d4977e2e8839d8b95d6a92d">This commit</a>, which is part of version 1.1.5 and above, exposes the <code>$promise</code> object of <code>$resource</code>. Versions of ngResource including this commit allow resolving resources like this:</p>
+
+<p><strong>$routeProvider</strong></p>
+
+<pre><code>resolve: {
+    data: function(Resource) {
+        return Resource.get().$promise;
+    }
+}
+</code></pre>
+
+<p><strong>controller</strong></p>
+
+<pre><code>app.controller('ResourceCtrl', ['$scope', 'data', function($scope, data) {
+
+    $scope.data = data;
+
+}]);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by null · 2013-10-06 · <a href="https://stackoverflow.com/a/19213892">original</a></p><p>This snippet is <em>dependency injection</em> friendly (I even use it in combination of <strong>ngmin</strong> and <strong>uglify</strong>) and it's a more elegant <em>domain driven</em> based solution.</p>
+
+<p>The example below registers a <strong>Phone</strong> <em>resource</em> and a <em>constant</em> <strong>phoneRoutes</strong>, which contains all your routing information for that (phone) domain. Something I didn't like in the provided answer was the location of the <em>resolve</em> logic -- the <em>main</em> module should not <em>know</em> anything or be bothered about the way the resource arguments are provided to the controller. This way the logic stays in the same domain.</p>
+
+<p><em>Note: if you're using <a href="https://github.com/btford/grunt-ngmin" rel="noreferrer">ngmin</a> (and if you're not: you should) you only have to write the resolve functions with the DI array convention.</em></p>
+
+<pre><code>angular.module('myApp').factory('Phone',function ($resource) {
+  return $resource('/api/phone/:id', {id: '@id'});
+}).constant('phoneRoutes', {
+    '/phone': {
+      templateUrl: 'app/phone/index.tmpl.html',
+      controller: 'PhoneIndexController'
+    },
+    '/phone/create': {
+      templateUrl: 'app/phone/edit.tmpl.html',
+      controller: 'PhoneEditController',
+      resolve: {
+        phone: ['$route', 'Phone', function ($route, Phone) {
+          return new Phone();
+        }]
+      }
+    },
+    '/phone/edit/:id': {
+      templateUrl: 'app/phone/edit.tmpl.html',
+      controller: 'PhoneEditController',
+      resolve: {
+        form: ['$route', 'Phone', function ($route, Phone) {
+          return Phone.get({ id: $route.current.params.id }).$promise;
+        }]
+      }
+    }
+  });
+</code></pre>
+
+<p>The next piece is injecting the routing data when the module is in the configure state and applying it to the <strong>$routeProvider</strong>.</p>
+
+<pre><code>angular.module('myApp').config(function ($routeProvider, 
+                                         phoneRoutes, 
+                                         /* ... otherRoutes ... */) {
+
+  $routeProvider.when('/', { templateUrl: 'app/main/index.tmpl.html' });
+
+  // Loop through all paths provided by the injected route data.
+
+  angular.forEach(phoneRoutes, function(routeData, path) {
+    $routeProvider.when(path, routeData);
+  });
+
+  $routeProvider.otherwise({ redirectTo: '/' });
+
+});
+</code></pre>
+
+<p>Testing the route configuration with this setup is also pretty easy:</p>
+
+<pre><code>describe('phoneRoutes', function() {
+
+  it('should match route configuration', function() {
+
+    module('myApp');
+
+    // Mock the Phone resource
+    function PhoneMock() {}
+    PhoneMock.get = function() { return {}; };
+
+    module(function($provide) {
+      $provide.value('Phone', FormMock);
+    });
+
+    inject(function($route, $location, $rootScope, phoneRoutes) {
+      angular.forEach(phoneRoutes, function (routeData, path) {
+
+        $location.path(path);
+        $rootScope.$digest();
+
+        expect($route.current.templateUrl).toBe(routeData.templateUrl);
+        expect($route.current.controller).toBe(routeData.controller);
+      });
+    });
+  });
+});
+</code></pre>
+
+<p>You can see it in full glory in <a href="https://github.com/McNull/angular-febworms" rel="noreferrer">my latest (upcoming) experiment</a>.
+Although this method works fine for me, I really wonder why the $injector isn't delaying construction of <em>anything</em> when it detects injection of <em>anything</em> that is a <strong>promise</strong> object; it would make things soooOOOOOooOOOOO much easier.</p>
+
+<p><em>Edit: used Angular v1.2(rc2)</em></p>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by jpsimons · 2012-09-03 · <a href="https://stackoverflow.com/a/12252302">original</a></p><p>Delaying showing the route is sure to lead to an asynchronous tangle... why not simply track the loading status of your main entity and use that in the view. For example in your controller you might use both the success and error callbacks on ngResource:</p>
+
+<pre><code>$scope.httpStatus = 0; // in progress
+$scope.projects = $resource.query('/projects', function() {
+    $scope.httpStatus = 200;
+  }, function(response) {
+    $scope.httpStatus = response.status;
+  });
+</code></pre>
+
+<p>Then in the view you could do whatever:</p>
+
+<pre><code>&lt;div ng-show="httpStatus == 0"&gt;
+    Loading
+&lt;/div&gt;
+&lt;div ng-show="httpStatus == 200"&gt;
+    Real stuff
+    &lt;div ng-repeat="project in projects"&gt;
+         ...
+    &lt;/div&gt;
+&lt;/div&gt;
+&lt;div ng-show="httpStatus &gt;= 400"&gt;
+    Error, not found, etc. Could distinguish 4xx not found from 
+    5xx server error even.
+&lt;/div&gt;
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 13 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

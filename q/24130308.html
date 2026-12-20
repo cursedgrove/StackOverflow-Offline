@@ -1,0 +1,95 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Preventing HTTP Basic Auth Dialog using AngularJS Interceptors</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/popups-and-modals.html">Popups and modals</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Preventing HTTP Basic Auth Dialog using AngularJS Interceptors</h1>
+<p class="meta"><b>25 votes</b> · asked 2014-06-09 by Collin Allen · <span class="tag">javascript</span><span class="tag">ajax</span><span class="tag">angularjs</span><span class="tag">http</span><span class="tag">authentication</span> · <a href="https://stackoverflow.com/questions/24130308/preventing-http-basic-auth-dialog-using-angularjs-interceptors">original on Stack Overflow</a></p>
+<p>I'm building an AngularJS (1.2.16) web app with a RESTful API, and I'd like to send 401 Unauthorized responses for requests where authentication information is invalid or not present. When I do so, even with an HTTP interceptor present, I see the browser-presented basic "Authentication Required" dialog when an AJAX request is made via AngularJS. My interceptor runs <em>after</em> that dialog, which is too late to do something useful.</p>
+
+<p><strong>A concrete example:</strong></p>
+
+<p>My backend API returns 401 for <code>/api/things</code> unless an authorization token is present. Nice and simple.</p>
+
+<p>On the AngularJS app side, I've looked at the <a href="https://docs.angularjs.org/api/ng/service/$http#interceptors" rel="noreferrer">docs</a> and set up an interceptor like this in the <code>config</code> block:</p>
+
+<pre><code>$httpProvider.interceptors.push(['$q', function ($q) {
+  return {
+    'responseError': function (rejection) {
+      if (rejection.status === 401) {
+        console.log('Got a 401')
+      }
+      return $q.reject(rejection)
+    }
+  }
+}])
+</code></pre>
+
+<p>When I load my app, remove the authentication token, and perform an AJAX call to <code>/api/things</code> (to hopefully trigger the above interceptor), I see this:</p>
+
+<p><img src="https://i.sstatic.net/FlW9f.png" alt="Authentication Required"></p>
+
+<p>If I cancel that dialog, I see the <code>console.log</code> output of "Got a 401" that I was hoping to see <em>instead of that dialog</em>:</p>
+
+<p><img src="https://i.sstatic.net/xDM7g.png" alt="Got a 401"></p>
+
+<p>Clearly, the interceptor is working, but it's intercepting too late!</p>
+
+<p>I see numerous posts on the web regarding authentication with AngularJS in situations just like this, and they all seem to use HTTP interceptors, but none of them mention the basic auth dialog popping up. Some erroneous thoughts I had for its appearance included:</p>
+
+<ul>
+<li>Missing <code>Content-Type: application/json</code> header on the response? Nope, it's there.</li>
+<li>Need to return something other than promise rejection? That code always runs after the dialog, no matter what gets returned.</li>
+</ul>
+
+<p>Am I missing some setup step or using the interceptor incorrectly?</p>
+
+<div class="ans acc"><p class="meta"><b>12 votes</b> · ✔ accepted answer · by Collin Allen · 2014-06-10 · <a href="https://stackoverflow.com/a/24148703">original</a></p><p>Figured it out!</p>
+
+<p>The trick was to send a <code>WWW-Authenticate</code> response header of some value other than <code>Basic</code>. You can then capture the 401 with a basic <code>$http</code> interceptor, or something even more clever like <a href="https://github.com/witoldsz/angular-http-auth">angular-http-auth</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by Busata · 2016-08-01 · <a href="https://stackoverflow.com/a/38702751">original</a></p><p>I had this issue together with Spring Boot Security (HTTP basic), and since Angular 1.3 you have to set <code>$httpProvider.defaults.headers.common["X-Requested-With"] = 'XMLHttpRequest';</code> for the popup not to appear.</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Alex Szabo · 2016-01-13 · <a href="https://stackoverflow.com/a/34774889">original</a></p><p><strong>For future reference</strong></p>
+
+<p>I've come up with this solution when trying to handle <code>401</code> errors.
+I didn't have the option to rewrite <code>Basic</code> to <code>x-Basic</code> or anything similar, so I've decided to handle it on client side with Angular.</p>
+
+<p>When initiating a logout, first try making a bad request with a fake user to throw away the currently cached credentials.</p>
+
+<p>I have this function doing the requests (it's using jquery's <code>$.ajax</code> with disabled asynch calls):</p>
+
+<pre><code>function authenticateUser(username, hash) {
+    var result = false;
+    var encoded = btoa(username + ':' + hash);
+
+    $.ajax({
+        type: "POST",
+        beforeSend: function (request) {
+            request.setRequestHeader("Authorization", 'Basic ' + encoded);
+        },
+        url: "user/current",
+        statusCode: {
+            401: function () {
+                result = false;
+            },
+            200: function (response) {
+                result = response;
+            }
+        },
+        async: false
+    });
+
+    return result;
+}
+</code></pre>
+
+<p>So when I try to log a user out, this happens:</p>
+
+<pre><code>//This will send a request with a non-existant user.
+//The purpose is to overwrite the cached data with something else
+accountServices.authenticateUser('logout','logout');
+
+//Since setting headers.common.Authorization = '' will still send some
+//kind of auth data, I've redefined the headers.common object to get
+//rid of the Authorization property
+$http.defaults.headers.common = {Accept: "application/json, text/plain, */*"};
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,618 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Visualization of calendar events. Algorithm to layout events with maximum width</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Visualization of calendar events. Algorithm to layout events with maximum width</h1>
+<p class="meta"><b>71 votes</b> · asked 2012-07-03 by Alexey · <span class="tag">javascript</span><span class="tag">algorithm</span><span class="tag">calendar</span><span class="tag">visualization</span> · <a href="https://stackoverflow.com/questions/11311410/visualization-of-calendar-events-algorithm-to-layout-events-with-maximum-width">original on Stack Overflow</a></p>
+<p>I need your help with an algorithm (it will be developed on client side with javascript, but doesn't really matter, I'm mostly interested in the algorithm itself) laying out calendar events so that each event box has maximum width. Please see the following picture:</p>
+<p><img src="https://i.sstatic.net/8PVnY.png" alt="calendar events layout" /></p>
+<p>Y axis is time. So if &quot;Test event&quot; starts at noon (for example) and nothing more intersects with it, it takes the whole 100% width. &quot;Weekly review&quot; intersects with &quot;Tumbling YMCA&quot; and &quot;Anna/Amelia&quot;, but the latter two are not intersecting, so they all fill up 50%. Test3, Test4 and Test5 are all intersecting, so max width is 33.3% for each. But Test7 is 66% since Test3 is 33% fixed (see above) , so it takes all available space , which is 66%.</p>
+<p>I need an algorithm how to lay this out.</p>
+
+<div class="ans acc"><p class="meta"><b>73 votes</b> · ✔ accepted answer · by Markus Jarderot · 2012-07-03 · <a href="https://stackoverflow.com/a/11323909">original</a></p><ol>
+<li>Think of an unlimited grid with just a left edge.</li>
+<li>Each event is one cell wide, and the height and vertical position is fixed based on starting and ending times.</li>
+<li>Try to place each event in a column as far left as possible, without it intersecting any earlier event in that column.</li>
+<li>Then, when each connected group of events is placed, their actual widths will be 1/n of the maximum number of columns used by the group.</li>
+<li>You could also expand the events at the far left and right to use up any remaining space.</li>
+</ol>
+<pre class="lang-cs prettyprint-override"><code>/// Pick the left and right positions of each event, such that there are no overlap.
+/// Step 3 in the algorithm.
+void LayoutEvents(IEnumerable&lt;Event&gt; events)
+{
+    var columns = new List&lt;List&lt;Event&gt;&gt;();
+    DateTime? lastEventEnding = null;
+    foreach (var ev in events.OrderBy(ev =&gt; ev.Start).ThenBy(ev =&gt; ev.End))
+    {
+        if (ev.Start &gt;= lastEventEnding)
+        {
+            PackEvents(columns);
+            columns.Clear();
+            lastEventEnding = null;
+        }
+        bool placed = false;
+        foreach (var col in columns)
+        {
+            if (!col.Last().CollidesWith(ev))
+            {
+                col.Add(ev);
+                placed = true;
+                break;
+            }
+        }
+        if (!placed)
+        {
+            columns.Add(new List&lt;Event&gt; { ev });
+        }
+        if (lastEventEnding == null || ev.End &gt; lastEventEnding.Value)
+        {
+            lastEventEnding = ev.End;
+        }
+    }
+    if (columns.Count &gt; 0)
+    {
+        PackEvents(columns);
+    }
+}
+
+/// Set the left and right positions for each event in the connected group.
+/// Step 4 in the algorithm.
+void PackEvents(List&lt;List&lt;Event&gt;&gt; columns)
+{
+    float numColumns = columns.Count;
+    int iColumn = 0;
+    foreach (var col in columns)
+    {
+        foreach (var ev in col)
+        {
+            int colSpan = ExpandEvent(ev, iColumn, columns);
+            ev.Left = iColumn / numColumns;
+            ev.Right = (iColumn + colSpan) / numColumns;
+        }
+        iColumn++;
+    }
+}
+
+/// Checks how many columns the event can expand into, without colliding with
+/// other events.
+/// Step 5 in the algorithm.
+int ExpandEvent(Event ev, int iColumn, List&lt;List&lt;Event&gt;&gt; columns)
+{
+    int colSpan = 1;
+    foreach (var col in columns.Skip(iColumn + 1))
+    {
+        foreach (var ev1 in col)
+        {
+            if (ev1.CollidesWith(ev))
+            {
+                return colSpan;
+            }
+        }
+        colSpan++;
+    }
+    return colSpan;
+}
+</code></pre>
+<p><strong>Edit:</strong> Now sort the events, instead of assuming they are sorted.</p>
+<p><strong>Edit2:</strong> Now expand the events to the right, if there is enough space.</p>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Gabe Sidler · 2015-01-30 · <a href="https://stackoverflow.com/a/28231581">original</a></p><p>The accepted answer describes an algorithm with 5 steps. The example implementation linked in the comments of the accepted answer implements only steps 1 to 4. Step 5 is about making sure the rightmost event uses all the space available. See event 7 in the image provided by the OP. </p>
+
+<p>I expanded the given implementation by adding step 5 of the described algorithm:</p>
+
+<pre><code>$( document ).ready( function( ) {
+  var column_index = 0;
+  $( '#timesheet-events .daysheet-container' ).each( function() {
+
+    var block_width = $(this).width();
+    var columns = [];
+    var lastEventEnding = null;
+
+    // Create an array of all events
+    var events = $('.bubble_selector', this).map(function(index, o) {
+      o = $(o);
+      var top = o.offset().top;
+      return {
+        'obj': o,
+        'top': top,
+        'bottom': top + o.height()
+      };
+    }).get();
+
+    // Sort it by starting time, and then by ending time.
+    events = events.sort(function(e1,e2) {
+      if (e1.top &lt; e2.top) return -1;
+      if (e1.top &gt; e2.top) return 1;
+      if (e1.bottom &lt; e2.bottom) return -1;
+      if (e1.bottom &gt; e2.bottom) return 1;
+      return 0;
+    });
+
+    // Iterate over the sorted array
+    $(events).each(function(index, e) {
+
+      // Check if a new event group needs to be started
+      if (lastEventEnding !== null &amp;&amp; e.top &gt;= lastEventEnding) {
+        // The latest event is later than any of the event in the 
+        // current group. There is no overlap. Output the current 
+        // event group and start a new event group.
+        PackEvents( columns, block_width );
+        columns = [];  // This starts new event group.
+        lastEventEnding = null;
+      }
+
+      // Try to place the event inside the existing columns
+      var placed = false;
+      for (var i = 0; i &lt; columns.length; i++) {                   
+        var col = columns[ i ];
+        if (!collidesWith( col[col.length-1], e ) ) {
+          col.push(e);
+          placed = true;
+          break;
+        }
+      }
+
+      // It was not possible to place the event. Add a new column 
+      // for the current event group.
+      if (!placed) {
+        columns.push([e]);
+      }
+
+      // Remember the latest event end time of the current group. 
+      // This is later used to determine if a new groups starts.
+      if (lastEventEnding === null || e.bottom &gt; lastEventEnding) {
+        lastEventEnding = e.bottom;
+      }
+    });
+
+    if (columns.length &gt; 0) {
+      PackEvents( columns, block_width );
+    }
+  });
+});
+
+
+// Function does the layout for a group of events.
+function PackEvents( columns, block_width )
+{
+  var n = columns.length;
+  for (var i = 0; i &lt; n; i++) {
+    var col = columns[ i ];
+    for (var j = 0; j &lt; col.length; j++)
+    {
+      var bubble = col[j];
+      var colSpan = ExpandEvent(bubble, i, columns);
+      bubble.obj.css( 'left', (i / n)*100 + '%' );
+      bubble.obj.css( 'width', block_width * colSpan / n - 1 );
+    }
+  }
+}
+
+// Check if two events collide.
+function collidesWith( a, b )
+{
+  return a.bottom &gt; b.top &amp;&amp; a.top &lt; b.bottom;
+}
+
+// Expand events at the far right to use up any remaining space. 
+// Checks how many columns the event can expand into, without 
+// colliding with other events. Step 5 in the algorithm.
+function ExpandEvent(ev, iColumn, columns)
+{
+    var colSpan = 1;
+
+    // To see the output without event expansion, uncomment 
+    // the line below. Watch column 3 in the output.
+    //return colSpan;
+
+    for (var i = iColumn + 1; i &lt; columns.length; i++) 
+    {
+      var col = columns[i];
+      for (var j = 0; j &lt; col.length; j++)
+      {
+        var ev1 = col[j];
+        if (collidesWith(ev, ev1))
+        {
+           return colSpan;
+        }
+      }
+      colSpan++;
+    }
+    return colSpan;
+}
+</code></pre>
+
+<p>A working demo is available at <a href="http://jsbin.com/detefuveta/edit?html,js,output" rel="noreferrer">http://jsbin.com/detefuveta/edit?html,js,output</a>
+See column 3 of the output for examples of expanding the rightmost events. </p>
+
+<p>PS: This should really be a comment to the accepted answer. Unfortunately I don't have the privileges to comment.</p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Nicholas Chiang · 2021-02-17 · <a href="https://stackoverflow.com/a/66252263">original</a></p><p>Here's the same algorithm implemented for React using Typescript. You'll have to tweak it to fit your needs (of course), but it should prove useful for anyone working in React:</p>
+<pre class="lang-js prettyprint-override"><code>// Place concurrent meetings side-by-side (like GCal).
+// @see {@link https://share.clickup.com/t/h/hpxh7u/WQO1OW4DQN0SIZD}
+// @see {@link https://stackoverflow.com/a/11323909/10023158}
+// @see {@link https://jsbin.com/detefuveta/edit}
+
+// Check if two events collide (i.e. overlap).
+function collides(a: Timeslot, b: Timeslot): boolean {
+  return a.to &gt; b.from &amp;&amp; a.from &lt; b.to;
+}
+
+// Expands events at the far right to use up any remaining
+// space. Returns the number of columns the event can
+// expand into, without colliding with other events.
+function expand(
+  e: Meeting,
+  colIdx: number,
+  cols: Meeting[][]
+): number {
+  let colSpan = 1;
+  cols.slice(colIdx + 1).some((col) =&gt; {
+    if (col.some((evt) =&gt; collides(e.time, evt.time)))
+      return true;
+    colSpan += 1;
+    return false;
+  });
+  return colSpan;
+}
+
+// Each group contains columns of events that overlap.
+const groups: Meeting[][][] = [];
+// Each column contains events that do not overlap.
+let columns: Meeting[][] = [];
+let lastEventEnding: Date | undefined;
+// Place each event into a column within an event group.
+meetings
+  .filter((m) =&gt; m.time.from.getDay() === day)
+  .sort(({ time: e1 }, { time: e2 }) =&gt; {
+    if (e1.from &lt; e2.from) return -1;
+    if (e1.from &gt; e2.from) return 1;
+    if (e1.to &lt; e2.to) return -1;
+    if (e1.to &gt; e2.to) return 1;
+    return 0;
+  })
+  .forEach((e) =&gt; {
+    // Check if a new event group needs to be started.
+    if (
+      lastEventEnding &amp;&amp;
+      e.time.from &gt;= lastEventEnding
+    ) {
+      // The event is later than any of the events in the
+      // current group. There is no overlap. Output the
+      // current event group and start a new one.
+      groups.push(columns);
+      columns = [];
+      lastEventEnding = undefined;
+    }
+
+    // Try to place the event inside an existing column.
+    let placed = false;
+    columns.some((col) =&gt; {
+      if (!collides(col[col.length - 1].time, e.time)) {
+        col.push(e);
+        placed = true;
+      }
+      return placed;
+    });
+
+    // It was not possible to place the event (it overlaps
+    // with events in each existing column). Add a new column
+    // to the current event group with the event in it.
+    if (!placed) columns.push([e]);
+
+    // Remember the last event end time of the current group.
+    if (!lastEventEnding || e.time.to &gt; lastEventEnding)
+      lastEventEnding = e.time.to;
+  });
+groups.push(columns);
+
+// Show current time indicator if today is current date.
+const date = getDateWithDay(day, startingDate);
+const today =
+  now.getFullYear() === date.getFullYear() &amp;&amp;
+  now.getMonth() === date.getMonth() &amp;&amp;
+  now.getDate() === date.getDate();
+const { y: top } = getPosition(now);
+
+return (
+  &lt;div
+    key={nanoid()}
+    className={styles.cell}
+    ref={cellRef}
+  &gt;
+    {today &amp;&amp; (
+      &lt;div style={{ top }} className={styles.indicator}&gt;
+        &lt;div className={styles.dot} /&gt;
+        &lt;div className={styles.line} /&gt;
+      &lt;/div&gt;
+    )}
+    {groups.map((cols: Meeting[][]) =&gt;
+      cols.map((col: Meeting[], colIdx) =&gt;
+        col.map((e: Meeting) =&gt; (
+          &lt;MeetingItem
+            now={now}
+            meeting={e}
+            viewing={viewing}
+            setViewing={setViewing}
+            editing={editing}
+            setEditing={setEditing}
+            setEditRndVisible={setEditRndVisible}
+            widthPercent={
+              expand(e, colIdx, cols) / cols.length
+            }
+            leftPercent={colIdx / cols.length}
+            key={e.id}
+          /&gt;
+        ))
+      )
+    )}
+  &lt;/div&gt;
+);
+</code></pre>
+<p>You can see the full source-code <a href="https://github.com/tutorbookapp/tutorbook/blob/d227c5db22c9554d91197bc24d77758ae705c20b/components/calendar/index.tsx#L219" rel="nofollow noreferrer">here</a>. I'll admit that this is a highly opinionated implementation, but it would've helped me.</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Dane Iracleous · 2024-09-14 · <a href="https://stackoverflow.com/a/78986489">original</a></p><p>Here's my implementation that uses the same type of algorithm as the accepted answer. There are ways to optimize the performance, but I left it like this for readability.</p>
+<p>The demo does a few things not pertinent to the algorithm, but makes it convenient to observe the behavior directly in this snippet:</p>
+<ul>
+<li>Uses the full width and height of the container to represent a single day</li>
+<li>Gradually initializes the schedule with 15 random events</li>
+<li>Allows dragging and dropping events with immediate re-rendering during the dragging</li>
+<li>Shows the start and end time in each event to allow observation of the position to time relation</li>
+</ul>
+<p>If you increase the number of initialized events to higher numbers like 300, you'll start to see the slowdown in the rendering process, especially when you drag and drop the events after initialization.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>class Scheduler {
+    /*
+        Usage:
+        const scheduler = new Scheduler(container: DOMElement);
+        scheduler.addEvent(startDate: Date, endDate: Date);
+    */
+    constructor(container) {
+        this.container = container;
+        this.schedule = [];
+        this.containerHeight = this.container.clientHeight;
+        this.containerWidth = this.container.clientWidth;
+        this.pixelsPerMinute = parseInt(this.containerHeight) / (24 * 60);
+        this.minutesPerPixel = 1 / this.pixelsPerMinute;
+    }
+
+    addEvent(start, end) {
+        this.schedule.push({
+            id: `${this.schedule.length}`,
+            start: start,
+            end: end,
+        });
+        this.render();
+    }
+
+    render() {
+        const columns = [];
+        // Organize the events into columns so that none overlap
+        for (let i = 0; i &lt; this.schedule.length; i++) {
+            let c = 0;
+            let j;
+            let found;
+            while(c &lt; columns.length) {
+                j = 0;
+                found = true;
+                while (j &lt; columns[c].length) {
+                    if (this.schedule[i].start &lt; columns[c][j].end &amp;&amp; this.schedule[i].end &gt; columns[c][j].start) {
+                        // This column is not available for this event.
+                        // it is occupied by another event during the same time.
+                        found = false;
+                        break;
+                    }
+                    j++;
+                }
+                if (found) {
+                    // Stop iterating through the columns.
+                    // The current column is available.
+                    break;
+                }
+                c++;
+            }
+            if (found) {
+                columns[c].push(this.schedule[i]);
+            } else {
+                // When there is no available column, make a new column
+                // and initialize it with the event.
+                columns.push([this.schedule[i]]);
+            }
+        }
+        // Mark each event with how many columns it can span across
+        // to be used later during width calculation for each event.
+        for (let i = 0; i &lt; columns.length; i++) {
+            for (let j = 0; j &lt; columns[i].length; j++) {
+                let x = i + 1;
+                let stop = false;
+                while (x &lt; columns.length) {
+                    for (let z = 0; z &lt; columns[x].length; z++) {
+                        if (columns[i][j].start &lt; columns[x][z].end &amp;&amp; columns[i][j].end &gt; columns[x][z].start) {
+                            // There is an event in this column that blocks
+                            // the current event from spanning further.
+                            // Use this column as the marker to which the current event can span.
+                            stop = true;
+                            break;
+                        }
+                    }
+                    if (stop) {
+                        break;
+                    }
+                    x++;
+                }
+                // This event will span this many columns across
+                // relative to the column it's in
+                columns[i][j].spans = x - i;
+            }
+        }
+        // Inject the events into the DOM
+        this.container.innerHTML = "";
+        for (let i = 0; i &lt; columns.length; i++) {
+            for (let j = 0; j &lt; columns[i].length; j++) {
+                const event = columns[i][j];
+                const top = getMinutesFromStartOfDay(event.start) * this.pixelsPerMinute;
+                const height = getMinutesFromStartOfDay(event.end) * this.pixelsPerMinute - top;
+                const width = this.containerWidth / columns.length;
+                const left = width * i;
+                const element = document.createElement('div');
+                if (event.selected) {
+                    element.className = 'selected';
+                }
+                element.innerHTML = `&lt;div&gt;&lt;span&gt;${formatAsTime(event.start)} - ${formatAsTime(event.end)}&lt;/span&gt;&lt;/div&gt;`;
+                element.style.top = `${top}px`;
+                element.style.left = `${left}px`;
+                element.style.height = `${height}px`;
+                element.style.width = `${width * event.spans}px`;
+                element.setAttribute('data-id', event.id);
+                this.container.appendChild(element);
+                this.dragElement(element);
+            }
+        }
+    }
+
+    // https://www.w3schools.com/HOWTO/howto_js_draggable.asp
+    dragElement(elmnt) {
+        var pos1 = 0, pos2 = 0, pos3 = 0, pos4 = 0;
+        elmnt.onmousedown = dragMouseDown;
+        const parent = this;
+        const found = this.schedule.find((element) =&gt; element.id == elmnt.getAttribute('data-id'));
+
+        function dragMouseDown(e) {
+            e = e || window.event;
+            e.preventDefault();
+            pos3 = e.clientX;
+            pos4 = e.clientY;
+            document.onmouseup = closeDragElement;
+            document.onmousemove = elementDrag;
+            found.selected = true;
+            parent.render();
+        }
+
+        function elementDrag(e) {
+            e = e || window.event;
+            e.preventDefault();
+            pos1 = pos3 - e.clientX;
+            pos2 = pos4 - e.clientY;
+            pos3 = e.clientX;
+            pos4 = e.clientY;
+            found.selected = true;
+            const minutes = parent.minutesPerPixel * (elmnt.offsetTop - pos2);
+            const duration = getMinutesBetweenDates(found.start, found.end);
+            const start = addMinutesToDate(found.start, minutes);
+            const end = addMinutesToDate(found.end, minutes);
+            const startOfDay = getStartOfDay(found.start);
+            const endOfDay = getEndOfDay(found.start);
+            if (start &lt; startOfDay) {
+                found.start = startOfDay;
+                found.end = addMinutesToDate(startOfDay, duration);
+            } else if (end &gt; endOfDay) {
+                found.end = endOfDay;
+                found.start = addMinutesToDate(endOfDay, -duration);
+            } else {
+                found.start = start;
+                found.end = end;
+            }
+            parent.render();
+        }
+
+        function closeDragElement(e) {
+            document.onmouseup = null;
+            document.onmousemove = null;
+            found.selected = false;
+            parent.render();
+        }
+    }
+}
+
+const scheduler = new Scheduler(document.querySelector('.scheduler'));
+
+function addRandomEvent() {
+    const day = new Date(2023, 10, 30, 0, 0);
+    const minutesStart = getRandomInt(0, 23 * 60);
+    const minutesEnd = minutesStart + getRandomInt(60, 24 * 60 - minutesStart);
+    const start = addMinutesToDate(day, minutesStart);
+    const end = addMinutesToDate(day, minutesEnd);
+    scheduler.addEvent(start, end);
+}
+let eventCount = 0;
+let randomEventsToAddCount = 15;
+setInterval(() =&gt; {
+    // Populate the scheduler with random events
+    if (eventCount &lt; randomEventsToAddCount) {
+        addRandomEvent();
+        eventCount++;
+    }
+}, 100);
+
+function getRandomInt(min, max) {
+    return Math.floor(Math.random() * (max - min + 1) + min);
+}
+function getStartOfDay(date) {
+    const startOfDay = new Date(date);
+    startOfDay.setHours(0,0,0,0);
+    return startOfDay;
+}
+function getEndOfDay(date) {
+    const startOfDay = new Date(date);
+    startOfDay.setHours(23,59,59,0);
+    return startOfDay;
+}
+function getMinutesFromStartOfDay(date) {
+    const startOfDay = new Date(date);
+    startOfDay.setHours(0,0,0,0);
+    const diff = date.getTime() - startOfDay.getTime();
+    return (diff / 60000);
+}
+function addMinutesToDate(date, minutes) {
+    return new Date(date.getTime() + minutes*60000);
+}
+function getMinutesBetweenDates(startDate, endDate) {
+    const diff = endDate.getTime() - startDate.getTime();
+    return (diff / 60000);
+}
+// https://www.geeksforgeeks.org/how-do-you-display-javascript-datetime-in-12-hour-am-pm-format/#
+function formatAsTime(date) {
+    let hours = date.getHours();
+    let minutes = date.getMinutes();
+    let newformat = hours &gt;= 12 ? 'PM' : 'AM';
+    hours = hours % 12;
+    hours = hours ? hours : 12;
+    minutes = minutes &lt; 10 ? '0' + minutes : minutes;
+    return hours + ':' + minutes + ' ' + newformat;
+}</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>html, body {
+    margin: 0;
+}
+.scheduler {
+    height: 100vh;
+    width: 100vw;
+    background-color: #999;
+    position: relative;
+    font-family: Arial;
+}
+.scheduler &gt; div {
+    position: absolute;
+    cursor: move;
+}
+.scheduler &gt; div &gt; div {
+    background-color: #fff;
+    width: calc(100% - 2px);
+    height: calc(100% - 2px);
+    margin: 1px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 3px;
+    overflow: hidden;
+}
+.scheduler &gt; div.selected &gt; div {
+    background-color: yellow;
+}
+.scheduler &gt; div &gt; div &gt; span {
+    text-align: center;
+    font-size: 9px;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;div class="scheduler"&gt;&lt;/div&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

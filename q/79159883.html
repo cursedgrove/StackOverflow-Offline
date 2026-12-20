@@ -1,0 +1,186 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Warning: &quot;Blocked aria-hidden on an element because its descendant retained focus&quot; in Angular modal</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/popups-and-modals.html">Popups and modals</a> · <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Warning: &quot;Blocked aria-hidden on an element because its descendant retained focus&quot; in Angular modal</h1>
+<p class="meta"><b>48 votes</b> · asked 2024-11-05 by user28119788 · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">angular</span><span class="tag">accessibility</span><span class="tag">ng-bootstrap</span> · <a href="https://stackoverflow.com/questions/79159883/warning-blocked-aria-hidden-on-an-element-because-its-descendant-retained-focu">original on Stack Overflow</a></p>
+<p>I'm encountering a warning in my Angular application that states:</p>
+<blockquote>
+<p>Blocked aria-hidden on an element because its descendant retained focus. The focus must not be hidden from assistive technology users. Avoid using aria-hidden on a focused element or its ancestor. Consider using the inert attribute instead.</p>
+</blockquote>
+<p>I'm using a modal dialog created with the Angular Bootstrap (ng-bootstrap) library. Here's a simplified version of the relevant code:</p>
+<pre><code>&lt;div class=&quot;modal-header&quot;&gt;
+  &lt;h4 class=&quot;modal-title&quot;&gt;Serial Number&lt;/h4&gt;
+  &lt;button type=&quot;button&quot; class=&quot;btn-close&quot; aria-label=&quot;Close&quot; aria-label=&quot;Close&quot; (click)=&quot;popupClose(false)&quot;&gt;
+    &lt;span aria-hidden=&quot;true&quot;&gt;&amp;times;&lt;/span&gt;
+  &lt;/button&gt;
+&lt;/div&gt;
+</code></pre>
+<p>Issue:
+The warning indicates that an element with aria-hidden is blocking focus from its descendant elements. I want to ensure that my modal is accessible and does not cause issues for assistive technology users.</p>
+<p>I considered using the inert attribute as suggested, but I’m unsure how to implement it in this context.
+I've looked through the <code>ng-bootstrap</code> documentation and found no specific guidance on this warning.</p>
+
+<div class="ans"><p class="meta"><b>31 votes</b> · by Abhinav Kumar · 2024-11-21 · <a href="https://stackoverflow.com/a/79210442">original</a></p><p>Let's suppose this is how you're using the NgbModal to open the modal inside your angular component:</p>
+<pre><code>import { NgbModal } from '@ng-bootstrap/ng-bootstrap';
+import { Component } from '@angular/core';
+import { ModalComponent } from './modal.component';
+import { MODAL_CONFIG } from './modal-config';
+
+@Component({
+  selector: 'app-parent',
+  template: '&lt;button type=&quot;button&quot; (click)=&quot;openModal()&quot;&gt;Open Modal&lt;/button&gt;',
+})
+export class ParentComponent {
+  constructor(private modalService: NgbModal) {}
+
+  openModal() {
+    // Open the modal
+    this.modalService.open(ModalComponent, MODAL_CONFIG.MEDIUM);
+  }
+}
+</code></pre>
+<p>Now you will see expected warning which occurs because of how ng-bootstrap manages modals. When a modal is opened, ng-bootstrap adds <em><strong>aria-hidden=&quot;true&quot;</strong></em> to the <em><strong>'app-root'</strong></em> element to make it inaccessible to assistive technologies while the modal is active.</p>
+<p>However, at this moment:</p>
+<ul>
+<li>The element that triggered the modal (e.g., the &quot;Open Modal&quot; button)
+retains focus.</li>
+<li>Since the button is inside app-root, and app-root now has
+aria-hidden=&quot;true&quot;, this creates an accessibility conflict. Assistive
+technologies flag this as an issue because the focused element is
+effectively hidden.</li>
+</ul>
+<p>To resolve this, remove the focus from the button (or any triggering element) before opening the modal. This prevents the focused element from being inside the aria-hidden=&quot;true&quot; ancestor.</p>
+<pre><code>import { NgbModal } from '@ng-bootstrap/ng-bootstrap';
+import { Component } from '@angular/core';
+import { ModalComponent } from './modal.component';
+import { MODAL_CONFIG } from './modal-config';
+
+@Component({
+  selector: 'app-parent',
+  template: '&lt;button type=&quot;button&quot; (click)=&quot;openModal()&quot;&gt;Open Modal&lt;/button&gt;',
+})
+export class ParentComponent {
+  constructor(private modalService: NgbModal) {}
+
+  openModal() {
+    // Get the currently focused element
+    const buttonElement = document.activeElement as HTMLElement;
+    // Remove focus from the button
+    buttonElement.blur();
+    // Open the modal
+    this.modalService.open(ModalComponent, MODAL_CONFIG.MEDIUM);
+  }
+}
+</code></pre>
+<blockquote>
+<p>EDIT 1</p>
+</blockquote>
+<p>It would be hard to incorporate this solution to a large project. Therefore it would be better to use a custom service which will remove focus from the active element every time NgbModal.open is called.</p>
+<p>Here's how you can do this:</p>
+<p>Create a service in your project like this:</p>
+<pre><code>export class CustomModalService extends NgbModal {
+  override open(content: unknown, options?: NgbModalOptions): NgbModalRef {
+    const activeElement = document.activeElement as HTMLElement;
+    if (activeElement) {
+      activeElement.blur();
+    }
+
+    return super.open(content, options);
+  }
+}
+</code></pre>
+<p>Now just add this class in your providers array in the app.module.ts:</p>
+<pre><code>providers: [
+    { provide: NgbModal, useClass: CustomModalService }
+  ]
+</code></pre>
+<p>Now whenever you open up a modal it will call our custom modal service first which will take care of the aria-hidden error.</p>
+</div>
+<div class="ans"><p class="meta"><b>29 votes</b> · by Project Mayhem · 2024-12-03 · <a href="https://stackoverflow.com/a/79246888">original</a></p><p>To fix &quot;Blocked aria-hidden on an element because its descendant retained focus...&quot; error on chrome.
+I use this code:</p>
+<pre><code>document.addEventListener(&quot;DOMContentLoaded&quot;, function () {
+    document.addEventListener('hide.bs.modal', function (event) {
+        if (document.activeElement) {
+            document.activeElement.blur();
+        }
+    });
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>15 votes</b> · by Brolks · 2024-11-28 · <a href="https://stackoverflow.com/a/79234586">original</a></p><p>If you are working with Bootstrap modal dialogs and encountering issues with focus management due to modern browser updates, the following code can help. It ensures that focus is removed from the active element whenever a modal is closed. This is particularly useful for any use case involving modals, whether they are nested, dynamically generated, or standard modal windows:</p>
+<pre><code>document.addEventListener('hidden.bs.modal', function (event) {
+    // Remove the focus from the active element
+    if (document.activeElement) {
+    document.activeElement.blur();
+    }
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by asgarov1 · 2024-12-22 · <a href="https://stackoverflow.com/a/79300809">original</a></p><p>As @Abhinav Kumar nicely explained, the issue is the original button retaining focus, once modal opens.</p>
+<p>I ended up going with custom directive which I will provide here:</p>
+<pre class="lang-js prettyprint-override"><code>@Directive({
+  standalone: true,
+  selector: '[appBlurOnClick]'
+})
+export class BlurOnClickDirective {
+  constructor(private el: ElementRef) {}
+
+  @HostListener('click')
+  onClick(): void {
+    this.el.nativeElement.blur();
+  }
+}
+</code></pre>
+<p>and then just use the directive on button opening modal:</p>
+<pre class="lang-html prettyprint-override"><code>&lt;button mat-button appBlurOnClick (click)=&quot;openSignupDialog()&quot;&gt;Sign Up&lt;/button&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Hernan Castilla · 2024-12-02 · <a href="https://stackoverflow.com/a/79244497">original</a></p><p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>//fix using a custom class
+
+//example
+
+export class DialogService {
+  constructor(private dialog: MatDialog) {}
+
+  public open(component: ComponentType&lt;unknown&gt;, config?: MatDialogConfig) {
+    this.removeActiveFocus();
+    return this.dialog.open(component, config);
+  }
+
+  /**
+   * Remove active focus from the document
+   */
+  private removeActiveFocus() {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  }
+  
+}
+
+//app.module.ts
+
+providers: [
+    {
+      provide: DialogService,
+      useFactory: (dialog: MatDialog) =&gt; new DialogService(dialog),
+      deps: [MatDialog],
+    },
+]</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Mateo Tibaquira · 2025-01-04 · <a href="https://stackoverflow.com/a/79330171">original</a></p><p>This was happening to me with Angular + Ionic, fortunately I have some custom services to handle the Ionic Controllers and before creating the action-sheet/alert/modal, I ran this line:</p>
+<pre class="lang-js prettyprint-override"><code>import { DOCUMENT } from '@angular/common';
+
+readonly #document = inject(DOCUMENT);
+
+...
+
+  (this.#document.activeElement as HTMLElement)?.blur();
+  .create(...
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 10 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,237 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to get evaluated attributes inside a custom directive</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to get evaluated attributes inside a custom directive</h1>
+<p class="meta"><b>365 votes</b> · asked 2012-09-11 by Shlomi Schwartz · <span class="tag">javascript</span><span class="tag">binding</span><span class="tag">angularjs</span><span class="tag">directive</span> · <a href="https://stackoverflow.com/questions/12371159/how-to-get-evaluated-attributes-inside-a-custom-directive">original on Stack Overflow</a></p>
+<p>I'm trying to get an <strong>evaluated</strong> attribute from my custom directive, but I can't find the right way of doing it.</p>
+
+<p>I've created <a href="http://jsfiddle.net/neuTA/1/">this jsFiddle</a> to elaborate.</p>
+
+<pre><code>&lt;div ng-controller="MyCtrl"&gt;
+    &lt;input my-directive value="123"&gt;
+    &lt;input my-directive value="{{1+1}}"&gt;
+&lt;/div&gt;
+
+myApp.directive('myDirective', function () {
+    return function (scope, element, attr) {
+        element.val("value = "+attr.value);
+    }
+});
+</code></pre>
+
+<p>What am I missing?</p>
+
+<div class="ans acc"><p class="meta"><b>577 votes</b> · ✔ accepted answer · by Umur Kontacı · 2012-09-11 · <a href="https://stackoverflow.com/a/12372494">original</a></p><p><em>Notice: I do update this answer as I find better solutions. I also keep the old answers for future reference as long as they remain related. Latest and best answer comes first.</em></p>
+<h2>Better answer:</h2>
+<p>Directives in angularjs are very powerful, but it takes time to comprehend which processes lie behind them.</p>
+<p>While creating directives, angularjs allows you to create an <em>isolated scope</em> with some bindings to the parent scope. These bindings are specified by the <strong>attribute</strong> you attach the element in DOM and how you define <strong>scope</strong> property in the <em>directive definition object</em>.</p>
+<p>There are 3 types of binding options which you can define in scope and you write those as prefixes related attribute.</p>
+<pre><code>angular.module(&quot;myApp&quot;, []).directive(&quot;myDirective&quot;, function () {
+    return {
+        restrict: &quot;A&quot;,
+        scope: {
+            text: &quot;@myText&quot;,
+            twoWayBind: &quot;=myTwoWayBind&quot;,
+            oneWayBind: &quot;&amp;myOneWayBind&quot;
+        }
+    };
+}).controller(&quot;myController&quot;, function ($scope) {
+    $scope.foo = {name: &quot;Umur&quot;};
+    $scope.bar = &quot;qwe&quot;;
+});
+</code></pre>
+<p><em>HTML</em></p>
+<pre><code>&lt;div ng-controller=&quot;myController&quot;&gt;
+    &lt;div my-directive my-text=&quot;hello {{ bar }}&quot; my-two-way-bind=&quot;foo&quot; my-one-way-bind=&quot;bar&quot;&gt;
+    &lt;/div&gt;
+&lt;/div&gt;
+</code></pre>
+<p>In that case, in the scope of directive (whether it's in linking function or controller), we can access these properties like this:</p>
+<pre><code>/* Directive scope */
+
+in: $scope.text
+out: &quot;hello qwe&quot;
+// this would automatically update the changes of value in digest
+// this is always string as dom attributes values are always strings
+
+in: $scope.twoWayBind
+out: {name:&quot;Umur&quot;}
+// this would automatically update the changes of value in digest
+// changes in this will be reflected in parent scope
+
+// in directive's scope
+in: $scope.twoWayBind.name = &quot;John&quot;
+
+//in parent scope
+in: $scope.foo.name
+out: &quot;John&quot;
+
+
+in: $scope.oneWayBind() // notice the function call, this binding is read only
+out: &quot;qwe&quot;
+// any changes here will not reflect in parent, as this only a getter .
+</code></pre>
+<h2>&quot;Still OK&quot; Answer:</h2>
+<p>Since this answer got accepted, but has some issues, I'm going to update it to a better one. Apparently, <code>$parse</code> is a service which does not lie in properties of the current scope, which means it only takes angular expressions and cannot reach scope.
+<code>{{</code>,<code>}}</code> expressions are compiled while angularjs initiating which means when we try to access them in our directives <code>postlink</code> method, they are already compiled. (<code>{{1+1}}</code> is <code>2</code> in directive already).</p>
+<p>This is how you would want to use:</p>
+<pre><code>var myApp = angular.module('myApp',[]);
+
+myApp.directive('myDirective', function ($parse) {
+    return function (scope, element, attr) {
+        element.val(&quot;value=&quot; + $parse(attr.myDirective)(scope));
+    };
+});
+
+function MyCtrl($scope) {
+    $scope.aaa = 3432;
+}​
+</code></pre>
+<p>.</p>
+<pre><code>&lt;div ng-controller=&quot;MyCtrl&quot;&gt;
+    &lt;input my-directive=&quot;123&quot;&gt;
+    &lt;input my-directive=&quot;1+1&quot;&gt;
+    &lt;input my-directive=&quot;'1+1'&quot;&gt;
+    &lt;input my-directive=&quot;aaa&quot;&gt;
+&lt;/div&gt;​​​​​​​​
+</code></pre>
+<p>One thing you should notice here is that, if you want set the value string, you should wrap it in quotes. (See 3rd input)</p>
+<p>Here is the fiddle to play with: <a href="http://jsfiddle.net/neuTA/6/" rel="noreferrer">http://jsfiddle.net/neuTA/6/</a></p>
+<h2>Old Answer:</h2>
+<p><em>I'm not removing this for folks who can be misled like me, note that using <code>$eval</code> is perfectly fine the correct way to do it, but <code>$parse</code> has a different behavior, you probably won't need this to use in most of the cases.</em></p>
+<p>The way to do it is, once again, using <code>scope.$eval</code>. Not only it compiles the angular expression, it has also access to the current scope's properties.</p>
+<pre><code>var myApp = angular.module('myApp',[]);
+
+myApp.directive('myDirective', function () {
+    return function (scope, element, attr) {
+        element.val(&quot;value = &quot;+ scope.$eval(attr.value));
+    }
+});
+
+function MyCtrl($scope) {
+   
+}​
+</code></pre>
+<p>What you are missing was <code>$eval</code>.</p>
+<blockquote>
+<p><a href="http://docs.angularjs.org/api/ng.$rootScope.Scope#$eval" rel="noreferrer">http://docs.angularjs.org/api/ng.$rootScope.Scope#$eval</a></p>
+<p>Executes the expression on the current scope returning the result. Any exceptions in the expression are propagated (uncaught). This is useful when evaluating angular expressions.</p>
+</blockquote>
+</div>
+<div class="ans"><p class="meta"><b>83 votes</b> · by Mark Rajcok · 2012-09-12 · <a href="https://stackoverflow.com/a/12395273">original</a></p><p>For an attribute value that needs to be interpolated in a directive that is not using an isolated scope, e.g., </p>
+
+<pre><code>&lt;input my-directive value="{{1+1}}"&gt;
+</code></pre>
+
+<p>use Attributes' method <code>$observe</code>:</p>
+
+<pre><code>myApp.directive('myDirective', function () {
+  return function (scope, element, attr) {
+    attr.$observe('value', function(actual_value) {
+      element.val("value = "+ actual_value);
+    })
+ }
+});
+</code></pre>
+
+<p>From the <a href="http://docs.angularjs.org/guide/directive" rel="noreferrer">directive</a> page, </p>
+
+<blockquote>
+  <p>observing interpolated attributes: Use <code>$observe</code> to observe the value changes of attributes that contain interpolation (e.g. <code>src="{{bar}}"</code>). Not only is this very efficient but it's also the only way to easily get the actual value because during the linking phase the interpolation hasn't been evaluated yet and so the value is at this time set to <code>undefined</code>.</p>
+</blockquote>
+
+<p>If the attribute value is just a constant, e.g.,</p>
+
+<pre><code>&lt;input my-directive value="123"&gt;
+</code></pre>
+
+<p>you can use <a href="http://docs.angularjs.org/api/ng.$rootScope.Scope#$eval" rel="noreferrer">$eval</a> if the value is a number or boolean, and you want the correct type:</p>
+
+<pre><code>return function (scope, element, attr) {
+   var number = scope.$eval(attr.value);
+   console.log(number, number + 1);
+});
+</code></pre>
+
+<p>If the attribute value is a string constant, or you want the value to be string type in your directive, you can access it directly:</p>
+
+<pre><code>return function (scope, element, attr) {
+   var str = attr.value;
+   console.log(str, str + " more");
+});
+</code></pre>
+
+<p>In your case, however, since you want to support interpolated values and constants, use <code>$observe</code>.</p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by XML · 2014-04-05 · <a href="https://stackoverflow.com/a/22883211">original</a></p><p>The other answers here are very much correct, and valuable. But sometimes you just want simple: to get a plain old parsed value at directive instantiation, without needing updates, and without messing with isolate scope. For instance, it can be handy to provide a declarative payload into your directive as an array or hash-object in the form:</p>
+
+<pre><code>my-directive-name="['string1', 'string2']"
+</code></pre>
+
+<p>In that case, you can cut to the chase and just use a nice basic <code>angular.$eval(attr.attrName)</code>. </p>
+
+<pre><code>element.val("value = "+angular.$eval(attr.value));
+</code></pre>
+
+<p>Working <a href="http://jsfiddle.net/neuTA/450/" rel="nofollow">Fiddle</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Satish Singh · 2014-05-27 · <a href="https://stackoverflow.com/a/23890462">original</a></p><p>For the same solution I was looking for <code>Angularjs directive with ng-Model</code>.
+<br/> Here is the code that resolve the problem.
+<br/> </p>
+
+<pre><code>    myApp.directive('zipcodeformatter', function () {
+    return {
+        restrict: 'A', // only activate on element attribute
+        require: '?ngModel', // get a hold of NgModelController
+        link: function (scope, element, attrs, ngModel) {
+
+            scope.$watch(attrs.ngModel, function (v) {
+                if (v) {
+                    console.log('value changed, new value is: ' + v + ' ' + v.length);
+                    if (v.length &gt; 5) {
+                        var newzip = v.replace("-", '');
+                        var str = newzip.substring(0, 5) + '-' + newzip.substring(5, newzip.length);
+                        element.val(str);
+
+                    } else {
+                        element.val(v);
+                    }
+
+                }
+
+            });
+
+        }
+    };
+});
+</code></pre>
+
+<p><br/>
+<strong>HTML DOM</strong><br/></p>
+
+<pre><code>&lt;input maxlength="10" zipcodeformatter onkeypress="return isNumberKey(event)" placeholder="Zipcode" type="text" ng-readonly="!checked" name="zipcode" id="postal_code" class="form-control input-sm" ng-model="patient.shippingZipcode" required ng-required="true"&gt;
+</code></pre>
+
+<p><br/>
+<strong>My Result is:</strong></p>
+
+<pre><code>92108-2223
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by user1693371 · 2015-09-02 · <a href="https://stackoverflow.com/a/32347540">original</a></p><pre><code>var myApp = angular.module('myApp',[]);
+
+myApp .directive('myDirective', function ($timeout) {
+    return function (scope, element, attr) {
+        $timeout(function(){
+            element.val("value = "+attr.value);
+        });
+
+    }
+});
+
+function MyCtrl($scope) {
+
+}
+</code></pre>
+
+<p>Use $timeout because directive call after dom load so your changes doesn`'t apply</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

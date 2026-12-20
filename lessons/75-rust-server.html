@@ -1,0 +1,232 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Your own server and database in Rust</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="lessons" data-tree="lessons" data-path="75-rust-server"><main><h1>Your own server and database in Rust</h1>
+<p>Build a server that sends your page to visitors and saves their messages in a real database.</p>
+<h2 id="what_youll_build">What you'll build</h2>
+<p>A guest book. Messages are saved in a file on the server, so <strong>every</strong> visitor sees them, not only you.</p>
+<p>New to Rust? Your <strong>Learn-Rust</strong> folder has the basics. You can also follow along first and learn the details later.</p>
+<h2 id="how_it_fits_together">How it fits together</h2>
+<ol>
+<li><strong>The page</strong> asks for <code>/api/messages</code>.</li>
+<li><strong>The server</strong> is a program that waits for requests and answers them. We use a library called <strong>axum</strong>.</li>
+<li><strong>The database</strong> keeps the data. <strong>SQLite</strong> is a whole database in one file, so there's nothing extra to set up.</li>
+</ol>
+<p>Compared with Google Sheets, this is much faster, handles more people and is completely yours. But you have to keep it running.</p>
+<h2 id="step_1_make_the_project">Step 1: Make the project</h2>
+<p>You need internet for this step. It downloads the libraries:</p>
+<pre><code class="language-sh">cargo new my-server
+cd my-server
+cargo add axum
+cargo add tokio --features full
+cargo add serde --features derive
+cargo add rusqlite --features bundled
+cargo add tower-http --features fs
+mkdir static
+</code></pre>
+<ul>
+<li><strong>tokio</strong> lets the server handle many visitors at once.</li>
+<li><strong>serde</strong> turns Rust data into JSON and back.</li>
+<li><strong>rusqlite</strong> talks to SQLite, and <strong>tower-http</strong> sends your HTML files.</li>
+</ul>
+<h2 id="step_2_the_server">Step 2: The server</h2>
+<p>Put this in <code>src/main.rs</code>:</p>
+<pre><code class="language-rust">use axum::{extract::State, http::StatusCode, routing::get, Json, Router};
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex};
+use tower_http::services::ServeDir;
+
+type Db = Arc&lt;Mutex&lt;Connection&gt;&gt;; // one database, shared by all requests
+type Problem = (StatusCode, String); // what we send when something goes wrong
+
+#[derive(Deserialize)]
+struct NewMessage {
+    name: String,
+    text: String,
+}
+
+#[derive(Serialize)]
+struct Message {
+    id: i64,
+    name: String,
+    text: String,
+}
+
+#[tokio::main]
+async fn main() {
+    let db = Connection::open(&quot;site.db&quot;).expect(&quot;couldn't open the database&quot;);
+    db.execute_batch(
+        &quot;CREATE TABLE IF NOT EXISTS messages (
+            id   INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            text TEXT NOT NULL
+        )&quot;,
+    )
+    .expect(&quot;couldn't make the table&quot;);
+
+    let app = Router::new()
+        .route(&quot;/api/messages&quot;, get(list).post(add))
+        .fallback_service(ServeDir::new(&quot;static&quot;)) // everything else is a file
+        .with_state(Arc::new(Mutex::new(db)));
+
+    let listener = tokio::net::TcpListener::bind(&quot;127.0.0.1:3000&quot;)
+        .await
+        .expect(&quot;port 3000 is already in use&quot;);
+    println!(&quot;Open http://localhost:3000&quot;);
+    axum::serve(listener, app).await.unwrap();
+}
+
+// GET /api/messages
+async fn list(State(db): State&lt;Db&gt;) -&gt; Result&lt;Json&lt;Vec&lt;Message&gt;&gt;, Problem&gt; {
+    let db = db.lock().unwrap();
+    let mut query = db
+        .prepare(&quot;SELECT id, name, text FROM messages ORDER BY id DESC LIMIT 50&quot;)
+        .map_err(broken)?;
+    let messages = query
+        .query_map([], |row| {
+            Ok(Message { id: row.get(0)?, name: row.get(1)?, text: row.get(2)? })
+        })
+        .map_err(broken)?
+        .collect::&lt;Result&lt;Vec&lt;_&gt;, _&gt;&gt;()
+        .map_err(broken)?;
+    Ok(Json(messages))
+}
+
+// POST /api/messages
+async fn add(State(db): State&lt;Db&gt;, Json(new): Json&lt;NewMessage&gt;) -&gt; Result&lt;StatusCode, Problem&gt; {
+    let (name, text) = (new.name.trim(), new.text.trim());
+    if name.is_empty() || name.chars().count() &gt; 50 {
+        return Err((StatusCode::BAD_REQUEST, &quot;Names need 1 to 50 characters.&quot;.into()));
+    }
+    if text.is_empty() || text.chars().count() &gt; 500 {
+        return Err((StatusCode::BAD_REQUEST, &quot;Messages need 1 to 500 characters.&quot;.into()));
+    }
+    db.lock()
+        .unwrap()
+        .execute(&quot;INSERT INTO messages (name, text) VALUES (?1, ?2)&quot;, (name, text))
+        .map_err(broken)?;
+    Ok(StatusCode::CREATED)
+}
+
+// Print the details for us, but don't show them to visitors
+fn broken(error: rusqlite::Error) -&gt; Problem {
+    eprintln!(&quot;Database problem: {error}&quot;);
+    (StatusCode::INTERNAL_SERVER_ERROR, &quot;Something went wrong.&quot;.into())
+}
+</code></pre>
+<h2 id="step_3_understand_the_important_parts">Step 3: Understand the important parts</h2>
+<ul>
+<li><strong><code>.route(&quot;/api/messages&quot;, get(list).post(add))</code></strong> connects an address to functions. GET reads, and POST adds.</li>
+<li><strong><code>Json(new): Json&lt;NewMessage&gt;</code></strong> checks that the request has the right shape. If it doesn't, axum answers with an error by itself.</li>
+<li><strong><code>?1</code> and <code>?2</code></strong> are filled in safely by the database. <strong>Never</strong> build SQL by joining text. A visitor could type SQL that deletes your data. That attack is called <strong>SQL injection</strong>.</li>
+<li><strong>The checks are on the server.</strong> Visitors can skip anything your page checks.</li>
+</ul>
+<h2 id="step_4_the_page">Step 4: The page</h2>
+<p>Click <strong>Download as index.html</strong> below and move the file into the <code>static</code> folder. Then start the server:</p>
+<pre><code class="language-sh">cargo run
+</code></pre>
+<p>The first start takes a few minutes. Open <code>http://localhost:3000</code>, write a message, and stop the server with <strong>Ctrl+C</strong>. Start it again, and the message is still there.</p>
+<h2 id="try_it">Try it</h2>
+<p>In this preview there's no server, so messages are only pretend. When your server sends the page, the same code uses the real one.</p>
+<div class="play"><textarea spellcheck="false" aria-label="Code editor">
+&lt;!DOCTYPE html&gt;
+&lt;html lang=&quot;en&quot;&gt;
+&lt;head&gt;
+&lt;meta charset=&quot;utf-8&quot;&gt;
+&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1&quot;&gt;
+&lt;title&gt;Guest book&lt;/title&gt;
+&lt;style&gt;
+  body { margin: auto; max-width: 560px; padding: 20px; font-family: system-ui, sans-serif; color: #222; }
+  form { display: grid; gap: 10px; }
+  input, textarea, button { font: inherit; padding: 9px; }
+  article { margin: 12px 0; padding: 12px 16px; border-radius: 10px; background: #eef2f7; overflow-wrap: anywhere; }
+  article p { margin: 4px 0 0; white-space: pre-wrap; }
+&lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;h1&gt;Guest book&lt;/h1&gt;
+  &lt;form id=&quot;form&quot;&gt;
+    &lt;input name=&quot;name&quot; aria-label=&quot;Your name&quot; placeholder=&quot;Your name&quot; maxlength=&quot;50&quot; required&gt;
+    &lt;textarea name=&quot;text&quot; aria-label=&quot;Message&quot; placeholder=&quot;Message&quot; rows=&quot;3&quot; maxlength=&quot;500&quot; required&gt;&lt;/textarea&gt;
+    &lt;button&gt;Send&lt;/button&gt;
+  &lt;/form&gt;
+  &lt;p id=&quot;status&quot; role=&quot;status&quot;&gt;&lt;/p&gt;
+  &lt;div id=&quot;messages&quot;&gt;&lt;/div&gt;
+
+  &lt;script&gt;
+    const $ = (selector) =&gt; document.querySelector(selector);
+    const hasServer = location.protocol.startsWith(&quot;http&quot;);
+    const pretend = [{ name: &quot;Ana&quot;, text: &quot;First!&quot; }];
+
+    async function getMessages() {
+      if (!hasServer) return pretend;
+      const response = await fetch(&quot;/api/messages&quot;);
+      if (!response.ok) throw new Error(await response.text());
+      return response.json();
+    }
+
+    async function addMessage(message) {
+      if (!hasServer) return pretend.unshift(message);
+      const response = await fetch(&quot;/api/messages&quot;, {
+        method: &quot;POST&quot;,
+        headers: { &quot;Content-Type&quot;: &quot;application/json&quot; },
+        body: JSON.stringify(message),
+      });
+      if (!response.ok) throw new Error(await response.text());
+    }
+
+    async function draw() {
+      const messages = await getMessages();
+      $(&quot;#messages&quot;).replaceChildren(...messages.map((message) =&gt; {
+        const box = document.createElement(&quot;article&quot;);
+        const name = document.createElement(&quot;strong&quot;);
+        const text = document.createElement(&quot;p&quot;);
+        name.textContent = message.name;
+        text.textContent = message.text;
+        box.append(name, text);
+        return box;
+      }));
+    }
+
+    $(&quot;#form&quot;).addEventListener(&quot;submit&quot;, async (event) =&gt; {
+      event.preventDefault();
+      const form = event.target;
+      try {
+        await addMessage(Object.fromEntries(new FormData(form)));
+        form.reset();
+        $(&quot;#status&quot;).textContent = &quot;Saved!&quot;;
+        await draw();
+      } catch (error) {
+        $(&quot;#status&quot;).textContent = `That didn&#x27;t work: ${error.message}`;
+      }
+    });
+
+    draw().catch((error) =&gt; { $(&quot;#status&quot;).textContent = `Couldn&#x27;t load messages: ${error.message}`; });
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;
+</textarea><iframe title="Preview"></iframe></div>
+<h2 id="look_inside_the_database">Look inside the database</h2>
+<p>If you have the <code>sqlite3</code> program, you can ask it questions:</p>
+<pre><code class="language-sh">sqlite3 site.db &quot;SELECT * FROM messages;&quot;
+</code></pre>
+<p>Press <code>/</code> on this site and search for &quot;sql&quot; to find more examples.</p>
+<h2 id="make_it_your_own">Make it your own</h2>
+<ol>
+<li>Save when each message was written. Add <code>created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP</code> to the table. Delete <code>site.db</code> first, because <code>IF NOT EXISTS</code> won't change an old table.</li>
+<li>Add a search: <code>SELECT … WHERE text LIKE ?1</code>.</li>
+<li>Add accounts with <a href="76-rust-login.html">Login on your own server</a>.</li>
+</ol>
+<h2 id="letting_other_people_use_it">Letting other people use it</h2>
+<p><code>127.0.0.1</code> means only your computer can open it. GitHub Pages can't run servers, so you need one of these:</p>
+<ul>
+<li><strong>A small rented server</strong> (often called a VPS), usually a few dollars a month.</li>
+<li><strong>A service that runs your program for you.</strong> Check that it keeps your <code>site.db</code> file. Some delete files at every restart.</li>
+</ul>
+<p>Either way, you need <code>https://</code>. Many services add it for you. On your own server, a program called <strong>Caddy</strong> can do it.</p>
+<h2 id="if_something_goes_wrong">If something goes wrong</h2>
+<ul>
+<li><strong>&quot;port 3000 is already in use&quot;:</strong> the server is already running in another terminal. Stop that one first.</li>
+<li><strong>The page says 404:</strong> <code>index.html</code> must be in <code>static</code>, and you must run <code>cargo run</code> from the <code>my-server</code> folder.</li>
+<li><strong>Messages don't show up and the page looks like the preview:</strong> open <code>http://localhost:3000</code>, not the file itself.</li>
+<li><strong>Other errors from Rust:</strong> search for the code, like <code>E0382</code>, on this site.</li>
+</ul>
+</main><script src="../nav-lessons.js"></script><script src="../site.js"></script></body></html>

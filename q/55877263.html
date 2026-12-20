@@ -1,0 +1,162 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Puppeteer Execution context was destroyed, most likely because of a navigation</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/navbars-and-menus.html">Navbars and menus</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Puppeteer Execution context was destroyed, most likely because of a navigation</h1>
+<p class="meta"><b>62 votes</b> · asked 2019-04-26 by Salah Eddine Bentayeb · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">web-scraping</span><span class="tag">puppeteer</span> · <a href="https://stackoverflow.com/questions/55877263/puppeteer-execution-context-was-destroyed-most-likely-because-of-a-navigation">original on Stack Overflow</a></p>
+<p>I am facing this problem in puppeteer in a for loop when i go on another page to get data, then when i go back it comes me this error line:</p>
+
+<pre><code>Error "We have an error Error: the execution context was destroyed, probably because of a navigation."
+</code></pre>
+
+<p>It's a directory page that contains 15 companies per page and then I want to visit each company to get information.</p>
+
+<pre><code>try {
+    const browser = await pupputer.launch({
+        headless: false,
+        devtools: true,
+        defaultViewport: {
+            width: 1100,
+            height: 1000
+        }
+    });
+
+    const page = await browser.newPage();
+    await page.goto('MyLink');
+
+    await page.waitForSelector('.list-firms');
+
+    for (var i = 1; i &lt; 10; i++) {
+
+        const listeCompanies = await page.$$('.list-firms &gt; div.firm');
+
+        for (const companie of listeCompanies) {
+
+            const name = await companie.$eval('.listing-body &gt; h3 &gt; a', name =&gt; name.innerText);
+            const link = await companie.$eval('.listing-body &gt; h3 &gt; a', link =&gt; link.href);
+
+            await Promise.all([
+                page.waitForNavigation(),
+                page.goto(link),
+                page.waitForSelector('.firm-panel'),
+            ]);
+
+            const info = await page.$eval('#info', e =&gt; e.innerText);
+
+            const data = [{
+                name: name,
+                information: info,
+            }];
+
+            await page.goBack();
+
+        }
+        await Promise.all([
+            page.waitForNavigation(),
+            page.click('span.page &gt; a[rel="next"]')
+        ]);
+    }
+} catch (e) {
+    console.log('We have error', e);
+}
+</code></pre>
+
+<p>I managed to only get the data of the first company.</p>
+
+<div class="ans acc"><p class="meta"><b>56 votes</b> · ✔ accepted answer · by Thomas Dondorf · 2019-04-26 · <a href="https://stackoverflow.com/a/55877722">original</a></p><h2>Problem</h2>
+
+<p>The error means that you are accessing data which has become obsolete/invalid because of navigation. In your script the error references the variable <code>listeCompanies</code>:</p>
+
+<pre class="lang-js prettyprint-override"><code>const listeCompanies = await page.$$('.list-firms &gt; div.firm');
+</code></pre>
+
+<p>You first, use this variable in a loop, then you navigate via <code>page.goto</code> and after that your loop tries to get the next item out of the variable <code>listeCompanies</code>. But after the navigation happened the element handles in that variable are not present anymore and therefore the error is thrown. That's also why the first iteration works.</p>
+
+<h2>Solution</h2>
+
+<p>There are multiple ways to fix this.</p>
+
+<ol>
+<li>Extract the data from your page at once (before using the loop)</li>
+<li>Use a second pageto do the "loop navigation" so that your main page does not need to navigate</li>
+<li>"Refresh" your variable by re-executing the selector after calling <code>page.goBack</code></li>
+</ol>
+
+<hr>
+
+<h3>Option 1: Extract the data before entering the loop</h3>
+
+<p>This is the cleanest way to do it. You extract the information in the first page at once and then iterate over your extracted data. The <code>nameLinkList</code> will be an array with the <code>name</code> and <code>link</code> values (e.g. <code>[{name: '..', link: '..'}, {name: '..', link: '..'}]</code>). There is also no need to call <code>page.goBack</code> at the end of the loop as the data is already extracted.</p>
+
+<pre class="lang-js prettyprint-override"><code>const nameLinkList = await page.$$eval(
+    '.list-firms &gt; div.firm',
+    (firms =&gt; firms.map(firm =&gt; {
+        const a = firm.querySelector('.listing-body &gt; h3 &gt; a');
+        return {
+            name: a.innerText,
+            link: a.href
+        };
+    }))
+);
+
+for (const {name, link} of arr) {
+    await Promise.all([
+        page.waitForNavigation(),
+        page.goto(link),
+        page.waitForSelector('.firm-panel'),
+    ]);
+
+    const info = await page.$eval('#info', e =&gt; e.innerText);
+
+    const data = [{
+        name: name,
+        information: info,
+    }];
+}
+</code></pre>
+
+<h3>Option 2: Use a second page</h3>
+
+<p>In this case your browser will have two open pages. The first one will only be used to read the data, the second one is used for navigation.</p>
+
+<pre class="lang-js prettyprint-override"><code>const page2 = await browser.newPage();
+for (const companie of listeCompanies ){
+    const name = await companie.$eval('.listing-body &gt; h3 &gt; a', name =&gt; name.innerText);
+    const link = await companie.$eval('.listing-body &gt; h3 &gt; a', link =&gt; link.href);
+
+    await Promise.all([
+        page2.goto(link),
+        page2.waitForSelector('.firm-panel'),
+    ]);
+
+    const info = await page2.$eval('#info', e =&gt; e.innerText);
+    // ...
+}
+</code></pre>
+
+<h3>Option 3: "Refresh" selectors</h3>
+
+<p>Here you simply re-execute your selector after going back to your "main page". Note, that the <code>for..of</code> has to be change to an iterator-loop as we are replacing the array.</p>
+
+<pre class="lang-js prettyprint-override"><code>let listeCompanies  = await page.$$('.list-firms &gt; div.firm');
+for (let i = 0; i &lt; listeCompanies.length; i++){
+    // ...
+
+    await page.goBack();
+    listeCompanies = await page.$$('.list-firms &gt; div.firm');
+}
+</code></pre>
+
+<p>I recommend to go with option 1 as this also reduced the number of necessary navigation requests and will therefore speed up your script.</p>
+</div>
+<div class="ans"><p class="meta"><b>-2 votes</b> · by Soheil arian · 2023-05-08 · <a href="https://stackoverflow.com/a/76200286">original</a></p><p>Because of navigation, all the form submission must be wrapped</p>
+<pre><code>      await page.goto(url, {
+        timeout: 0,
+        waitUntil: 'networkidle2'
+      });
+      await Promise.all([
+        page.waitForNavigation(),
+        page.$eval('input[id=user_username]', el =&gt; el.value = 'YOUR_USER'),
+        page.$eval('input[id=user_password]', el =&gt; el.value = 'YOUR_PASSWORD'),
+        page.click('button[id=&quot;submit&quot;]'),
+      ]);
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

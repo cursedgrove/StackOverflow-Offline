@@ -1,0 +1,528 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>What is the most efficient way to parse a CSS color in JavaScript?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/colors-fonts-and-dark-mode.html">Colors, fonts and dark mode</a> · <a href="../css.html">CSS</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>What is the most efficient way to parse a CSS color in JavaScript?</h1>
+<p class="meta"><b>38 votes</b> · asked 2012-06-16 by Trident D&#x27;Gao · <span class="tag">javascript</span><span class="tag">css</span><span class="tag">performance</span><span class="tag">parsing</span><span class="tag">colors</span> · <a href="https://stackoverflow.com/questions/11068240/what-is-the-most-efficient-way-to-parse-a-css-color-in-javascript">original on Stack Overflow</a></p>
+<p>Given a string of a valid CSS color value:</p>
+<ul>
+<li>#fff</li>
+<li>#ffffff</li>
+<li>white</li>
+<li>rgb(255, 255, 255)</li>
+</ul>
+<p>I need to get an array of numbers of the following format: [R, G, B]</p>
+<p>What is the most efficient way of doing this in JavaScript (assuming a major browser)?</p>
+
+<div class="ans acc"><p class="meta"><b>36 votes</b> · ✔ accepted answer · by Niet the Dark Absol · 2012-06-16 · <a href="https://stackoverflow.com/a/11068286">original</a></p><pre><code>function parseColor(input) {
+    var m;
+</code></pre>
+
+<p>Obviously, the numeric values will be easier to parse than names. So we do those first.</p>
+
+<pre><code>    m = input.match(/^#([0-9a-f]{3})$/i)[1];
+    if( m) {
+        // in three-character format, each value is multiplied by 0x11 to give an
+        // even scale from 0x00 to 0xff
+        return [
+            parseInt(m.charAt(0),16)*0x11,
+            parseInt(m.charAt(1),16)*0x11,
+            parseInt(m.charAt(2),16)*0x11
+        ];
+    }
+</code></pre>
+
+<p>That's one. Now for the full six-digit format:</p>
+
+<pre><code>    m = input.match(/^#([0-9a-f]{6})$/i)[1];
+    if( m) {
+        return [
+            parseInt(m.substr(0,2),16),
+            parseInt(m.substr(2,2),16),
+            parseInt(m.substr(4,2),16)
+        ];
+    }
+</code></pre>
+
+<p>And now for <code>rgb()</code> format:</p>
+
+<pre><code>    m = input.match(/^rgb\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i);
+    if( m) {
+        return [m[1],m[2],m[3]];
+    }
+</code></pre>
+
+<p>Optionally, you can also add support for <code>rgba</code> format, and even <code>hsl</code>/<code>hsla</code> if you add an HSL2RGB conversion function.</p>
+
+<p>Finally, the named colours.</p>
+
+<pre><code>    return ({
+        "red":[255,0,0],
+        "yellow":[255,255,0],
+        // ... and so on. Yes, you have to define ALL the colour codes.
+    })[input];
+</code></pre>
+
+<p>And close the function:</p>
+
+<pre><code>}
+</code></pre>
+
+<hr>
+
+<p>Actually, I don't know why I bothered writing all that. I just noticed you specified "assuming a major browser", I'm assuming that also means "up-to-date"? If so...</p>
+
+<pre><code>function parseColor(input) {
+    var div = document.createElement('div'), m;
+    div.style.color = input;
+    m = getComputedStyle(div).color.match(/^rgb\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i);
+    if( m) return [m[1],m[2],m[3]];
+    else throw new Error("Colour "+input+" could not be parsed.");
+}
+</code></pre>
+
+<p>An up-to-date browser will convert any given colour to <code>rgb()</code> format in its computed style. Just get it back, and read it out.</p>
+</div>
+<div class="ans"><p class="meta"><b>27 votes</b> · by Alnitak · 2013-10-14 · <a href="https://stackoverflow.com/a/19366389">original</a></p><p>For HTML5 compatible browsers I write a single pixel into a <code>&lt;canvas&gt;</code> using the specified value, and read back the <code>rgba</code> quad.</p>
+
+<p>For performance I memoize this function so that repeated calls for the same colour string don't have to perform the canvas operations.</p>
+
+<p><strong>EDIT</strong> updated for ES6 and to remove jQuery dependency</p>
+
+<p><strong>EDIT (1j01)</strong> added invalid color detection, and a function that supports passing a fallback color</p>
+
+<pre><code>let memoize = function(factory, ctx) {
+    var cache = {};
+    return function(key) {
+        if (!(key in cache)) {
+            cache[key] = factory.call(ctx, key);
+        }
+        return cache[key];
+    };
+};
+
+let colorToRGBA = (function() {
+    var canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    var ctx = canvas.getContext('2d');
+
+    return memoize(function(col) {
+        ctx.clearRect(0, 0, 1, 1);
+        // In order to detect invalid values,
+        // we can't rely on col being in the same format as what fillStyle is computed as,
+        // but we can ask it to implicitly compute a normalized value twice and compare.
+        ctx.fillStyle = '#000';
+        ctx.fillStyle = col;
+        var computed = ctx.fillStyle;
+        ctx.fillStyle = '#fff';
+        ctx.fillStyle = col;
+        if (computed !== ctx.fillStyle) {
+            return; // invalid color
+        }
+        ctx.fillRect(0, 0, 1, 1);
+        return [ ... ctx.getImageData(0, 0, 1, 1).data ];
+    });
+})();
+
+colorToRGBA('white') // [255, 255, 255, 255]
+colorToRGBA('blah') // undefined
+
+let colorOrFallbackColorToRGBA = (color, fallbackColor)=&gt; {
+    // Don't short-circuit getting the fallback RGBA -
+    // it's already memoized, and we want to show an error
+    // if the fallback color is invalid even if the main color is valid
+    var fallbackRGBA = colorToRGBA(fallbackColor);
+    if (!fallbackRGBA) {
+        throw new Error(`Invalid fallbackColor ${
+            fallbackColor != null ? JSON.stringify(fallbackColor) : fallbackColor
+        }`);
+    }
+    return colorToRGBA(color) || fallbackRGBA;
+};
+
+colorOrFallbackColorToRGBA('white', 'transparent') // [255, 255, 255, 255]
+colorOrFallbackColorToRGBA('blah', 'transparent') // [0, 0, 0, 0]
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>24 votes</b> · by F. Hauri  - Give Up GitHub · 2014-02-23 · <a href="https://stackoverflow.com/a/21966100">original</a></p><h3>Quicker and more efficient way</h3>
+<p>In addition to @NiettheDarkAbsol 's correct answer, there are some aspects:</p>
+<ul>
+<li><p>backgroundColor could be <code>rgb( 3 values )</code> or <code>rgba( 4 values)</code></p>
+</li>
+<li><p><code>match</code> function is nice but using regular expression is expensive! Whenever possible, prefer <code>split</code> instead.</p>
+</li>
+</ul>
+<p>This function is simplier and quicker:</p>
+<pre><code>function parseColor(input) {
+    return input.split(&quot;(&quot;)[1].split(&quot;)&quot;)[0].split(&quot;,&quot;);
+}
+</code></pre>
+<p>Ok returned values are still strings, and they contains unwanted spaces, but if used in mathematical expression, they would work correctly!</p>
+<p>At all I prefer this anyway: They may be included as is:</p>
+<pre><code>var bgColors = document.getElementById('myDiv').
+                 backgroundColor.split(&quot;(&quot;)[1].split(&quot;)&quot;)[0].split(&quot;,&quot;);
+</code></pre>
+<h3>Support <code>#RnGnBn</code> form (IEx) as suggested by <a href="https://stackoverflow.com/posts/comments/69911831?noredirect=1">Emile Bergeron's comment</a></h3>
+<p>There is a small and quick function working with <code>rgb(r,g,b)</code>, <code>rgba(r,g,b,a)</code>, <code>#RGB</code>, <code>#RRGGBB</code> and <code>#RRRGGGBBB</code>:</p>
+<pre><code>function parseColor(input) {
+    if (input.substr(0,1)==&quot;#&quot;) {
+    var collen=(input.length-1)/3;
+    var fact=[17,1,0.062272][collen-1];
+    return [
+        Math.round(parseInt(input.substr(1,collen),16)*fact),
+        Math.round(parseInt(input.substr(1+collen,collen),16)*fact),
+        Math.round(parseInt(input.substr(1+2*collen,collen),16)*fact)
+    ];
+    }
+    else return input.split(&quot;(&quot;)[1].split(&quot;)&quot;)[0].split(&quot;,&quot;).map(x=&gt;+x);
+}
+</code></pre>
+<h3>Demo</h3>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function parseColor(input) {
+    if (input.substr(0,1)=="#") {
+    var collen=(input.length-1)/3;
+    var fact=[17,1,0.062272][collen-1];
+    return [
+        Math.round(parseInt(input.substr(1,collen),16)*fact),
+        Math.round(parseInt(input.substr(1+collen,collen),16)*fact),
+        Math.round(parseInt(input.substr(1+2*collen,collen),16)*fact)
+    ];
+    }
+    else return input.split("(")[1].split(")")[0].split(",").map(x=&gt;+x);
+}
+
+[ "rgb(123,45,67)", "rgb( 123, 45 , 67 )", "rgba(123,45,67,0.5)", "#F70",
+  "#FF7700", "#FFF777000", "#FF8000", "#FFF800000", "#F80" ].forEach(
+    function(color){
+        colors=parseColor(color);
+        if (colors.length&lt;4) colors.push('1.0');
+        document.getElementById('out').innerHTML+=
+          '&lt;tr&gt;&lt;td style="background:'+color+';" /&gt;'+
+          '&lt;td&gt;'+ colors.join('&lt;/td&gt;&lt;td&gt;')+'&lt;/td&gt;'+
+          '&lt;td&gt;parseColor("'+color+'");&lt;/td&gt;&lt;/tr&gt;';
+    }
+);</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>th { width: 3em; }</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;table id="out" style="font-family: mono;background:SlateGrey"&gt;
+&lt;tr&gt;&lt;th&gt;&lt;/th&gt;&lt;th&gt;Red&lt;/th&gt;&lt;th&gt;Green&lt;/th&gt;&lt;th&gt;Blue&lt;/th&gt;&lt;th&gt;Alpha&lt;/th&gt;&lt;th&gt;Code&lt;/th&gt;&lt;/tr&gt;
+&lt;/table&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Adam Lockhart · 2013-10-14 · <a href="https://stackoverflow.com/a/19366217">original</a></p><p>While kennebec has mostly completed Kolink's answer, there are some improvements to be made. Firstly, we can support hsla and rgba, and in doing so it is best to always return an alpha value.  Another minor improvement is made by applying the trim method to the incoming argument string.</p>
+
+<pre><code>function parseColor(color) {
+    color = color.trim().toLowerCase();
+    color = _colorsByName[color] || color;
+    var hex3 = color.match(/^#([0-9a-f]{3})$/i);
+    if (hex3) {
+        hex3 = hex3[1];
+        return [
+            parseInt(hex3.charAt(0),16)*0x11,
+            parseInt(hex3.charAt(1),16)*0x11,
+            parseInt(hex3.charAt(2),16)*0x11, 1
+        ];
+    }
+    var hex6 = color.match(/^#([0-9a-f]{6})$/i);
+    if (hex6) {
+        hex6 = hex6[1];
+        return [
+            parseInt(hex6.substr(0,2),16),
+            parseInt(hex6.substr(2,2),16),
+            parseInt(hex6.substr(4,2),16), 1
+        ];
+    }
+    var rgba = color.match(/^rgba\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+.*\d*)\s*\)$/i) || color.match(/^rgba\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i);
+    if( rgba ) {
+        return [rgba[1],rgba[2],rgba[3], rgba[4]===undefined?1:rgba[4]];
+    }
+    var rgb = color.match(/^rgb\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i);
+    if( rgb ) {
+        return [rgb[1],rgb[2],rgb[3],1];
+    }
+    if(color.indexOf('hsl')== 0)
+        return _hslToRgb(color);
+}
+
+function _hslToRgb(hsl){
+    if(typeof hsl== 'string'){
+        hsl= hsl.match(/(\d+(\.\d+)?)/g);
+    }
+    var sub, h= hsl[0]/360, s= hsl[1]/100, l= hsl[2]/100, a = hsl[3]===undefined?1:hsl[3], t1, t2, t3, rgb, val;
+    if(s== 0){
+        val= Math.round(l*255);
+        rgb= [val, val, val, a];
+    }
+    else{
+        if(l&lt;0.5)
+            t2= l*(1 + s);
+        else
+            t2= l + s - l*s;
+        t1 = 2*l - t2;
+        rgb = [0, 0, 0];
+        for(var i=0; i&lt;3; i++){
+            t3 = h + 1/3 * -(i - 1);
+            t3 &lt; 0 &amp;&amp; t3++;
+            t3 &gt; 1 &amp;&amp; t3--;
+            if (6 * t3 &lt; 1)
+                val= t1 + (t2 - t1) * 6 * t3;
+            else if (2 * t3 &lt; 1)
+                val= t2;
+            else if (3*t3&lt;2)
+                val = t1 + (t2 - t1) * (2 / 3 - t3) * 6;
+            else
+                val= t1;
+            rgb[i] = Math.round(val*255);
+        }
+    }
+    rgb.push(a);
+    return rgb;
+}
+var _colorsByName = {aliceblue:"#f0f8ff",antiquewhite:"#faebd7",aqua:"#00ffff",aquamarine:"#7fffd4",azure:"#f0ffff",beige:"#f5f5dc",bisque:"#ffe4c4",
+    black:"#000000",blanchedalmond:"#ffebcd",blue:"#0000ff",blueviolet:"#8a2be2",brown:"#a52a2a",burlywood:"#deb887",cadetblue:"#5f9ea0",
+    chartreuse:"#7fff00",chocolate:"#d2691e",coral:"#ff7f50",cornflowerblue:"#6495ed",cornsilk:"#fff8dc",crimson:"#dc143c",cyan:"#00ffff",
+    darkblue:"#00008b",darkcyan:"#008b8b",darkgoldenrod:"#b8860b",darkgray:"#a9a9a9",darkgreen:"#006400",darkkhaki:"#bdb76b",
+    darkmagenta:"#8b008b",darkolivegreen:"#556b2f",darkorange:"#ff8c00",darkorchid:"#9932cc",darkred:"#8b0000",darksalmon:"#e9967a",
+    darkseagreen:"#8fbc8f",darkslateblue:"#483d8b",darkslategray:"#2f4f4f",darkturquoise:"#00ced1",darkviolet:"#9400d3",deeppink:"#ff1493",
+    deepskyblue:"#00bfff",dimgray:"#696969",dodgerblue:"#1e90ff",firebrick:"#b22222",floralwhite:"#fffaf0",forestgreen:"#228b22",
+    fuchsia:"#ff00ff",gainsboro:"#dcdcdc",ghostwhite:"#f8f8ff",gold:"#ffd700",goldenrod:"#daa520",gray:"#808080",green:"#008000",
+    greenyellow:"#adff2f",honeydew:"#f0fff0",hotpink:"#ff69b4",indianred :"#cd5c5c",indigo :"#4b0082",ivory:"#fffff0",khaki:"#f0e68c",
+    lavender:"#e6e6fa",lavenderblush:"#fff0f5",lawngreen:"#7cfc00",lemonchiffon:"#fffacd",lightblue:"#add8e6",lightcoral:"#f08080",
+    lightcyan:"#e0ffff",lightgoldenrodyellow:"#fafad2",lightgray:"#d3d3d3",lightgreen:"#90ee90",lightpink:"#ffb6c1",lightsalmon:"#ffa07a",
+    lightseagreen:"#20b2aa",lightskyblue:"#87cefa",lightslategray:"#778899",lightsteelblue:"#b0c4de",lightyellow:"#ffffe0",lime:"#00ff00",
+    limegreen:"#32cd32",linen:"#faf0e6",magenta:"#ff00ff",maroon:"#800000",mediumaquamarine:"#66cdaa",mediumblue:"#0000cd",
+    mediumorchid:"#ba55d3",mediumpurple:"#9370db",mediumseagreen:"#3cb371",mediumslateblue:"#7b68ee",mediumspringgreen:"#00fa9a",
+    mediumturquoise:"#48d1cc",mediumvioletred:"#c71585",midnightblue:"#191970",mintcream:"#f5fffa",mistyrose:"#ffe4e1",moccasin:"#ffe4b5",
+    navajowhite:"#ffdead",navy:"#000080",oldlace:"#fdf5e6",olive:"#808000",olivedrab:"#6b8e23",orange:"#ffa500",orangered:"#ff4500",
+    orchid:"#da70d6",palegoldenrod:"#eee8aa",palegreen:"#98fb98",paleturquoise:"#afeeee",palevioletred:"#db7093",papayawhip:"#ffefd5",
+    peachpuff:"#ffdab9",peru:"#cd853f",pink:"#ffc0cb",plum:"#dda0dd",powderblue:"#b0e0e6",purple:"#800080",red:"#ff0000",rosybrown:"#bc8f8f",
+    royalblue:"#4169e1",saddlebrown:"#8b4513",salmon:"#fa8072",sandybrown:"#f4a460",seagreen:"#2e8b57",seashell:"#fff5ee",sienna:"#a0522d",
+    silver:"#c0c0c0",skyblue:"#87ceeb",slateblue:"#6a5acd",slategray:"#708090",snow:"#fffafa",springgreen:"#00ff7f",steelblue:"#4682b4",
+    tan:"#d2b48c",teal:"#008080",thistle:"#d8bfd8",tomato:"#ff6347",turquoise:"#40e0d0",violet:"#ee82ee",wheat:"#f5deb3",white:"#ffffff",
+    whitesmoke:"#f5f5f5",yellow:"#ffff00",yellowgreen:"#9acd32"
+};
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by Stefan Steiger · 2017-05-30 · <a href="https://stackoverflow.com/a/44259542">original</a></p><p>Necromancing. <br />
+For anybody that actually needs it, here's fully working and feature-complete code. <br />
+Think of it as complement to the answer of "Niet the Dark Absol"<br />
+Cheers.</p>
+
+<pre><code>function parseColor(input) {
+    var mm;
+    var m;
+    // Obviously, the numeric values will be easier to parse than names.So we do those first.
+    mm = input.match(/^#?([0-9a-f]{3})$/i);
+    if (mm) {
+        m = mm[1];
+        // in three-character format, each value is multiplied by 0x11 to give an
+        // even scale from 0x00 to 0xff
+        return [
+            parseInt(m.charAt(0), 16) * 0x11,
+            parseInt(m.charAt(1), 16) * 0x11,
+            parseInt(m.charAt(2), 16) * 0x11
+        ];
+    }
+    // That's one. Now for the full six-digit format: 
+    mm = input.match(/^#?([0-9a-f]{6})$/i);
+    if (mm) {
+        m = mm[1];
+        return [
+            parseInt(m.substr(0, 2), 16),
+            parseInt(m.substr(2, 2), 16),
+            parseInt(m.substr(4, 2), 16)
+        ];
+    }
+    // And now for rgb() format:
+    var mm = input.match(/^rgb\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i);
+    if (mm) {
+        return [mm[1], mm[2], mm[3]];
+    }
+    // https://www.w3schools.com/colors/colors_names.asp
+    // https://en.wikipedia.org/wiki/Web_colors
+    // http://www.colors.commutercreative.com/grid/
+    var webColors = {
+        "AliceBlue": "#F0F8FF",
+        "AntiqueWhite": "#FAEBD7",
+        "Aqua": "#00FFFF",
+        "Aquamarine": "#7FFFD4",
+        "Azure": "#F0FFFF",
+        "Beige": "#F5F5DC",
+        "Bisque": "#FFE4C4",
+        "Black": "#000000",
+        "BlanchedAlmond": "#FFEBCD",
+        "Blue": "#0000FF",
+        "BlueViolet": "#8A2BE2",
+        "Brown": "#A52A2A",
+        "BurlyWood": "#DEB887",
+        "CadetBlue": "#5F9EA0",
+        "Chartreuse": "#7FFF00",
+        "Chocolate": "#D2691E",
+        "Coral": "#FF7F50",
+        "CornflowerBlue": "#6495ED",
+        "Cornsilk": "#FFF8DC",
+        "Crimson": "#DC143C",
+        "Cyan": "#00FFFF",
+        "DarkBlue": "#00008B",
+        "DarkCyan": "#008B8B",
+        "DarkGoldenRod": "#B8860B",
+        "DarkGray": "#A9A9A9",
+        "DarkGrey": "#A9A9A9",
+        "DarkGreen": "#006400",
+        "DarkKhaki": "#BDB76B",
+        "DarkMagenta": "#8B008B",
+        "DarkOliveGreen": "#556B2F",
+        "DarkOrange": "#FF8C00",
+        "DarkOrchid": "#9932CC",
+        "DarkRed": "#8B0000",
+        "DarkSalmon": "#E9967A",
+        "DarkSeaGreen": "#8FBC8F",
+        "DarkSlateBlue": "#483D8B",
+        "DarkSlateGray": "#2F4F4F",
+        "DarkSlateGrey": "#2F4F4F",
+        "DarkTurquoise": "#00CED1",
+        "DarkViolet": "#9400D3",
+        "DeepPink": "#FF1493",
+        "DeepSkyBlue": "#00BFFF",
+        "DimGray": "#696969",
+        "DimGrey": "#696969",
+        "DodgerBlue": "#1E90FF",
+        "FireBrick": "#B22222",
+        "FloralWhite": "#FFFAF0",
+        "ForestGreen": "#228B22",
+        "Fuchsia": "#FF00FF",
+        "Gainsboro": "#DCDCDC",
+        "GhostWhite": "#F8F8FF",
+        "Gold": "#FFD700",
+        "GoldenRod": "#DAA520",
+        "Gray": "#808080",
+        "Grey": "#808080",
+        "Green": "#008000",
+        "GreenYellow": "#ADFF2F",
+        "HoneyDew": "#F0FFF0",
+        "HotPink": "#FF69B4",
+        "IndianRed ": "#CD5C5C",
+        "Indigo ": "#4B0082",
+        "Ivory": "#FFFFF0",
+        "Khaki": "#F0E68C",
+        "Lavender": "#E6E6FA",
+        "LavenderBlush": "#FFF0F5",
+        "LawnGreen": "#7CFC00",
+        "LemonChiffon": "#FFFACD",
+        "LightBlue": "#ADD8E6",
+        "LightCoral": "#F08080",
+        "LightCyan": "#E0FFFF",
+        "LightGoldenRodYellow": "#FAFAD2",
+        "LightGray": "#D3D3D3",
+        "LightGrey": "#D3D3D3",
+        "LightGreen": "#90EE90",
+        "LightPink": "#FFB6C1",
+        "LightSalmon": "#FFA07A",
+        "LightSeaGreen": "#20B2AA",
+        "LightSkyBlue": "#87CEFA",
+        "LightSlateGray": "#778899",
+        "LightSlateGrey": "#778899",
+        "LightSteelBlue": "#B0C4DE",
+        "LightYellow": "#FFFFE0",
+        "Lime": "#00FF00",
+        "LimeGreen": "#32CD32",
+        "Linen": "#FAF0E6",
+        "Magenta": "#FF00FF",
+        "Maroon": "#800000",
+        "MediumAquaMarine": "#66CDAA",
+        "MediumBlue": "#0000CD",
+        "MediumOrchid": "#BA55D3",
+        "MediumPurple": "#9370DB",
+        "MediumSeaGreen": "#3CB371",
+        "MediumSlateBlue": "#7B68EE",
+        "MediumSpringGreen": "#00FA9A",
+        "MediumTurquoise": "#48D1CC",
+        "MediumVioletRed": "#C71585",
+        "MidnightBlue": "#191970",
+        "MintCream": "#F5FFFA",
+        "MistyRose": "#FFE4E1",
+        "Moccasin": "#FFE4B5",
+        "NavajoWhite": "#FFDEAD",
+        "Navy": "#000080",
+        "OldLace": "#FDF5E6",
+        "Olive": "#808000",
+        "OliveDrab": "#6B8E23",
+        "Orange": "#FFA500",
+        "OrangeRed": "#FF4500",
+        "Orchid": "#DA70D6",
+        "PaleGoldenRod": "#EEE8AA",
+        "PaleGreen": "#98FB98",
+        "PaleTurquoise": "#AFEEEE",
+        "PaleVioletRed": "#DB7093",
+        "PapayaWhip": "#FFEFD5",
+        "PeachPuff": "#FFDAB9",
+        "Peru": "#CD853F",
+        "Pink": "#FFC0CB",
+        "Plum": "#DDA0DD",
+        "PowderBlue": "#B0E0E6",
+        "Purple": "#800080",
+        "RebeccaPurple": "#663399",
+        "Red": "#FF0000",
+        "RosyBrown": "#BC8F8F",
+        "RoyalBlue": "#4169E1",
+        "SaddleBrown": "#8B4513",
+        "Salmon": "#FA8072",
+        "SandyBrown": "#F4A460",
+        "SeaGreen": "#2E8B57",
+        "SeaShell": "#FFF5EE",
+        "Sienna": "#A0522D",
+        "Silver": "#C0C0C0",
+        "SkyBlue": "#87CEEB",
+        "SlateBlue": "#6A5ACD",
+        "SlateGray": "#708090",
+        "SlateGrey": "#708090",
+        "Snow": "#FFFAFA",
+        "SpringGreen": "#00FF7F",
+        "SteelBlue": "#4682B4",
+        "Tan": "#D2B48C",
+        "Teal": "#008080",
+        "Thistle": "#D8BFD8",
+        "Tomato": "#FF6347",
+        "Turquoise": "#40E0D0",
+        "Violet": "#EE82EE",
+        "Wheat": "#F5DEB3",
+        "White": "#FFFFFF",
+        "WhiteSmoke": "#F5F5F5",
+        "Yellow": "#FFFF00",
+        "YellowGreen": "#9ACD32"
+    };
+    for (var p in webColors) {
+        webColors[p.toLowerCase()] = webColors[p];
+    }
+    var wc = webColors[input.toLowerCase()];
+    if (wc != null)
+        return parseColor(wc);
+    console.log(input);
+    throw Error("'" + input + "' is not a valid color...");
+}
+// parseColor("steelblue");
+parseColor("SteelBlue");
+// JSON.stringify(webColors, null, 2);
+// JSON.stringify(lcWebColors, null, 2);
+//# sourceMappingURL=colorInfluence.js.map
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>4 votes</b> · by Nitsan BenHanoch · 2021-07-29 · <a href="https://stackoverflow.com/a/68580275">original</a></p><p>Simplifying @NicolasL's answer (which in turn was inspired by @Niet_the_Dark_Absol's)</p>
+<p>I got this simple and short, browser-based solution:</p>
+<pre><code>function parseCssColor(str) {
+    const div = document.createElement(&quot;div&quot;);
+    document.body.appendChild(div);
+    div.style.color = str;
+    const res = getComputedStyle(div).color.match(/[\.\d]+/g).map(Number);
+    div.remove();
+    return res;
+}
+
+
+parseCssColor(&quot;lightblue&quot;)  // [173, 216, 230]
+parseCssColor(&quot;#663399&quot;)    // [102, 51, 153]
+parseCssColor(&quot;#aa11bb22&quot;)  // [170, 17, 187, 0.133]
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 13 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

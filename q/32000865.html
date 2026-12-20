@@ -1,0 +1,348 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Simplest way to merge ES6 Maps/Sets?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Simplest way to merge ES6 Maps/Sets?</h1>
+<p class="meta"><b>351 votes</b> · asked 2015-08-13 by jameslk · <span class="tag">javascript</span><span class="tag">set</span><span class="tag">ecmascript-6</span> · <a href="https://stackoverflow.com/questions/32000865/simplest-way-to-merge-es6-maps-sets">original on Stack Overflow</a></p>
+<p>Is there a simple way to merge ES6 Maps together (like <code>Object.assign</code>)? And while we're at it, what about ES6 Sets (like <code>Array.concat</code>)?</p>
+
+<div class="ans acc"><p class="meta"><b>514 votes</b> · ✔ accepted answer · by Oriol · 2015-08-13 · <a href="https://stackoverflow.com/a/32000937">original</a></p><p>For sets:</p>
+
+<pre class="lang-js prettyprint-override"><code>var merged = new Set([...set1, ...set2, ...set3])
+</code></pre>
+
+<p>For maps:</p>
+
+<pre class="lang-js prettyprint-override"><code>var merged = new Map([...map1, ...map2, ...map3])
+</code></pre>
+
+<p>Note that if multiple maps have the same key, the value of the merged map will be the value of the last merging map with that key.</p>
+</div>
+<div class="ans"><p class="meta"><b>101 votes</b> · by jfriend00 · 2015-08-13 · <a href="https://stackoverflow.com/a/32000948">original</a></p><p>For reasons I do not understand, you cannot directly add the contents of one Set to another with a built-in method.  Operations like union, intersect, merge, etc... are pretty basic set operations, but are not built-in.  Fortunately, you can construct these all yourself fairly easily (see code below).</p>
+<hr />
+<p><strong>[Added in 2021]</strong> - There is now a <a href="https://github.com/tc39/proposal-set-methods" rel="nofollow noreferrer">proposal</a> to add new Set/Map methods for these types of operations, but the timing of implementation is not immediately clear.  They appear to be in Stage 2 (Draft stage) of the spec process.</p>
+<p><strong>[Added in 2023]</strong> - Proposal is now in Stage 3 (Candidate stage) of the spec process.</p>
+<p><strong>[Added in June 2024]</strong> - There are implementations of this proposal shipping now in Chrome 122, Edge (unsure what version), Firefox 127, Safari 17.0 and Nodejs 23.0.0.</p>
+<hr />
+<p>To implement a merge operation yourself (merging the contents of one Set into another or one Map into another), you can do this with a single <code>.forEach()</code> line:</p>
+<pre><code>var s = new Set([1,2,3]);
+var t = new Set([4,5,6]);
+
+t.forEach(s.add, s);
+console.log(s);   // 1,2,3,4,5,6
+</code></pre>
+<p>Or using the new <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set/union" rel="nofollow noreferrer"><code>union</code></a> method (note: it merges the two sets of values and creates a <strong>new</strong> <code>Set</code>):</p>
+<pre class="lang-js prettyprint-override"><code>var s = new Set([1,2,3]);
+var t = new Set([4,5,6]);
+
+var x = s.union(t);
+console.log(x);   // 1,2,3,4,5,6
+</code></pre>
+<hr />
+<p>And, for a <code>Map</code>, you could do this:</p>
+<pre><code>var s = new Map([[&quot;key1&quot;, 1], [&quot;key2&quot;, 2]]);
+var t = new Map([[&quot;key3&quot;, 3], [&quot;key4&quot;, 4]]);
+
+t.forEach(function(value, key) {
+    s.set(key, value);
+});
+</code></pre>
+<p>Or, in ES6 syntax:</p>
+<pre><code>t.forEach((value, key) =&gt; s.set(key, value));
+</code></pre>
+<hr />
+<p><strong>[Added in 2021]</strong></p>
+<p><strong>Update: This polyfill is no longer needed as <code>union</code> has been a standard since 2024.</strong></p>
+<p>Since there is now an official proposal for new Set methods, you could use this polyfill for the proposed <code>.union()</code> method that would work in ES6+ versions of ECMAScript.  Note, per the spec, this returns a new Set that is the union of two other sets.  It does not merge the contents of one set into another and this implements the type checking that is specified in the <a href="https://tc39.es/proposal-set-methods/" rel="nofollow noreferrer">proposal</a>.</p>
+<pre><code>if (!Set.prototype.union) {
+    Set.prototype.union = function(iterable) {
+        if (typeof this !== &quot;object&quot;) {
+            throw new TypeError(&quot;Must be of object type&quot;);
+        }
+        const Species = this.constructor[Symbol.species];
+        const newSet = new Species(this);
+        if (typeof newSet.add !== &quot;function&quot;) {
+            throw new TypeError(&quot;add method on new set species is not callable&quot;);
+        }
+        for (item of iterable) {
+            newSet.add(item);
+        }
+        return newSet;
+    }
+}
+</code></pre>
+<p>Or, here's a more complete version that models the ECMAScript process for getting the species constructor more completely and has been adapted to run on older versions of Javascript that might not even have <code>Symbol</code> or have <code>Symbol.species</code> set:</p>
+<pre><code>if (!Set.prototype.union) {
+    Set.prototype.union = function(iterable) {
+        if (typeof this !== &quot;object&quot;) {
+            throw new TypeError(&quot;Must be of object type&quot;);
+        }
+        const Species = getSpeciesConstructor(this, Set);
+        const newSet = new Species(this);
+        if (typeof newSet.add !== &quot;function&quot;) {
+            throw new TypeError(&quot;add method on new set species is not callable&quot;);
+        }
+        for (item of iterable) {
+            newSet.add(item);
+        }
+        return newSet;
+    }
+}
+
+function isConstructor(C) {
+    return typeof C === &quot;function&quot; &amp;&amp; typeof C.prototype === &quot;object&quot;;
+}
+
+function getSpeciesConstructor(obj, defaultConstructor) {
+    const C = obj.constructor;
+    if (!C) return defaultConstructor;
+    if (typeof C !== &quot;function&quot;) {
+        throw new TypeError(&quot;constructor is not a function&quot;);
+    }
+
+    // use try/catch here to handle backward compatibility when Symbol does not exist
+    let S;
+    try {
+        S = C[Symbol.species];
+        if (!S) {
+            // no S, so use C
+            S = C;
+        }
+    } catch (e) {
+        // No Symbol so use C
+        S = C;
+    }
+    if (!isConstructor(S)) {
+        throw new TypeError(&quot;constructor function is not a constructor&quot;);
+    }
+    return S;
+}
+</code></pre>
+<hr />
+<p>FYI, if you want a simple subclass of the built-in <code>Set</code> object that contains a <code>.merge()</code> method, you can use this:</p>
+<pre><code>// subclass of Set that adds new methods
+// Except where otherwise noted, arguments to methods
+//   can be a Set, anything derived from it or an Array
+// Any method that returns a new Set returns whatever class the this object is
+//   allowing SetEx to be subclassed and these methods will return that subclass
+//   For this to work properly, subclasses must not change behavior of SetEx methods
+//
+// Note that if the contructor for SetEx is passed one or more iterables, 
+// it will iterate them and add the individual elements of those iterables to the Set
+// If you want a Set itself added to the Set, then use the .add() method
+// which remains unchanged from the original Set object.  This way you have
+// a choice about how you want to add things and can do it either way.
+
+class SetEx extends Set {
+    // create a new SetEx populated with the contents of one or more iterables
+    constructor(...iterables) {
+        super();
+        this.merge(...iterables);
+    }
+    
+    // merge the items from one or more iterables into this set
+    merge(...iterables) {
+        for (let iterable of iterables) {
+            for (let item of iterable) {
+                this.add(item);
+            }
+        }
+        return this;        
+    }
+    
+    // return new SetEx object that is union of all sets passed in with the current set
+    union(...sets) {
+        let newSet = new this.constructor(...sets);
+        newSet.merge(this);
+        return newSet;
+    }
+    
+    // return a new SetEx that contains the items that are in both sets
+    intersect(target) {
+        let newSet = new this.constructor();
+        for (let item of this) {
+            if (target.has(item)) {
+                newSet.add(item);
+            }
+        }
+        return newSet;        
+    }
+    
+    // return a new SetEx that contains the items that are in this set, but not in target
+    // target must be a Set (or something that supports .has(item) such as a Map)
+    diff(target) {
+        let newSet = new this.constructor();
+        for (let item of this) {
+            if (!target.has(item)) {
+                newSet.add(item);
+            }
+        }
+        return newSet;        
+    }
+    
+    // target can be either a Set or an Array
+    // return boolean which indicates if target set contains exactly same elements as this
+    // target elements are iterated and checked for this.has(item)
+    sameItems(target) {
+        let tsize;
+        if (&quot;size&quot; in target) {
+            tsize = target.size;
+        } else if (&quot;length&quot; in target) {
+            tsize = target.length;
+        } else {
+            throw new TypeError(&quot;target must be an iterable like a Set with .size or .length&quot;);
+        }
+        if (tsize !== this.size) {
+            return false;
+        }
+        for (let item of target) {
+            if (!this.has(item)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+module.exports = SetEx;
+</code></pre>
+<p>This is meant to be in it's own file setex.js that you can then <code>require()</code> into node.js and use in place of the built-in Set.</p>
+</div>
+<div class="ans"><p class="meta"><b>76 votes</b> · by jameslk · 2015-08-13 · <a href="https://stackoverflow.com/a/32001750">original</a></p><p>Here's my solution using generators:</p>
+
+<p>For Maps:</p>
+
+<pre><code>let map1 = new Map(), map2 = new Map();
+
+map1.set('a', 'foo');
+map1.set('b', 'bar');
+map2.set('b', 'baz');
+map2.set('c', 'bazz');
+
+let map3 = new Map(function*() { yield* map1; yield* map2; }());
+
+console.log(Array.from(map3)); // Result: [ [ 'a', 'foo' ], [ 'b', 'baz' ], [ 'c', 'bazz' ] ]
+</code></pre>
+
+<p>For Sets:</p>
+
+<pre><code>let set1 = new Set(['foo', 'bar']), set2 = new Set(['bar', 'baz']);
+
+let set3 = new Set(function*() { yield* set1; yield* set2; }());
+
+console.log(Array.from(set3)); // Result: [ 'foo', 'bar', 'baz' ]
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>32 votes</b> · by fregante · 2016-12-26 · <a href="https://stackoverflow.com/a/41328397">original</a></p><p>Chrome 122 and Safari 17 ship new Set methods (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set/union" rel="nofollow noreferrer">MDN docs</a>, <a href="https://caniuse.com/mdn-javascript_builtins_set_union" rel="nofollow noreferrer">caniuse table</a>):</p>
+<pre class="lang-js prettyprint-override"><code>const union = setA.union(setB);
+</code></pre>
+<p>Which is great but that creates a new set every time.</p>
+<p>If you want to <strong>mutate</strong> an existing object instead, use a helper function:</p>
+<h1>Set</h1>
+<pre><code>function setUnion(set, ...iterables) {
+    for (const iterable of iterables) {
+        for (const item of iterable) {
+            set.add(item);
+        }
+    }
+}
+</code></pre>
+<p>Usage:</p>
+<pre><code>const setA = new Set([1, 2, 3]);
+const setB = new Set([4, 5, 6]);
+const setC = new Set([7, 8, 9]);
+setUnion(setA, setB, setC);
+// setA will have items 1, 2, 3, 4, 5, 6, 7, 8, 9
+</code></pre>
+<h1>Map</h1>
+<pre><code>function mapUnion(map, ...iterables) {
+    for (const iterable of iterables) {
+        for (const item of iterable) {
+            map.set(...item);
+        }
+    }
+}
+</code></pre>
+<p>Usage:</p>
+<pre><code>const mapA = new Map().set('S', 1).set('P', 2);
+const mapB = new Map().set('Q', 3).set('R', 4);
+mapUnion(mapA, mapB);
+// mapA will have items ['S', 1], ['P', 2], ['Q', 3], ['R', 4]
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>31 votes</b> · by Asaf Katz · 2018-05-11 · <a href="https://stackoverflow.com/a/50296208">original</a></p><blockquote>
+<p><strong>Edit</strong>:</p>
+</blockquote>
+<blockquote>
+<p>I benchmarked my original solution against other solutions suggests here and found that it is very inefficient.</p>
+<p>The benchmark itself is very interesting (<a href="https://jsperf.com/union-sets" rel="noreferrer">link</a>) It compares 3 solutions (higher is better):</p>
+<ul>
+<li>@fregante (formerly called @bfred.it) solution, which adds values one by one (14,955 op/sec)</li>
+<li>@jameslk's solution, which uses a self invoking generator (5,089 op/sec)</li>
+<li>my own, which uses reduce &amp; spread (3,434 op/sec)</li>
+</ul>
+<p>As you can see, @fregante's solution is definitely the winner.</p>
+<h2>Performance + Immutability</h2>
+<p>With that in mind, here's a slightly modified version which doesn't
+mutates the original set and excepts a variable number of iterables to
+combine as arguments:</p>
+<pre><code>function union(...iterables) {
+  const set = new Set();
+
+  for (const iterable of iterables) {
+    for (const item of iterable) {
+      set.add(item);
+    }
+  }
+
+  return set;
+}
+</code></pre>
+<p><strong>Usage:</strong></p>
+<pre><code>const a = new Set([1, 2, 3]);
+const b = new Set([1, 3, 5]);
+const c = new Set([4, 5, 6]);
+
+union(a,b,c) // {1, 2, 3, 4, 5, 6}
+</code></pre>
+</blockquote>
+<hr />
+<h2>Original Answer</h2>
+<p>I would like to suggest another approach, using <code>reduce</code> and the <code>spread</code> operator:</p>
+<h3>Implementation</h3>
+<pre><code>function union (sets) {
+  return sets.reduce((combined, list) =&gt; {
+    return new Set([...combined, ...list]);
+  }, new Set());
+}
+</code></pre>
+<p><strong>Usage:</strong></p>
+<pre><code>const a = new Set([1, 2, 3]);
+const b = new Set([1, 3, 5]);
+const c = new Set([4, 5, 6]);
+
+union([a, b, c]) // {1, 2, 3, 4, 5, 6}
+</code></pre>
+<p><strong>Tip:</strong></p>
+<p>We can also make use of the <code>rest</code> operator to make the interface a bit nicer:</p>
+<pre><code>function union (...sets) {
+  return sets.reduce((combined, list) =&gt; {
+    return new Set([...combined, ...list]);
+  }, new Set());
+}
+</code></pre>
+<p>Now, instead of passing an <strong>array</strong> of sets, we can pass an arbitrary number of <strong>arguments</strong> of sets:</p>
+<pre><code>union(a, b, c) // {1, 2, 3, 4, 5, 6}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by user663031 · 2015-08-13 · <a href="https://stackoverflow.com/a/32001444">original</a></p><p>To merge the sets in the array Sets, you can do</p>
+
+<pre><code>var Sets = [set1, set2, set3];
+
+var merged = new Set([].concat(...Sets.map(set =&gt; Array.from(set))));
+</code></pre>
+
+<p>It is slightly mysterious to me why the following, which should be equivalent, fails at least in Babel:</p>
+
+<pre><code>var merged = new Set([].concat(...Sets.map(Array.from)));
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 17 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

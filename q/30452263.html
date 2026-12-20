@@ -1,0 +1,357 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Is there a mechanism to loop x times in ES6 (ECMAScript 6) without mutable variables?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Is there a mechanism to loop x times in ES6 (ECMAScript 6) without mutable variables?</h1>
+<p class="meta"><b>266 votes</b> · asked 2015-05-26 by at. · <span class="tag">javascript</span><span class="tag">generator</span><span class="tag">ecmascript-6</span><span class="tag">ecmascript-harmony</span> · <a href="https://stackoverflow.com/questions/30452263/is-there-a-mechanism-to-loop-x-times-in-es6-ecmascript-6-without-mutable-varia">original on Stack Overflow</a></p>
+<p>The typical way to loop <code>x</code> times in JavaScript is:</p>
+
+<pre><code>for (var i = 0; i &lt; x; i++)
+  doStuff(i);
+</code></pre>
+
+<p>But I don't want to use the <code>++</code> operator or have any mutable variables at all. So is there a way, in ES6, to loop <code>x</code> times another way? I love Ruby's mechanism:</p>
+
+<pre><code>x.times do |i|
+  do_stuff(i)
+end
+</code></pre>
+
+<p>Anything similar in JavaScript/ES6? I could kind of cheat and make my own generator:</p>
+
+<pre><code>function* times(x) {
+  for (var i = 0; i &lt; x; i++)
+    yield i;
+}
+
+for (var i of times(5)) {
+  console.log(i);
+}
+</code></pre>
+
+<p>Of course I'm still using <code>i++</code>. At least it's out of sight :), but I'm hoping there's a better mechanism in ES6.</p>
+
+<div class="ans acc"><p class="meta"><b>189 votes</b> · ✔ accepted answer · by 1hko · 2015-05-26 · <a href="https://stackoverflow.com/a/30452949">original</a></p><p>OK!</p>
+
+<p>The code below is written using ES6 syntaxes but could just as easily be written in ES5 or even less. ES6 is <strong>not</strong> a requirement to create a "mechanism to loop x times"</p>
+
+<hr>
+
+<p><strong>If you don't need the iterator in the callback</strong>, this is the most simple implementation</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const times = x =&gt; f =&gt; {
+  if (x &gt; 0) {
+    f()
+    times (x - 1) (f)
+  }
+}
+
+// use it
+times (3) (() =&gt; console.log('hi'))
+
+// or define intermediate functions for reuse
+let twice = times (2)
+
+// twice the power !
+twice (() =&gt; console.log('double vision'))</code></pre>
+</div>
+</div>
+</p>
+
+<p><strong>If you do need the iterator</strong>, you can use a named inner function with a counter parameter to iterate for you</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const times = n =&gt; f =&gt; {
+  let iter = i =&gt; {
+    if (i === n) return
+    f (i)
+    iter (i + 1)
+  }
+  return iter (0)
+}
+
+times (3) (i =&gt; console.log(i, 'hi'))</code></pre>
+</div>
+</div>
+</p>
+
+<hr>
+
+<blockquote>
+  <p>Stop reading here if you don't like learning more things ...</p>
+</blockquote>
+
+<p><strong>But something should feel off about those...</strong></p>
+
+<ul>
+<li>single branch <code>if</code> statements are ugly &mdash; <em>what happens on the other branch&nbsp;?</em></li>
+<li>multiple statements/expressions in the function bodies &mdash; <em>are procedure concerns being mixed&nbsp;?</em></li>
+<li>implicitly returned <code>undefined</code> &mdash; indication of impure, side-effecting function</li>
+</ul>
+
+<p><strong><em>"Isn't there a better way ?"</em></strong></p>
+
+<p>There is. Let's first revisit our initial implementation</p>
+
+<pre><code>// times :: Int -> (void -> void) -> void
+const times = x => f => {
+  if (x > 0) {
+    <b>f()</b>               // has to be side-effecting function
+    times (x - 1) (f)
+  }
+}</code></pre>
+
+<p>Sure, it's simple, but notice how we just call <code>f()</code> and don't do anything with it. This really limits the type of function we can repeat multiple times. Even if we have the iterator available, <code>f(i)</code> isn't much more versatile.</p>
+
+<p>What if we start with a better kind of function repetition procedure ? Maybe something that makes better use of input and output.</p>
+
+<p><strong>Generic function repetition</strong></p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// repeat :: forall a. Int -&gt; (a -&gt; a) -&gt; a -&gt; a
+const repeat = n =&gt; f =&gt; x =&gt; {
+  if (n &gt; 0)
+    return repeat (n - 1) (f) (f (x))
+  else
+    return x
+}
+
+// power :: Int -&gt; Int -&gt; Int
+const power = base =&gt; exp =&gt; {
+  // repeat &lt;exp&gt; times, &lt;base&gt; * &lt;x&gt;, starting with 1
+  return repeat (exp) (x =&gt; base * x) (1)
+}
+
+console.log(power (2) (8))
+// =&gt; 256</code></pre>
+</div>
+</div>
+</p>
+
+<p>Above, we defined a generic <code>repeat</code> function which takes an additional input which is used to start the repeated application of a single function.</p>
+
+<pre><code>// repeat 3 times, the function f, starting with x ...
+var result = repeat (3) (f) (x)
+
+// is the same as ...
+var result = f(f(f(x)))
+</code></pre>
+
+<hr>
+
+<p><strong>Implementing <code>times</code> with <code>repeat</code></strong></p>
+
+<p>Well this is easy now; almost all of the work is already done.</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// repeat :: forall a. Int -&gt; (a -&gt; a) -&gt; a -&gt; a
+const repeat = n =&gt; f =&gt; x =&gt; {
+  if (n &gt; 0)
+    return repeat (n - 1) (f) (f (x))
+  else
+    return x
+}
+
+// times :: Int -&gt; (Int -&gt; Int) -&gt; Int 
+const times = n=&gt; f=&gt;
+  repeat (n) (i =&gt; (f(i), i + 1)) (0)
+
+// use it
+times (3) (i =&gt; console.log(i, 'hi'))</code></pre>
+</div>
+</div>
+</p>
+
+<p>Since our function takes <code>i</code> as an input and returns <code>i + 1</code>, this effectively works as our iterator which we pass to <code>f</code> each time.</p>
+
+<p>We've fixed our bullet list of issues too</p>
+
+<ul>
+<li>No more ugly single branch <code>if</code> statements</li>
+<li>Single-expression bodies indicate nicely separated concerns</li>
+<li>No more useless, implicitly returned <code>undefined</code></li>
+</ul>
+
+<hr>
+
+<p><strong>JavaScript comma operator, the</strong></p>
+
+<p>In case you're having trouble seeing how the last example is working, it depends on your awareness of one of JavaScript's oldest battle axes; the <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Comma_Operator" rel="noreferrer">comma operator</a> – in short, it evaluates expressions from left to right and <strong>returns</strong> the value of the last evaluated expression</p>
+
+<pre><code>(expr1 :: a, expr2 :: b, expr3 :: c) :: c
+</code></pre>
+
+<p>In our above example, I'm using</p>
+
+<pre><code>(i =&gt; (f(i), i + 1))
+</code></pre>
+
+<p>which is just a succinct way of writing</p>
+
+<pre><code>(i =&gt; { f(i); return i + 1 })
+</code></pre>
+
+<hr>
+
+<p><strong>Tail Call Optimisation</strong></p>
+
+<p>As sexy as the recursive implementations are, at this point it would be irresponsible for me to recommend them given that no <a href="https://v8project.blogspot.ca/2016/04/es6-es7-and-beyond.html" rel="noreferrer">JavaScript VM</a> I can think of supports proper tail call elimination – babel used to transpile it, but it's been in "broken; will reimplement" status for well over a year.</p>
+
+<pre><code>repeat (1e6) (someFunc) (x)
+// =&gt; RangeError: Maximum call stack size exceeded
+</code></pre>
+
+<p>As such, we should revisit our implementation of <code>repeat</code> to make it stack-safe.</p>
+
+<p>The code below <em>does</em> use mutable variables <code>n</code> and <code>x</code> but note that all mutations are localized to the <code>repeat</code> function – no state changes (mutations) are visible from outside of the function</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// repeat :: Int -&gt; (a -&gt; a) -&gt; (a -&gt; a)
+const repeat = n =&gt; f =&gt; x =&gt;
+  {
+    let m = 0, acc = x
+    while (m &lt; n)
+      (m = m + 1, acc = f (acc))
+    return acc
+  }
+
+// inc :: Int -&gt; Int
+const inc = x =&gt;
+  x + 1
+
+console.log (repeat (1e8) (inc) (0))
+// 100000000</code></pre>
+</div>
+</div>
+</p>
+
+<p>This is going to have a lot of you saying "but that's not functional !" – I know, just relax. We can implement a Clojure-style <code>loop</code>/<code>recur</code> interface for constant-space looping using <em>pure expressions</em>; none of that <code>while</code> stuff.</p>
+
+<p>Here we abstract <code>while</code> away with our <code>loop</code> function – it looks for a special <code>recur</code> type to keep the loop running. When a non-<code>recur</code> type is encountered, the loop is finished and the result of the computation is returned</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const recur = (...args) =&gt;
+  ({ type: recur, args })
+  
+const loop = f =&gt;
+  {
+    let acc = f ()
+    while (acc.type === recur)
+      acc = f (...acc.args)
+    return acc
+  }
+
+const repeat = $n =&gt; f =&gt; x =&gt;
+  loop ((n = $n, acc = x) =&gt;
+    n === 0
+      ? acc
+      : recur (n - 1, f (acc)))
+      
+const inc = x =&gt;
+  x + 1
+
+const fibonacci = $n =&gt;
+  loop ((n = $n, a = 0, b = 1) =&gt;
+    n === 0
+      ? a
+      : recur (n - 1, b, a + b))
+      
+console.log (repeat (1e7) (inc) (0)) // 10000000
+console.log (fibonacci (100))        // 354224848179262000000</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>425 votes</b> · by Tieme · 2016-05-24 · <a href="https://stackoverflow.com/a/37417004">original</a></p><p>Using the <a href="https://babeljs.io/docs/en/learn#default-rest-spread" rel="nofollow noreferrer">ES2015 Spread operator</a>:</p>
+<h2><code>[...Array(n)].map()</code></h2>
+<pre><code>const res = [...Array(10)].map((_, i) =&gt; {
+  return i * 10;
+});
+
+// as a one liner
+const res = [...Array(10)].map((_, i) =&gt; i * 10);
+</code></pre>
+<p>Or if you don't need the result:</p>
+<pre><code>[...Array(10)].forEach((_, i) =&gt; {
+  console.log(i);
+});
+
+// as a one liner
+[...Array(10)].forEach((_, i) =&gt; console.log(i));
+</code></pre>
+<p>Or using the <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/from" rel="nofollow noreferrer">ES2015 Array.from operator</a>:</p>
+<h2><code>Array.from(...)</code></h2>
+<pre><code>const res = Array.from(Array(10)).map((_, i) =&gt; {
+  return i * 10;
+});
+
+// as a one liner
+const res = Array.from(Array(10)).map((_, i) =&gt; i * 10);
+</code></pre>
+<hr />
+<p>Note that if you just need a string repeated you can use  <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/repeat" rel="nofollow noreferrer">String.prototype.repeat</a>.</p>
+<pre><code>console.log(&quot;0&quot;.repeat(10))
+// 0000000000
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>50 votes</b> · by oemera · 2019-12-04 · <a href="https://stackoverflow.com/a/59172510">original</a></p><p>Here is another good alternative:</p>
+
+<pre><code>Array.from({ length: 3}).map(...);
+</code></pre>
+
+<p>Preferably, as @Dave Morse pointed out in the comments, you can also get rid of the <code>map</code> call, by using the second parameter of the <code>Array.from</code> function like so:</p>
+
+<pre><code>Array.from({ length: 3 }, () =&gt; (...))
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>48 votes</b> · by zerkms · 2015-05-26 · <a href="https://stackoverflow.com/a/30452539">original</a></p><pre><code>for (let i of Array(100).keys()) {
+    console.log(i)
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>41 votes</b> · by Bergi · 2015-05-26 · <a href="https://stackoverflow.com/a/30458295">original</a></p><p>I think the best solution is to use <code>let</code>:</p>
+<pre class="lang-js prettyprint-override"><code>for (let i=0; i&lt;100; i++) …
+</code></pre>
+<p>That will create a new (mutable) <code>i</code> variable for each body evaluation and assures that the <code>i</code> is only changed in the increment expression in that loop syntax, not from anywhere else.</p>
+<blockquote>
+<p>I could kind of cheat and make my own generator. At least <code>i++</code> is out of sight :)</p>
+</blockquote>
+<p>That should be enough, imo. Even in pure languages, all operations (or at least, their interpreters) are built from primitives that use mutation. As long as it is properly scoped, I cannot see what is wrong with that.</p>
+<p>You should be fine with</p>
+<pre class="lang-js prettyprint-override"><code>function* times(n) {
+  for (let i = 0; i &lt; n; i++)
+    yield i;
+}
+for (const i of times(5)) {
+  console.log(i);
+}
+</code></pre>
+<blockquote>
+<p>But I don't want to use the <code>++</code> operator or have any mutable variables at all.</p>
+</blockquote>
+<p>Then your only choice is to use recursion. You can define that generator function without a mutable <code>i</code> as well:</p>
+<pre class="lang-js prettyprint-override"><code>function* range(i, n) {
+  if (i &gt;= n) return;
+  yield i;
+  return yield* range(i+1, n);
+}
+times = (n) =&gt; range(0, n);
+</code></pre>
+<p>But that seems overkill to me and might have performance problems (as tail call elimination is not available for <code>return yield*</code>).</p>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Gergely Fehérvári · 2017-05-04 · <a href="https://stackoverflow.com/a/43789388">original</a></p><p>I think it is pretty simple:</p>
+
+<pre><code>[...Array(3).keys()]
+</code></pre>
+
+<p>or</p>
+
+<pre><code>Array(3).fill()
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 24 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

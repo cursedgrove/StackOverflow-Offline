@@ -1,0 +1,98 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Local Font Access API</title><link rel="stylesheet" href="../../../style.css"></head><body data-root="../../../" data-section="reference" data-tree="browser" data-path="local_font_access_api"><main><h1>Local Font Access API</h1><p class="warn"><b>Experimental:</b> check the browser support table before you use this.</p>
+<p>The <strong>Local Font Access API</strong> provides a mechanism to access the user's locally installed font data — this includes higher-level details such as names, styles, and families, as well as the raw bytes of the underlying font files.</p>
+<h2 id="concepts_and_usage">Concepts and usage</h2>
+<p><a href="../../../course/core/text_styling/web_fonts/index.html">Web fonts</a> were revolutionary in enabling typography on the web by allowing web designers to provide custom fonts to use on a web document. Specified via the <a href="../../css/reference/at-rules/@font-face/index.html"><code>@font-face</code></a> at-rule, a web font can be loaded from a URL provided in the <code>url()</code> function.</p>
+<p><code>@font-face</code> has several other useful features available. In particular, you can also specify the font's full or Postscript name inside the <code>local()</code> function to tell the browser to use a local copy if the user has the font installed on their computer. This is not without its problems — <code>local()</code> has become notorious as a <a href="https://developer.chrome.com/docs/capabilities/web-apis/local-fonts#local_fonts_as_fingerprint_vector">fingerprinting vector</a>.</p>
+<p>In addition, high-end design tools have historically been difficult to deliver on the web, due to challenges in accurate font enumeration and accessing low-level font data (for example, to apply filters and transformations). Current apps often rely on workarounds such as asking users to upload their fonts to a server where they are processed to get raw byte data, or installing a separate local program to provide additional capabilities.</p>
+<p>The Local Font Access API has been created to address these problems.</p>
+<p>The <a href="../window/querylocalfonts/index.html"><code>Window.queryLocalFonts()</code></a> method provides access to an array of locally-installed fonts, each represented by a <a href="../fontdata/index.html"><code>FontData</code></a> object instance. <a href="../fontdata/index.html"><code>FontData</code></a> has several properties providing access to names, styles, and families, and it also has a <a href="../fontdata/blob/index.html"><code>blob()</code></a> method providing access to a <a href="../blob/index.html"><code>Blob</code></a> containing the raw bytes of the underlying font file.</p>
+<p>In terms of privacy and security:</p>
+<ul>
+<li>The Local Font Access API is designed to only provide access to the data required to solve the above problems. There is also no requirement for browsers to provide the full list of available local fonts, nor to provide the data in the same order as it appears on disk.</li>
+<li>When <a href="../window/querylocalfonts/index.html"><code>Window.queryLocalFonts()</code></a> is invoked, the user is asked for permission to access their local fonts. The status of this permission can be queried via the <a href="../permissions_api/index.html">Permissions API</a> (the <code>local-fonts</code> permission).</li>
+<li>You can control access to this feature using a <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy/local-fonts"><code>local-fonts</code></a> <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy">Permissions Policy</a>.</li>
+</ul>
+<h2 id="interfaces">Interfaces</h2>
+<ul>
+<li><a href="../fontdata/index.html"><code>FontData</code></a>
+<ul>
+<li class="def">Represents a single local font face.</li>
+</ul>
+</li>
+</ul>
+<h2 id="extensions_to_other_interfaces">Extensions to other interfaces</h2>
+<ul>
+<li><a href="../window/querylocalfonts/index.html"><code>Window.queryLocalFonts()</code></a>
+<ul>
+<li class="def">Returns a <a href="../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a> that fulfills with an array of <a href="../fontdata/index.html"><code>FontData</code></a> objects representing the font faces available locally.</li>
+</ul>
+</li>
+</ul>
+<h2 id="examples">Examples</h2>
+<p>For a working live demo, see our <a href="https://mdn.github.io/dom-examples/local-font-access/">Local Font Access API demo</a>.</p>
+<h3 id="feature_detection">Feature detection</h3>
+<pre><code class="language-js">if (&quot;queryLocalFonts&quot; in window) {
+  // The Local Font Access API is supported
+}
+</code></pre>
+<h3 id="font_enumeration">Font enumeration</h3>
+<p>The following snippet will query for all available fonts, and log metadata. This could be used, for example, to populate a font-picker control.</p>
+<pre><code class="language-js">async function logFontData() {
+  try {
+    const availableFonts = await window.queryLocalFonts();
+    for (const fontData of availableFonts) {
+      console.log(fontData.postscriptName);
+      console.log(fontData.fullName);
+      console.log(fontData.family);
+      console.log(fontData.style);
+    }
+  } catch (err) {
+    console.error(err.name, err.message);
+  }
+}
+</code></pre>
+<h3 id="accessing_low-level_data">Accessing low-level data</h3>
+<p>The <a href="../fontdata/blob/index.html"><code>blob()</code></a> method provides access to low-level <a href="https://en.wikipedia.org/wiki/SFNT">SFNT</a> data — this is a font file format that can contain other font formats, such as PostScript, TrueType, OpenType, or Web Open Font Format (WOFF).</p>
+<pre><code class="language-js">async function computeOutlineFormat() {
+  try {
+    const availableFonts = await window.queryLocalFonts({
+      postscriptNames: [&quot;ComicSansMS&quot;],
+    });
+    for (const fontData of availableFonts) {
+      // `blob()` returns a Blob containing valid and complete
+      // SFNT-wrapped font data.
+      const sfnt = await fontData.blob();
+      // Slice out only the bytes we need: the first 4 bytes are the SFNT
+      // version info.
+      // Spec: https://learn.microsoft.com/en-us/typography/opentype/spec/otff#organization-of-an-opentype-font
+      const sfntVersion = await sfnt.slice(0, 4).text();
+
+      let outlineFormat = &quot;UNKNOWN&quot;;
+      switch (sfntVersion) {
+        case &quot;\x00\x01\x00\x00&quot;:
+        case &quot;true&quot;:
+        case &quot;typ1&quot;:
+          outlineFormat = &quot;truetype&quot;;
+          break;
+        case &quot;OTTO&quot;:
+          outlineFormat = &quot;cff&quot;;
+          break;
+      }
+      console.log(&quot;Outline format:&quot;, outlineFormat);
+    }
+  } catch (err) {
+    console.error(err.name, err.message);
+  }
+}
+</code></pre>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://wicg.github.io/local-font-access/#dom-window-querylocalfonts">wicg.github.io/local-font-access/#dom-window-querylocalfonts</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>queryLocalFonts</code></th><td class="yes">✔ Since 103</td><td class="yes">✔ Since 103</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="no">✘ No</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="https://developer.chrome.com/docs/capabilities/web-apis/local-fonts">Use advanced typography with local fonts</a></li>
+<li><a href="../../css/reference/at-rules/@font-face/index.html"><code>@font-face</code></a></li>
+<li>The <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy/local-fonts"><code>local-fonts</code></a> <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy">Permissions Policy</a> directive</li>
+</ul>
+<hr><p class="meta">“Local Font Access API” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Local_Font_Access_API/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Local_Font_Access_API">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../nav-browser.js"></script><script src="../../../site.js"></script></body></html>

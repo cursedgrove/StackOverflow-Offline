@@ -1,0 +1,199 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Detect blocked popup in Chrome</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/popups-and-modals.html">Popups and modals</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Detect blocked popup in Chrome</h1>
+<p class="meta"><b>106 votes</b> · asked 2009-03-20 by Andrew Ensley · <span class="tag">javascript</span><span class="tag">google-chrome</span><span class="tag">popup</span> · <a href="https://stackoverflow.com/questions/668286/detect-blocked-popup-in-chrome">original on Stack Overflow</a></p>
+<p>I am aware of javascript techniques to detect whether a popup is blocked in other browsers (as described in <a href="2914.html">the answer to this question</a>).  Here's the basic test:</p>
+
+<pre><code>var newWin = window.open(url);
+
+if(!newWin || newWin.closed || typeof newWin.closed=='undefined')
+{
+    //POPUP BLOCKED
+}
+</code></pre>
+
+<p>But this does not work in Chrome.  The "POPUP BLOCKED" section is never reached when the popup is blocked.</p>
+
+<p>Of course, the test is working to an extent since Chrome doesn't actually block the popup, but opens it in a tiny minimized window at the lower right corner which lists "blocked" popups.</p>
+
+<p>What I would like to do is be able to tell if the popup was blocked by Chrome's popup blocker.  I try to avoid browser sniffing in favor of feature detection. Is there a way to do this without browser sniffing?</p>
+
+<p><strong>Edit</strong>: I have now tried making use of <code>newWin.outerHeight</code>, <code>newWin.left</code>, and other similar properties to accomplish this.  Google Chrome returns all position and height values as 0 when the popup is blocked.</p>
+
+<p>Unfortunately, it also returns the same values even if the popup is actually opened for an unknown amount of time.  After some magical period (a couple of seconds in my testing), the location and size information is returned as the correct values.  In other words, I'm still no closer to figuring this out.  Any help would be appreciated.</p>
+
+<div class="ans acc"><p class="meta"><b>69 votes</b> · ✔ accepted answer · by Ringo · 2009-07-06 · <a href="https://stackoverflow.com/a/1089792">original</a></p><p>Well the "magical time" you speak of is probably when the popup's DOM has been loaded. Or else it might be when everything (images, outboard CSS, etc.) has been loaded. You could test this easily by adding a very large graphic to the popup (clear your cache first!). If you were using a Javascript Framework like jQuery (or something similar), you could use the ready() event (or something similar) to wait for the DOM to load before checking the window offset. The danger in this is that Safari detection works in a conflicting way: the popup's DOM will never be ready() in Safari because it'll give you a valid handle for the window you're trying to open -- whether it actually opens or not. (in fact, i believe your popup test code above won't work for safari.)</p>
+
+<p>I think the best thing you can do is wrap your test in a setTimeout() and give the popup 3-5 seconds to complete loading before running the test. It's not perfect, but it should work at least 95% of the time.</p>
+
+<p>Here's the code I use for cross-browser detection, without the Chrome part.</p>
+
+<pre><code>function _hasPopupBlocker(poppedWindow) {
+    var result = false;
+
+    try {
+        if (typeof poppedWindow == 'undefined') {
+            // Safari with popup blocker... leaves the popup window handle undefined
+            result = true;
+        }
+        else if (poppedWindow &amp;&amp; poppedWindow.closed) {
+            // This happens if the user opens and closes the client window...
+            // Confusing because the handle is still available, but it's in a "closed" state.
+            // We're not saying that the window is not being blocked, we're just saying
+            // that the window has been closed before the test could be run.
+            result = false;
+        }
+        else if (poppedWindow &amp;&amp; poppedWindow.test) {
+            // This is the actual test. The client window should be fine.
+            result = false;
+        }
+        else {
+            // Else we'll assume the window is not OK
+            result = true;
+        }
+
+    } catch (err) {
+        //if (console) {
+        //    console.warn("Could not access popup window", err);
+        //}
+    }
+
+    return result;
+}
+</code></pre>
+
+<p>What I do is run this test from the parent and wrap it in a setTimeout(), giving the child window 3-5 seconds to load. In the child window, you need to add a test function:</p>
+
+<p>function test() {}</p>
+
+<p>The popup blocker detector tests to see whether the "test" function exists as a member of the child window.</p>
+
+<p>ADDED JUNE 15 2015:</p>
+
+<p>I think the modern way to handle this would be to use window.postMessage() to have the child notify the parent that the window has been loaded. The approach is similar (child tells parent it's loaded), but the means of communication has improved. I was able to do this cross-domain from the child:</p>
+
+<pre><code>$(window).load(function() {
+  this.opener.postMessage({'loaded': true}, "*");
+  this.close();
+});
+</code></pre>
+
+<p>The parent listens for this message using:</p>
+
+<pre><code>$(window).on('message', function(event) {     
+  alert(event.originalEvent.data.loaded)
+}); 
+</code></pre>
+
+<p>Hope this helps.</p>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by Andy · 2011-02-25 · <a href="https://stackoverflow.com/a/5116689">original</a></p><p>Just one improvement to InvisibleBacon's snipet (tested in IE9, Safari 5, Chrome 9 and FF 3.6):</p>
+
+<pre><code>var myPopup = window.open("popupcheck.htm", "", "directories=no,height=150,width=150,menubar=no,resizable=no,scrollbars=no,status=no,titlebar=no,top=0,location=no");
+if (!myPopup)
+    alert("failed for most browsers");
+else {
+    myPopup.onload = function() {
+        setTimeout(function() {
+            if (myPopup.screenX === 0) {
+                alert("failed for chrome");
+            } else {
+                // close the test window if popups are allowed.
+                myPopup.close();  
+            }
+        }, 0);
+    };
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by Kevin B · 2012-11-30 · <a href="https://stackoverflow.com/a/13652769">original</a></p><p>The following is a <strong>jQuery</strong> solution to popup blocker checking. It has been tested in FF (v11), Safari (v6), Chrome (v23.0.127.95) &amp; IE (v7 &amp; v9). Update the _displayError function to handle the error message as you see fit.</p>
+
+<pre><code>var popupBlockerChecker = {
+        check: function(popup_window){
+            var _scope = this;
+            if (popup_window) {
+                if(/chrome/.test(navigator.userAgent.toLowerCase())){
+                    setTimeout(function () {
+                        _scope._is_popup_blocked(_scope, popup_window);
+                     },200);
+                }else{
+                    popup_window.onload = function () {
+                        _scope._is_popup_blocked(_scope, popup_window);
+                    };
+                }
+            }else{
+                _scope._displayError();
+            }
+        },
+        _is_popup_blocked: function(scope, popup_window){
+            if ((popup_window.innerHeight &gt; 0)==false){ scope._displayError(); }
+        },
+        _displayError: function(){
+            alert("Popup Blocker is enabled! Please add this site to your exception list.");
+        }
+    };
+</code></pre>
+
+<p>Usage:</p>
+
+<pre><code>var popup = window.open("http://www.google.ca", '_blank');
+popupBlockerChecker.check(popup);
+</code></pre>
+
+<p>Hope this helps! :)</p>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by InvisibleBacon · 2010-11-08 · <a href="https://stackoverflow.com/a/4125979">original</a></p><p>Rich's answer isn't going to work anymore for Chrome. Looks like Chrome actually executes any Javascript in the popup window now. I ended up checking for a screenX value of 0 to check for blocked popups. I also think I found a way to guarantee that this property is final before checking. This only works for popups on your domain, but you can add an onload handler like this:</p>
+
+<pre><code>var myPopup = window.open("site-on-my-domain", "screenX=100");
+if (!myPopup)
+    alert("failed for most browsers");
+else {
+    myPopup.onload = function() {
+        setTimeout(function() {
+            if (myPopup.screenX === 0)
+                alert("failed for chrome");
+        }, 0);
+    };
+}
+</code></pre>
+
+<p>As many have reported, the "screenX" property sometimes reports non-zero for failed popups, even after onload. I experienced this behavior as well, but if you add the check after a zero ms timeout, the screenX property always seems to output a consistent value.</p>
+
+<p>Let me know if there are ways to make this script more robust. Seems to work for my purposes though.</p>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by Predrag Stojadinović · 2012-06-05 · <a href="https://stackoverflow.com/a/10906295">original</a></p><p>This worked for me:</p>
+
+<pre><code>    cope.PopupTest.params = 'height=1,width=1,left=-100,top=-100,location=no,toolbar=no,menubar=no,scrollbars=no,resizable=no,directories=no,status=no';
+    cope.PopupTest.testWindow = window.open("popupTest.htm", "popupTest", cope.PopupTest.params);
+
+    if( !cope.PopupTest.testWindow
+        || cope.PopupTest.testWindow.closed
+        || (typeof cope.PopupTest.testWindow.closed=='undefined')
+        || cope.PopupTest.testWindow.outerHeight == 0
+        || cope.PopupTest.testWindow.outerWidth == 0
+        ) {
+        // pop-ups ARE blocked
+        document.location.href = 'popupsBlocked.htm';
+    }
+    else {
+        // pop-ups are NOT blocked
+        cope.PopupTest.testWindow.close();
+    }
+</code></pre>
+
+<p>The outerHeight and outerWidth are for chrome because the 'about:blank' trick from above doesn't work in chrome anymore.</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by Hamy · 2015-02-06 · <a href="https://stackoverflow.com/a/28378929">original</a></p><p>I'm going to just copy/paste the answer provided here: <a href="https://stackoverflow.com/a/27725432/892099">https://stackoverflow.com/a/27725432/892099</a> by DanielB . works on chrome 40 and it's very clean. no dirty hacks or waiting involves.</p>
+
+<pre><code>function popup(urlToOpen) {
+  var popup_window=window.open(urlToOpen,"myWindow","toolbar=no, location=no, directories=no, status=no, menubar=no, scrollbars=yes, resizable=yes, copyhistory=yes, width=400, height=400");            
+  try {
+    popup_window.focus();   
+  }
+  catch (e) {
+    alert("Pop-up Blocker is enabled! Please add this site to your exception list.");
+  }
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 17 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

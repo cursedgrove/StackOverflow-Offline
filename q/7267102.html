@@ -1,0 +1,171 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How do I update/upsert a document in Mongoose?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How do I update/upsert a document in Mongoose?</h1>
+<p class="meta"><b>512 votes</b> · asked 2011-09-01 by Traveling Tech Guy · <span class="tag">javascript</span><span class="tag">mongodb</span><span class="tag">node.js</span><span class="tag">mongoose</span> · <a href="https://stackoverflow.com/questions/7267102/how-do-i-update-upsert-a-document-in-mongoose">original on Stack Overflow</a></p>
+<p>Perhaps it's the time, perhaps it's me drowning in sparse documentation and not being able to wrap my head around the concept of updating in Mongoose :)</p>
+
+<p>Here's the deal: </p>
+
+<p>I have a contact schema and model (shortened properties):</p>
+
+<pre><code>var mongoose = require('mongoose'),
+    Schema = mongoose.Schema;
+
+var mongooseTypes = require("mongoose-types"),
+    useTimestamps = mongooseTypes.useTimestamps;
+
+
+var ContactSchema = new Schema({
+    phone: {
+        type: String,
+        index: {
+            unique: true,
+            dropDups: true
+        }
+    },
+    status: {
+        type: String,
+        lowercase: true,
+        trim: true,
+        default: 'on'
+    }
+});
+ContactSchema.plugin(useTimestamps);
+var Contact = mongoose.model('Contact', ContactSchema);
+</code></pre>
+
+<p>I receive a request from the client, containing the fields I need and use my model thusly:</p>
+
+<pre><code>mongoose.connect(connectionString);
+var contact = new Contact({
+    phone: request.phone,
+    status: request.status
+});
+</code></pre>
+
+<p>And now we reach the problem:</p>
+
+<ol>
+<li>If I call <code>contact.save(function(err){...})</code> I'll receive an error if the contact with the same phone number already exists (as expected - unique)</li>
+<li>I can't call <code>update()</code> on contact, since that method does not exist on a document</li>
+<li>If I call update on the model:<br>
+<code>Contact.update({phone:request.phone}, contact, {upsert: true}, function(err{...})</code><br>
+I get into an infinite loop of some sorts, since the Mongoose update implementation clearly doesn't want an object as the second parameter.</li>
+<li>If I do the same, but in the second parameter I pass an associative array of the request properties <code>{status: request.status, phone: request.phone ...}</code> it works - but then I have no reference to the specific contact and cannot find out its <code>createdAt</code> and <code>updatedAt</code> properties.</li>
+</ol>
+
+<p>So the bottom line, after all I tried: given a document <code>contact</code>, how do I update it if it exists, or add it if it doesn't?</p>
+
+<p>Thanks for your time.</p>
+
+<div class="ans acc"><p class="meta"><b>574 votes</b> · ✔ accepted answer · by Pascalius · 2014-07-12 · <a href="https://stackoverflow.com/a/24711713">original</a></p><p>Mongoose now supports this natively with <a href="https://mongoosejs.com/docs/api.html#model_Model-findOneAndUpdate" rel="noreferrer">findOneAndUpdate</a> (calls MongoDB <a href="https://www.mongodb.com/docs/manual/reference/method/db.collection.findAndModify/" rel="noreferrer">findAndModify</a>).</p>
+<p>The upsert = true option creates the object if it doesn't exist. <em>defaults to false</em>.</p>
+<pre><code>var query = {'username': req.user.username};
+req.newData.username = req.user.username;
+
+MyModel.findOneAndUpdate(query, req.newData, {upsert: true}, function(err, doc) {
+    if (err) return res.send(500, {error: err});
+    return res.send('Succesfully saved.');
+});
+</code></pre>
+<hr />
+<p>In older versions Mongoose does not support these hooks with this method:</p>
+<ul>
+<li>defaults</li>
+<li>setters</li>
+<li>validators</li>
+<li>middleware</li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>212 votes</b> · by clint · 2011-10-21 · <a href="https://stackoverflow.com/a/7855281">original</a></p><p>I just burned a solid 3 hours trying to solve the same problem. Specifically, I wanted to "replace" the entire document if it exists, or insert it otherwise. Here's the solution:</p>
+
+<pre><code>var contact = new Contact({
+  phone: request.phone,
+  status: request.status
+});
+
+// Convert the Model instance to a simple object using Model's 'toObject' function
+// to prevent weirdness like infinite looping...
+var upsertData = contact.toObject();
+
+// Delete the _id property, otherwise Mongo will return a "Mod on _id not allowed" error
+delete upsertData._id;
+
+// Do the upsert, which works like this: If no Contact document exists with 
+// _id = contact.id, then create a new doc using upsertData.
+// Otherwise, update the existing doc with upsertData
+Contact.update({_id: contact.id}, upsertData, {upsert: true}, function(err{...});
+</code></pre>
+
+<p>I created <a href="https://github.com/LearnBoost/mongoose/issues/571" rel="noreferrer">an issue on the Mongoose project page</a> requesting that info about this be added to the docs.</p>
+</div>
+<div class="ans"><p class="meta"><b>105 votes</b> · by chrixian · 2011-09-20 · <a href="https://stackoverflow.com/a/7486950">original</a></p><p>You were close with</p>
+
+<pre><code>Contact.update({phone:request.phone}, contact, {upsert: true}, function(err){...})
+</code></pre>
+
+<p>but your second parameter should be an object with a modification operator for example</p>
+
+<pre><code>Contact.update({phone:request.phone}, {$set: { phone: request.phone }}, {upsert: true}, function(err){...})
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>87 votes</b> · by vkarpov15 · 2019-12-26 · <a href="https://stackoverflow.com/a/59491047">original</a></p><p>I'm the maintainer of Mongoose. The more modern way to upsert a doc is to use the <a href="https://mongoosejs.com/docs/api/model.html#model_Model.updateOne" rel="noreferrer"><code>Model.updateOne()</code> function</a>.</p>
+<pre class="lang-js prettyprint-override"><code>await Contact.updateOne({
+    phone: request.phone
+}, { status: request.status }, { upsert: true });
+</code></pre>
+<p>If you need the upserted doc, you can use <a href="https://mongoosejs.com/docs/tutorials/findoneandupdate.html" rel="noreferrer"><code>Model.findOneAndUpdate()</code></a></p>
+<pre class="lang-js prettyprint-override"><code>const doc = await Contact.findOneAndUpdate({
+    phone: request.phone
+}, { status: request.status }, { upsert: true, useFindAndModify: false });
+</code></pre>
+<p>The key takeaway is that you need to put the unique properties in the <code>filter</code> parameter to <code>updateOne()</code> or <code>findOneAndUpdate()</code>, and the other properties in the <code>update</code> parameter.</p>
+<p>Here's a tutorial on <a href="https://masteringjs.io/tutorials/mongoose/upsert" rel="noreferrer">upserting documents with Mongoose</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>83 votes</b> · by Traveling Tech Guy · 2011-09-04 · <a href="https://stackoverflow.com/a/7303588">original</a></p><p>Well, I waited long enough and no answer. Finally gave up the whole update/upsert approach and went with:</p>
+
+<pre><code>ContactSchema.findOne({phone: request.phone}, function(err, contact) {
+    if(!err) {
+        if(!contact) {
+            contact = new ContactSchema();
+            contact.phone = request.phone;
+        }
+        contact.status = request.status;
+        contact.save(function(err) {
+            if(!err) {
+                console.log("contact " + contact.phone + " created at " + contact.createdAt + " updated at " + contact.updatedAt);
+            }
+            else {
+                console.log("Error: could not save contact " + contact.phone);
+            }
+        });
+    }
+});
+</code></pre>
+
+<p>Does it work? Yep. Am I happy with this? Probably not. 2 DB calls instead of one.<br>
+Hopefully a future Mongoose implementation would come up with a <code>Model.upsert</code> function.</p>
+</div>
+<div class="ans"><p class="meta"><b>31 votes</b> · by Martin Kuzdowicz · 2017-01-31 · <a href="https://stackoverflow.com/a/41956542">original</a></p><p>Very elegant solution you can achieve by using chain of Promises:</p>
+
+<pre><code>app.put('url', (req, res) =&gt; {
+
+    const modelId = req.body.model_id;
+    const newName = req.body.name;
+
+    MyModel.findById(modelId).then((model) =&gt; {
+        return Object.assign(model, {name: newName});
+    }).then((model) =&gt; {
+        return model.save();
+    }).then((updatedModel) =&gt; {
+        res.json({
+            msg: 'model updated',
+            updatedModel
+        });
+    }).catch((err) =&gt; {
+        res.send(err);
+    });
+});
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 23 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,63 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>What&#x27;s to stop malicious code from spoofing the &quot;Origin&quot; header to exploit CORS?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/page-layout.html">Page layout</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>What&#x27;s to stop malicious code from spoofing the &quot;Origin&quot; header to exploit CORS?</h1>
+<p class="meta"><b>239 votes</b> · asked 2014-01-10 by Jay Lamont · <span class="tag">javascript</span><span class="tag">ajax</span><span class="tag">http</span><span class="tag">cors</span> · <a href="https://stackoverflow.com/questions/21058183/whats-to-stop-malicious-code-from-spoofing-the-origin-header-to-exploit-cors">original on Stack Overflow</a></p>
+<p>The way I understand it, if a client-side script running on a page from foo.com wants to request data from bar.com, in the request it must specify the header <code>Origin: http://foo.com</code>, and bar must respond with <code>Access-Control-Allow-Origin: http://foo.com</code>.</p>
+
+<p>What is there to stop malicious code from the site roh.com from simply spoofing the header <code>Origin: http://foo.com</code> to request pages from bar?</p>
+
+<div class="ans acc"><p class="meta"><b>250 votes</b> · ✔ accepted answer · by monsur · 2014-01-10 · <a href="https://stackoverflow.com/a/21058346">original</a></p><p>Browsers are in control of setting the <code>Origin</code> header, and users can't override this value. So you won't see the <code>Origin</code> header spoofed from a browser. A malicious user could craft a curl request that manually sets the <code>Origin</code> header, but this request would come from outside a browser, and may not have browser-specific info (such as cookies).</p>
+
+<p>Remember: CORS is not security. Do not rely on CORS to secure your site. If you are serving protected data, use cookies or OAuth tokens or something other than the <code>Origin</code> header to secure that data. The <code>Access-Control-Allow-Origin</code> header in CORS only dictates which origins should be allowed to make cross-origin requests. Don't rely on it for anything more.</p>
+</div>
+<div class="ans"><p class="meta"><b>68 votes</b> · by Nocturno · 2015-09-24 · <a href="https://stackoverflow.com/a/32767920">original</a></p><p><strong>TLDR:</strong> There's nothing stopping malicious code from spoofing the origin. When that happens, your server will never know about it and will act upon the requests. Sometimes those requests are expensive. So don't use CORS in place of any type of security.</p>
+
+<hr>
+
+<p>I've been playing around with CORS recently, and I've asked myself the same question. What I've found is that the browser may be smart enough to know a spoofed CORS request when it sees one, but your server isn't as smart.</p>
+
+<p>The first thing I found was that the <code>Origin</code> header is an HTTP <a href="https://developer.mozilla.org/en-US/docs/Glossary/Forbidden_header_name" rel="noreferrer">forbidden header name</a> that cannot be modified programmatically. Which means you can modify it in about 8 seconds using <a href="https://chrome.google.com/webstore/detail/modify-headers-for-google/innpjfdalfhpcoinfnehdnbkglpmogdi?hl=en-US" rel="noreferrer">Modify Headers for Google Chrome</a>.</p>
+
+<p>To test this, I set up two Client domains and one Server domain. I included a CORS whitelist on the Server, which allowed CORS requests from Client 1 but not from Client 2. I tested both clients, and indeed Client 1's CORS requests succeeded while Client 2's failed.</p>
+
+<p>Then I spoofed Client 2's <code>Origin</code> header to match Client 1's. The Server received the spoofed <code>Origin</code> header, and successfully passed the whitelist check (or failed if you're a glass-half-empty kind of guy). After that, the Server performed dutifully by consuming all the resources that it was designed to consume (database calls, sending expensive emails, sending even more expensive sms messages, etc.). When that was done, the server happily sent the spoofed <code>Access-Control-Allow-Origin</code> header back to the browser.</p>
+
+<p>The documentation I've read states that the <code>Access-Control-Allow-Origin</code> value received must match the <code>Origin</code> value sent in the request exactly. They did match, so I was surprised when I saw the following message in Chrome:</p>
+
+<blockquote>
+  <p>XMLHttpRequest cannot load <code>http://server.dev/test</code>. The
+  'Access-Control-Allow-Origin' header has a value <code>http://client1.dev</code>
+  that is not equal to the supplied origin. Origin <code>http://client2.dev</code>
+  is therefore not allowed access.</p>
+</blockquote>
+
+<p>The documentation I read doesn't seem to be accurate. Chrome's network tab clearly shows both the request and response headers as <code>http://client1.dev</code>, but you can see in the error that Chrome somehow knows the real origin was <code>http://client2.dev</code> and correctly rejects the response. <strong>Which doesn't matter at this point</strong> because the server had already accepted the spoofed request and spent my money.</p>
+</div>
+<div class="ans"><p class="meta"><b>38 votes</b> · by Alireza · 2018-12-27 · <a href="https://stackoverflow.com/a/53953993">original</a></p><p>Just a humble wrap up:</p>
+<p><strong>Q:</strong> Is Same Origin Policy (SOP) enforced only by browsers?<br/>
+<strong>A:</strong> Yes. For all calls you make inside a browser, the SOP is definitely applied by the browser. Server might or might not check the origin of the request.</p>
+<p><strong>Q:</strong> If a request doesn't comply with SOP, does the browser block it?<br/>
+<strong>A:</strong> No, it's beyond authority of browsers. Browsers just send cross origin requests and wait for the response to see if the call is signaled legit by server through <code>Access-Control</code>-* headers . If server doesn't send back <code>Access-Control-Allow-Origin</code> header, doesn't echo back the origin of caller, or doesn't send back <code>*</code> in the header, then all the thing a browser will do is refraining from providing the response to the caller.</p>
+<p><strong>Q:</strong> Does it mean I cannot spoof <code>Origin</code>?<br/>
+<strong>A:</strong> In browser and using scripting, you cannot override <code>Origin</code> as it's in the control of browser. However, if you want to hack yourself, you can tamper the calls coming out of YOUR browser using browser extensions or other tools you install on your machine. You can also issue <code>HTTP</code> calls using <code>curl</code>, <code>Python</code>, <code>C#</code>, etc and alter the <code>Origin</code> header to trick servers.</p>
+<p><strong>Q:</strong> So if I can trick server by altering <code>Origin</code>, does it mean <code>CORS</code> is not secure?<br/>
+<strong>A:</strong> <code>CORS</code> per se is silent about security - i.e. authentication and authorization of requests. It's up to servers to inspect requests and authenticate/authorize them by any mechanism they work with such as cookies and headers. Having said that, it can protect us a bit more in case of attacks like XSS:</p>
+<p><strong>Example:</strong>
+Let's say you've logged in to your website and a malicious script attempts to send a request to your bank website to inquire your balance: a <em>Reflected XSS</em> attack. Your bank website trusts the  credentials coming from (here on behalf of) your website so the request gets authenticated and a <code>HTTP</code> response aiming for the malicious code gets issued. If your bank website doesn't care about sharing its endpoints with other origins, it doesn't include <code>Access-Control-Allow-Origin</code> header in the response.
+Now, upon arrival of the request, the browser realizes that the request was a Cross Origins request, but the response doesn't show that the server was happy to share the resource (here the balance query endpoint) with your website. So it breaks the flow, hence the returned result will never reach to the malicious code.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Yehuda Schwartz · 2022-12-13 · <a href="https://stackoverflow.com/a/74789511">original</a></p><p>While it is possible for a malicious website to spoof the Origin header in a request to trick a server into allowing CORS, there are a few ways that servers can protect against this.</p>
+<p>One way is to use a technique called &quot;origin whitelisting,&quot; where the server only allows requests from specific, trusted origins. This means that even if a malicious website spoofs the Origin header, the server will not allow the request unless the origin is on the whitelist.</p>
+<p>Another way is to use signed tokens or cookies to authenticate requests. In this case, the server can verify that the request is coming from a trusted source by checking the signature or the cookie value. This makes it much more difficult for a malicious website to trick the server into allowing CORS.</p>
+<p>It's also worth noting that CORS is just one layer of security for protecting against cross-site requests. There are other techniques and measures that web developers can use to further protect their sites from malicious requests.</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by user3491125 · 2021-02-02 · <a href="https://stackoverflow.com/a/66019131">original</a></p><p>Tips for anyone wondering if there’s any way to prevent an attacker to spoof the CORS:</p>
+<p>As said in previous answers, there isn't <em>any way</em> to prevent the <em>Origin</em> header from being spoofed.</p>
+<p>However, if you are, for instance, building an API returning data displayed publicly and want to avoid an attacker overflowing the server to retrieve all data, you could do the following:</p>
+<ul>
+<li>prevent global data request (a query that would return all data available at once)</li>
+<li>set up a logger checking if a malicious user is editing or creating a script to send multiple fast subsequent requests. You could use a combination of IP address and other unique headers to try and achieve that.</li>
+</ul>
+<p>If you want to secure a <a href="https://en.wikipedia.org/wiki/Representational_state_transfer" rel="nofollow noreferrer">REST</a> API, <a href="https://en.wikipedia.org/wiki/HMAC" rel="nofollow noreferrer">HMAC</a> or <a href="https://en.wikipedia.org/wiki/OAuth#OAuth_2.0" rel="nofollow noreferrer">OAuth 2</a> are your best options (each having its own purpose).</p>
+<p>But CORS will always remain editable and should never be used to check the identity of requests emitters.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

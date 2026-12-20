@@ -1,0 +1,252 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Difference between `return await promise` and `return promise`</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Difference between `return await promise` and `return promise`</h1>
+<p class="meta"><b>271 votes</b> · asked 2016-08-01 by PitaJ · <span class="tag">javascript</span><span class="tag">async-await</span> · <a href="https://stackoverflow.com/questions/38708550/difference-between-return-await-promise-and-return-promise">original on Stack Overflow</a></p>
+<p>Given the code samples below, is there any difference in behavior, and, if so, what are those differences?</p>
+
+<p><strong><code>return await promise</code></strong></p>
+
+<pre><code>async function delay1Second() {
+  return (await delay(1000));
+}
+</code></pre>
+
+<p><strong><code>return promise</code></strong></p>
+
+<pre><code>async function delay1Second() {
+  return delay(1000);
+}
+</code></pre>
+
+<p>As I understand it, the first would have error-handling within the async function, and errors would bubble out of the async function's Promise. However, the second would require one less tick. Is this correct?</p>
+
+<p>This snippet is just a common function to return a Promise for reference. </p>
+
+<pre><code>function delay(ms) {
+  return new Promise((resolve) =&gt; {
+    setTimeout(resolve, ms);
+  });
+}
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>359 votes</b> · ✔ accepted answer · by Denis Washington · 2017-03-12 · <a href="https://stackoverflow.com/a/42750371">original</a></p><p>Most of the time, there is no observable difference between <code>return</code> and <code>return await</code>. Both versions of <code>delay1Second</code> have the exact same observable behavior (but depending on the implementation, the <code>return await</code> version might use slightly more memory because an intermediate <code>Promise</code> object might be created).</p>
+
+<p>However, as @PitaJ pointed out, there is one case where there is a difference: if the <code>return</code> or <code>return await</code> is nested in a <code>try</code>-<code>catch</code> block. Consider this example</p>
+
+<pre><code>async function rejectionWithReturnAwait () {
+  try {
+    return await Promise.reject(new Error())
+  } catch (e) {
+    return 'Saved!'
+  }
+}
+
+async function rejectionWithReturn () {
+  try {
+    return Promise.reject(new Error())
+  } catch (e) {
+    return 'Saved!'
+  }
+}
+</code></pre>
+
+<p>In the first version, the async function awaits the rejected promise before returning its result, which causes the rejection to be turned into an exception and the <code>catch</code> clause to be reached; the function will thus return a promise resolving to the string "Saved!".</p>
+
+<p>The second version of the function, however, does return the rejected promise directly <em>without awaiting it within the async function</em>, which means that the <code>catch</code> case is <em>not</em> called and the caller gets the rejection instead.</p>
+</div>
+<div class="ans"><p class="meta"><b>36 votes</b> · by Ragtime · 2020-07-09 · <a href="https://stackoverflow.com/a/62819622">original</a></p><h2>Noticeable difference: Promise rejection gets handled at different places</h2>
+<ul>
+<li><strong><code>return somePromise</code></strong> will pass <strong>somePromise</strong> to the call site, and <code>await</code> <strong>somePromise</strong> to settle at call site (if there is any). Therefore, if somePromise is rejected, it will not be handled by the local catch block, but the call site's catch block.</li>
+</ul>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>async function foo () {
+  try {
+    return Promise.reject();
+  } catch (e) {
+    console.log('IN');
+  }
+}
+
+(async function main () {
+  try {
+    let a = await foo();
+  } catch (e) {
+    console.log('OUT');
+  }
+})();
+// 'OUT'</code></pre>
+</div>
+</div>
+</p>
+<ul>
+<li><strong><code>return await somePromise</code></strong> will first await <strong>somePromise</strong> to settle locally. Therefore, the value or Exception will first be handled locally. =&gt; Local catch block will be executed if <code>somePromise</code> is rejected.</li>
+</ul>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>async function foo () {
+  try {
+    return await Promise.reject();
+  } catch (e) {
+    console.log('IN');
+  }
+}
+
+(async function main () {
+  try {
+    let a = await foo();
+  } catch (e) {
+    console.log('OUT');
+  }
+})();
+// 'IN'</code></pre>
+</div>
+</div>
+</p>
+<h2>Reason: <code>return await Promise</code> awaits both locally and outside, <code>return Promise</code> awaits only outside</h2>
+<h2>Detailed Steps:</h2>
+<h3>return Promise</h3>
+<pre class="lang-js prettyprint-override"><code>async function delay1Second() {
+  return delay(1000);
+}
+</code></pre>
+<ol>
+<li>call <code>delay1Second()</code>;</li>
+</ol>
+<pre class="lang-js prettyprint-override"><code>const result = await delay1Second();
+</code></pre>
+<ol start="2">
+<li>Inside <code>delay1Second()</code>, function <code>delay(1000)</code> returns a promise immediately with <code>[[PromiseStatus]]: 'pending</code>. Let's call it <code>delayPromise</code>.</li>
+</ol>
+<pre class="lang-js prettyprint-override"><code>async function delay1Second() {
+  return delayPromise;
+// delayPromise.[[PromiseStatus]]: 'pending'
+// delayPromise.[[PromiseValue]]: undefined
+}
+</code></pre>
+<ol start="3">
+<li>Async functions will wrap their return value inside <code>Promise.resolve()</code>(<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function#Description" rel="noreferrer">Source</a>). Because <code>delay1Second</code> is an async function, we have:</li>
+</ol>
+<pre class="lang-js prettyprint-override"><code>const result = await Promise.resolve(delayPromise); 
+// delayPromise.[[PromiseStatus]]: 'pending'
+// delayPromise.[[PromiseValue]]: undefined
+</code></pre>
+<ol start="4">
+<li><code>Promise.resolve(delayPromise)</code> returns <code>delayPromise</code> without doing anything because the input is already a promise (see <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/resolve" rel="noreferrer">MDN Promise.resolve</a>):</li>
+</ol>
+<pre class="lang-js prettyprint-override"><code>const result = await delayPromise; 
+// delayPromise.[[PromiseStatus]]: 'pending'
+// delayPromise.[[PromiseValue]]: undefined
+</code></pre>
+<ol start="5">
+<li><code>await</code> waits until the <code>delayPromise</code> is settled.</li>
+</ol>
+<ul>
+<li>IF <code>delayPromise</code> is fulfilled with PromiseValue=1:</li>
+</ul>
+<pre class="lang-js prettyprint-override"><code>const result = 1; 
+</code></pre>
+<ul>
+<li>ELSE  is <code>delayPromise</code> is rejected:</li>
+</ul>
+<pre class="lang-js prettyprint-override"><code>// jump to catch block if there is any
+</code></pre>
+<h3>return await Promise</h3>
+<pre class="lang-js prettyprint-override"><code>async function delay1Second() {
+  return await delay(1000);
+}
+</code></pre>
+<ol>
+<li>call <code>delay1Second()</code>;</li>
+</ol>
+<pre class="lang-js prettyprint-override"><code>const result = await delay1Second();
+</code></pre>
+<ol start="2">
+<li>Inside <code>delay1Second()</code>, function <code>delay(1000)</code> returns a promise immediately with <code>[[PromiseStatus]]: 'pending</code>. Let's call it <code>delayPromise</code>.</li>
+</ol>
+<pre class="lang-js prettyprint-override"><code>async function delay1Second() {
+  return await delayPromise;
+// delayPromise.[[PromiseStatus]]: 'pending'
+// delayPromise.[[PromiseValue]]: undefined
+}
+</code></pre>
+<ol start="3">
+<li>Local await will wait until <code>delayPromise</code> gets settled.</li>
+</ol>
+<ul>
+<li><strong>Case 1</strong>: <code>delayPromise</code> is fulfilled with PromiseValue=1:</li>
+</ul>
+<pre class="lang-js prettyprint-override"><code>async function delay1Second() {
+  return 1;
+}
+</code></pre>
+<pre class="lang-js prettyprint-override"><code>const result = await Promise.resolve(1); // let's call it &quot;newPromise&quot;
+</code></pre>
+<pre class="lang-js prettyprint-override"><code>const result = await newPromise; 
+// newPromise.[[PromiseStatus]]: 'resolved'
+// newPromise.[[PromiseValue]]: 1
+</code></pre>
+<pre class="lang-js prettyprint-override"><code>const result = 1; 
+</code></pre>
+<ul>
+<li><strong>Case 2</strong>: <code>delayPromise</code> is rejected:</li>
+</ul>
+<pre class="lang-js prettyprint-override"><code>// jump to catch block inside `delay1Second` if there is any
+// let's say a value -1 is returned in the end
+</code></pre>
+<pre class="lang-js prettyprint-override"><code>const result = await Promise.resolve(-1); // call it newPromise
+</code></pre>
+<pre class="lang-js prettyprint-override"><code>const result = await newPromise;
+// newPromise.[[PromiseStatus]]: 'resolved'
+// newPromise.[[PromiseValue]]: -1
+</code></pre>
+<pre class="lang-js prettyprint-override"><code>const result = -1;
+</code></pre>
+<p><strong>Glossary:</strong></p>
+<ul>
+<li>Settle: <code>Promise.[[PromiseStatus]]</code> changes from <code>pending</code> to <code>resolved</code> or <code>rejected</code></li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>35 votes</b> · by chharvey · 2019-03-09 · <a href="https://stackoverflow.com/a/55080990">original</a></p><p>As other answers mentioned, there is likely a slight performance benefit when letting the promise bubble up by returning it directly — simply because you don’t have to await the result first and then wrap it with another promise again. However, no one has talked about <strong>tail call optimization</strong> yet.</p>
+
+<p><a href="http://2ality.com/2015/06/tail-call-optimization.html" rel="noreferrer">Tail call optimization</a>, or <a href="http://benignbemine.github.io/2015/07/19/es6-tail-calls/" rel="noreferrer">“proper tail calls”</a>, is a technique that the interpreter uses to optimize the call stack. Currently, <a href="http://kangax.github.io/compat-table/es6/#test-proper_tail_calls_(tail_call_optimisation)" rel="noreferrer">not many runtimes support it yet</a> — even though it’s technically part of the <a href="http://www.ecma-international.org/ecma-262/6.0/#sec-tail-position-calls" rel="noreferrer">ES6 Standard</a> — but it’s possible support might be added in the future, so you can prepare for that by writing good code in the present.</p>
+
+<p>In a nutshell, TCO (or PTC) optimizes the call stack by <em>not</em> opening a new frame for a function that is directly returned by another function. Instead, it reuses the same frame.</p>
+
+<pre><code>async function delay1Second() {
+  return delay(1000);
+}
+</code></pre>
+
+<p>Since <code>delay()</code> is directly returned by <code>delay1Second()</code>, runtimes supporting PTC will first open a frame for <code>delay1Second()</code> (the outer function), but then instead of opening <em>another</em> frame for <code>delay()</code> (the inner function), it will just reuse the same frame that was opened for the outer function. This optimizes the stack because it can prevent a <strong><em>stack overflow</em></strong> (hehe) with very large recursive functions, e.g., <code>fibonacci(5e+25)</code>. Essentially it becomes a loop, which is much faster.</p>
+
+<p>PTC is only enabled when the inner function is <em>directly</em> returned. It’s not used when the result of the function is altered before it is returned, for example, if you had <code>return (delay(1000) || null)</code>, or <code>return await delay(1000)</code>.</p>
+
+<p>But like I said, most runtimes and browsers don’t support PTC yet, so it probably doesn’t make a huge difference now, but it couldn’t hurt to future-proof your code.</p>
+
+<p>Read more in this question: <a href="https://stackoverflow.com/questions/49165805/node-js-are-there-optimizations-for-tail-calls-in-async-functions">Node.js: Are there optimizations for tail calls in async functions?</a></p>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by MickH · 2021-12-02 · <a href="https://stackoverflow.com/a/70198397">original</a></p><p>In our project, we decided to always use 'return await'.
+The argument is that &quot;the risk of forgetting to add the 'await' when later on a try-catch block is put around the return expression justifies having the redundant 'await' now.&quot;</p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Michael Ozeryansky · 2024-08-15 · <a href="https://stackoverflow.com/a/78874110">original</a></p><p><code>return await</code></p>
+<blockquote>
+<p>Contrary to some popular belief, <code>return await promise</code> is at least as
+fast as <code>return promise</code>, due to how the spec and engines optimize the
+resolution of native promises. There's a proposal to <a href="https://github.com/tc39/proposal-faster-promise-adoption" rel="noreferrer">make <code>return promise</code> faster</a> and you can also read about <a href="https://v8.dev/blog/fast-async" rel="noreferrer">V8's optimization on async
+functions</a>. Therefore, except for stylistic reasons, <code>return await</code> is
+almost always preferable.</p>
+</blockquote>
+<p><a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await" rel="noreferrer">https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await</a></p>
+<p>The difference is using <code>await</code> will resolve the promise before returning, but assuming you await the function then there's no difference.</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by nrabinowitz · 2016-08-01 · <a href="https://stackoverflow.com/a/38708691">original</a></p><p>This is a hard question to answer, because it depends in practice on how your transpiler (probably <code>babel</code>) actually renders <code>async/await</code>. The things that are clear regardless:</p>
+
+<ul>
+<li><p>Both implementations should behave the same, though the first implementation <em>may</em> have one less <code>Promise</code> in the chain.</p></li>
+<li><p>Especially if you drop the unnecessary <code>await</code>, the second version would not require any extra code from the transpiler, while the first one does.</p></li>
+</ul>
+
+<p>So from a code performance and debugging perspective, the second version is preferable, though only very slightly so, while the first version has a slight legibility benefit, in that it clearly indicates that it returns a promise.</p>
+</div>
+<p class="meta">Showing 6 of 8 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

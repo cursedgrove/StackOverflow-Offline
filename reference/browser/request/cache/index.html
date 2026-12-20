@@ -1,0 +1,133 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Request: cache property</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="request/cache"><main><h1>Request: cache property</h1><p class="meta">Also works in web workers.</p>
+<p>The <strong><code>cache</code></strong> read-only property of the <a href="../index.html"><code>Request</code></a> interface contains the cache mode of the request. It controls how the request will interact with the browser's <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching">HTTP cache</a>.</p>
+<h2 id="value">Value</h2>
+<p>A <code>RequestCache</code> value. The available values are:</p>
+<ul>
+<li>
+<p><code>default</code> — The browser looks for a matching request in its HTTP cache.</p>
+<ul>
+<li>If there is a match and it is <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching#fresh_and_stale_based_on_age">fresh</a>, it will be returned from the cache.</li>
+<li>If there is a match but it is <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching#fresh_and_stale_based_on_age">stale</a>, the browser will make a <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Conditional_requests">conditional request</a> to the remote server. If the server indicates that the resource has not changed, it will be returned from the cache. Otherwise the resource will be downloaded from the server and the cache will be updated.</li>
+<li>If there is no match, the browser will make a normal request, and will update the cache with the downloaded resource.</li>
+</ul>
+</li>
+<li>
+<p><code>no-store</code> — The browser fetches the resource from the remote server without first looking in the cache, <em>and will not</em> update the cache with the downloaded resource.</p>
+</li>
+<li>
+<p><code>reload</code> — The browser fetches the resource from the remote server without first looking in the cache, <em>but then will</em> update the cache with the downloaded resource.</p>
+</li>
+<li>
+<p><code>no-cache</code> — The browser looks for a matching request in its HTTP cache.</p>
+<ul>
+<li>If there is a match, <em>fresh or stale,</em> the browser will make a <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Conditional_requests">conditional request</a> to the remote server. If the server indicates that the resource has not changed, it will be returned from the cache. Otherwise the resource will be downloaded from the server and the cache will be updated.</li>
+<li>If there is no match, the browser will make a normal request, and will update the cache with the downloaded resource.</li>
+</ul>
+</li>
+<li>
+<p><code>force-cache</code> — The browser looks for a matching request in its HTTP cache.</p>
+<ul>
+<li>If there is a match, <em>fresh or stale</em>, it will be returned from the cache.</li>
+<li>If there is no match, the browser will make a normal request, and will update the cache with the downloaded resource.</li>
+</ul>
+</li>
+<li>
+<p><code>only-if-cached</code> — The browser looks for a matching request in its HTTP cache. <em>(experimental)</em></p>
+<ul>
+<li>If there is a match, <em>fresh or stale</em>, it will be returned from the cache.</li>
+<li>If there is no match, the browser will respond with a <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/504">504 Gateway timeout</a> status.</li>
+</ul>
+<p>The <code>&quot;only-if-cached&quot;</code> mode can only be used if the request's <a href="../mode/index.html"><code>mode</code></a> is <code>&quot;same-origin&quot;</code>. Cached redirects will be followed if the request's <code>redirect</code> property is <code>&quot;follow&quot;</code> and the redirects do not violate the <code>&quot;same-origin&quot;</code> mode.</p>
+</li>
+</ul>
+<h2 id="examples">Examples</h2>
+<pre><code class="language-js">// Download a resource with cache busting, to bypass the cache
+// completely.
+fetch(&quot;some.json&quot;, { cache: &quot;no-store&quot; }).then((response) =&gt; {
+  /* consume the response */
+});
+
+// Download a resource with cache busting, but update the HTTP
+// cache with the downloaded resource.
+fetch(&quot;some.json&quot;, { cache: &quot;reload&quot; }).then((response) =&gt; {
+  /* consume the response */
+});
+
+// Download a resource with cache busting when dealing with a
+// properly configured server that will send the correct ETag
+// and Date headers and properly handle If-Modified-Since and
+// If-None-Match request headers, therefore we can rely on the
+// validation to guarantee a fresh response.
+fetch(&quot;some.json&quot;, { cache: &quot;no-cache&quot; }).then((response) =&gt; {
+  /* consume the response */
+});
+
+// Download a resource with economics in mind! Prefer a cached
+// albeit stale response to conserve as much bandwidth as possible.
+fetch(&quot;some.json&quot;, { cache: &quot;force-cache&quot; }).then((response) =&gt; {
+  /* consume the response */
+});
+
+// Naive stale-while-revalidate client-level implementation.
+// Prefer a cached albeit stale response; but update if it's too old.
+// AbortController and signal to allow better memory cleaning.
+// In reality; this would be a function that takes a path and a
+// reference to the controller since it would need to change the value
+let controller = new AbortController();
+fetch(&quot;some.json&quot;, {
+  cache: &quot;only-if-cached&quot;,
+  mode: &quot;same-origin&quot;,
+  signal: controller.signal,
+})
+  .catch((e) =&gt;
+    e instanceof TypeError &amp;&amp; e.message === &quot;Failed to fetch&quot;
+      ? { status: 504 } // Workaround for chrome; which fails with a TypeError
+      : Promise.reject(e),
+  )
+  .then((res) =&gt; {
+    if (res.status === 504) {
+      controller.abort();
+      controller = new AbortController();
+      return fetch(&quot;some.json&quot;, {
+        cache: &quot;force-cache&quot;,
+        mode: &quot;same-origin&quot;,
+        signal: controller.signal,
+      });
+    }
+    const date = res.headers.get(&quot;date&quot;),
+      dt = date ? new Date(date).getTime() : 0;
+    if (dt &lt; Date.now() - 86_400_000) {
+      // if older than 24 hours
+      controller.abort();
+      controller = new AbortController();
+      return fetch(&quot;some.json&quot;, {
+        cache: &quot;reload&quot;,
+        mode: &quot;same-origin&quot;,
+        signal: controller.signal,
+      });
+    }
+
+    // Other possible conditions
+    if (dt &lt; Date.now() - 300_000)
+      // If it's older than 5 minutes
+      fetch(&quot;some.json&quot;, { cache: &quot;no-cache&quot;, mode: &quot;same-origin&quot; }); // no cancellation or return value.
+    return res;
+  })
+  .then((response) =&gt; {
+    /* consume the (possibly stale) response */
+  })
+  .catch((error) =&gt; {
+    /* Can be an AbortError/DOMException or a TypeError */
+  });
+</code></pre>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://fetch.spec.whatwg.org/#ref-for-dom-request-cache②">fetch.spec.whatwg.org/#ref-for-dom-request-cache②</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>cache</code></th><td class="yes">✔ Since 64</td><td class="yes">✔ Since 14</td><td class="yes">✔ Since 48</td><td class="yes">✔ Since 10.1</td><td class="yes">✔ Since 64</td><td class="yes">✔ Since 10.3</td></tr><tr><th><code>only-if-cached</code></th><td class="yes">✔ Since 64</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 50</td><td class="yes">✔ Since 10.1</td><td class="yes">✔ Since 64</td><td class="yes">✔ Since 10.3</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../../service_worker_api/index.html">ServiceWorker API</a></li>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS">HTTP access control (CORS)</a></li>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP">HTTP</a></li>
+</ul>
+<hr><p class="meta">“Request: cache property” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Request/cache/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Request/cache">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

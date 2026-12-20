@@ -1,0 +1,512 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Prioritized Task Scheduling API</title><link rel="stylesheet" href="../../../style.css"></head><body data-root="../../../" data-section="reference" data-tree="browser" data-path="prioritized_task_scheduling_api"><main><h1>Prioritized Task Scheduling API</h1><p class="meta">Also works in web workers.</p>
+<p>The <strong>Prioritized Task Scheduling API</strong> provides a standardized way to prioritize all tasks belonging to an application, whether they are defined in a website developer's code or in third-party libraries and frameworks.</p>
+<p>The <a href="#task_priorities">task priorities</a> are very coarse-grained and based around whether tasks block user interaction or otherwise impact the user experience, or can run in the background. Developers and frameworks may implement more fine-grained prioritization schemes within the broad categories defined by the API.</p>
+<p>The API is promise-based and supports the ability to set and change task priorities, to delay tasks being added to the scheduler, to abort tasks, and to monitor for priority change and abort events.</p>
+<h2 id="concepts_and_usage">Concepts and usage</h2>
+<p>The Prioritized Task Scheduling API is available in both window and worker threads using the <code>scheduler</code> property on the global object.</p>
+<p>The main API methods are <a href="../scheduler/posttask/index.html"><code>scheduler.postTask()</code></a> and <a href="../scheduler/yield/index.html"><code>scheduler.yield()</code></a>. <code>scheduler.postTask()</code> takes a callback function (the task) and returns a promise that resolves with the return value of the function or rejects with an error. <code>scheduler.yield()</code> turns any <a href="../../javascript/reference/statements/async_function/index.html"><code>async</code></a> function into a task by yielding the main thread to the browser for other work, with execution continuing when the returned promise is resolved.</p>
+<p>The two methods have similar functionality but different levels of control. <code>scheduler.postTask()</code> is more configurable — for example, it allows task priority to be explicitly set and task cancellation via an <a href="../abortsignal/index.html"><code>AbortSignal</code></a>. <code>scheduler.yield()</code> on the other hand is simpler and can be <code>await</code>ed in any <code>async</code> function without having to provide a followup task in another function.</p>
+<h3 id="scheduler.yield"><code>scheduler.yield()</code></h3>
+<p>To break up long-running JavaScript tasks so they don't block the main thread, insert a <code>scheduler.yield()</code> call to temporarily yield the main thread back to the browser, which creates a task to continue execution where it left off.</p>
+<pre><code class="language-js">async function slowTask() {
+  firstHalfOfWork();
+  await scheduler.yield();
+  secondHalfOfWork();
+}
+</code></pre>
+<p><code>scheduler.yield()</code> returns a promise that can be awaited to continue execution. This allows work belonging to the same function to be included there, without blocking the main thread when the function runs.</p>
+<p><code>scheduler.yield()</code> takes no arguments. The task that triggers its continuation has a default <a href="#user-visible"><code>user-visible</code></a> priority; however, if <code>scheduler.yield()</code> is called within a <code>scheduler.postTask()</code> callback, it will <a href="../scheduler/yield/index.html#inheriting_task_priorities">inherit the priority of the surrounding task</a>.</p>
+<h3 id="scheduler.posttask"><code>scheduler.postTask()</code></h3>
+<p>When <code>scheduler.postTask()</code> is called with no arguments, it creates a task with a default <a href="#user-visible"><code>user-visible</code></a> priority that cannot be aborted or have its priority changed.</p>
+<pre><code class="language-js">const promise = scheduler.postTask(myTask);
+</code></pre>
+<p>Because the method returns a promise, you can wait on its resolution asynchronously using <a href="../../javascript/reference/global_objects/promise/then/index.html"><code>then()</code></a>, and catch errors thrown by the task callback function (or when the task is aborted) using <a href="../../javascript/reference/global_objects/promise/catch/index.html"><code>catch</code></a>. The callback function can be any kind of function (below we demonstrate an arrow function).</p>
+<pre><code class="language-js">scheduler
+  .postTask(() =&gt; &quot;Task executing&quot;)
+  // Promise resolved: log task result when promise resolves
+  .then((taskResult) =&gt; console.log(`${taskResult}`))
+  // Promise rejected: log AbortError or errors thrown by task
+  .catch((error) =&gt; console.error(`Error: ${error}`));
+</code></pre>
+<p>The same task might be waited on using <code>await</code>/<code>async</code> as shown below (note, this is run in an <a href="https://developer.mozilla.org/en-US/docs/Glossary/IIFE">Immediately Invoked Function Expression (IIFE)</a>):</p>
+<pre><code class="language-js">(async () =&gt; {
+  try {
+    const result = await scheduler.postTask(() =&gt; &quot;Task executing&quot;);
+    console.log(result);
+  } catch (error) {
+    // Log AbortError or error thrown in task function
+    console.error(`Error: ${error}`);
+  }
+})();
+</code></pre>
+<p>You can also specify an options object to the <code>postTask()</code> method if you want to change the default behavior.
+The options are:</p>
+<ul>
+<li><code>priority</code> This allows you to specify a particular immutable priority.
+Once set, the priority cannot be changed.</li>
+<li><code>signal</code> This allows you to specify a signal, which may be either a <a href="../tasksignal/index.html"><code>TaskSignal</code></a> or <a href="../abortsignal/index.html"><code>AbortSignal</code></a>
+The signal is associated with a controller, which can be used to abort the task.
+A <a href="../tasksignal/index.html"><code>TaskSignal</code></a> can also be used to set and change the task priority if the <a href="#mutable_and_immutable_task_priority">task is mutable</a>.</li>
+<li><code>delay</code> This allows you to specify the delay before the task is added for scheduling, in milliseconds.</li>
+</ul>
+<p>The same example as above with a priority option would look like this:</p>
+<pre><code class="language-js">scheduler
+  .postTask(() =&gt; &quot;Task executing&quot;, { priority: &quot;user-blocking&quot; })
+  .then((taskResult) =&gt; console.log(`${taskResult}`)) // Log the task result
+  .catch((error) =&gt; console.error(`Error: ${error}`)); // Log any errors
+</code></pre>
+<h3 id="task_priorities">Task priorities</h3>
+<p>Scheduled tasks are run in priority order, followed by the order that they were added to the scheduler queue.</p>
+<p>There are just three priorities, which are listed below (ordered from highest to lowest):</p>
+<ul>
+<li>
+<p><code>user-blocking</code></p>
+<ul>
+<li class="def">Tasks that stop users from interacting with the page.
+This includes rendering the page to the point where it can be used, or responding to user input.</li>
+</ul>
+</li>
+<li>
+<p><code>user-visible</code></p>
+<ul>
+<li class="def">
+<p>Tasks that are visible to the user but not necessarily blocking user actions.
+This might include rendering non-essential parts of the page, such as non-essential images or animations.</p>
+<p>This is the default priority for <code>scheduler.postTask()</code> and <code>scheduler.yield()</code>.</p>
+</li>
+</ul>
+</li>
+<li>
+<p><code>background</code></p>
+<ul>
+<li class="def">Tasks that are not time-critical.
+This might include log processing or initializing third-party libraries that aren't required for rendering.</li>
+</ul>
+</li>
+</ul>
+<h3 id="mutable_and_immutable_task_priority">Mutable and immutable task priority</h3>
+<p>There are many use cases where the task priority never needs to change, while for others it does.
+For example fetching an image might change from a <code>background</code> task to <code>user-visible</code> as a carousel is scrolled into the viewing area.</p>
+<p>Task priorities can be set as static (immutable) or dynamic (modifiable) depending on the arguments passed to <a href="../scheduler/posttask/index.html"><code>Scheduler.postTask()</code></a>.</p>
+<p>Task priority is immutable if a value is specified in the <code>options.priority</code> argument.
+The given value will be used for the task priority and cannot be changed.</p>
+<p>The priority is modifiable only if a <a href="../tasksignal/index.html"><code>TaskSignal</code></a> is passed to the <code>options.signal</code> argument <strong>and</strong> <code>options.priority</code> is <strong>not set</strong>.
+In this case the task will take its initial priority from the <code>signal</code> priority, and the priority can subsequently be changed by calling <a href="../taskcontroller/setpriority/index.html"><code>TaskController.setPriority()</code></a> on the controller associated with the signal.</p>
+<p>If the priority is not set with <code>options.priority</code> or by passing a <a href="../tasksignal/index.html"><code>TaskSignal</code></a> to <code>options.signal</code> then it defaults to <code>user-visible</code> (and is by definition immutable).</p>
+<p>Note that a task that needs to be aborted must set <code>options.signal</code> to either <a href="../tasksignal/index.html"><code>TaskSignal</code></a> or <a href="../abortsignal/index.html"><code>AbortSignal</code></a>.
+However for a task with an immutable priority, <a href="../abortsignal/index.html"><code>AbortSignal</code></a> more clearly indicates that the task priority cannot be changed using the signal.</p>
+<p>Let's run through an example to demonstrate what we mean by this. When you have several tasks that are of roughly the same priority, it makes sense to break them down into separate functions to aid with maintenance, debugging, and many other reasons.</p>
+<p>For example:</p>
+<pre><code class="language-js">function main() {
+  a();
+  b();
+  c();
+  d();
+  e();
+}
+</code></pre>
+<p>However, this kind of structure doesn't help with main thread blocking. Since all five of the tasks are being run inside one main function, the browser runs them all as a single task.</p>
+<p>To handle this, we tend to run a function periodically to get the code to <em>yield to the main thread</em>. This means that our code is split into multiple tasks, between the execution of which the browser is given the opportunity to handle high-priority tasks such as updating the UI. A common pattern for this function uses <a href="../window/settimeout/index.html"><code>setTimeout()</code></a> to postpone execution into a separate task:</p>
+<pre><code class="language-js">function yield() {
+  return new Promise((resolve) =&gt; {
+    setTimeout(resolve, 0);
+  });
+}
+</code></pre>
+<p>This can be used inside a task runner pattern like so, to yield to the main thread after each task has been run:</p>
+<pre><code class="language-js">async function main() {
+  // Create an array of functions to run
+  const tasks = [a, b, c, d, e];
+
+  // Loop over the tasks
+  while (tasks.length &gt; 0) {
+    // Shift the first task off the tasks array
+    const task = tasks.shift();
+
+    // Run the task
+    task();
+
+    // Yield to the main thread
+    await yield();
+  }
+}
+</code></pre>
+<p>To improve this further, we can use <a href="../scheduler/yield/index.html"><code>Scheduler.yield</code></a> when available to allow this code to continue executing ahead of other less critical tasks in the queue:</p>
+<pre><code class="language-js">function yield() {
+  // Use scheduler.yield if it exists:
+  if (&quot;scheduler&quot; in window &amp;&amp; &quot;yield&quot; in scheduler) {
+    return scheduler.yield();
+  }
+
+  // Fall back to setTimeout:
+  return new Promise((resolve) =&gt; {
+    setTimeout(resolve, 0);
+  });
+}
+</code></pre>
+<h2 id="interfaces">Interfaces</h2>
+<ul>
+<li><a href="../scheduler/index.html"><code>Scheduler</code></a>
+<ul>
+<li class="def">Contains the <a href="../scheduler/posttask/index.html"><code>postTask()</code></a> and <a href="../scheduler/yield/index.html"><code>yield()</code></a> methods for adding prioritized tasks to be scheduled.
+An instance of this interface is available on the <a href="../window/index.html"><code>Window</code></a> or <a href="../workerglobalscope/index.html"><code>WorkerGlobalScope</code></a> global objects (<code>globalThis.scheduler</code>).</li>
+</ul>
+</li>
+<li><a href="../taskcontroller/index.html"><code>TaskController</code></a>
+<ul>
+<li class="def">Supports both aborting a task and changing its priority.</li>
+</ul>
+</li>
+<li><a href="../tasksignal/index.html"><code>TaskSignal</code></a>
+<ul>
+<li class="def">A signal object that allows you to abort a task and change its priority, if required, using a <a href="../taskcontroller/index.html"><code>TaskController</code></a> object.</li>
+</ul>
+</li>
+<li><a href="../taskprioritychangeevent/index.html"><code>TaskPriorityChangeEvent</code></a>
+<ul>
+<li class="def">The interface for the <a href="../tasksignal/prioritychange_event/index.html"><code>prioritychange</code></a> event, which is sent when the priority for a task is changed.</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p><strong>Note:</strong>
+If the <a href="#task_priorities">task priority</a> never needs to be changed, you can use an <a href="../abortcontroller/index.html"><code>AbortController</code></a> and its associated <a href="../abortsignal/index.html"><code>AbortSignal</code></a> instead of <a href="../taskcontroller/index.html"><code>TaskController</code></a> and <a href="../tasksignal/index.html"><code>TaskSignal</code></a>.</p>
+</blockquote>
+<h3 id="extensions_to_other_interfaces">Extensions to other interfaces</h3>
+<ul>
+<li><a href="../window/scheduler/index.html"><code>Window.scheduler</code></a> and <a href="../workerglobalscope/scheduler/index.html"><code>WorkerGlobalScope.scheduler</code></a>
+<ul>
+<li class="def">These properties are the entry points for using the <code>Scheduler.postTask()</code> method in a window or a worker scope, respectively.</li>
+</ul>
+</li>
+</ul>
+<h2 id="examples">Examples</h2>
+<p>Note that the examples below use <code>myLog()</code> to write to a text area.
+The code for the log area and method is generally hidden to not distract from more relevant code.</p>
+<pre><code class="language-html">&lt;textarea id=&quot;log&quot;&gt;&lt;/textarea&gt;
+</code></pre>
+<pre><code class="language-js">// hidden logger code - simplifies example
+let log = document.getElementById(&quot;log&quot;);
+function myLog(text) {
+  log.textContent += `${text}\n`;
+}
+</code></pre>
+<h3 id="feature_checking">Feature checking</h3>
+<p>Check whether prioritized task scheduling is supported by testing for the <code>scheduler</code> property in the global scope.</p>
+<p>The code below prints &quot;Feature: Supported&quot; if the API is supported on this browser.</p>
+<pre><code class="language-js">// Check that feature is supported
+if (&quot;scheduler&quot; in globalThis) {
+  myLog(&quot;Feature: Supported&quot;);
+} else {
+  myLog(&quot;Feature: NOT Supported&quot;);
+}
+</code></pre>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:100px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}#log {
+  min-height: 20px;
+  width: 95%;
+}
+&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;textarea id=&quot;log&quot;&gt;&lt;/textarea&gt;
+&lt;script&gt;// hidden logger code - simplifies example
+let log = document.getElementById(&quot;log&quot;);
+function myLog(text) {
+  log.textContent += `${text}\n`;
+}
+
+// Check that feature is supported
+if (&quot;scheduler&quot; in globalThis) {
+  myLog(&quot;Feature: Supported&quot;);
+} else {
+  myLog(&quot;Feature: NOT Supported&quot;);
+}
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<h3 id="basic_usage">Basic usage</h3>
+<p>Tasks are posted using <a href="../scheduler/posttask/index.html"><code>Scheduler.postTask()</code></a>, specifying a callback function (task) in the first argument, and an optional second argument that can be used to specify a task priority, signal, and/or delay.
+The method returns a <a href="../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a> that resolves with the return value of the callback function, or rejects with either an abort error or an error thrown in the function.</p>
+<p>Because it returns a promise, <a href="../scheduler/posttask/index.html"><code>Scheduler.postTask()</code></a> can be <a href="../../javascript/reference/global_objects/promise/index.html#chained_promises">chained with other promises</a>.
+Below we show how to wait on the promise to resolve using <a href="../../javascript/reference/global_objects/promise/then/index.html"><code>then</code></a>.
+This uses the default priority (<code>user-visible</code>).</p>
+<pre><code class="language-js">// A function that defines a task
+function myTask() {
+  return &quot;Task 1: user-visible&quot;;
+}
+
+if (&quot;scheduler&quot; in this) {
+  // Post task with default priority: 'user-visible' (no other options)
+  // When the task resolves, Promise.then() logs the result.
+  scheduler.postTask(myTask).then((taskResult) =&gt; myLog(`${taskResult}`));
+}
+</code></pre>
+<p>The method can also be used with <a href="../../javascript/reference/operators/await/index.html"><code>await</code></a> inside an <a href="../../javascript/reference/statements/async_function/index.html">async function</a>.
+The code below shows how you might use this approach to wait on a <code>user-blocking</code> task.</p>
+<pre><code class="language-js">function myTask2() {
+  return &quot;Task 2: user-blocking&quot;;
+}
+
+async function runTask2() {
+  const result = await scheduler.postTask(myTask2, {
+    priority: &quot;user-blocking&quot;,
+  });
+  myLog(result); // Logs 'Task 2: user-blocking'.
+}
+runTask2();
+</code></pre>
+<p>In some cases you might not need to wait on completion at all.
+For simplicity many of the examples here simply log the result as the task executes.</p>
+<pre><code class="language-js">// A function that defines a task
+function myTask3() {
+  myLog(&quot;Task 3: user-visible&quot;);
+}
+
+if (&quot;scheduler&quot; in this) {
+  // Post task and log result when it runs
+  scheduler.postTask(myTask3);
+}
+</code></pre>
+<p>The log below shows the output of the three tasks above.
+Note that the order they are run depends on the priority first, and then the declaration order.</p>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:200px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}#log {
+  min-height: 100px;
+  width: 95%;
+}
+&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;textarea id=&quot;log&quot;&gt;&lt;/textarea&gt;
+&lt;script&gt;let log = document.getElementById(&quot;log&quot;);
+function myLog(text) {
+  log.textContent += `${text}\n`;
+}
+
+// A function that defines a task
+function myTask() {
+  return &quot;Task 1: user-visible&quot;;
+}
+
+if (&quot;scheduler&quot; in this) {
+  // Post task with default priority: &#x27;user-visible&#x27; (no other options)
+  // When the task resolves, Promise.then() logs the result.
+  scheduler.postTask(myTask).then((taskResult) =&gt; myLog(`${taskResult}`));
+}
+
+function myTask2() {
+  return &quot;Task 2: user-blocking&quot;;
+}
+
+async function runTask2() {
+  const result = await scheduler.postTask(myTask2, {
+    priority: &quot;user-blocking&quot;,
+  });
+  myLog(result); // Logs &#x27;Task 2: user-blocking&#x27;.
+}
+runTask2();
+
+// A function that defines a task
+function myTask3() {
+  myLog(&quot;Task 3: user-visible&quot;);
+}
+
+if (&quot;scheduler&quot; in this) {
+  // Post task and log result when it runs
+  scheduler.postTask(myTask3);
+}
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<h3 id="permanent_priorities">Permanent priorities</h3>
+<p><a href="#task_priorities">Task priorities</a> may be set using <code>priority</code> parameter in the optional second argument.
+Priorities that are set in this way are <a href="#mutable_and_immutable_task_priority">immutable</a> (cannot be changed).</p>
+<p>Below we post two groups of three tasks, each member in reverse order of priority.
+The final task has the default priority.
+When run, each task simply logs its expected order (we're not waiting on the result because we don't need to in order to show execution order).</p>
+<pre><code class="language-js">if (&quot;scheduler&quot; in this) {
+  // three tasks, in reverse order of priority
+  scheduler.postTask(() =&gt; myLog(&quot;bkg 1&quot;), { priority: &quot;background&quot; });
+  scheduler.postTask(() =&gt; myLog(&quot;usr-vis 1&quot;), { priority: &quot;user-visible&quot; });
+  scheduler.postTask(() =&gt; myLog(&quot;usr-blk 1&quot;), { priority: &quot;user-blocking&quot; });
+
+  // three more tasks, in reverse order of priority
+  scheduler.postTask(() =&gt; myLog(&quot;bkg 2&quot;), { priority: &quot;background&quot; });
+  scheduler.postTask(() =&gt; myLog(&quot;usr-vis 2&quot;), { priority: &quot;user-visible&quot; });
+  scheduler.postTask(() =&gt; myLog(&quot;usr-blk 2&quot;), { priority: &quot;user-blocking&quot; });
+
+  // Task with default priority: user-visible
+  scheduler.postTask(() =&gt; myLog(&quot;usr-vis 3 (default)&quot;));
+}
+</code></pre>
+<p>The output below shows that the tasks are executed in priority order, and then declaration order.</p>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:200px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}#log {
+  min-height: 120px;
+  width: 95%;
+}
+&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;textarea id=&quot;log&quot;&gt;&lt;/textarea&gt;
+&lt;script&gt;let log = document.getElementById(&quot;log&quot;);
+function myLog(text) {
+  log.textContent += `${text}\n`;
+}
+
+if (&quot;scheduler&quot; in this) {
+  // three tasks, in reverse order of priority
+  scheduler.postTask(() =&gt; myLog(&quot;bkg 1&quot;), { priority: &quot;background&quot; });
+  scheduler.postTask(() =&gt; myLog(&quot;usr-vis 1&quot;), { priority: &quot;user-visible&quot; });
+  scheduler.postTask(() =&gt; myLog(&quot;usr-blk 1&quot;), { priority: &quot;user-blocking&quot; });
+
+  // three more tasks, in reverse order of priority
+  scheduler.postTask(() =&gt; myLog(&quot;bkg 2&quot;), { priority: &quot;background&quot; });
+  scheduler.postTask(() =&gt; myLog(&quot;usr-vis 2&quot;), { priority: &quot;user-visible&quot; });
+  scheduler.postTask(() =&gt; myLog(&quot;usr-blk 2&quot;), { priority: &quot;user-blocking&quot; });
+
+  // Task with default priority: user-visible
+  scheduler.postTask(() =&gt; myLog(&quot;usr-vis 3 (default)&quot;));
+}
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<h3 id="changing_task_priorities">Changing task priorities</h3>
+<p><a href="#task_priorities">Task priorities</a> can also take their initial value from a <a href="../tasksignal/index.html"><code>TaskSignal</code></a> passed to <code>postTask()</code> in the optional second argument.
+If set in this way, the priority of the task <a href="#mutable_and_immutable_task_priority">can then be changed</a> using the controller associated with the signal.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Setting and changing task priorities using a signal only works when the <code>options.priority</code> argument to <code>postTask()</code> is not set, and when the <code>options.signal</code> is a <a href="../tasksignal/index.html"><code>TaskSignal</code></a> (and not an <a href="../abortsignal/index.html"><code>AbortSignal</code></a>).</p>
+</blockquote>
+<p>The code below first shows how to create a <a href="../taskcontroller/index.html"><code>TaskController</code></a>, setting the initial priority of its signal to <code>user-blocking</code> in the <a href="../taskcontroller/taskcontroller/index.html"><code>TaskController()</code></a> constructor.</p>
+<p>The code then uses <code>addEventListener()</code> to add an event listener to the controller's signal (we could alternatively use the <code>TaskSignal.onprioritychange</code> property to add an event handler).
+The event handler uses <a href="../taskprioritychangeevent/previouspriority/index.html"><code>previousPriority</code></a> on the event to get the original priority and <a href="../tasksignal/priority/index.html"><code>TaskSignal.priority</code></a> on the event target to get the new/current priority.</p>
+<p>The task is then posted, passing in the signal, and then we immediately change the priority to <code>background</code> by calling <a href="../taskcontroller/setpriority/index.html"><code>TaskController.setPriority()</code></a> on the controller.</p>
+<pre><code class="language-js">if (&quot;scheduler&quot; in this) {
+  // Create a TaskController, setting its signal priority to 'user-blocking'
+  const controller = new TaskController({ priority: &quot;user-blocking&quot; });
+
+  // Listen for 'prioritychange' events on the controller's signal.
+  controller.signal.addEventListener(&quot;prioritychange&quot;, (event) =&gt; {
+    const previousPriority = event.previousPriority;
+    const newPriority = event.target.priority;
+    myLog(`Priority changed from ${previousPriority} to ${newPriority}.`);
+  });
+
+  // Post task using the controller's signal.
+  // The signal priority sets the initial priority of the task
+  scheduler.postTask(() =&gt; myLog(&quot;Task 1&quot;), { signal: controller.signal });
+
+  // Change the priority to 'background' using the controller
+  controller.setPriority(&quot;background&quot;);
+}
+</code></pre>
+<p>The output below demonstrates that the priority was successfully changed to <code>background</code> from <code>user-blocking</code>.
+Note that in this case the priority is changed before the task is executed, but it could equally have been changed while the task was running.</p>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:160px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}#log {
+  min-height: 70px;
+  width: 95%;
+}
+&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;textarea id=&quot;log&quot;&gt;&lt;/textarea&gt;
+&lt;script&gt;let log = document.getElementById(&quot;log&quot;);
+function myLog(text) {
+  log.textContent += `${text}\n`;
+}
+
+if (&quot;scheduler&quot; in this) {
+  // Create a TaskController, setting its signal priority to &#x27;user-blocking&#x27;
+  const controller = new TaskController({ priority: &quot;user-blocking&quot; });
+
+  // Listen for &#x27;prioritychange&#x27; events on the controller&#x27;s signal.
+  controller.signal.addEventListener(&quot;prioritychange&quot;, (event) =&gt; {
+    const previousPriority = event.previousPriority;
+    const newPriority = event.target.priority;
+    myLog(`Priority changed from ${previousPriority} to ${newPriority}.`);
+  });
+
+  // Post task using the controller&#x27;s signal.
+  // The signal priority sets the initial priority of the task
+  scheduler.postTask(() =&gt; myLog(&quot;Task 1&quot;), { signal: controller.signal });
+
+  // Change the priority to &#x27;background&#x27; using the controller
+  controller.setPriority(&quot;background&quot;);
+}
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<h3 id="aborting_tasks">Aborting tasks</h3>
+<p>Tasks can be aborted using either <a href="../taskcontroller/index.html"><code>TaskController</code></a> and <a href="../abortcontroller/index.html"><code>AbortController</code></a>, in exactly the same way.
+The only difference is that you must use <a href="../taskcontroller/index.html"><code>TaskController</code></a> if you also want to set the task priority.</p>
+<p>The code below creates a controller and passes its signal to the task.
+The task is then immediately aborted.
+This causes the promise to be rejected with an <code>AbortError</code>, which is caught in the <code>catch</code> block and logged.
+Note that we could also have listened for the <a href="../abortsignal/abort_event/index.html"><code>abort</code></a> event fired on the <a href="../tasksignal/index.html"><code>TaskSignal</code></a> or <a href="../abortsignal/index.html"><code>AbortSignal</code></a> and logged the abort there.</p>
+<pre><code class="language-js">if (&quot;scheduler&quot; in this) {
+  // Declare a TaskController with default priority
+  const abortTaskController = new TaskController();
+  // Post task passing the controller's signal
+  scheduler
+    .postTask(() =&gt; myLog(&quot;Task executing&quot;), {
+      signal: abortTaskController.signal,
+    })
+    .then((taskResult) =&gt; myLog(`${taskResult}`)) // This won't run!
+    .catch((error) =&gt; myLog(`Error: ${error}`)); // Log the error
+
+  // Abort the task
+  abortTaskController.abort();
+}
+</code></pre>
+<p>The log below shows the aborted task.</p>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:130px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}#log {
+  min-height: 50px;
+  width: 95%;
+}
+&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;textarea id=&quot;log&quot;&gt;&lt;/textarea&gt;
+&lt;script&gt;let log = document.getElementById(&quot;log&quot;);
+function myLog(text) {
+  log.textContent += `${text}\n`;
+}
+
+if (&quot;scheduler&quot; in this) {
+  // Declare a TaskController with default priority
+  const abortTaskController = new TaskController();
+  // Post task passing the controller&#x27;s signal
+  scheduler
+    .postTask(() =&gt; myLog(&quot;Task executing&quot;), {
+      signal: abortTaskController.signal,
+    })
+    .then((taskResult) =&gt; myLog(`${taskResult}`)) // This won&#x27;t run!
+    .catch((error) =&gt; myLog(`Error: ${error}`)); // Log the error
+
+  // Abort the task
+  abortTaskController.abort();
+}
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<h3 id="delaying_tasks">Delaying tasks</h3>
+<p>Tasks can be delayed by specifying an integer number of milliseconds in the <code>options.delay</code> parameter to <code>postTask()</code>.
+This effectively adds the task to the prioritized queue on a timeout, as might be created using <a href="../window/settimeout/index.html"><code>setTimeout()</code></a>.
+The <code>delay</code> is the minimum amount of time before the task is added to the scheduler; it may be longer.</p>
+<p>The code below shows two tasks added (as arrow functions) with a delay.</p>
+<pre><code class="language-js">if (&quot;scheduler&quot; in this) {
+  // Post task as arrow function with delay of 2 seconds
+  scheduler
+    .postTask(() =&gt; &quot;Task delayed by 2000ms&quot;, { delay: 2000 })
+    .then((taskResult) =&gt; myLog(`${taskResult}`));
+  scheduler
+    .postTask(() =&gt; &quot;Next task should complete in about 2000ms&quot;, { delay: 1 })
+    .then((taskResult) =&gt; myLog(`${taskResult}`));
+}
+</code></pre>
+<p>Refresh the page.
+Note that the second string appears in log after about 2 seconds.</p>
+<iframe class="sample" title="Example" sandbox="allow-scripts allow-forms allow-modals" loading="lazy" style="height:130px" srcdoc="&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;style&gt;body{background:#fff;color:#000;font-family:sans-serif}#log {
+  min-height: 50px;
+  width: 95%;
+}
+&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;textarea id=&quot;log&quot;&gt;&lt;/textarea&gt;
+&lt;script&gt;let log = document.getElementById(&quot;log&quot;);
+function myLog(text) {
+  log.textContent += `${text}\n`;
+}
+
+if (&quot;scheduler&quot; in this) {
+  // Post task as arrow function with delay of 2 seconds
+  scheduler
+    .postTask(() =&gt; &quot;Task delayed by 2000ms&quot;, { delay: 2000 })
+    .then((taskResult) =&gt; myLog(`${taskResult}`));
+  scheduler
+    .postTask(() =&gt; &quot;Next task should complete in about 2000ms&quot;, { delay: 1 })
+    .then((taskResult) =&gt; myLog(`${taskResult}`));
+}
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;&lt;script&gt;addEventListener(&quot;click&quot;,e=&gt;{const a=e.target.closest&amp;&amp;e.target.closest(&#x27;a[href^=&quot;#&quot;]&#x27;);if(a){e.preventDefault();const t=document.getElementById(a.getAttribute(&quot;href&quot;).slice(1));t&amp;&amp;t.scrollIntoView()}})&lt;/script&gt;"></iframe>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://wicg.github.io/scheduling-apis/#scheduler">wicg.github.io/scheduling-apis/#scheduler</a></li><li><a href="https://wicg.github.io/is-input-pending/#the-scheduling-interface">wicg.github.io/is-input-pending/#the-scheduling-interface</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>Scheduler</code></th><td class="yes">✔ Since 94</td><td class="yes">✔ Since 94</td><td class="yes">✔ Since 142</td><td class="no">✘ No</td><td class="yes">✔ Since 94</td><td class="no">✘ No</td></tr><tr><th><code>postTask</code></th><td class="yes">✔ Since 94</td><td class="yes">✔ Since 94</td><td class="yes">✔ Since 142</td><td class="no">✘ No</td><td class="yes">✔ Since 94</td><td class="no">✘ No</td></tr><tr><th><code>yield</code></th><td class="yes">✔ Since 129</td><td class="yes">✔ Since 129</td><td class="yes">✔ Since 142</td><td class="no">✘ No</td><td class="yes">✔ Since 129</td><td class="no">✘ No</td></tr><tr><th><code>Scheduling</code></th><td class="yes">✔ Since 87</td><td class="yes">✔ Since 87</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 87</td><td class="no">✘ No</td></tr><tr><th><code>isInputPending</code></th><td class="yes">✔ Since 87</td><td class="yes">✔ Since 87</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 87</td><td class="no">✘ No</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="https://medium.com/airbnb-engineering/building-a-faster-web-experience-with-the-posttask-scheduler-276b83454e91">Building a Faster Web Experience with the postTask Scheduler</a> on the Airbnb blog (2021)</li>
+<li><a href="https://web.dev/articles/optimize-long-tasks">Optimizing long tasks</a> on web.dev (2022)</li>
+</ul>
+<hr><p class="meta">“Prioritized Task Scheduling API” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Prioritized_Task_Scheduling_API/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Prioritized_Task_Scheduling_API">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../nav-browser.js"></script><script src="../../../site.js"></script></body></html>

@@ -1,0 +1,196 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How can I mock an ES6 module import using Jest?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How can I mock an ES6 module import using Jest?</h1>
+<p class="meta"><b>503 votes</b> · asked 2016-11-07 by Cam Jackson · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">mocking</span><span class="tag">ecmascript-6</span><span class="tag">jestjs</span> · <a href="https://stackoverflow.com/questions/40465047/how-can-i-mock-an-es6-module-import-using-jest">original on Stack Overflow</a></p>
+<p>I want to test that one of my <a href="https://en.wikipedia.org/wiki/ECMAScript#6th_Edition_%E2%80%93_ECMAScript_2015" rel="noreferrer">ES6</a> modules calls another ES6 module in a particular way. With <a href="https://en.wikipedia.org/wiki/Jasmine_(JavaScript_testing_framework)" rel="noreferrer">Jasmine</a> this is super easy --</p>
+<p>The application code:</p>
+<pre><code>// myModule.js
+import dependency from './dependency';
+
+export default (x) =&gt; {
+  dependency.doSomething(x * 2);
+}
+</code></pre>
+<p>And the test code:</p>
+<pre><code>//myModule-test.js
+import myModule from '../myModule';
+import dependency from '../dependency';
+
+describe('myModule', () =&gt; {
+  it('calls the dependency with double the input', () =&gt; {
+    spyOn(dependency, 'doSomething');
+
+    myModule(2);
+
+    expect(dependency.doSomething).toHaveBeenCalledWith(4);
+  });
+});
+</code></pre>
+<p>What's the equivalent with Jest? I feel like this is such a simple thing to want to do, but I've been tearing my hair out trying to figure it out.</p>
+<p>The closest I've come is by replacing the <code>import</code>s with <code>require</code>s, and moving them inside the tests/functions. Neither of which are things I want to do.</p>
+<pre><code>// myModule.js
+export default (x) =&gt; {
+  const dependency = require('./dependency'); // Yuck
+  dependency.doSomething(x * 2);
+}
+
+//myModule-test.js
+describe('myModule', () =&gt; {
+  it('calls the dependency with double the input', () =&gt; {
+    jest.mock('../dependency');
+
+    myModule(2);
+
+    const dependency = require('../dependency'); // Also yuck
+    expect(dependency.doSomething).toBeCalledWith(4);
+  });
+});
+</code></pre>
+<p>For bonus points, I'd love to make the whole thing work when the function inside <code>dependency.js</code> is a default export. However, I know that spying on default exports doesn't work in Jasmine (or at least I could never get it to work), so I'm not holding out hope that it's possible in Jest either.</p>
+
+<div class="ans acc"><p class="meta"><b>218 votes</b> · ✔ accepted answer · by Andy · 2020-03-13 · <a href="https://stackoverflow.com/a/60669731">original</a></p><p>Fast forwarding to 2020, I found this blog post to be the solution: <em><a href="https://remarkablemark.org/blog/2018/06/28/jest-mock-default-named-export/" rel="noreferrer">Jest mock default and named export</a></em></p>
+<p>Using only ES6 module syntax:</p>
+<pre><code>// esModule.js
+export default 'defaultExport';
+export const namedExport = () =&gt; {};
+
+// esModule.test.js
+jest.mock('./esModule', () =&gt; ({
+  __esModule: true, // this property makes it work
+  default: 'mockedDefaultExport',
+  namedExport: jest.fn(),
+}));
+
+import defaultExport, { namedExport } from './esModule';
+defaultExport; // 'mockedDefaultExport'
+namedExport; // mock function
+</code></pre>
+<p>Also one thing you need to know (which took me a while to figure out) is that you can't call jest.mock() inside the test; you must call it at the top level of the module. However, you can call mockImplementation() inside individual tests if you want to set up different mocks for different tests.</p>
+</div>
+<div class="ans"><p class="meta"><b>304 votes</b> · by Cam Jackson · 2016-11-08 · <a href="https://stackoverflow.com/a/40486695">original</a></p><p><strong>Edit: Several years have passed and this isn't really the right way to do this any more (and probably never was, my bad).</strong></p>
+<p><strong>Mutating an imported module is nasty and can lead to side effects like tests that pass or fail depending on execution order.</strong></p>
+<p><strong>I'm leaving this answer in its original form for historical purposes, but you should really use <code>jest.spyOn</code> or <code>jest.mock</code>. Refer to the jest docs or the other answers on this page for details.</strong></p>
+<p>Original answer follows:</p>
+<hr />
+<p>I've been able to solve this by using a hack involving <code>import *</code>. It even works for both named and default exports!</p>
+<p>For a named export:</p>
+<pre class="lang-js prettyprint-override"><code>// dependency.js
+export const doSomething = (y) =&gt; console.log(y)
+</code></pre>
+<pre class="lang-js prettyprint-override"><code>// myModule.js
+import { doSomething } from './dependency';
+
+export default (x) =&gt; {
+  doSomething(x * 2);
+}
+</code></pre>
+<pre class="lang-js prettyprint-override"><code>// myModule-test.js
+import myModule from '../myModule';
+import * as dependency from '../dependency';
+
+describe('myModule', () =&gt; {
+  it('calls the dependency with double the input', () =&gt; {
+    dependency.doSomething = jest.fn(); // Mutate the named export
+
+    myModule(2);
+
+    expect(dependency.doSomething).toBeCalledWith(4);
+  });
+});
+</code></pre>
+<p>Or for a default export:</p>
+<pre class="lang-js prettyprint-override"><code>// dependency.js
+export default (y) =&gt; console.log(y)
+</code></pre>
+<pre class="lang-js prettyprint-override"><code>// myModule.js
+import dependency from './dependency'; // Note lack of curlies
+
+export default (x) =&gt; {
+  dependency(x * 2);
+}
+</code></pre>
+<pre class="lang-js prettyprint-override"><code>// myModule-test.js
+import myModule from '../myModule';
+import * as dependency from '../dependency';
+
+describe('myModule', () =&gt; {
+  it('calls the dependency with double the input', () =&gt; {
+    dependency.default = jest.fn(); // Mutate the default export
+
+    myModule(2);
+
+    expect(dependency.default).toBeCalledWith(4); // Assert against the default
+  });
+});
+
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>294 votes</b> · by Andreas Köberle · 2016-11-07 · <a href="https://stackoverflow.com/a/40465435">original</a></p><p>You have to mock the module and set the spy by yourself: </p>
+
+<pre><code>import myModule from '../myModule';
+import dependency from '../dependency';
+jest.mock('../dependency', () =&gt; ({
+  doSomething: jest.fn()
+}))
+
+describe('myModule', () =&gt; {
+  it('calls the dependency with double the input', () =&gt; {
+    myModule(2);
+    expect(dependency.doSomething).toBeCalledWith(4);
+  });
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>73 votes</b> · by falsarella · 2017-08-11 · <a href="https://stackoverflow.com/a/45642837">original</a></p><p>To mock an ES6 dependency module default export using Jest:</p>
+<pre><code>import myModule from '../myModule';
+import dependency from '../dependency';
+
+jest.mock('../dependency');
+
+// If necessary, you can place a mock implementation like this:
+dependency.mockImplementation(() =&gt; 42);
+
+describe('myModule', () =&gt; {
+  it('calls the dependency once with double the input', () =&gt; {
+    myModule(2);
+
+    expect(dependency).toHaveBeenCalledTimes(1);
+    expect(dependency).toHaveBeenCalledWith(4);
+  });
+});
+</code></pre>
+<p>The other options didn't work for my case.</p>
+</div>
+<div class="ans"><p class="meta"><b>42 votes</b> · by mdsAyubi · 2016-12-19 · <a href="https://stackoverflow.com/a/41230046">original</a></p><p>Adding more to <a href="40465047.html">Andreas' answer</a>. I had the same problem with ES6 code, but I did not want to mutate the imports. That looked hacky. So I did this:</p>
+<pre><code>import myModule from '../myModule';
+import dependency from '../dependency';
+jest.mock('../dependency');
+
+describe('myModule', () =&gt; {
+  it('calls the dependency with double the input', () =&gt; {
+    myModule(2);
+  });
+});
+</code></pre>
+<p>And added file <em>dependency.js</em> in the &quot; __ <em>mocks</em> __&quot; folder parallel to file <em>dependency.js</em>. This worked for me. Also, this gave me the option to return suitable data from the mock implementation. Make sure you give the correct path to the module you want to mock.</p>
+</div>
+<div class="ans"><p class="meta"><b>29 votes</b> · by cdauth · 2022-02-08 · <a href="https://stackoverflow.com/a/71044616">original</a></p><p>None of the answers here seemed to work for me (the original function was always being imported rather than the mock), and it seems that ESM support in Jest is still <a href="https://github.com/facebook/jest/issues/10025" rel="noreferrer">work in progress</a>.</p>
+<p>After discovering <a href="https://github.com/facebook/jest/issues/10025#issuecomment-716789840" rel="noreferrer">this comment</a>, I found out that <code>jest.mock()</code> does not actually work with regular imports, because the imports are always run before the mock (this is now also <a href="https://jestjs.io/docs/ecmascript-modules#module-mocking-in-esm" rel="noreferrer">officially documented</a>). Because of this, I am importing my dependencies using <code>await import()</code>. This even works with a top-level await, so I just have to adapt my imports:</p>
+<pre class="lang-js prettyprint-override"><code>import { describe, expect, it, jest } from '@jest/globals';
+
+jest.unstable_mockModule('../dependency', () =&gt; ({
+  doSomething: jest.fn()
+}));
+
+const myModule = await import('../myModule');
+const dependency = await import('../dependency');
+
+describe('myModule', async () =&gt; {
+  it('calls the dependency with double the input', () =&gt; {
+    myModule(2);
+    expect(dependency.doSomething).toBeCalledWith(4);
+  });
+});
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 11 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

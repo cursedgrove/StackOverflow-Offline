@@ -1,0 +1,253 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>&#x27;dragleave&#x27; of parent element fires when dragging over children elements</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>&#x27;dragleave&#x27; of parent element fires when dragging over children elements</h1>
+<p class="meta"><b>199 votes</b> · asked 2012-06-02 by Hristo · <span class="tag">jquery</span><span class="tag">html</span><span class="tag">file-upload</span><span class="tag">drag-and-drop</span><span class="tag">dom-events</span> · <a href="https://stackoverflow.com/questions/10867506/dragleave-of-parent-element-fires-when-dragging-over-children-elements">original on Stack Overflow</a></p>
+<h2>Overview</h2>
+
+<p>I have the following HTML structure and I've attached the <code>dragenter</code> and <code>dragleave</code> events to the <code>&lt;div id="dropzone"&gt;</code> element.</p>
+
+<pre><code>&lt;div id="dropzone"&gt;
+    &lt;div id="dropzone-content"&gt;
+        &lt;div id="drag-n-drop"&gt;
+            &lt;div class="text"&gt;this is some text&lt;/div&gt;
+            &lt;div class="text"&gt;this is a container with text and images&lt;/div&gt;
+        &lt;/div&gt;
+    &lt;/div&gt;
+&lt;/div&gt;
+</code></pre>
+
+<h2>Problem</h2>
+
+<p>When I drag a file over the <code>&lt;div id="dropzone"&gt;</code>, the <code>dragenter</code> event is fired as expected. However, when I move my mouse over a child element, such as <code>&lt;div id="drag-n-drop"&gt;</code>, the <code>dragenter</code> event is fired for the <code>&lt;div id="drag-n-drop"&gt;</code> element and then the <code>dragleave</code> event is fired for the <code>&lt;div id="dropzone"&gt;</code> element.</p>
+
+<p>If I hover over the <code>&lt;div id="dropzone"&gt;</code> element again, the <code>dragenter</code> event is again fired, which is cool, but then the <code>dragleave</code> event is fired for the child element just left, so the <code>removeClass</code> instruction is executed, which is not cool.</p>
+
+<p>This behavior is problematic for 2 reasons:</p>
+
+<ol>
+<li><p>I'm only attaching <code>dragenter</code> &amp; <code>dragleave</code> to the <code>&lt;div id="dropzone"&gt;</code> so I don't understand why the children elements have these events attached as well.</p></li>
+<li><p>I'm still dragging over the <code>&lt;div id="dropzone"&gt;</code> element while hovering over its children so I don't want <code>dragleave</code> to fire!</p></li>
+</ol>
+
+<h2>jsFiddle</h2>
+
+<p>Here's a jsFiddle to tinker with: <a href="http://jsfiddle.net/yYF3S/2/" rel="noreferrer">http://jsfiddle.net/yYF3S/2/</a></p>
+
+<h2>Question</h2>
+
+<p>So... how can I make it such that when I'm dragging a file over the <code>&lt;div id="dropzone"&gt;</code> element, <code>dragleave</code> doesn't fire even if I'm dragging over any children elements... it should only fire when I leave the <code>&lt;div id="dropzone"&gt;</code> element... hovering/dragging around anywhere within the boundaries of the element <em>should not</em> trigger the <code>dragleave</code> event.</p>
+
+<p>I need this to be cross-browser compatible, at least in the browsers that support HTML5 drag-n-drop, so <a href="https://stackoverflow.com/a/7115883/196921">this answer</a> is not adequate.</p>
+
+<p>It seems like Google and Dropbox have figured this out, but their source code is minified/complex so I haven't been able to figure this out from their implementation.</p>
+
+<div class="ans acc"><p class="meta"><b>66 votes</b> · ✔ accepted answer · by Hristo · 2012-06-05 · <a href="https://stackoverflow.com/a/10906204">original</a></p><p>I finally found a solution I'm happy with. I actually found several ways to do what I want but none were as successful as the current solution... in one solution, I experienced frequent flickering as a result of adding/removing a border to the <code>#dropzone</code> element... in another, the border was never removed if you hover away from the browser.</p>
+
+<p>Anyway, my best hacky solution is this:</p>
+
+<pre><code>var dragging = 0;
+
+attachEvent(window, 'dragenter', function(event) {
+
+    dragging++;
+    $(dropzone).addClass('drag-n-drop-hover');
+
+    event.stopPropagation();
+    event.preventDefault();
+    return false;
+});
+
+attachEvent(window, 'dragover', function(event) {
+
+    $(dropzone).addClass('drag-n-drop-hover');
+
+    event.stopPropagation();
+    event.preventDefault();
+    return false;
+});
+
+attachEvent(window, 'dragleave', function(event) {
+
+    dragging--;
+    if (dragging === 0) {
+        $(dropzone).removeClass('drag-n-drop-hover');
+    }
+
+    event.stopPropagation();
+    event.preventDefault();
+    return false;
+});
+</code></pre>
+
+<p>This works pretty well but issues came up in Firefox because Firefox was double-invoking <code>dragenter</code> so my counter was off. But nevertheless, its not a very elegant solution.</p>
+
+<p>Then I stumbled upon this question: <a href="https://stackoverflow.com/questions/10253663/how-to-detect-the-dragleave-event-in-firefox-when-dragging-outside-the-window">How to detect the dragleave event in Firefox when dragging outside the window</a></p>
+
+<p>So I took <a href="https://stackoverflow.com/a/10310815/196921">the answer</a> and applied it to my situation:</p>
+
+<pre><code>$.fn.dndhover = function(options) {
+
+    return this.each(function() {
+
+        var self = $(this);
+        var collection = $();
+
+        self.on('dragenter', function(event) {
+            if (collection.size() === 0) {
+                self.trigger('dndHoverStart');
+            }
+            collection = collection.add(event.target);
+        });
+
+        self.on('dragleave', function(event) {
+            /*
+             * Firefox 3.6 fires the dragleave event on the previous element
+             * before firing dragenter on the next one so we introduce a delay
+             */
+            setTimeout(function() {
+                collection = collection.not(event.target);
+                if (collection.size() === 0) {
+                    self.trigger('dndHoverEnd');
+                }
+            }, 1);
+        });
+    });
+};
+
+$('#dropzone').dndhover().on({
+    'dndHoverStart': function(event) {
+
+        $('#dropzone').addClass('drag-n-drop-hover');
+
+        event.stopPropagation();
+        event.preventDefault();
+        return false;
+    },
+    'dndHoverEnd': function(event) {
+
+        $('#dropzone').removeClass('drag-n-drop-hover');
+
+        event.stopPropagation();
+        event.preventDefault();
+        return false;
+    }
+});
+</code></pre>
+
+<p>This is clean and elegant and seems to be working in every browser I've tested so far (haven't tested IE yet).</p>
+</div>
+<div class="ans"><p class="meta"><b>186 votes</b> · by Ben Rudolph · 2012-12-24 · <a href="https://stackoverflow.com/a/14027995">original</a></p><p>If you don't need to bind events to the child elements, you can always use the pointer-events property.</p>
+
+<pre><code>.child-elements {
+  pointer-events: none;
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>48 votes</b> · by hacklikecrack · 2012-09-04 · <a href="https://stackoverflow.com/a/12270694">original</a></p><p>This is a little ugly but it works dammit!...</p>
+
+<p>On your 'dragenter' handler store the event.target (in a variable inside your closure, or whatever), then in your 'dragleave' handler only fire your code if event.target === the one you stored.</p>
+
+<p>If your 'dragenter' is firing when you don't want it to (i.e. when it's entering after leaving child elements), then the last time it fires before the mouse leaves the parent, it's on the parent, so the parent will always be the final 'dragenter' before the intended 'dragleave'.</p>
+
+<pre><code>(function () {
+
+    var droppable = $('#droppable'),
+        lastenter;
+
+    droppable.on("dragenter", function (event) {
+        lastenter = event.target;
+        droppable.addClass("drag-over");            
+    });
+
+    droppable.on("dragleave", function (event) {
+        if (lastenter === event.target) {
+            droppable.removeClass("drag-over");
+        }
+    });
+
+}());
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>45 votes</b> · by bargar · 2014-12-03 · <a href="https://stackoverflow.com/a/27278902">original</a></p><p>At first, I agreed with folks discarding the <code>pointer-events: none</code> approach. But then I asked myself:</p>
+
+<blockquote>
+  <p>Do you really need pointer-events to work on the child elements <em>while dragging is in progress</em>? </p>
+</blockquote>
+
+<p>In my case, I have lots of stuff going on in the children, e.g. hover to show buttons for additional actions, inline-editing, etc... However, <strong>none</strong> of that is necessary or in fact even desired <em>during</em> a drag.</p>
+
+<p>In my case, I use something like this to turn pointer events off selectively for all child nodes of the parent container:</p>
+
+<pre><code>  div.drag-target-parent-container.dragging-in-progress * {
+    pointer-events: none;
+  }
+</code></pre>
+
+<p>Use your favorite approach to add/remove the class <code>dragging-in-progress</code> in the <code>dragEnter</code>/<code>dragLeave</code> event handlers, as I did or do the same in <code>dragStart</code>, et. al.</p>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by Blender · 2012-06-02 · <a href="https://stackoverflow.com/a/10867618">original</a></p><p>This seems to be a Chrome bug.</p>
+
+<p>The only workaround that I could think of was to create a transparent overlay element to capture your events: <a href="http://jsfiddle.net/yYF3S/10/">http://jsfiddle.net/yYF3S/10/</a></p>
+
+<p><strong>JS</strong>:</p>
+
+<pre><code>$(document).ready(function() {
+    var dropzone = $('#overlay');
+
+    dropzone.on('dragenter', function(event) {
+        $('#dropzone-highlight').addClass('dnd-hover');
+    });
+
+    dropzone.on('dragleave', function(event) {
+        $('#dropzone-highlight').removeClass('dnd-hover');
+    });
+
+});​
+</code></pre>
+
+<p><strong>HTML</strong>:</p>
+
+<pre><code>&lt;div id="dropzone-highlight"&gt;
+    &lt;div id="overlay"&gt;&lt;/div&gt;
+
+    &lt;div id="dropzone" class="zone"&gt;
+        &lt;div id="drag-n-drop"&gt;
+            &lt;div class="text1"&gt;this is some text&lt;/div&gt;
+            &lt;div class="text2"&gt;this is a container with text and images&lt;/div&gt;
+        &lt;/div&gt;
+    &lt;/div&gt;
+&lt;/div&gt;
+
+&lt;h2 draggable="true"&gt;Drag me&lt;/h2&gt;
+​
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Oliver · 2012-06-02 · <a href="https://stackoverflow.com/a/10867569">original</a></p><p>The problem is, that your elements inside the dropzones are of course part of the dropzone and when you enter the children, you leave the parent. Solving this is not easy. You might try adding events to the children too adding your class again to the parent.</p>
+
+<pre><code>$("#dropzone,#dropzone *").on('dragenter', function(event) {
+
+    // add a class to #dropzone
+
+    event.stopPropagation(); // might not be necessary
+    event.preventDefault();
+    return false;
+});
+</code></pre>
+
+<p>Your events will still fire multiple times but nobody will see.</p>
+
+<p>//Edit: Use the dragmove event to permanently overwrite the dragleave event:</p>
+
+<pre><code>$("#dropzone,#dropzone *").on('dragenter dragover', function(event) {
+
+    // add a class to #dropzone
+
+    event.stopPropagation(); // might not be necessary
+    event.preventDefault();
+    return false;
+});
+</code></pre>
+
+<p>Define the dragleave event only for the dropzone.</p>
+</div>
+<p class="meta">Showing 6 of 23 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

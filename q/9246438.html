@@ -1,0 +1,160 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to submit a form using PhantomJS</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/forms-and-buttons.html">Forms and buttons</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to submit a form using PhantomJS</h1>
+<p class="meta"><b>159 votes</b> · asked 2012-02-11 by Vijay Boyapati · <span class="tag">javascript</span><span class="tag">forms</span><span class="tag">post</span><span class="tag">phantomjs</span> · <a href="https://stackoverflow.com/questions/9246438/how-to-submit-a-form-using-phantomjs">original on Stack Overflow</a></p>
+<p>I'm trying to use phantomJS (what an awesome tool btw!) to submit a form for a page that I have login credentials for, and then output the content of the destination page to stdout. I'm able to access the form and set its values successfully using phantom, but I'm not quite sure what the right syntax is to submit the form and output the content of the subsequent page. What I have so far is:</p>
+<pre><code>var page = new WebPage();
+var url = phantom.args[0];
+
+page.open(url, function (status) {
+
+  if (status !== 'success') {
+      console.log('Unable to access network');
+  } else {
+
+    console.log(page.evaluate(function () {
+
+      var arr = document.getElementsByClassName(&quot;login-form&quot;);
+      var i;
+
+      for (i=0; i &lt; arr.length; i++) {
+
+        if (arr[i].getAttribute('method') == &quot;POST&quot;) {
+          arr[i].elements[&quot;email&quot;].value=&quot;mylogin@somedomain.example&quot;;
+          arr[i].elements[&quot;password&quot;].value=&quot;mypassword&quot;;
+
+          // This part doesn't seem to work. It returns the content
+          // of the current page, not the content of the page after
+          // the submit has been executed. Am I correctly instrumenting
+          // the submit in Phantom?
+          arr[i].submit();
+          return document.querySelectorAll('html')[0].outerHTML;
+        }
+
+      }
+
+      return &quot;failed :-(&quot;;
+
+    }));
+  }
+
+  phantom.exit();
+}
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>231 votes</b> · ✔ accepted answer · by Vijay Boyapati · 2012-02-12 · <a href="https://stackoverflow.com/a/9256079">original</a></p><p>I figured it out. Basically it's an async issue. You can't just submit and expect to render the subsequent page immediately. You have to wait until the onLoad event for the next page is triggered. My code is below:</p>
+<pre class="lang-js prettyprint-override"><code>var page = new WebPage(), testindex = 0, loadInProgress = false;
+
+page.onConsoleMessage = function(msg) {
+  console.log(msg);
+};
+
+page.onLoadStarted = function() {
+  loadInProgress = true;
+  console.log(&quot;load started&quot;);
+};
+
+page.onLoadFinished = function() {
+  loadInProgress = false;
+  console.log(&quot;load finished&quot;);
+};
+
+var steps = [
+  function() {
+    //Load Login Page
+    page.open(&quot;https://website.example/theformpage/&quot;);
+  },
+  function() {
+    //Enter Credentials
+    page.evaluate(function() {
+
+      var arr = document.getElementsByClassName(&quot;login-form&quot;);
+      var i;
+
+      for (i=0; i &lt; arr.length; i++) {
+        if (arr[i].getAttribute('method') == &quot;POST&quot;) {
+
+          arr[i].elements[&quot;email&quot;].value=&quot;mylogin&quot;;
+          arr[i].elements[&quot;password&quot;].value=&quot;mypassword&quot;;
+          return;
+        }
+      }
+    });
+  },
+  function() {
+    //Login
+    page.evaluate(function() {
+      var arr = document.getElementsByClassName(&quot;login-form&quot;);
+      var i;
+
+      for (i=0; i &lt; arr.length; i++) {
+        if (arr[i].getAttribute('method') == &quot;POST&quot;) {
+          arr[i].submit();
+          return;
+        }
+      }
+
+    });
+  },
+  function() {
+    // Output content of page to stdout after form has been submitted
+    page.evaluate(function() {
+      console.log(document.querySelectorAll('html')[0].outerHTML);
+    });
+  }
+];
+
+interval = setInterval(function() {
+  if (!loadInProgress &amp;&amp; typeof steps[testindex] == &quot;function&quot;) {
+    console.log(&quot;step &quot; + (testindex + 1));
+    steps[testindex]();
+    testindex++;
+  }
+  if (typeof steps[testindex] != &quot;function&quot;) {
+    console.log(&quot;test complete!&quot;);
+    phantom.exit();
+  }
+}, 50);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>62 votes</b> · by arboc7 · 2012-03-18 · <a href="https://stackoverflow.com/a/9760677">original</a></p><p>Also, CasperJS provides a nice high-level interface for navigation in PhantomJS, including clicking on links and filling out forms.</p>
+
+<p><a href="http://casperjs.org/" rel="noreferrer">CasperJS</a></p>
+
+<p>Updated to add <a href="http://code-epicenter.com/why-is-casperjs-better-than-phantomjs/" rel="noreferrer">July 28, 2015 article comparing PhantomJS and CasperJS</a>. </p>
+
+<p>(Thanks to commenter Mr. M!)</p>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by Jakub M. · 2013-02-04 · <a href="https://stackoverflow.com/a/14690362">original</a></p><p>Sending raw POST requests can be sometimes more convenient. Below you can see <a href="https://github.com/ariya/phantomjs/blob/master/examples/post.js" rel="nofollow noreferrer">post.js original example</a> from PhantomJS</p>
+<pre><code>// Example using HTTP POST operation
+
+var page = require('webpage').create(),
+    server = 'http://posttestserver.example/post.php?dump',
+    data = 'universe=expanding&amp;answer=42';
+
+page.open(server, 'post', data, function (status) {
+    if (status !== 'success') {
+        console.log('Unable to post!');
+    } else {
+        console.log(page.content);
+    }
+    phantom.exit();
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by DominikStyp · 2016-03-05 · <a href="https://stackoverflow.com/a/35819652">original</a></p><p>As it was mentioned above <a href="http://docs.casperjs.org/en/latest/quickstart.html" rel="noreferrer">CasperJS</a> is the best tool to fill and send forms.
+Simplest possible example of how to fill &amp; submit form using <a href="http://docs.casperjs.org/en/latest/modules/casper.html#fill" rel="noreferrer">fill() function</a>:</p>
+
+<pre><code>casper.start("http://example.com/login", function() {
+//searches and fills the form with id="loginForm"
+  this.fill('form#loginForm', {
+    'login':    'admin',
+    'password':    '12345678'
+   }, true);
+  this.evaluate(function(){
+    //trigger click event on submit button
+    document.querySelector('input[type="submit"]').click();
+  });
+});
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,444 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>What are the actual uses of ES6 WeakMap?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>What are the actual uses of ES6 WeakMap?</h1>
+<p class="meta"><b>552 votes</b> · asked 2015-04-02 by valderman · <span class="tag">javascript</span><span class="tag">ecmascript-6</span><span class="tag">weakmap</span> · <a href="https://stackoverflow.com/questions/29413222/what-are-the-actual-uses-of-es6-weakmap">original on Stack Overflow</a></p>
+<p>What are the actual uses of the <code>WeakMap</code> data structure introduced in ECMAScript 6?</p>
+
+<p>Since a key of a weak map creates a strong reference to its corresponding value, ensuring that a value which has been inserted into a weak map will <em>never</em> disappear as long as its key is still alive, it can't be used for memo tables, caches or anything else that you would normally use weak references, maps with weak values, etc. for.</p>
+
+<p>It seems to me that this:</p>
+
+<pre><code>weakmap.set(key, value);
+</code></pre>
+
+<p>...is just a roundabout way of saying this:</p>
+
+<pre><code>key.value = value;
+</code></pre>
+
+<p>What concrete use cases am I missing?</p>
+
+<div class="ans acc"><p class="meta"><b>687 votes</b> · ✔ accepted answer · by Benjamin Gruenbaum · 2015-04-02 · <a href="https://stackoverflow.com/a/29416340">original</a></p><h2>Fundamentally</h2>
+<p><strong>WeakMaps provide a way to extend objects from the outside without interfering with garbage collection.</strong> Whenever you want to extend an object but can't because it is sealed - or from an external source - a WeakMap can be applied.</p>
+<p>A WeakMap is a map (dictionary) where the <strong>keys</strong> are weak - that is, if all references to the <em>key</em> are lost and there are no more references to the value - the <em>value</em> can be garbage collected. Let's show this first through examples, then explain it a bit and finally finish with real use.</p>
+<p>Let's say I'm using an API that gives me a certain object:</p>
+<pre><code>var obj = getObjectFromLibrary();
+</code></pre>
+<p>Now, I have a method that uses the object:</p>
+<pre><code>function useObj(obj){
+   doSomethingWith(obj);
+}
+</code></pre>
+<p>I want to keep track of how many times the method was called with a certain object and report if it happens more than N times. Naively one would think to use a Map:</p>
+<pre><code>var map = new Map(); // maps can have object keys
+function useObj(obj){
+    doSomethingWith(obj);
+    var called = map.get(obj) || 0;
+    called++; // called one more time
+    if(called &gt; 10) report(); // Report called more than 10 times
+    map.set(obj, called);
+}
+</code></pre>
+<p>This works, but it has a memory leak - we now keep track of every single library object passed to the function which keeps the library objects from ever being garbage collected. Instead - we can use a <code>WeakMap</code>:</p>
+<pre><code>var map = new WeakMap(); // create a weak map
+function useObj(obj){
+    doSomethingWith(obj);
+    var called = map.get(obj) || 0;
+    called++; // called one more time
+    if(called &gt; 10) report(); // Report called more than 10 times
+    map.set(obj, called);
+}
+</code></pre>
+<p>And the memory leak is gone.</p>
+<h2>Use cases</h2>
+<p>Some use cases that would otherwise cause a memory leak and are enabled by <code>WeakMap</code>s include:</p>
+<ul>
+<li>Keeping private data about a specific object and only giving access to it to people with a reference to the Map. A more ad-hoc approach is coming with the private-symbols proposal but that's a long time from now.</li>
+<li>Keeping data about library objects without changing them or incurring overhead.</li>
+<li>Keeping data about a small set of objects where many objects of the type exist to not incur problems with hidden classes JS engines use for objects of the same type.</li>
+<li>Keeping data about host objects like DOM nodes in the browser.</li>
+<li>Adding a capability to an object from the outside (like the event emitter example in the other answer).</li>
+</ul>
+<h2>Let's look at a real use</h2>
+<p>It can be used to extend an object from the outside. Let's give a practical (adapted, sort of real - to make a point) example from the real world of Node.js.</p>
+<p>Let's say you're Node.js and you have <code>Promise</code> objects - now you want to keep track of all the currently rejected promises - however, you do <em>not</em> want to keep them from being garbage collected in case no references exist to them.</p>
+<p>Now, you <em>don't</em> want to add properties to native objects for obvious reasons - so you're stuck. If you keep references to the promises you're causing a memory leak since no garbage collection can happen. If you don't keep references then you can't save additional information about individual promises. Any scheme that involves saving the ID of a promise inherently means you need a reference to it.</p>
+<h3>Enter WeakMaps</h3>
+<p>WeakMaps mean that the <strong>keys</strong> are weak. There are no ways to enumerate a weak map or to get all its values. In a weak map, you can store the data based on a key and when the key gets garbage collected so do the values.</p>
+<p>This means that given a promise you can store state about it - and that object can still be garbage collected. Later on, if you get a reference to an object you can check if you have any state relating to it and report it.</p>
+<p>This was used to implement <a href="https://github.com/iojs/io.js/issues/256" rel="noreferrer">unhandled rejection hooks</a> by Petka Antonov as <a href="https://iojs.org/api/process.html#process_event_unhandledrejection" rel="noreferrer">this</a>:</p>
+<pre><code>process.on('unhandledRejection', function(reason, p) {
+    console.log(&quot;Unhandled Rejection at: Promise &quot;, p, &quot; reason: &quot;, reason);
+    // application specific logging, throwing an error, or other logic here
+});
+</code></pre>
+<p>We keep information about promises in a map and can know when a rejected promise was handled.</p>
+</div>
+<div class="ans"><p class="meta"><b>51 votes</b> · by a-d · 2015-04-02 · <a href="https://stackoverflow.com/a/29413402">original</a></p><h1>This answer seems to be biased and unusable in a real world scenario. Please read it as is, and don't consider it as an actual option for anything else than experimentation</h1>
+<p>A use case could be to use it as a dictionary for listeners, I have a coworker who did that. It is very helpful because any listener is directly targetted with this way of doing things. Goodbye <code>listener.on</code>.</p>
+<p>But from a more abstract point of view, <code>WeakMap</code> is especially powerful to dematerialize access to basically anything, you don't need a namespace to isolate its members since it is already implied by the nature of this structure. I'm pretty sure you could do some major memory improvements by replacing awkwards redundant object keys (even though deconstructing does the work for you).</p>
+<hr />
+<h2>Before reading what is next</h2>
+<p>I do now realize my emphasize is not exactly the best way to tackle the problem and as <a href="https://stackoverflow.com/users/1348195/benjamin-gruenbaum">Benjamin Gruenbaum</a> pointed out (check out his answer, if it's not already above mine :p), this problem could not have been solved with a regular <code>Map</code>, since it would have leaked, thus the main strength of <code>WeakMap</code> is that it does not interfere with garbage collection given that they do not keep a reference.</p>
+<hr />
+<p>Here is the actual code of my coworker (thanks to <a href="https://stackoverflow.com/users/1147293/hugeen">him</a> for sharing)</p>
+<p><a href="https://github.com/hugeen/burst/blob/master/core/event.js" rel="noreferrer">Full source here</a>, it's about listeners management I talked about above (you can also take a look at the <a href="https://github.com/hugeen/burst/blob/master/test/core/event_spec.js" rel="noreferrer">specs</a>)</p>
+<pre><code>var listenableMap = new WeakMap();
+
+
+export function getListenable (object) {
+    if (!listenableMap.has(object)) {
+        listenableMap.set(object, {});
+    }
+
+    return listenableMap.get(object);
+}
+
+
+export function getListeners (object, identifier) {
+    var listenable = getListenable(object);
+    listenable[identifier] = listenable[identifier] || [];
+
+    return listenable[identifier];
+}
+
+
+export function on (object, identifier, listener) {
+    var listeners = getListeners(object, identifier);
+
+    listeners.push(listener);
+}
+
+
+export function removeListener (object, identifier, listener) {
+    var listeners = getListeners(object, identifier);
+
+    var index = listeners.indexOf(listener);
+    if(index !== -1) {
+        listeners.splice(index, 1);
+    }
+}
+
+
+export function emit (object, identifier, ...args) {
+    var listeners = getListeners(object, identifier);
+
+    for (var listener of listeners) {
+        listener.apply(object, args);
+    }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>27 votes</b> · by Michael Horojanski · 2016-10-25 · <a href="https://stackoverflow.com/a/40241741">original</a></p><p><code>WeakMap</code> works well for encapsulation and information hiding</p>
+
+<p><code>WeakMap</code> is only available for ES6 and above. A <code>WeakMap</code> is a collection of key and value pairs where the key must be an object. In the following example, we build a <code>WeakMap</code> with two items:</p>
+
+<pre><code>var map = new WeakMap();
+var pavloHero = {first: "Pavlo", last: "Hero"};
+var gabrielFranco = {first: "Gabriel", last: "Franco"};
+map.set(pavloHero, "This is Hero");
+map.set(gabrielFranco, "This is Franco");
+console.log(map.get(pavloHero));//This is Hero
+</code></pre>
+
+<p>We used the <code>set()</code> method to define an association between an object and another item (a string in our case). We used the <code>get()</code> method to retrieve the item associated with an object. The interesting aspect of the <code>WeakMap</code>s is the fact that it holds a weak reference to the key inside the map. A weak reference means that if the object is destroyed, the garbage collector will remove the entire entry from the <code>WeakMap</code>, thus freeing up memory.</p>
+
+<pre><code>var TheatreSeats = (function() {
+  var priv = new WeakMap();
+  var _ = function(instance) {
+    return priv.get(instance);
+  };
+
+  return (function() {
+      function TheatreSeatsConstructor() {
+        var privateMembers = {
+          seats: []
+        };
+        priv.set(this, privateMembers);
+        this.maxSize = 10;
+      }
+      TheatreSeatsConstructor.prototype.placePerson = function(person) {
+        _(this).seats.push(person);
+      };
+      TheatreSeatsConstructor.prototype.countOccupiedSeats = function() {
+        return _(this).seats.length;
+      };
+      TheatreSeatsConstructor.prototype.isSoldOut = function() {
+        return _(this).seats.length &gt;= this.maxSize;
+      };
+      TheatreSeatsConstructor.prototype.countFreeSeats = function() {
+        return this.maxSize - _(this).seats.length;
+      };
+      return TheatreSeatsConstructor;
+    }());
+})()
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by Jack G · 2017-08-06 · <a href="https://stackoverflow.com/a/45537392">original</a></p><h1>𝗠𝗲𝘁𝗮𝗱𝗮𝘁𝗮</h1>
+<p>Weak Maps can be used to store metadata about DOM elements without interfering with garbage collection or making coworkers mad at your code. For example, you could use them to numerically index all of the elements in a webpage.</p>
+<h2>𝗪𝗶𝘁𝗵𝗼𝘂𝘁 𝗪𝗲𝗮𝗸𝗠𝗮𝗽𝘀 𝗼𝗿 𝗪𝗲𝗮𝗸𝗦𝗲𝘁𝘀:</h2>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var elements = document.getElementsByTagName('*'),
+  i = -1, len = elements.length;
+
+while (++i !== len) {
+  // Production code written this poorly makes me want to cry:
+  elements[i].lookupindex = i;
+  elements[i].elementref = [];
+  elements[i].elementref.push( elements[(i * i) % len] );
+}
+
+// Then, you can access the lookupindex's
+// For those of you new to javascirpt, I hope the comments below help explain 
+// how the ternary operator (?:) works like an inline if-statement
+document.write(document.body.lookupindex + '&lt;br /&gt;' + (
+    (document.body.elementref.indexOf(document.currentScript) !== -1)
+    ? // if(document.body.elementref.indexOf(document.currentScript) !== -1){
+    "true"
+    : // } else {
+    "false"
+  )   // }
+);</code></pre>
+</div>
+</div>
+</p>
+<h2>𝗨𝘀𝗶𝗻𝗴 𝗪𝗲𝗮𝗸𝗠𝗮𝗽𝘀 𝗮𝗻𝗱 𝗪𝗲𝗮𝗸𝗦𝗲𝘁𝘀:</h2>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var DOMref = new WeakMap(),
+  __DOMref_value = Array,
+  __DOMref_lookupindex = 0,
+  __DOMref_otherelement = 1,
+  elements = document.getElementsByTagName('*'),
+  i = -1, len = elements.length, cur;
+
+while (++i !== len) {
+  // Production code written this well makes me want to 😊:
+  cur = DOMref.get(elements[i]);
+  if (cur === undefined)
+    DOMref.set(elements[i], cur = new __DOMref_value)
+
+  cur[__DOMref_lookupindex] = i;
+  cur[__DOMref_otherelement] = new WeakSet();
+  cur[__DOMref_otherelement].add( elements[(i * i) % len] );
+}
+
+// Then, you can access the lookupindex's
+cur = DOMref.get(document.body)
+document.write(cur[__DOMref_lookupindex] + '&lt;br /&gt;' + (
+    cur[__DOMref_otherelement].has(document.currentScript)
+    ? // if(cur[__DOMref_otherelement].has(document.currentScript)){
+    "true"
+    : // } else {
+    "false"
+  )   // }
+);</code></pre>
+</div>
+</div>
+</p>
+<h2>𝗧𝗵𝗲 𝗗𝗶𝗳𝗳𝗲𝗿𝗲𝗻𝗰𝗲</h2>
+<p>The difference may look negligible, aside from the fact that the weakmap version is longer, however there is a major difference between the two pieces of code shown above. In the first snippet of code, without weak maps, the piece of code stores references every which way between the DOM elements. This prevents the DOM elements from being garbage collected. <code>(i * i) % len</code> may seem like an oddball that nobody would use, but think again: plenty of production code has DOM references that bounce all over the document. Now, for the second piece of code, because all the references to the elements are weak, when you a remove a node, the browser is able to determine that the node is not used (not able to be reached by your code), and thus delete it from memory. The reason for why you should be concerned about memory usage, and memory anchors (things like the first snippet of code where unused elements are held in memory) is because more memory usage means more browser GC-attempts (to try to free up memory to avert a browser crash) means slower browsing experience and sometimes a browser crash.</p>
+<p>As for a polyfill for these, I would recommend my own library (<a href="https://github.com/anonyco/Javascript-Fast-Light-Map-WeakMap-Set-And-WeakSet-JS-Polyfill" rel="noreferrer">found here @ github</a>). It is a very lightweight library that will simply polyfill it without any of the way-overly-complex frameworks you might find in other polyfills.</p>
+
+<p>~ Happy coding!</p>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by Rico Kahler · 2017-09-17 · <a href="https://stackoverflow.com/a/46263541">original</a></p><p>I use <code>WeakMap</code> for the cache of worry-free memoization of functions that take in immutable objects as their parameter.</p>
+
+<p>Memoization is fancy way of saying "after you compute the value, cache it so you don't have to compute it again".</p>
+
+<p>Here's an example:</p>
+
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// using immutable.js from here https://facebook.github.io/immutable-js/
+
+const memo = new WeakMap();
+
+let myObj = Immutable.Map({a: 5, b: 6});
+
+function someLongComputeFunction (someImmutableObj) {
+  // if we saved the value, then return it
+  if (memo.has(someImmutableObj)) {
+    console.log('used memo!');
+    return memo.get(someImmutableObj);
+  }
+  
+  // else compute, set, and return
+  const computedValue = someImmutableObj.get('a') + someImmutableObj.get('b');
+  memo.set(someImmutableObj, computedValue);
+  console.log('computed value');
+  return computedValue;
+}
+
+
+someLongComputeFunction(myObj);
+someLongComputeFunction(myObj);
+someLongComputeFunction(myObj);
+
+// reassign
+myObj = Immutable.Map({a: 7, b: 8});
+
+someLongComputeFunction(myObj);</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/immutable/3.8.1/immutable.min.js"&gt;&lt;/script&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<p>A few things to note:</p>
+
+<ul>
+<li>Immutable.js objects return new objects (with a new pointer) when you modify them so using them as keys in a WeakMap is guarantees the same computed value.</li>
+<li>The WeakMap is great for memos because <strong>once the object (used as the key) gets garbage collected, so does the computed value on the WeakMap.</strong></li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by electrocrat · 2020-03-04 · <a href="https://stackoverflow.com/a/60523759">original</a></p><p>I have this simple feature based use case/Example for WeakMaps.</p>
+
+<h1><strong>MANAGE A COLLECTION OF USERS</strong></h1>
+
+<p>I started off with a <code>User</code> Object whose properties include a <code>fullname</code>, <code>username</code>, <code>age</code>, <code>gender</code> and a method called <code>print</code> which prints a human readable summary of the other properties.</p>
+
+<pre><code>/**
+Basic User Object with common properties.
+*/
+function User(username, fullname, age, gender) {
+    this.username = username;
+    this.fullname = fullname;
+    this.age = age;
+    this.gender = gender;
+    this.print = () =&gt; console.log(`${this.fullname} is a ${age} year old ${gender}`);
+}
+</code></pre>
+
+<p>I then added a Map called <code>users</code> to keep a collection of multiple users which are keyed by <code>username</code>.</p>
+
+<pre><code>/**
+Collection of Users, keyed by username.
+*/
+var users = new Map();
+</code></pre>
+
+<p>Addition of the Collection also required helper functions to add, get, delete a User and even a function to print all the users for sake of completeness.</p>
+
+<pre><code>/**
+Creates an User Object and adds it to the users Collection.
+*/
+var addUser = (username, fullname, age, gender) =&gt; {
+    let an_user = new User(username, fullname, age, gender);
+    users.set(username, an_user);
+}
+
+/**
+Returns an User Object associated with the given username in the Collection.
+*/
+var getUser = (username) =&gt; {
+    return users.get(username);
+}
+
+/**
+Deletes an User Object associated with the given username in the Collection.
+*/
+var deleteUser = (username) =&gt; {
+    users.delete(username);
+}
+
+/**
+Prints summary of all the User Objects in the Collection.
+*/
+var printUsers = () =&gt; {
+    users.forEach((user) =&gt; {
+        user.print();
+    });
+}
+</code></pre>
+
+<p>With all of the above code running in, say <strong>NodeJS</strong>, only the <code>users</code> Map has the reference to the User Objects within the entire process. There is no other reference to the individual User Objects.</p>
+
+<p>Running this code an interactive NodeJS shell, just as an Example I add four users and print them:
+<a href="https://i.sstatic.net/k3WsR.png" rel="noreferrer"><img src="https://i.sstatic.net/k3WsR.png" alt="Adding and printing users"></a></p>
+
+<h1><strong>ADD MORE INFO TO USERS WITHOUT MODIFYING EXISTING CODE</strong></h1>
+
+<p>Now say a new feature is required wherein each users Social Media Platform (SMP) links need to be tracked along with the User Objects.</p>
+
+<p>The key here is also that this feature must be implemented with minimum intervention to the existing code.</p>
+
+<p>This is possible with WeakMaps in the following manner.</p>
+
+<p>I add three separate WeakMaps for Twitter, Facebook, LinkedIn.</p>
+
+<pre><code>/*
+WeakMaps for Social Media Platforms (SMPs).
+Could be replaced by a single Map which can grow
+dynamically based on different SMP names . . . anyway...
+*/
+var sm_platform_twitter = new WeakMap();
+var sm_platform_facebook = new WeakMap();
+var sm_platform_linkedin = new WeakMap();
+</code></pre>
+
+<p>A helper function, <code>getSMPWeakMap</code> is added simply to return the WeakMap associated with the given SMP name.</p>
+
+<pre><code>/**
+Returns the WeakMap for the given SMP.
+*/
+var getSMPWeakMap = (sm_platform) =&gt; {
+    if(sm_platform == "Twitter") {
+        return sm_platform_twitter;
+    }
+    else if(sm_platform == "Facebook") {
+        return sm_platform_facebook;
+    }
+    else if(sm_platform == "LinkedIn") {
+        return sm_platform_linkedin;
+    }
+    return undefined;
+}
+</code></pre>
+
+<p>A function to add a users SMP link to the given SMP WeakMap.</p>
+
+<pre><code>/**
+Adds a SMP link associated with a given User. The User must be already added to the Collection.
+*/
+var addUserSocialMediaLink = (username, sm_platform, sm_link) =&gt; {
+    let user = getUser(username);
+    let sm_platform_weakmap = getSMPWeakMap(sm_platform);
+    if(user &amp;&amp; sm_platform_weakmap) {
+        sm_platform_weakmap.set(user, sm_link);
+    }
+}
+</code></pre>
+
+<p>A function to print only the users who are present on the given SMP.</p>
+
+<pre><code>/**
+Prints the User's fullname and corresponding SMP link of only those Users which are on the given SMP.
+*/
+var printSMPUsers = (sm_platform) =&gt; {
+    let sm_platform_weakmap = getSMPWeakMap(sm_platform);
+    console.log(`Users of ${sm_platform}:`)
+    users.forEach((user)=&gt;{
+        if(sm_platform_weakmap.has(user)) {
+            console.log(`\t${user.fullname} : ${sm_platform_weakmap.get(user)}`)
+        }
+    });
+}
+</code></pre>
+
+<p>You can now add SMP links for the users, also with the possibility of each user having a link on multiple SMPs.</p>
+
+<p>...continuing with the earlier Example, I add SMP links to the users, multiple links for users Bill and Sarah and then print the links for each SMP separately:
+<a href="https://i.sstatic.net/MogjQ.png" rel="noreferrer"><img src="https://i.sstatic.net/MogjQ.png" alt="Adding SMP links to the users and displaying them"></a></p>
+
+<p>Now say a User is deleted from the <code>users</code> Map by calling <code>deleteUser</code>. That removes the only reference to the User Object. This in turn will also clear out the SMP link from any/all of the SMP WeakMaps (by Garbage Collection) as without the User Object there is no way to access any of its SMP link.</p>
+
+<p>...continuing with the Example, I delete user <strong>Bill</strong> and then print out the links of the SMPs he was associated with:</p>
+
+<p><a href="https://i.sstatic.net/In0Xj.png" rel="noreferrer"><img src="https://i.sstatic.net/In0Xj.png" alt="Deleting user Bill from the Map removes the SMP links as well"></a></p>
+
+<p>There is no requirement of any additional code to individually delete the SMP link separately and the existing code before this feature was not modified in anyway.</p>
+
+<p>If there is any other way to add this feature with/without WeakMaps please feel free to comment.</p>
+</div>
+<p class="meta">Showing 6 of 9 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

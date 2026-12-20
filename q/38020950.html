@@ -1,0 +1,152 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Angular: In which lifecycle hook is input data available to the Component</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/forms-and-buttons.html">Forms and buttons</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Angular: In which lifecycle hook is input data available to the Component</h1>
+<p class="meta"><b>144 votes</b> · asked 2016-06-24 by Optimus Pette · <span class="tag">javascript</span><span class="tag">angular</span><span class="tag">typescript</span> · <a href="https://stackoverflow.com/questions/38020950/angular-in-which-lifecycle-hook-is-input-data-available-to-the-component">original on Stack Overflow</a></p>
+<p>I have a component which receives an array of <code>image</code> objects as <code>Input</code> data. </p>
+
+<pre><code>export class ImageGalleryComponent {
+  @Input() images: Image[];
+  selectedImage: Image;
+}
+</code></pre>
+
+<p>I would like when the component loads the <code>selectedImage</code> value be set to the first object of the <code>images</code> array. I have tried to do this in the <code>OnInit</code> lifecycle hook like this:</p>
+
+<pre><code>export class ImageGalleryComponent implements OnInit {
+  @Input() images: Image[];
+  selectedImage: Image;
+  ngOnInit() {
+    this.selectedImage = this.images[0];
+  }
+}
+</code></pre>
+
+<p>this gives me an error <code>Cannot read property '0' of undefined</code> which means the <code>images</code> value isn't set on this stage. I have also tried the <code>OnChanges</code> hook but I'm stuck because i can't get information on how to observe changes of an array. How can I achieve the expected result? </p>
+
+<p>The parent component looks like this:</p>
+
+<pre><code>@Component({
+  selector: 'profile-detail',
+  templateUrl: '...',
+  styleUrls: [...],
+  directives: [ImageGalleryComponent]
+})
+
+export class ProfileDetailComponent implements OnInit {
+  profile: Profile;
+  errorMessage: string;
+  images: Image[];
+  constructor(private profileService: ProfileService, private   routeParams: RouteParams){}
+
+  ngOnInit() {
+    this.getProfile();
+  }
+
+  getProfile() {
+    let profileId = this.routeParams.get('id');
+    this.profileService.getProfile(profileId).subscribe(
+    profile =&gt; {
+     this.profile = profile;
+     this.images = profile.images;
+     for (var album of profile.albums) {
+       this.images = this.images.concat(album.images);
+     }
+    }, error =&gt; this.errorMessage = &lt;any&gt;error
+   );
+ }
+}
+</code></pre>
+
+<p>The parent component's template has this</p>
+
+<pre><code>...
+&lt;image-gallery [images]="images"&gt;&lt;/image-gallery&gt;
+...
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>163 votes</b> · ✔ accepted answer · by Mark Rajcok · 2016-06-24 · <a href="https://stackoverflow.com/a/38021985">original</a></p><p>Input properties are populated before <code>ngOnInit()</code> is called.  However, this assumes the parent property that feeds the input property is already populated when the child component is created.</p>
+
+<p>In your scenario, this is not the case &ndash; the images data is being populated asynchronously from a service (hence an http request).  Therefore, the input property will not be populated when <code>ngOnInit()</code> is called.  </p>
+
+<p>To solve your problem, when the data is returned from the server, assign a new array to the parent property.  Implement <code>ngOnChanges()</code> in the child.  <code>ngOnChanges()</code> will be called when Angular change detection propagates the new array value down to the child.</p>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by Sachin Parashar · 2020-02-25 · <a href="https://stackoverflow.com/a/60395443">original</a></p><p>You can also add a setter for your images which will be called whenever the value changes and you can set your default selected image in the setter itself:</p>
+
+<pre><code>export class ImageGalleryComponent {
+  private _images: Image[];
+
+  @Input()
+  set images(value: Image[]) {
+      if (value) { //null check
+          this._images = value;
+          this.selectedImage = value[0]; //setting default selected image
+      }
+  }
+  get images(): Image[] {
+      return this._images;
+  }
+
+  selectedImage: Image;
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by Raj Patel · 2020-12-02 · <a href="https://stackoverflow.com/a/65120512">original</a></p><p>You can resolve it by simply changing few things.</p>
+<pre><code>  export class ImageGalleryComponent implements OnInit, OnChanges {
+
+  @Input() images: Image[];
+  selectedImage: Image;
+
+  ngOnChanges() {
+      if(this.images) {
+        this.selectedImage = this.images[0];
+      }
+  }
+
+ }
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Tomas · 2021-07-08 · <a href="https://stackoverflow.com/a/68301273">original</a></p><p>And as another one solution, you can simply <code>*ngIf</code> all template content until you get what you need from network:</p>
+<pre><code>...
+&lt;image-gallery *ngIf=&quot;imagesLoaded&quot; [images]=&quot;images&quot;&gt;&lt;/image-gallery&gt;
+...
+</code></pre>
+<p>And switch flag value in your fetching method:</p>
+<pre><code>  getProfile() {
+    let profileId = this.routeParams.get('id');
+    this.profileService.getProfile(profileId).subscribe(
+    profile =&gt; {
+     this.profile = profile;
+     this.images = profile.images;
+     for (var album of profile.albums) {
+       this.images = this.images.concat(album.images);
+     }
+     this.imagesLoaded = true; /* &lt;--- HERE*/
+    }, error =&gt; this.errorMessage = &lt;any&gt;error
+   );
+ }
+</code></pre>
+<p>In this way you will renderout child component only when parent will have all what child needs in static content. It's even more useful when you have some loaders/spinners that represent data fetching state:</p>
+<pre><code>...
+&lt;image-gallery *ngIf=&quot;imagesLoaded&quot; [images]=&quot;images&quot;&gt;&lt;/image-gallery&gt;
+&lt;loader-spinner-whatever *ngIf=&quot;!imagesLoaded&quot; [images]=&quot;images&quot;&gt;&lt;/loader-spinner-whatever&gt;
+...
+</code></pre>
+<p>But short answer to your questions:</p>
+<ul>
+<li>When inputs are available?
+<ul>
+<li>In <code>OnInit</code> hook</li>
+</ul>
+</li>
+<li>Why are not available to your child component?
+<ul>
+<li>They are, but at this particular point in time they were not loaded</li>
+</ul>
+</li>
+<li>What can I do with this?
+<ul>
+<li>Patiently wait to render child component utul you get data in asynchronous manner OR learn child component to deal with <code>undefined</code> input state</li>
+</ul>
+</li>
+</ul>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

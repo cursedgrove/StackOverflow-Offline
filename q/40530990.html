@@ -1,0 +1,218 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>transitionEnd event with multiple transitions, detect last transition</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>transitionEnd event with multiple transitions, detect last transition</h1>
+<p class="meta"><b>13 votes</b> · asked 2016-11-10 by vsync · <span class="tag">javascript</span><span class="tag">dom</span> · <a href="https://stackoverflow.com/questions/40530990/transitionend-event-with-multiple-transitions-detect-last-transition">original on Stack Overflow</a></p>
+<p><code>transitionEnd</code> event is fired on the transition which ends <strong>first</strong> and not last, which is not the desired behavior. Any workarounds? </p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>document.querySelector('a').addEventListener('transitionend', function(){
+  var time = (new Date().getMinutes()) + ':' + (new Date().getSeconds());
+  console.log('transitionEnd - ', time);
+});</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>a{
+  display:block;
+  opacity:.5;
+  width:100px;
+  height:50px;
+  background:lightblue;
+}
+a:hover{
+  width:200px;
+  height:100px;
+  background:red;
+  transition: 4s width,     /* &lt;-- "transitionEnd" should fire after this */
+              2s height,
+              .5s background;  
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;a&gt;Hover me&lt;/a&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<p>Now that I check on Chrome (I do not use that browser), I see that the event gets called 3 times, one per transition. Anyway, I need it to fire for the last one, and in Firefox. (I can't know how many transitions were on the element anyway, to know which was the last)</p>
+
+<div class="ans acc"><p class="meta"><b>15 votes</b> · ✔ accepted answer · by sidonaldson · 2017-05-26 · <a href="https://stackoverflow.com/a/44205031">original</a></p><p><code>transitionEnd</code> returns a property called <code>propertyName</code> in the event object.
+<a href="https://developer.mozilla.org/en-US/docs/Web/Events/transitionend" rel="noreferrer">Source</a></p>
+
+<p>Therefore you can test for the property you want and use simple logic to filter the callbacks:</p>
+
+<pre><code>document.querySelector('a').addEventListener('transitionend', function(event){
+    if(event.propertyName !== 'width') return;
+    console.log('transitionEnd - width!');
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by user3297291 · 2016-11-10 · <a href="https://stackoverflow.com/a/40534650">original</a></p><p>A bit of a hacky solution might be to try to find out which css property has the longest total duration. You can do so by using <code>window.getComputedStyle</code> on your <code>&lt;a&gt;</code> element and adding up all <code>duration</code> and <code>delay</code> properties.</p>
+
+<p>You could do this in the regular event handler that is fired three times (it's pretty quick), or make a function that pre-computes the property name you're looking for.</p>
+
+<p>Main problems with this approach:</p>
+
+<ul>
+<li>Css allows you to use <code>ms</code> and <code>s</code> in one statement, you might need to do some more computing.</li>
+<li>It can be kind of difficult to predict what the computed style is when you're changing the <code>transition</code> style on hover, or when adding new classes just before/after a transition.</li>
+</ul>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var getValues = function(str) {
+  return str
+    .replace(/[A-Z]/gi, "")
+    .split(", ")
+    .map(parseFloat);
+};
+
+var getMaxTransitionProp = function(el) {
+  var style = window.getComputedStyle(el);
+  var props = style.transitionProperty.split(", ");
+
+  var delays = getValues(style.transitionDelay);
+  var durations = getValues(style.transitionDuration);
+  var totals = durations.map(function(v, i) {
+    return v + delays[i];
+  });
+
+  var maxIndex = totals.reduce(function(res, cur, i) {
+    if (res.val &gt; cur) {
+      res.val = cur;
+      res.i = i;
+    }
+    return res;
+  }, {
+    val: -Infinity,
+    i: 0
+  }).i;
+
+  return props[maxIndex];
+}
+
+var lastEventListenerFor = function(el, cb) {
+  var lastProp = getMaxTransitionProp(el);
+  return function(e) {
+    if (e.propertyName == lastProp) {
+      cb(e);
+    }
+  };
+}
+
+var a = document.querySelector("a");
+var cb = function(e) {
+  console.log("End");
+};
+
+a.addEventListener("transitionend", lastEventListenerFor(a, cb));</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>a {
+  display: block;
+  opacity: .5;
+  width: 100px;
+  height: 50px;
+  background: lightblue;
+  transition: 3s width,
+  /* &lt;-- "transitionEnd" should fire after this */
+  2s height, .5s background;
+}
+a:hover {
+  width: 200px;
+  height: 100px;
+  background: red;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;a&gt;Hover me&lt;/a&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by 2oppin · 2017-04-19 · <a href="https://stackoverflow.com/a/43498708">original</a></p><p>I now it's maybe old question, but encounter same trouble.
+Solved in that way:</p>
+
+<pre><code>document.querySelector('a').addEventListener('click', function(e){
+  this.classList.toggle('animate');
+  let style = window.getComputedStyle(this, null);
+  Promise.all(style.transition.split(',').map((prop) =&gt; {
+     prop = prop.trim().split(/\s+/);
+     return Promise.race([
+         new Promise((resolve) =&gt; {
+              let h = (e) =&gt; {
+                   if (e.propertyName == prop[0])
+                        resolve('transitionEnd ' + prop[0]);
+              };
+              this.addEventListener('transitionend', h, {once:false});
+         }),
+         new Promise((resolve) =&gt; 
+              setTimeout(
+                  () =&gt; resolve('TIMEOUT ' + prop[0]),
+                  prop[1].replace(/s/,'')*1000 + 100
+              )
+         )
+     ])
+  }))
+  .then((res) =&gt; {
+     console.log(res + 'DONE!!!!');
+     /*  do your stuff */
+  });
+});
+</code></pre>
+
+<p>Explanation:</p>
+
+<ul>
+<li>first we determine what properties actually should be changed, then
+split/map/convert it to perform manipulation. usually it have format like: <em>"width 4s ease 0s, height 2s ease 0s,.."</em></li>
+<li>next we use Promise.race, since not always transitionEnd will be triggerred (either prop is the same for the both states, or prop name will not match in rules and event (background may be background-color), and other) we need tp fallback to simple timeout</li>
+<li>finally we wait for all timeout/eventListeners for each property</li>
+</ul>
+
+<p>Disclaimer: </p>
+
+<ul>
+<li>it's example I admit it use a lot of <em>magic</em>, and missed lot of checks</li>
+<li>"callback" will be fired even in case if animation was cancelled (timeout will fire anyway)</li>
+<li>requires ES6 :)</li>
+</ul>
+
+<p>you can play around with it on <a href="https://jsfiddle.net/oppin/0vtpvh00/" rel="nofollow noreferrer">jsfiddle</a></p>
+</div>
+<div class="ans"><p class="meta"><b>0 votes</b> · by Robert · 2021-02-28 · <a href="https://stackoverflow.com/a/66411793">original</a></p><p>I solve this problem in a little simpler way(in my opinion). In my case i was animating path of svg (clipping path). So i listening on cilpPath element transitionEnd event. Each path was animated with different time but(i'n my case only one property). </p>
+<p>Solution:</p>
+<p>Counting all transitionStart and store elements in set. (if is one element with many transitions i believe that can be stored propertyName or some id: element-property). And then on transtionEnd event just remove element/property from current running transitions set. If set is empty then all transition was ended. </p>
+<pre class="lang-js prettyprint-override"><code>(function() {
+    window.addEventListener(&quot;load&quot;, () =&gt; {
+        const animated = document.querySelectorAll(&quot;[data-animation]&quot;) || [];
+        [...animated].forEach(target =&gt; {
+            animate(target as HTMLElement);
+        })
+    })
+
+
+    function animate(target: HTMLElement){
+        let currentFrame = 0;
+        let frameLimit = parseInt(target.getAttribute(&quot;data-animation-frames&quot;) || &quot;0&quot;);
+
+        const setFrame = (frame: number) =&gt; {
+            currentFrame = frame;
+            target.setAttribute(&quot;data-animation-frame&quot;, frame.toString());
+        }
+
+        const runningTransitions = new Set&lt;HTMLElement&gt;();
+
+        target.addEventListener(&quot;transitionend&quot;, function transitionEnd(e){
+            runningTransitions.delete(e.target as HTMLElement);
+            if(runningTransitions.size)
+                return;
+            const nextFrame = currentFrame + 1;
+            if(nextFrame &gt; frameLimit){
+                target.removeEventListener(&quot;transitionend&quot;, transitionEnd);
+                return;
+            }
+            setFrame(nextFrame);
+        })
+
+        target.addEventListener(&quot;transitionstart&quot;, function transitionStart(e){
+            runningTransitions.add(e.target as HTMLElement)
+        })
+
+        setFrame(currentFrame);
+    }
+})()
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,690 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Django Tutorial Part 9: Working with forms</title><link rel="stylesheet" href="../../../../../style.css"></head><body data-root="../../../../../" data-section="course" data-tree="course" data-path="extensions/server-side/django/forms"><main><h1>Django Tutorial Part 9: Working with forms</h1><p>In this tutorial, we'll show you how to work with HTML Forms in Django, and, in particular, the easiest way to write forms to create, update, and delete model instances. As part of this demonstration, we'll extend the <a href="../tutorial_local_library_website/index.html">LocalLibrary</a> website so that librarians can renew books, and create, update, and delete authors using our own forms (rather than using the admin application).</p>
+<table>
+  <tbody>
+    <tr>
+      <th scope="row">Prerequisites:</th>
+      <td>
+        Complete all previous tutorial topics, including
+        <a href="../authentication/index.html">Django Tutorial Part 8: User authentication and permissions</a>.
+      </td>
+    </tr>
+    <tr>
+      <th scope="row">Objective:</th>
+      <td>
+        To understand how to write forms to get information from users and update the database.
+        To understand how the generic class-based editing views can vastly simplify creating forms for working with a single model.
+      </td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="overview">Overview</h2>
+<p>An <a href="../../../forms/index.html">HTML Form</a> is a group of one or more fields/widgets on a web page, which can be used to collect information from users for submission to a server. Forms are a flexible mechanism for collecting user input because there are suitable widgets for entering many different types of data, including text boxes, checkboxes, radio buttons, date pickers and so on. Forms are also a relatively secure way of sharing data with the server, as they allow us to send data in <code>POST</code> requests with cross-site request forgery protection.</p>
+<p>While we haven't created any forms in this tutorial so far, we've already encountered them in the Django Admin site — for example, the screenshot below shows a form for editing one of our <a href="../models/index.html">Book</a> models, comprised of a number of selection lists and text editors.</p>
+<p><img src="admin_book_add.png" alt="Admin Site - Book Add" /></p>
+<p>Working with forms can be complicated! Developers need to write HTML for the form, validate and properly sanitize entered data on the server (and possibly also in the browser), repost the form with error messages to inform users of any invalid fields, handle the data when it has successfully been submitted, and finally respond to the user in some way to indicate success. <em>Django Forms</em> take a lot of the work out of all these steps, by providing a framework that lets you define forms and their fields programmatically, and then use these objects to both generate the form HTML code and handle much of the validation and user interaction.</p>
+<p>In this tutorial, we're going to show you a few of the ways you can create and work with forms, and in particular, how the generic editing views can significantly reduce the amount of work you need to do to create forms to manipulate your models. Along the way, we'll extend our <em>LocalLibrary</em> application by adding a form to allow librarians to renew library books, and we'll create pages to create, edit and delete books and authors (reproducing a basic version of the form shown above for editing books).</p>
+<h2 id="html_forms">HTML Forms</h2>
+<p>First, a brief overview of <a href="../../../forms/index.html">HTML Forms</a>. Consider a simple HTML form, with a single text field for entering the name of some &quot;team&quot;, and its associated label:</p>
+<p><img src="form_example_name_field.png" alt="Simple name field example in HTML form" /></p>
+<p>The form is defined in HTML as a collection of elements inside <code>&lt;form&gt;…&lt;/form&gt;</code> tags, containing at least one <code>input</code> element of <code>type=&quot;submit&quot;</code>.</p>
+<pre><code class="language-html">&lt;form action=&quot;/team_name_url/&quot; method=&quot;post&quot;&gt;
+  &lt;label for=&quot;team_name&quot;&gt;Enter name: &lt;/label&gt;
+  &lt;input
+    id=&quot;team_name&quot;
+    type=&quot;text&quot;
+    name=&quot;name_field&quot;
+    value=&quot;Default name for team.&quot; /&gt;
+  &lt;input type=&quot;submit&quot; value=&quot;OK&quot; /&gt;
+&lt;/form&gt;
+</code></pre>
+<p>While here we just have one text field for entering the team name, a form <em>may</em> have any number of other input elements and their associated labels. The field's <code>type</code> attribute defines what sort of widget will be displayed. The <code>name</code> and <code>id</code> of the field are used to identify the field in JavaScript/CSS/HTML, while <code>value</code> defines the initial value for the field when it is first displayed. The matching team label is specified using the <code>label</code> tag (see &quot;Enter name&quot; above), with a <code>for</code> field containing the <code>id</code> value of the associated <code>input</code>.</p>
+<p>The <code>submit</code> input will be displayed as a button by default.
+This can be pressed to upload the data in all the other input elements in the form to the server (in this case, just the <code>team_name</code> field).
+The form attributes define the HTTP <code>method</code> used to send the data and the destination of the data on the server (<code>action</code>):</p>
+<ul>
+<li><code>action</code>: The resource/URL where data is to be sent for processing when the form is submitted. If this is not set (or set to an empty string), then the form will be submitted back to the current page URL.</li>
+<li><code>method</code>: The HTTP method used to send the data: <em>post</em> or <em>get</em>.
+<ul>
+<li>The <code>POST</code> method should always be used if the data is going to result in a change to the server's database, because it can be made more resistant to cross-site forgery request attacks.</li>
+<li>The <code>GET</code> method should only be used for forms that don't change user data (for example, a search form). It is recommended for when you want to be able to bookmark or share the URL.</li>
+</ul>
+</li>
+</ul>
+<p>The role of the server is first to render the initial form state — either containing blank fields or pre-populated with initial values. After the user presses the submit button, the server will receive the form data with values from the web browser and must validate the information. If the form contains invalid data, the server should display the form again, this time with user-entered data in &quot;valid&quot; fields and messages to describe the problem for the invalid fields. Once the server gets a request with all valid form data, it can perform an appropriate action (such as: saving the data, returning the result of a search, uploading a file, etc.) and then notify the user.</p>
+<p>As you can imagine, creating the HTML, validating the returned data, re-displaying the entered data with error reports if needed, and performing the desired operation on valid data can all take quite a lot of effort to &quot;get right&quot;. Django makes this a lot easier by taking away some of the heavy lifting and repetitive code!</p>
+<h2 id="django_form_handling_process">Django form handling process</h2>
+<p>Django's form handling uses all of the same techniques that we learned about in previous tutorials (for displaying information about our models): the view gets a request, performs any actions required including reading data from the models, then generates and returns an HTML page (from a template, into which we pass a <em>context</em> containing the data to be displayed). What makes things more complicated is that the server also needs to be able to process data provided by the user, and redisplay the page if there are any errors.</p>
+<p>A process flowchart of how Django handles form requests is shown below, starting with a request for a page containing a form (shown in green).</p>
+<p><img src="form_handling_-_standard.png" alt="Updated form handling process doc." /></p>
+<p>Based on the diagram above, the main things that Django's form handling does are:</p>
+<ol>
+<li>
+<p>Display the default form the first time it is requested by the user.</p>
+<ul>
+<li>The form may contain blank fields if you're creating a new record, or it may be pre-populated with initial values (for example, if you are changing a record, or have useful default initial values).</li>
+<li>The form is referred to as <em>unbound</em> at this point, because it isn't associated with any user-entered data (though it may have initial values).</li>
+</ul>
+</li>
+<li>
+<p>Receive data from a submit request and bind it to the form.</p>
+<ul>
+<li>Binding data to the form means that the user-entered data and any errors are available when we need to redisplay the form.</li>
+</ul>
+</li>
+<li>
+<p>Clean and validate the data.</p>
+<ul>
+<li>Cleaning the data performs sanitization of the input fields, such as removing invalid characters that might be used to send malicious content to the server, and converts them into consistent Python types.</li>
+<li>Validation checks that the values are appropriate for the field (for example, that they are in the right date range, aren't too short or too long, etc.)</li>
+</ul>
+</li>
+<li>
+<p>If any data is invalid, re-display the form, this time with any user populated values and error messages for the problem fields.</p>
+</li>
+<li>
+<p>If all data is valid, perform required actions (such as save the data, send an email, return the result of a search, upload a file, and so on).</p>
+</li>
+<li>
+<p>Once all actions are complete, redirect the user to another page.</p>
+</li>
+</ol>
+<p>Django provides a number of tools and approaches to help you with the tasks detailed above. The most fundamental is the <code>Form</code> class, which simplifies both generation of form HTML and data cleaning/validation. In the next section, we describe how forms work using the practical example of a page to allow librarians to renew books.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Understanding how <code>Form</code> is used will help you when we discuss Django's more &quot;high level&quot; form framework classes.</p>
+</blockquote>
+<h2 id="renew-book_form_using_a_form_and_function_view">Renew-book form using a Form and function view</h2>
+<p>Next, we're going to add a page to allow librarians to renew borrowed books. To do this we'll create a form that allows users to enter a date value. We'll seed the field with an initial value 3 weeks from the current date (the normal borrowing period), and add some validation to ensure that the librarian can't enter a date in the past or a date too far in the future. When a valid date has been entered, we'll write it to the current record's <code>BookInstance.due_back</code> field.</p>
+<p>The example will use a function-based view and a <code>Form</code> class. The following sections explain how forms work, and the changes you need to make to our ongoing <em>LocalLibrary</em> project.</p>
+<h3 id="form">Form</h3>
+<p>The <code>Form</code> class is the heart of Django's form handling system. It specifies the fields in the form, their layout, display widgets, labels, initial values, valid values, and (once validated) the error messages associated with invalid fields. The class also provides methods for rendering itself in templates using predefined formats (tables, lists, etc.) or for getting the value of any element (enabling fine-grained manual rendering).</p>
+<h4 id="declaring_a_form">Declaring a Form</h4>
+<p>The declaration syntax for a <code>Form</code> is very similar to that for declaring a <code>Model</code>, and shares the same field types (and some similar parameters). This makes sense because in both cases we need to ensure that each field handles the right types of data, is constrained to valid data, and has a description for display/documentation.</p>
+<p>Forms are declared in an application's <strong>forms.py</strong> file, inside the application directory. Create and open the file <strong>/catalog/forms.py</strong>. To create a <code>Form</code>, we import the <code>forms</code> library, derive from the <code>Form</code> class, and declare the form's fields. A very basic form class for our library book renewal form is shown below — add this to your new file:</p>
+<pre><code class="language-python">from django import forms
+
+class RenewBookForm(forms.Form):
+    renewal_date = forms.DateField(help_text=&quot;Enter a date between now and 4 weeks (default 3).&quot;)
+</code></pre>
+<h4 id="form_fields">Form fields</h4>
+<p>In this case, we have a single <a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#datefield"><code>DateField</code></a> for entering the renewal date that will render in HTML with a blank value, the default label &quot;<em>Renewal date:</em>&quot;, and some helpful usage text: &quot;<em>Enter a date between now and 4 weeks (default 3).</em>&quot; As none of the other optional arguments are specified the field will accept dates using the <a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#django.forms.DateField.input_formats">input_formats</a>: YYYY-MM-DD (2024-11-06), MM/DD/YYYY (02/26/2024), MM/DD/YY (10/25/24), and will be rendered using the default <a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#widget">widget</a>: <a href="https://docs.djangoproject.com/en/6.1/ref/forms/widgets/#django.forms.DateInput">DateInput</a>.</p>
+<p>There are many other types of form fields, which you will largely recognize from their similarity to the equivalent model field classes:</p>
+<ul>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#booleanfield"><code>BooleanField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#charfield"><code>CharField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#choicefield"><code>ChoiceField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#typedchoicefield"><code>TypedChoiceField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#datefield"><code>DateField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#datetimefield"><code>DateTimeField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#decimalfield"><code>DecimalField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#durationfield"><code>DurationField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#emailfield"><code>EmailField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#filefield"><code>FileField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#filepathfield"><code>FilePathField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#floatfield"><code>FloatField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#imagefield"><code>ImageField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#integerfield"><code>IntegerField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#genericipaddressfield"><code>GenericIPAddressField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#multiplechoicefield"><code>MultipleChoiceField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#typedmultiplechoicefield"><code>TypedMultipleChoiceField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#nullbooleanfield"><code>NullBooleanField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#regexfield"><code>RegexField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#slugfield"><code>SlugField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#timefield"><code>TimeField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#urlfield"><code>URLField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#uuidfield"><code>UUIDField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#combofield"><code>ComboField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#multivaluefield"><code>MultiValueField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#splitdatetimefield"><code>SplitDateTimeField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#modelmultiplechoicefield"><code>ModelMultipleChoiceField</code></a></li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#modelchoicefield"><code>ModelChoiceField</code></a></li>
+</ul>
+<p>The arguments that are common to most fields are listed below (these have sensible default values):</p>
+<ul>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#required"><code>required</code></a>: If <code>True</code>, the field may not be left blank or given a <code>None</code> value. Fields are required by default, so you would set <code>required=False</code> to allow blank values in the form.</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#label"><code>label</code></a>: The label to use when rendering the field in HTML. If a <a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#label">label</a> is not specified, Django will create one from the field name by capitalizing the first letter and replacing underscores with spaces (e.g., <em>Renewal date</em>).</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#label-suffix"><code>label_suffix</code></a>: By default, a colon is displayed after the label (e.g., Renewal date​<strong>:</strong>). This argument allows you to specify a different suffix containing other character(s).</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#initial"><code>initial</code></a>: The initial value for the field when the form is displayed.</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#widget"><code>widget</code></a>: The display widget to use.</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#help-text"><code>help_text</code></a> (as seen in the example above): Additional text that can be displayed in forms to explain how to use the field.</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#error-messages"><code>error_messages</code></a>: A list of error messages for the field. You can override these with your own messages if needed.</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#validators"><code>validators</code></a>: A list of functions that will be called on the field when it is validated.</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#localize"><code>localize</code></a>: Enables the localization of form data input (see link for more information).</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/#disabled"><code>disabled</code></a>: The field is displayed but its value cannot be edited if this is <code>True</code>. The default is <code>False</code>.</li>
+</ul>
+<h4 id="validation">Validation</h4>
+<p>Django provides numerous places where you can validate your data. The easiest way to validate a single field is to override the method <code>clean_&lt;field_name&gt;()</code> for the field you want to check. So for example, we can validate that entered <code>renewal_date</code> values are between now and 4 weeks by implementing <code>clean_renewal_date()</code> as shown below.</p>
+<p>Update your forms.py file so it looks like this:</p>
+<pre><code class="language-python">import datetime
+
+from django import forms
+
+from django.core.exceptions import ValidationError
+from django.utils.translation import gettext_lazy as _
+
+class RenewBookForm(forms.Form):
+    renewal_date = forms.DateField(help_text=&quot;Enter a date between now and 4 weeks (default 3).&quot;)
+
+    def clean_renewal_date(self):
+        data = self.cleaned_data['renewal_date']
+
+        # Check if a date is not in the past.
+        if data &lt; datetime.date.today():
+            raise ValidationError(_('Invalid date - renewal in past'))
+
+        # Check if a date is in the allowed range (+4 weeks from today).
+        if data &gt; datetime.date.today() + datetime.timedelta(weeks=4):
+            raise ValidationError(_('Invalid date - renewal more than 4 weeks ahead'))
+
+        # Remember to always return the cleaned data.
+        return data
+</code></pre>
+<p>There are two important things to note. The first is that we get our data using <code>self.cleaned_data['renewal_date']</code> and that we return this data whether or not we change it at the end of the function.
+This step gets us the data &quot;cleaned&quot; and sanitized of potentially unsafe input using the default validators, and converted into the correct standard type for the data (in this case a Python <code>datetime.date</code> object).</p>
+<p>The second point is that if a value falls outside our range we raise a <code>ValidationError</code>, specifying the error text that we want to display in the form if an invalid value is entered.
+The example above also wraps this text in one of Django's <a href="https://docs.djangoproject.com/en/6.1/topics/i18n/translation/">translation functions</a>, <code>gettext_lazy()</code> (imported as <code>_()</code>), which is good practice if you want to translate your site later.</p>
+<blockquote>
+<p><strong>Note:</strong>
+There are numerous other methods and examples for validating forms in <a href="https://docs.djangoproject.com/en/6.1/ref/forms/validation/">Form and field validation</a> (Django docs). For example, in cases where you have multiple fields that depend on each other, you can override the <a href="https://docs.djangoproject.com/en/6.1/ref/forms/api/#django.forms.Form.clean">Form.clean()</a> function and again raise a <code>ValidationError</code>.</p>
+</blockquote>
+<p>That's all we need for the form in this example!</p>
+<h3 id="url_configuration">URL configuration</h3>
+<p>Before we create our view, let's add a URL configuration for the <em>renew-books</em> page. Copy the following configuration to the bottom of <strong>/catalog/urls.py</strong>:</p>
+<pre><code class="language-python">urlpatterns += [
+    path('book/&lt;uuid:pk&gt;/renew/', views.renew_book_librarian, name='renew-book-librarian'),
+]
+</code></pre>
+<p>The URL configuration will redirect URLs with the format <strong>/catalog/book/<em>&lt;bookinstance_id&gt;</em>/renew/</strong> to the function named <code>renew_book_librarian()</code> in <strong>views.py</strong>, and send the <code>BookInstance</code> id as the parameter named <code>pk</code>. The pattern only matches if <code>pk</code> is a correctly formatted <code>uuid</code>.</p>
+<blockquote>
+<p><strong>Note:</strong>
+We can name our captured URL data anything we like, because we have complete control over the view function (we're not using a generic detail view class that expects parameters with a certain name). However, <code>pk</code> short for &quot;primary key&quot;, is a reasonable convention to use!</p>
+</blockquote>
+<h3 id="view">View</h3>
+<p>As discussed in the <a href="#django_form_handling_process">Django form handling process</a> above, the view has to render the default form when it is first called and then either re-render it with error messages if the data is invalid, or process the data and redirect to a new page if the data is valid. In order to perform these different actions, the view has to be able to know whether it is being called for the first time to render the default form, or a subsequent time to validate data.</p>
+<p>For forms that use a <code>POST</code> request to submit information to the server, the most common pattern is for the view to test against the <code>POST</code> request type (<code>if request.method == 'POST':</code>) to identify form validation requests and <code>GET</code> (using an <code>else</code> condition) to identify the initial form creation request. If you want to submit your data using a <code>GET</code> request, then a typical approach for identifying whether this is the first or subsequent view invocation is to read the form data (e.g., to read a hidden value in the form).</p>
+<p>The book renewal process will be writing to our database, so, by convention, we use the <code>POST</code> request approach.
+The code fragment below shows the (very standard) pattern for this sort of function view.</p>
+<pre><code class="language-python">import datetime
+
+from django.shortcuts import render, get_object_or_404
+from django.http import HttpResponseRedirect
+from django.urls import reverse
+
+from catalog.forms import RenewBookForm
+
+def renew_book_librarian(request, pk):
+    book_instance = get_object_or_404(BookInstance, pk=pk)
+
+    # If this is a POST request then process the Form data
+    if request.method == 'POST':
+
+        # Create a form instance and populate it with data from the request (binding):
+        form = RenewBookForm(request.POST)
+
+        # Check if the form is valid:
+        if form.is_valid():
+            # process the data in form.cleaned_data as required (here we just write it to the model due_back field)
+            book_instance.due_back = form.cleaned_data['renewal_date']
+            book_instance.save()
+
+            # redirect to a new URL:
+            return HttpResponseRedirect(reverse('all-borrowed'))
+
+    # If this is a GET (or any other method) create the default form.
+    else:
+        proposed_renewal_date = datetime.date.today() + datetime.timedelta(weeks=3)
+        form = RenewBookForm(initial={'renewal_date': proposed_renewal_date})
+
+    context = {
+        'form': form,
+        'book_instance': book_instance,
+    }
+
+    return render(request, 'catalog/book_renew_librarian.html', context)
+</code></pre>
+<p>First, we import our form (<code>RenewBookForm</code>) and a number of other useful objects/methods used in the body of the view function:</p>
+<ul>
+<li><a href="https://docs.djangoproject.com/en/6.1/topics/http/shortcuts/#get-object-or-404"><code>get_object_or_404()</code></a>: Returns a specified object from a model based on its primary key value, and raises an <code>Http404</code> exception (not found) if the record does not exist.</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/request-response/#django.http.HttpResponseRedirect"><code>HttpResponseRedirect</code></a>: This creates a redirect to a specified URL (HTTP status code 302).</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/urlresolvers/#django.urls.reverse"><code>reverse()</code></a>: This generates a URL from a URL configuration name and a set of arguments. It is the Python equivalent of the <code>url</code> tag that we've been using in our templates.</li>
+<li><a href="https://docs.python.org/3/library/datetime.html"><code>datetime</code></a>: A Python library for manipulating dates and times.</li>
+</ul>
+<p>In the view, we first use the <code>pk</code> argument in <code>get_object_or_404()</code> to get the current <code>BookInstance</code> (if this does not exist, the view will immediately exit and the page will display a &quot;not found&quot; error).
+If this is <em>not</em> a <code>POST</code> request (handled by the <code>else</code> clause) then we create the default form passing in an <code>initial</code> value for the <code>renewal_date</code> field, 3 weeks from the current date.</p>
+<pre><code class="language-python">book_instance = get_object_or_404(BookInstance, pk=pk)
+
+# If this is a GET (or any other method) create the default form
+else:
+    proposed_renewal_date = datetime.date.today() + datetime.timedelta(weeks=3)
+    form = RenewBookForm(initial={'renewal_date': proposed_renewal_date})
+
+context = {
+    'form': form,
+    'book_instance': book_instance,
+}
+
+return render(request, 'catalog/book_renew_librarian.html', context)
+</code></pre>
+<p>After creating the form, we call <code>render()</code> to create the HTML page, specifying the template and a context that contains our form. In this case, the context also contains our <code>BookInstance</code>, which we'll use in the template to provide information about the book we're renewing.</p>
+<p>However, if this is a <code>POST</code> request, then we create our <code>form</code> object and populate it with data from the request. This process is called &quot;binding&quot; and allows us to validate the form.</p>
+<p>We then check if the form is valid, which runs all the validation code on all of the fields — including both the generic code to check that our date field is actually a valid date and our specific form's <code>clean_renewal_date()</code> function to check the date is in the right range.</p>
+<pre><code class="language-python">book_instance = get_object_or_404(BookInstance, pk=pk)
+
+# If this is a POST request then process the Form data
+if request.method == 'POST':
+
+    # Create a form instance and populate it with data from the request (binding):
+    form = RenewBookForm(request.POST)
+
+    # Check if the form is valid:
+    if form.is_valid():
+        # process the data in form.cleaned_data as required (here we just write it to the model due_back field)
+        book_instance.due_back = form.cleaned_data['renewal_date']
+        book_instance.save()
+
+        # redirect to a new URL:
+        return HttpResponseRedirect(reverse('all-borrowed'))
+
+context = {
+    'form': form,
+    'book_instance': book_instance,
+}
+
+return render(request, 'catalog/book_renew_librarian.html', context)
+</code></pre>
+<p>If the form is not valid we call <code>render()</code> again, but this time the form value passed in the context will include error messages.</p>
+<p>If the form is valid, then we can start to use the data, accessing it through the <code>form.cleaned_data</code> attribute (e.g., <code>data = form.cleaned_data['renewal_date']</code>). Here, we just save the data into the <code>due_back</code> value of the associated <code>BookInstance</code> object.</p>
+<blockquote>
+<p><strong>Warning:</strong>
+While you can also access the form data directly through the request (for example, <code>request.POST['renewal_date']</code> or <code>request.GET['renewal_date']</code> if using a GET request), this is NOT recommended. The cleaned data is sanitized, validated, and converted into Python-friendly types.</p>
+</blockquote>
+<p>The final step in the form-handling part of the view is to redirect to another page, usually a &quot;success&quot; page. In this case, we use <code>HttpResponseRedirect</code> and <code>reverse()</code> to redirect to the view named <code>'all-borrowed'</code> (this was created as the &quot;challenge&quot; in <a href="../authentication/index.html#challenge_yourself">Django Tutorial Part 8: User authentication and permissions</a>). If you didn't create that page consider redirecting to the home page at URL <code>/</code>).</p>
+<p>That's everything needed for the form handling itself, but we still need to restrict access to the view to just logged-in librarians who have permission to renew books. We use <code>@login_required</code> to require that the user is logged in, and the <code>@permission_required</code> function decorator with our existing <code>can_mark_returned</code> permission to allow access (decorators are processed in order). Note that we probably should have created a new permission setting in <code>BookInstance</code> (<code>can_renew</code>), but we will reuse the existing one to keep the example simple.</p>
+<p>The final view is therefore as shown below. Please copy this into the bottom of <strong>/catalog/views.py</strong>.</p>
+<pre><code class="language-python">import datetime
+
+from django.contrib.auth.decorators import login_required, permission_required
+from django.shortcuts import get_object_or_404
+from django.http import HttpResponseRedirect
+from django.urls import reverse
+
+from catalog.forms import RenewBookForm
+
+@login_required
+@permission_required('catalog.can_mark_returned', raise_exception=True)
+def renew_book_librarian(request, pk):
+    &quot;&quot;&quot;View function for renewing a specific BookInstance by librarian.&quot;&quot;&quot;
+    book_instance = get_object_or_404(BookInstance, pk=pk)
+
+    # If this is a POST request then process the Form data
+    if request.method == 'POST':
+
+        # Create a form instance and populate it with data from the request (binding):
+        form = RenewBookForm(request.POST)
+
+        # Check if the form is valid:
+        if form.is_valid():
+            # process the data in form.cleaned_data as required (here we just write it to the model due_back field)
+            book_instance.due_back = form.cleaned_data['renewal_date']
+            book_instance.save()
+
+            # redirect to a new URL:
+            return HttpResponseRedirect(reverse('all-borrowed'))
+
+    # If this is a GET (or any other method) create the default form.
+    else:
+        proposed_renewal_date = datetime.date.today() + datetime.timedelta(weeks=3)
+        form = RenewBookForm(initial={'renewal_date': proposed_renewal_date})
+
+    context = {
+        'form': form,
+        'book_instance': book_instance,
+    }
+
+    return render(request, 'catalog/book_renew_librarian.html', context)
+</code></pre>
+<h3 id="the_template">The template</h3>
+<p>Create the template referenced in the view (<strong>/catalog/templates/catalog/book_renew_librarian.html</strong>) and copy the code below into it:</p>
+<pre><code class="language-django">{% extends &quot;base_generic.html&quot; %}
+
+{% block content %}
+  &lt;h1&gt;Renew: {{ book_instance.book.title }}&lt;/h1&gt;
+  &lt;p&gt;Borrower: {{ book_instance.borrower }}&lt;/p&gt;
+  &lt;p {% if book_instance.is_overdue %} class=&quot;text-danger&quot;{% endif %} &gt;Due date: {{ book_instance.due_back }}&lt;/p&gt;
+
+  &lt;form action=&quot;&quot; method=&quot;post&quot;&gt;
+    {% csrf_token %}
+    {{ form }}
+    &lt;input type=&quot;submit&quot; value=&quot;Submit&quot;&gt;
+  &lt;/form&gt;
+{% endblock %}
+</code></pre>
+<p>Most of this will be completely familiar from previous tutorials.</p>
+<p>We extend the base template and then redefine the content block. We are able to reference <code>{{ book_instance }}</code> (and its variables) because it was passed into the context object in the <code>render()</code> function, and we use these to list the book title, borrower, and the original due date.</p>
+<p>The form code is relatively simple. First, we declare the <code>form</code> tags, specifying where the form is to be submitted (<code>action</code>) and the <code>method</code> for submitting the data (in this case a <code>POST</code>) — if you recall the <a href="#html_forms">HTML Forms</a> overview at the top of the page, an empty <code>action</code> as shown, means that the form data will be posted back to the current URL of the page (which is what we want). Inside the tags, we define the <code>submit</code> input, which a user can press to submit the data. The <code>{% csrf_token %}</code> added just inside the form tags is part of Django's cross-site forgery protection.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Add the <code>{% csrf_token %}</code> to every Django template you create that uses <code>POST</code> to submit data. This will reduce the chance of forms being hijacked by malicious users.</p>
+</blockquote>
+<p>All that's left is the <code>{{ form }}</code> template variable, which we passed to the template in the context dictionary.
+Perhaps unsurprisingly, when used as shown this provides the default rendering of all the form fields, including their labels, widgets, and help text — the rendering is as shown below:</p>
+<pre><code class="language-html">&lt;div&gt;
+  &lt;label for=&quot;id_renewal_date&quot;&gt;Renewal date:&lt;/label&gt;
+  &lt;div class=&quot;helptext&quot; id=&quot;id_renewal_date_helptext&quot;&gt;
+    Enter a date between now and 4 weeks (default 3).
+  &lt;/div&gt;
+  &lt;input
+    type=&quot;text&quot;
+    name=&quot;renewal_date&quot;
+    value=&quot;2023-11-08&quot;
+    required
+    aria-describedby=&quot;id_renewal_date_helptext&quot;
+    id=&quot;id_renewal_date&quot; /&gt;
+&lt;/div&gt;
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+It is perhaps not obvious because we only have one field, but, by default, every field is defined in its own <code>&lt;div&gt;</code> element. This same rendering is provided if you reference the template variable <code>{{ form.as_div }}</code>.</p>
+</blockquote>
+<p>If you were to enter an invalid date, you'd additionally get a list of the errors rendered on the page (see <code>error-list</code> below).
+Note how the <code>aria-describedby</code> attribute links the input to both the help text and the error message, so that they are announced by screen readers.</p>
+<pre><code class="language-html">&lt;div&gt;
+  &lt;label for=&quot;id_renewal_date&quot;&gt;Renewal date:&lt;/label&gt;
+  &lt;div class=&quot;helptext&quot; id=&quot;id_renewal_date_helptext&quot;&gt;
+    Enter a date between now and 4 weeks (default 3).
+  &lt;/div&gt;
+  &lt;ul class=&quot;error-list&quot; id=&quot;id_renewal_date_error&quot;&gt;
+    &lt;li&gt;Invalid date - renewal in past&lt;/li&gt;
+  &lt;/ul&gt;
+  &lt;input
+    type=&quot;text&quot;
+    name=&quot;renewal_date&quot;
+    value=&quot;2023-11-08&quot;
+    required
+    aria-invalid=&quot;true&quot;
+    aria-describedby=&quot;id_renewal_date_helptext id_renewal_date_error&quot;
+    id=&quot;id_renewal_date&quot; /&gt;
+&lt;/div&gt;
+</code></pre>
+<h4 id="other_ways_of_using_form_template_variable">Other ways of using form template variable</h4>
+<p>When you use <code>{{ form }}</code>, Django renders each field inside a <code>&lt;div&gt;</code> element. You can also render each field as a table row (using <code>{{ form.as_table }}</code>, inside your own <code>&lt;table&gt;</code> element), as a list item (using <code>{{ form.as_ul }}</code>), or as a paragraph (using <code>{{ form.as_p }}</code>).</p>
+<p>To render a single field, use its <code>as_field_group</code> method. For example, <a href="https://docs.djangoproject.com/en/6.1/ref/forms/api/#django.forms.BoundField.as_field_group"><code>{{ form.renewal_date.as_field_group }}</code></a> renders the label, help text, errors, and widget for just the <code>renewal_date</code> field, using the same layout as <code>{{ form }}</code>.</p>
+<p>It is also possible to have complete control over the rendering of each part of the form, by indexing its properties using dot notation. So, for example, we can access a number of separate items for our <code>renewal_date</code> field:</p>
+<ul>
+<li><code>{{ form.renewal_date }}:</code> The whole field.</li>
+<li><code>{{ form.renewal_date.errors }}</code>: The list of errors.</li>
+<li><code>{{ form.renewal_date.id_for_label }}</code>: The id of the label.</li>
+<li><code>{{ form.renewal_date.help_text }}</code>: The field help text.</li>
+</ul>
+<p>For more examples of how to manually render forms in templates and dynamically loop over template fields, see <a href="https://docs.djangoproject.com/en/6.1/topics/forms/#rendering-fields-manually">Working with forms &gt; Rendering fields manually</a> (Django docs).</p>
+<h3 id="testing_the_page">Testing the page</h3>
+<p>If you accepted the &quot;challenge&quot; in <a href="../authentication/index.html#challenge_yourself">Django Tutorial Part 8: User authentication and permissions</a> you'll have a view showing all books on loan in the library, which is only visible to library staff.
+The view might look similar to this:</p>
+<pre><code class="language-django">{% extends &quot;base_generic.html&quot; %}
+
+{% block content %}
+    &lt;h1&gt;All Borrowed Books&lt;/h1&gt;
+
+    {% if bookinstance_list %}
+    &lt;ul&gt;
+
+      {% for bookinst in bookinstance_list %}
+      &lt;li class=&quot;{% if bookinst.is_overdue %}text-danger{% endif %}&quot;&gt;
+        &lt;a href=&quot;{% url 'book-detail' bookinst.book.pk %}&quot;&gt;{{ bookinst.book.title }}&lt;/a&gt; ({{ bookinst.due_back }}) {% if user.is_staff %}- {{ bookinst.borrower }}{% endif %}
+      &lt;/li&gt;
+      {% endfor %}
+    &lt;/ul&gt;
+
+    {% else %}
+      &lt;p&gt;There are no books borrowed.&lt;/p&gt;
+    {% endif %}
+{% endblock %}
+</code></pre>
+<p>We can add a link to the book renew page next to each item by appending the following template code to the list item text above.
+Note that this template code can only run inside the <code>{% for %}</code> loop, because that is where the <code>bookinst</code> value is defined.</p>
+<pre><code class="language-django">{% if perms.catalog.can_mark_returned %}- &lt;a href=&quot;{% url 'renew-book-librarian' bookinst.id %}&quot;&gt;Renew&lt;/a&gt;{% endif %}
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+Remember that your test login will need to have the permission <code>catalog.can_mark_returned</code> in order to see the new &quot;Renew&quot; link added above, and to access the linked page (perhaps use your superuser account).</p>
+</blockquote>
+<p>You can alternatively manually construct a test URL like this — <code>http://127.0.0.1:8000/catalog/book/&lt;bookinstance_id&gt;/renew/</code> (a valid <code>bookinstance_id</code> can be obtained by navigating to a book detail page in your library, and copying the <code>id</code> field).</p>
+<h3 id="what_does_it_look_like">What does it look like?</h3>
+<p>If you are successful, the default form will look like this:</p>
+<p><img src="forms_example_renew_default.png" alt="Default form which displays the book details, due date, renewal date and a submit button appears in case the link works successfully" /></p>
+<p>The form with an invalid value entered will look like this:</p>
+<p><img src="forms_example_renew_invalid.png" alt="Book renewal form with an error message: invalid date - renewal more than 4 weeks ahead" /></p>
+<p>The list of all books with renew links will look like this:</p>
+<p><img src="forms_example_renew_allbooks.png" alt="Displays list of all renewed books along with their details. Past due is in red." /></p>
+<h2 id="modelforms">ModelForms</h2>
+<p>Creating a <code>Form</code> class using the approach described above is very flexible, allowing you to create whatever sort of form page you like and associate it with any model or models.</p>
+<p>However, if you just need a form to map the fields of a <em>single</em> model then your model will already define most of the information that you need in your form: fields, labels, help text and so on. Rather than recreating the model definitions in your form, it is easier to use the <a href="https://docs.djangoproject.com/en/6.1/topics/forms/modelforms/">ModelForm</a> helper class to create the form from your model. This <code>ModelForm</code> can then be used within your views in exactly the same way as an ordinary <code>Form</code>.</p>
+<p>A basic <code>ModelForm</code> containing the same field as our original <code>RenewBookForm</code> is shown below. All you need to do to create the form is add <code>class Meta</code> with the associated <code>model</code> (<code>BookInstance</code>) and a list of the model <code>fields</code> to include in the form.</p>
+<pre><code class="language-python">from django.forms import ModelForm
+
+from catalog.models import BookInstance
+
+class RenewBookModelForm(ModelForm):
+    class Meta:
+        model = BookInstance
+        fields = ['due_back']
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+You can also include all fields in the form using <code>fields = '__all__'</code>, or you can use <code>exclude</code> (instead of <code>fields</code>) to specify the fields <em>not</em> to include from the model.</p>
+<p>Neither approach is recommended because new fields added to the model are then automatically included in the form (without the developer necessarily considering possible security implications).</p>
+</blockquote>
+<blockquote>
+<p><strong>Note:</strong>
+This might not look all that much simpler than just using a <code>Form</code> (and it isn't in this case, because we just have one field). However, if you have a lot of fields, it can considerably reduce the amount of code required!</p>
+</blockquote>
+<p>The rest of the information comes from the model field definitions (e.g., labels, widgets, help text, error messages). If these aren't quite right, then we can override them in our <code>class Meta</code>, specifying a dictionary containing the field to change and its new value. For example, in this form, we might want a label for our field of &quot;<em>Renewal date</em>&quot; (rather than the default based on the field name: <em>Due Back</em>), and we also want our help text to be specific to this use case.
+The <code>Meta</code> below shows you how to override these fields, and you can similarly set <code>widgets</code> and <code>error_messages</code> if the defaults aren't sufficient.</p>
+<pre><code class="language-python">class Meta:
+    model = BookInstance
+    fields = ['due_back']
+    labels = {'due_back': _('New renewal date')}
+    help_texts = {'due_back': _('Enter a date between now and 4 weeks (default 3).')}
+</code></pre>
+<p>To add validation you can use the same approach as for a normal <code>Form</code> — you define a function named <code>clean_&lt;field_name&gt;()</code> and raise <code>ValidationError</code> exceptions for invalid values.
+The only difference with respect to our original form is that the model field is named <code>due_back</code> and not <code>renewal_date</code>.
+This change is necessary since the corresponding field in <code>BookInstance</code> is called <code>due_back</code>.</p>
+<pre><code class="language-python">from django.forms import ModelForm
+
+from catalog.models import BookInstance
+
+class RenewBookModelForm(ModelForm):
+    def clean_due_back(self):
+       data = self.cleaned_data['due_back']
+
+       # Check if a date is not in the past.
+       if data &lt; datetime.date.today():
+           raise ValidationError(_('Invalid date - renewal in past'))
+
+       # Check if a date is in the allowed range (+4 weeks from today).
+       if data &gt; datetime.date.today() + datetime.timedelta(weeks=4):
+           raise ValidationError(_('Invalid date - renewal more than 4 weeks ahead'))
+
+       # Remember to always return the cleaned data.
+       return data
+
+    class Meta:
+        model = BookInstance
+        fields = ['due_back']
+        labels = {'due_back': _('Renewal date')}
+        help_texts = {'due_back': _('Enter a date between now and 4 weeks (default 3).')}
+</code></pre>
+<p>The class <code>RenewBookModelForm</code> above is now functionally equivalent to our original <code>RenewBookForm</code>. You could import and use it wherever you currently use <code>RenewBookForm</code> as long as you also update the corresponding form variable name from <code>renewal_date</code> to <code>due_back</code> as in the second form declaration: <code>RenewBookModelForm(initial={'due_back': proposed_renewal_date}</code>.</p>
+<h2 id="generic_editing_views">Generic editing views</h2>
+<p>The form handling algorithm we used in our function view example above represents an extremely common pattern in form editing views. Django abstracts much of this &quot;boilerplate&quot; for you, by creating <a href="https://docs.djangoproject.com/en/6.1/ref/class-based-views/generic-editing/">generic editing views</a> for creating, editing, and deleting views based on models. Not only do these handle the &quot;view&quot; behavior, but they automatically create the form class (a <code>ModelForm</code>) for you from the model.</p>
+<blockquote>
+<p><strong>Note:</strong>
+In addition to the editing views described here, there is also a <a href="https://docs.djangoproject.com/en/6.1/ref/class-based-views/generic-editing/#formview">FormView</a> class, which lies somewhere between our function view and the other generic views in terms of &quot;flexibility&quot; vs. &quot;coding effort&quot;. Using <code>FormView</code>, you still need to create your <code>Form</code>, but you don't have to implement all of the standard form-handling patterns. Instead, you just have to provide an implementation of the function that will be called once the submission is known to be valid.</p>
+</blockquote>
+<p>In this section, we're going to use generic editing views to create pages to add functionality to create, edit, and delete <code>Author</code> records from our library — effectively providing a basic reimplementation of parts of the Admin site (this could be useful if you need to offer admin functionality in a more flexible way than can be provided by the admin site).</p>
+<h3 id="views">Views</h3>
+<p>Open the views file (<strong>/catalog/views.py</strong>) and append the following code block to the bottom of it:</p>
+<pre><code class="language-python">from django.views.generic.edit import CreateView, UpdateView, DeleteView
+from django.urls import reverse_lazy
+from django.db.models import RestrictedError
+from django.contrib.auth.mixins import PermissionRequiredMixin
+from .models import Author
+
+class AuthorCreate(PermissionRequiredMixin, CreateView):
+    model = Author
+    fields = ['first_name', 'last_name', 'date_of_birth', 'date_of_death']
+    initial = {'date_of_death': datetime.date(2023, 11, 11)}
+    permission_required = 'catalog.add_author'
+
+class AuthorUpdate(PermissionRequiredMixin, UpdateView):
+    model = Author
+    # Not recommended (potential security issue if more fields added)
+    fields = '__all__'
+    permission_required = 'catalog.change_author'
+
+class AuthorDelete(PermissionRequiredMixin, DeleteView):
+    model = Author
+    success_url = reverse_lazy('authors')
+    permission_required = 'catalog.delete_author'
+
+    def form_valid(self, form):
+        try:
+            self.object.delete()
+            return HttpResponseRedirect(self.success_url)
+        except RestrictedError:
+            return HttpResponseRedirect(
+                reverse(&quot;author-delete&quot;, kwargs={&quot;pk&quot;: self.object.pk})
+            )
+</code></pre>
+<p>As you can see, to create, update, or delete the views you need to derive from <code>CreateView</code>, <code>UpdateView</code>, and <code>DeleteView</code> (respectively) and then define the associated model.
+We also restrict calling these views to only logged in users with the <code>add_author</code>, <code>change_author</code>, and <code>delete_author</code> permissions, respectively.</p>
+<p>For the &quot;create&quot; and &quot;update&quot; cases you also need to specify the fields to display in the form (using the same syntax as for <code>ModelForm</code>). In this case, we show how to list them individually and the syntax to list &quot;all&quot; fields. You can also specify initial values for each of the fields using a dictionary of <em>field_name</em>/<em>value</em> pairs (here we arbitrarily set the date of death for demonstration purposes — you might want to remove that). By default, these views will redirect on success to a page displaying the newly created/edited model item, which in our case will be the author detail view we created in a previous tutorial. You can specify an alternative redirect location by explicitly declaring parameter <code>success_url</code>.</p>
+<p>The <code>AuthorDelete</code> class doesn't need to display any of the fields, so these don't need to be specified.
+We also set a <code>success_url</code> (as shown above), because there is no obvious default URL for Django to navigate to after successfully deleting the <code>Author</code>. Above we use the <a href="https://docs.djangoproject.com/en/6.1/ref/urlresolvers/#reverse-lazy"><code>reverse_lazy()</code></a> function to redirect to our author list after an author has been deleted — <code>reverse_lazy()</code> is a lazily executed version of <code>reverse()</code>, used here because we're providing a URL to a class-based view attribute.</p>
+<p>If deletion of authors should always succeed that would be it.
+Unfortunately deleting an <code>Author</code> will raise a <a href="https://docs.djangoproject.com/en/6.1/ref/exceptions/#django.db.models.RestrictedError"><code>RestrictedError</code></a> exception if the author has an associated book, because our <a href="../models/index.html#book_model"><code>Book</code> model</a> specifies <code>on_delete=models.RESTRICT</code> for the author <code>ForeignKey</code> field.
+To handle this case the view overrides the <a href="https://docs.djangoproject.com/en/6.1/ref/class-based-views/mixins-editing/#django.views.generic.edit.FormMixin.form_valid"><code>form_valid()</code></a> method so that if deleting the <code>Author</code> succeeds it redirects to the <code>success_url</code>, but if not, it just redirects back to the same form.
+We'll update the template below to make clear that you can't delete an <code>Author</code> instance that is used in any <code>Book</code>.</p>
+<h3 id="url_configurations">URL configurations</h3>
+<p>Open your URL configuration file (<strong>/catalog/urls.py</strong>) and add the following configuration to the bottom of the file:</p>
+<pre><code class="language-python">urlpatterns += [
+    path('author/create/', views.AuthorCreate.as_view(), name='author-create'),
+    path('author/&lt;int:pk&gt;/update/', views.AuthorUpdate.as_view(), name='author-update'),
+    path('author/&lt;int:pk&gt;/delete/', views.AuthorDelete.as_view(), name='author-delete'),
+]
+</code></pre>
+<p>There is nothing particularly new here! You can see that the views are classes, and must hence be called via <code>.as_view()</code>, and you should be able to recognize the URL patterns in each case. We must use <code>pk</code> as the name for our captured primary key value, as this is the parameter name expected by the view classes.</p>
+<h3 id="templates">Templates</h3>
+<p>The &quot;create&quot; and &quot;update&quot; views use the same template by default, which will be named after your model: <code>model_name_form.html</code> (you can change the suffix to something other than <strong>_form</strong> using the <code>template_name_suffix</code> field in your view, for example, <code>template_name_suffix = '_other_suffix'</code>)</p>
+<p>Create the template file <code>/catalog/templates/catalog/author_form.html</code> and copy the text below.</p>
+<pre><code class="language-django">{% extends &quot;base_generic.html&quot; %}
+
+{% block content %}
+&lt;form action=&quot;&quot; method=&quot;post&quot;&gt;
+  {% csrf_token %}
+  {{ form }}
+  &lt;input type=&quot;submit&quot; value=&quot;Submit&quot; /&gt;
+&lt;/form&gt;
+{% endblock %}
+</code></pre>
+<p>This is similar to our previous forms and renders the fields using <code>{{ form }}</code>. Note also how again we declare the <code>{% csrf_token %}</code> to ensure that our forms are resistant to CSRF attacks.</p>
+<p>The &quot;delete&quot; view expects to find a template named with the format <code>[model_name]_confirm_delete.html</code> (again, you can change the suffix using <code>template_name_suffix</code> in your view).
+Create the template file <code>/catalog/templates/catalog/author_confirm_delete.html</code> and copy the text below.</p>
+<pre><code class="language-django">{% extends &quot;base_generic.html&quot; %}
+
+{% block content %}
+
+&lt;h1&gt;Delete Author: {{ author }}&lt;/h1&gt;
+
+{% if author.book_set.all %}
+
+&lt;p&gt;You can't delete this author until all their books have been deleted:&lt;/p&gt;
+&lt;ul&gt;
+  {% for book in author.book_set.all %}
+    &lt;li&gt;&lt;a href=&quot;{% url 'book-detail' book.pk %}&quot;&gt;{{book}}&lt;/a&gt; ({{ book.bookinstance_set.count }})&lt;/li&gt;
+  {% endfor %}
+&lt;/ul&gt;
+
+{% else %}
+&lt;p&gt;Are you sure you want to delete the author?&lt;/p&gt;
+
+&lt;form action=&quot;&quot; method=&quot;POST&quot;&gt;
+  {% csrf_token %}
+  &lt;input type=&quot;submit&quot; action=&quot;&quot; value=&quot;Yes, delete.&quot;&gt;
+&lt;/form&gt;
+{% endif %}
+
+{% endblock %}
+</code></pre>
+<p>The template should be familiar.
+It first checks if the author is used in any books, and if so displays the list of books that must be deleted before the author record can be deleted.
+If not, it displays a form asking the user to confirm they want to delete the author record.</p>
+<p>The final step is to hook the pages into the sidebar.
+First we'll add a link for creating the author into the <em>base template</em>, so that it is visible in all pages for logged in users who are considered &quot;staff&quot; and who have permission to create authors (<code>catalog.add_author</code>).
+Open <strong>/catalog/templates/base_generic.html</strong> and add the lines that allow users with the permission to create the author (in the same block as the link that shows &quot;All Borrowed&quot; books).
+Remember to reference the URL using its name <code>'author-create'</code> as shown below.</p>
+<pre><code class="language-django">{% if user.is_staff %}
+&lt;hr&gt;
+&lt;ul class=&quot;sidebar-nav&quot;&gt;
+&lt;li&gt;Staff&lt;/li&gt;
+   &lt;li&gt;&lt;a href=&quot;{% url 'all-borrowed' %}&quot;&gt;All borrowed&lt;/a&gt;&lt;/li&gt;
+{% if perms.catalog.add_author %}
+   &lt;li&gt;&lt;a href=&quot;{% url 'author-create' %}&quot;&gt;Create author&lt;/a&gt;&lt;/li&gt;
+{% endif %}
+&lt;/ul&gt;
+{% endif %}
+</code></pre>
+<p>We'll add the links to update and delete authors to the author detail page.
+Open <strong>catalog/templates/catalog/author_detail.html</strong> and append the following code:</p>
+<pre><code class="language-django">{% block sidebar %}
+  {{ block.super }}
+
+  {% if perms.catalog.change_author or perms.catalog.delete_author %}
+  &lt;hr&gt;
+  &lt;ul class=&quot;sidebar-nav&quot;&gt;
+    {% if perms.catalog.change_author %}
+      &lt;li&gt;&lt;a href=&quot;{% url 'author-update' author.id %}&quot;&gt;Update author&lt;/a&gt;&lt;/li&gt;
+    {% endif %}
+    {% if not author.book_set.all and perms.catalog.delete_author %}
+      &lt;li&gt;&lt;a href=&quot;{% url 'author-delete' author.id %}&quot;&gt;Delete author&lt;/a&gt;&lt;/li&gt;
+    {% endif %}
+    &lt;/ul&gt;
+  {% endif %}
+
+{% endblock %}
+</code></pre>
+<p>This block overrides the <code>sidebar</code> block in the base template and then pulls in the original content using <code>{{ block.super }}</code>.
+It then appends links to update or delete the author, but when the user has the correct permissions and the author record isn't associated with any books.</p>
+<p>The pages are now ready to test!</p>
+<h3 id="testing_the_page_2">Testing the page</h3>
+<p>First, log into the site with an account that has author add, change and delete permissions.</p>
+<p>Navigate to any page, and select &quot;Create author&quot; in the sidebar (with URL <code>http://127.0.0.1:8000/catalog/author/create/</code>).
+The page should look like the screenshot below.</p>
+<p><img src="forms_example_create_author.png" alt="Form Example: Create Author" /></p>
+<p>Enter values for the fields and then press <strong>Submit</strong> to save the author record.
+You should now be taken to a detail view for your new author, with a URL of something like <code>http://127.0.0.1:8000/catalog/author/10</code>.</p>
+<p><img src="forms_example_detail_author_update.png" alt="Form Example: Author Detail showing Update and Delete links" /></p>
+<p>You can test editing the record by selecting the &quot;Update author&quot; link (with URL something like <code>http://127.0.0.1:8000/catalog/author/10/update/</code>) — we don't show a screenshot because it looks just like the &quot;create&quot; page!</p>
+<p>Finally, we can delete the page by selecting &quot;Delete author&quot; from the sidebar on the detail page.
+Django should display the delete page shown below if the author record isn't used in any books.
+Press &quot;<strong>Yes, delete.</strong>&quot; to remove the record and be taken to the list of all authors.</p>
+<p><img src="forms_example_delete_author.png" alt="Form with option to delete author" /></p>
+<h2 id="challenge_yourself">Challenge yourself</h2>
+<p>Create some forms to create, edit, and delete <code>Book</code> records. You can use exactly the same structure as for <code>Authors</code> (for the deletion, remember that you can't delete a <code>Book</code> until all its associated <code>BookInstance</code> records are deleted) and you must use the correct permissions.
+If your <strong>book_form.html</strong> template is just a copy-renamed version of the <strong>author_form.html</strong> template, then the new &quot;create book&quot; page will look like the screenshot below:</p>
+<p><img src="forms_example_create_book.png" alt="Screenshot displaying various fields in the form like title, author, summary, ISBN, genre and language" /></p>
+<h2 id="summary">Summary</h2>
+<p>Creating and handling forms can be a complicated process! Django makes it much easier by providing programmatic mechanisms to declare, render, and validate forms. Furthermore, Django provides generic form editing views that can do <em>almost all</em> the work to define pages that can create, edit, and delete records associated with a single model instance.</p>
+<p>There is a lot more that can be done with forms (check out our <a href="#see_also">See also</a> list below), but you should now understand how to add basic forms and form-handling code to your own websites.</p>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="https://docs.djangoproject.com/en/6.1/topics/forms/">Working with forms</a> (Django docs)</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/intro/tutorial04/#write-a-minimal-form">Writing your first Django app, part 4 &gt; Write a minimal form</a> (Django docs)</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/api/">The Forms API</a> (Django docs)</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/fields/">Form fields</a> (Django docs)</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/forms/validation/">Form and field validation</a> (Django docs)</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/topics/class-based-views/generic-editing/">Form handling with class-based views</a> (Django docs)</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/topics/forms/modelforms/">Creating forms from models</a> (Django docs)</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/class-based-views/generic-editing/">Generic editing views</a> (Django docs)</li>
+</ul>
+<hr><p class="meta">“Django Tutorial Part 9: Working with forms” by <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/Django/Forms/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/Django/Forms">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../../nav-course.js"></script><script src="../../../../../site.js"></script></body></html>

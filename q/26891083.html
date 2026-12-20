@@ -1,0 +1,137 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stackoverflow&#x27;s use of localstorage for Authorization seems unsafe. Is this correct else how do we strengthen it?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Stackoverflow&#x27;s use of localstorage for Authorization seems unsafe. Is this correct else how do we strengthen it?</h1>
+<p class="meta"><b>37 votes</b> · asked 2014-11-12 by Shouvik · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">authorization</span><span class="tag">local-storage</span><span class="tag">single-sign-on</span> · <a href="https://stackoverflow.com/questions/26891083/stackoverflows-use-of-localstorage-for-authorization-seems-unsafe-is-this-corr">original on Stack Overflow</a></p>
+<p>I have been working on a Authentication and authorization module similar to how stackexchange is in place. Now I am sure they use a certain model of oAuth or a token generation server that authorizes uses to their various sites. I tried a little experiment. </p>
+
+<p>Once I am logged into Stackoverflow, I delete all my cookies from the developer console.</p>
+
+<p>I leave my localstorage object intact which contains a key <code>se:fkey xxxxxxxxxxxxxxxxxxxxxxxxx</code> for stackoverflow domain.</p>
+
+<p>there is another key for stackauth domain <code>GlobalLogin: xxxxxxxxxxxxxxxxxxxxxxx</code></p>
+
+<p>the se.fkey if I used for a session hijack, nothing happened. but the GlobalLogin, I was able to copy and hijack my session. So, my query would be, how does S/O deal with the authorization post authentication for each one of the sites. Also, is there a way to invalidate the globalLogin for them after it is used once?</p>
+
+<p><strong>{EDIT1}</strong></p>
+
+<p>So, just the <code>globalLogin</code> alone is enough. If you can get that key, just open a private browsing instance. In the Localstorage for stackauth when you are in the login page, create the <code>key-value</code> mapping and refresh the page.  You will be logged in.</p>
+
+<p><strong>{EDIT2}</strong></p>
+
+<p>The <code>globalLogin</code> key seems to be consistent across multiple sessions. It has been a day and no refresh of my <code>globalLogin</code> key. Safe to assume if you key is hijacked, the attacker will have access to your profile indefinitely.</p>
+
+<p><strong>{EDIT3}</strong></p>
+
+<p>For everyone who is voting and will vote for this question as not a programming related question. Let me put it this way, how do we store SSO's on the web browser with localstorage safely and since they are prone to get compromised, what do we need to do prevent it from happening? One of my colleagues was considerate enough to give me his GlobalLogin key, I was able to hijack his session from a different computer albeit it was on the same network.</p>
+
+<p><img src="https://i.sstatic.net/kxxRJ.png" alt="Set the GlobalLogin key life this"></p>
+
+<p>PS: This is purely for theoretical understanding that I did this.</p>
+
+<div class="ans acc"><p class="meta"><b>19 votes</b> · ✔ accepted answer · by ircmaxell · 2014-11-26 · <a href="https://stackoverflow.com/a/27154263">original</a></p><p>Well, rather than looking at the vulnerability, let's look at the possible attack vectors. I'll add a table here as a TL/DR</p>
+
+<pre><code>Attacker      | Vulnerable?
+Eavesdropper  | Yes
+MITM          | Yes
+Local Attack  | Yes
+Server Attack | Yes
+</code></pre>
+
+<p>So yes, it is an issue.</p>
+
+<h2>Remote Attacker, can observe traffic, but cannot modify traffic</h2>
+
+<p>Consider this a passive attacker in a coffee shop. They can see all of the TCP level traffic.</p>
+
+<p>The requests back and forth to SO are -by-default- not encrypted. You can browse via HTTPS, but by default it's HTTP only.</p>
+
+<p>So an attacker can see any request go by, and inspect/steal the data.</p>
+
+<p>So let's see if the <code>GlobalLogin</code> token is ever sent in a request...</p>
+
+<p>As a matter of fact, it is. On the login page, a request is sent via an iframe to the following URL:</p>
+
+<pre><code>https://stackauth.com/auth/global/read?request=//snip//
+</code></pre>
+
+<p>That URL returns a script:</p>
+
+<pre><code>var data = {
+    "ReadSession":"https://stackauth.com/auth/global/read-session",      
+    "Request":"//snip//",
+    "Nonce":"//snip//",
+    "Referrer":"//snip//",
+    "StorageName":"GlobalLogin"
+};
+
+var toMsg = window.parent;
+var obj = localStorage.getItem(data.StorageName);
+
+if(obj != null) {
+    var req = new XMLHttpRequest();
+    req.open(
+        'POST', 
+            data.ReadSession+
+            'request='+encodeURIComponent(data.Request)+
+            '&amp;nonce='+encodeURIComponent(data.Nonce)+
+            '&amp;seriesAndToken='+encodeURIComponent(obj), 
+        false
+    );
+    req.send(null);
+
+    if(req.status == 200){
+        toMsg.postMessage(req.responseText, data.Referrer);
+    }else{
+        toMsg.postMessage('No Session', data.Referrer);
+    }
+}else{
+    toMsg.postMessage('No Local Storage', data.Referrer);
+}
+</code></pre>
+
+<p>Now, notice that the <code>GlobalLogin</code> is sent over HTTPS to the server. So a remote attacker, who can read traffic will not be able to get the <code>GlobalLogin</code> token.</p>
+
+<p>So the <code>GlobalLogin</code> portion is safe from eavesdroppers. </p>
+
+<p>However, note that it's still quite vulnerable to sniffing the session cookie, since it's sent over HTTP.</p>
+
+<h2>Remote Attacker, can modify traffic (MITM)</h2>
+
+<p>Well, here's where things get interesting.</p>
+
+<p>If you can modify traffic, you can do something really fun.</p>
+
+<p>The initial page creates an iframe bringing in the above stackauth.com URL via HTTPS. Well, if you can modify the initial page (also possible via XSS), you can downgrade the request to HTTP.</p>
+
+<p>And StackAuth.com will be just fine with that. When it makes the request to stackauth.com, you would need to intercept that as well, and change its <code>ReadSession</code> URL to be HTTP as well.</p>
+
+<p>But then, all you need to do is watch the call to the <code>ReadSession</code> URL, and boom, you've stolen the <code>GlobalLogin</code> token.</p>
+
+<p>But the traffic is HTTP anyway, so it doesn't matter since you don't need to go through that trouble to steal the cookie. So why bother?</p>
+
+<h2>Local Attacker</h2>
+
+<p>If the person has access to the computer to read the local storage file, they can do <strong>FAR</strong> worse than just steal your login token. </p>
+
+<p>There's a class of attack called "Browser In The Middle", where a compromise in the browser allows an attacker to do whatever they want.</p>
+
+<p>And there's no real effective protection against it other than to try to keep the browser secure (there's nothing you can do from your end).</p>
+
+<p>So if an attacker can get local access to the computer, it's game over.</p>
+
+<h2>Server-Based Attacker</h2>
+
+<p>If an attacker can get access to StackOverflow's servers, it's game over anyway...</p>
+
+<h2>Conclusion</h2>
+
+<p>As long as HTTP is allowed (since a MITM can always downgrade the connection to HTTP), there's nothing to protect as session secrets always be stealable via eavesdropping.</p>
+
+<p>The only way of protecting this information is to use <a href="http://en.wikipedia.org/wiki/HTTP_Strict_Transport_Security">HSTS</a> and force HTTPS everywhere.</p>
+
+<p>It's worth noting that you could protect <code>GlobalLogin</code> by forcing HSTS on stackauth.com, leaving the main site accessible over HTTP. This wouldn't prevent the effect of the attack (session hijacking). But it would protect the one vector.</p>
+
+<p>But going HTTPS only via HSTS everywhere would be the best and really only way to prevent these kinds of problems. Anything else would be a bandaid on a gunshot wound.</p>
+
+<p><em>Note:</em> I did talk to SO about this prior to posting this. </p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

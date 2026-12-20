@@ -1,0 +1,344 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to deep merge instead of shallow merge?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to deep merge instead of shallow merge?</h1>
+<p class="meta"><b>660 votes</b> · asked 2015-01-13 by Mike · <span class="tag">javascript</span><span class="tag">spread-syntax</span> · <a href="https://stackoverflow.com/questions/27936772/how-to-deep-merge-instead-of-shallow-merge">original on Stack Overflow</a></p>
+<p>Both <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/assign" rel="noreferrer">Object.assign</a> and <a href="https://github.com/sebmarkbage/ecmascript-rest-spread" rel="noreferrer">Object spread</a> only do a shallow merge.</p>
+
+<p>An example of the problem:</p>
+
+<pre><code>// No object nesting
+const x = { a: 1 }
+const y = { b: 1 }
+const z = { ...x, ...y } // { a: 1, b: 1 }
+</code></pre>
+
+<p>The output is what you'd expect. However if I try this:</p>
+
+<pre><code>// Object nesting
+const x = { a: { a: 1 } }
+const y = { a: { b: 1 } }
+const z = { ...x, ...y } // { a: { b: 1 } }
+</code></pre>
+
+<p>Instead of</p>
+
+<pre><code>{ a: { a: 1, b: 1 } }
+</code></pre>
+
+<p>you get</p>
+
+<pre><code>{ a: { b: 1 } }
+</code></pre>
+
+<p>x is completely overwritten because the spread syntax only goes one level deep. This is the same with <code>Object.assign()</code>.</p>
+
+<p>Is there a way to do this?</p>
+
+<div class="ans"><p class="meta"><b>317 votes</b> · by Salakar · 2016-01-12 · <a href="https://stackoverflow.com/a/34749873">original</a></p><p>I know this is a bit of an old issue but the easiest solution in ES2015/ES6 I could come up with was actually quite simple, using Object.assign(),</p>
+
+<p>Hopefully this helps:</p>
+
+<pre><code>/**
+ * Simple object check.
+ * @param item
+ * @returns {boolean}
+ */
+export function isObject(item) {
+  return (item &amp;&amp; typeof item === 'object' &amp;&amp; !Array.isArray(item));
+}
+
+/**
+ * Deep merge two objects.
+ * @param target
+ * @param ...sources
+ */
+export function mergeDeep(target, ...sources) {
+  if (!sources.length) return target;
+  const source = sources.shift();
+
+  if (isObject(target) &amp;&amp; isObject(source)) {
+    for (const key in source) {
+      if (isObject(source[key])) {
+        if (!target[key]) Object.assign(target, { [key]: {} });
+        mergeDeep(target[key], source[key]);
+      } else {
+        Object.assign(target, { [key]: source[key] });
+      }
+    }
+  }
+
+  return mergeDeep(target, ...sources);
+}
+</code></pre>
+
+<p>Example usage:</p>
+
+<pre><code>mergeDeep(this, { a: { b: { c: 123 } } });
+// or
+const merged = mergeDeep({a: 1}, { b : { c: { d: { e: 12345}}}});  
+console.dir(merged); // { a: 1, b: { c: { d: [Object] } } }
+</code></pre>
+
+<p>You'll find an immutable version of this in the answer below. </p>
+
+<p><strong>Note that this will lead to infinite recursion on circular references.</strong> There's some great answers on here on how to detect circular references if you think you'd face this issue.</p>
+</div>
+<div class="ans"><p class="meta"><b>253 votes</b> · by AndrewHenderson · 2017-01-04 · <a href="https://stackoverflow.com/a/41474728">original</a></p><p>You can use <a href="https://lodash.com/docs/4.17.2#merge" rel="noreferrer">Lodash merge</a>:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var object = {
+  'a': [{ 'b': 2 }, { 'd': 4 }]
+};
+
+var other = {
+  'a': [{ 'c': 3 }, { 'e': 5 }]
+};
+
+console.log(_.merge(object, other));
+// =&gt; { 'a': [{ 'b': 2, 'c': 3 }, { 'd': 4, 'e': 5 }] }</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://cdnjs.cloudflare.com/ajax/libs/lodash.js/4.17.21/lodash.min.js"&gt;&lt;/script&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>132 votes</b> · by the8472 · 2015-01-30 · <a href="https://stackoverflow.com/a/28248548">original</a></p><p>The problem is non-trivial when it comes to host objects or any kind of object that's more complex than a bag of values</p>
+
+<ul>
+<li>do you invoke a getter to obtain a value or do you copy over the property descriptor?</li>
+<li>what if the merge target has a setter (either own property or in its prototype chain)? Do you consider the value as already-present or call the setter to update the current value?</li>
+<li>do you invoke own-property functions or copy them over? What if they're bound functions or arrow functions depending on something in their scope chain at the time they were defined?</li>
+<li>what if it's something like a DOM node? You certainly don't want to treat it as simple object and just deep-merge all its properties over into</li>
+<li>how to deal with "simple" structures like arrays or maps or sets? Consider them already-present or merge them too?</li>
+<li>how to deal with non-enumerable own properties?</li>
+<li>what about new subtrees? Simply assign by reference or deep clone?</li>
+<li>how to deal with frozen/sealed/non-extensible objects?</li>
+</ul>
+
+<p>Another thing to keep in mind: Object graphs that contain cycles. It's usually not difficult to deal with - simply keep a <code>Set</code> of already-visited source objects - but often forgotten.</p>
+
+<p>You probably should write a deep-merge function that only expects primitive values and simple objects - at most those types that the <a href="https://developer.mozilla.org/en-US/docs/Web/Guide/API/DOM/The_structured_clone_algorithm" rel="noreferrer">structured clone algorithm can handle</a> - as merge sources. Throw if it encounters anything it cannot handle or just assign by reference instead of deep merging.</p>
+
+<p>In other words, there is no one-size-fits-all algorithm, you either have to roll your own or look for a library method that happens to cover your use-cases.</p>
+</div>
+<div class="ans"><p class="meta"><b>119 votes</b> · by John Hildenbiddle · 2018-01-11 · <a href="https://stackoverflow.com/a/48218209">original</a></p><p><strong>Update 2022:</strong></p>
+<p>I created <a href="https://jhildenbiddle.github.io/mergician/" rel="noreferrer">mergician</a> to address the various merge/clone requirements discussed in the comments and handle more advanced scenarios. It is based on the same concept as my original answer (below) but offers a more robust solution when needed:</p>
+<blockquote>
+<p>Unlike native methods and other utilities, Mergician faithfully clones and merges objects by properly handling descriptor values, accessor functions, and prototype properties while offering advanced options for customizing the clone/merge process.</p>
+</blockquote>
+<p>Notably, mergician is significantly smaller (1.5k min+gzip) than similar utilities like lodash.merge (5.1k min+gzip).</p>
+<ul>
+<li>GitHub: <a href="https://github.com/jhildenbiddle/mergician" rel="noreferrer">https://github.com/jhildenbiddle/mergician</a></li>
+<li>NPM: <a href="https://www.npmjs.com/package/mergician" rel="noreferrer">https://www.npmjs.com/package/mergician</a></li>
+<li>Docs: <a href="https://jhildenbiddle.github.io/mergician/" rel="noreferrer">https://jhildenbiddle.github.io/mergician/</a></li>
+</ul>
+<hr />
+<p><strong>Original answer:</strong></p>
+<p>Since this issue is still active, here's another approach:</p>
+<ul>
+<li>ES6/2015</li>
+<li>Immutable (does not modify original objects)</li>
+<li>Handles arrays (concatenates them)</li>
+</ul>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="true">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>/**
+* Performs a deep merge of objects and returns new object. Does not modify
+* objects (immutable) and merges arrays via concatenation.
+*
+* @param {...object} objects - Objects to merge
+* @returns {object} New object with merged key/values
+*/
+function mergeDeep(...objects) {
+  const isObject = obj =&gt; obj &amp;&amp; typeof obj === 'object';
+  
+  return objects.reduce((prev, obj) =&gt; {
+    Object.keys(obj).forEach(key =&gt; {
+      const pVal = prev[key];
+      const oVal = obj[key];
+      
+      if (Array.isArray(pVal) &amp;&amp; Array.isArray(oVal)) {
+        prev[key] = pVal.concat(...oVal);
+      }
+      else if (isObject(pVal) &amp;&amp; isObject(oVal)) {
+        prev[key] = mergeDeep(pVal, oVal);
+      }
+      else {
+        prev[key] = oVal;
+      }
+    });
+    
+    return prev;
+  }, {});
+}
+
+// Test objects
+const obj1 = {
+  a: 1,
+  b: 1, 
+  c: { x: 1, y: 1 },
+  d: [ 1, 1 ]
+}
+const obj2 = {
+  b: 2, 
+  c: { y: 2, z: 2 },
+  d: [ 2, 2 ],
+  e: 2
+}
+const obj3 = mergeDeep(obj1, obj2);
+
+// Out
+console.log(obj3);</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>112 votes</b> · by CpILL · 2016-05-11 · <a href="https://stackoverflow.com/a/37164538">original</a></p><p>Here is an immutable (does not modify the inputs) version of @Salakar's answer. Useful if you're doing functional programming type stuff.</p>
+
+<pre class="lang-js prettyprint-override"><code>export function isObject(item) {
+  return (item &amp;&amp; typeof item === 'object' &amp;&amp; !Array.isArray(item));
+}
+
+export default function mergeDeep(target, source) {
+  let output = Object.assign({}, target);
+  if (isObject(target) &amp;&amp; isObject(source)) {
+    Object.keys(source).forEach(key =&gt; {
+      if (isObject(source[key])) {
+        if (!(key in target))
+          Object.assign(output, { [key]: source[key] });
+        else
+          output[key] = mergeDeep(target[key], source[key]);
+      } else {
+        Object.assign(output, { [key]: source[key] });
+      }
+    });
+  }
+  return output;
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>48 votes</b> · by RaphaMex · 2018-02-02 · <a href="https://stackoverflow.com/a/48579540">original</a></p><p>I know there's a lot of answers already and as many comments arguing they won't work. The only consensus is that <strong><em>it's so complicated that nobody made a standard for it</em></strong>. However, most of accepted answers in SO expose "simple tricks" that are widely used. So, for all of us like me who are no experts but want to write safer code by grasping a little more about javascript's complexity, I'll try to shed some light.</p>
+
+<p>Before getting our hands dirty, let me clarify 2 points:</p>
+
+<ul>
+<li>[DISCLAIMER] I propose a function below that tackles how we <em>deep loop</em> into <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object" rel="noreferrer">javascript objects</a> for copy and illustrates what is generally too shortly commented. It is not production-ready. For sake of clarity, I have purposedly left aside other considerations like <a href="https://stackoverflow.com/a/7583161/8122487">circular objects (track by a set or unconflicting symbol property)</a>, copying reference value or <a href="https://stackoverflow.com/a/122704/8122487">deep clone</a>, immutable destination object (deep clone again?), case-by-case study of <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects" rel="noreferrer">each type of objects</a>, get/set properties via <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Property_Accessors" rel="noreferrer">accessors</a>... Also, I did not test performance -although it's important- because it's not the point here either.</li>
+<li>I'll use <em>copy</em> or <em>assign</em> terms instead of <em>merge</em>. Because in my mind a <em>merge</em> is conservative and should fail upon conflicts. Here, when conflicting, we want the source to overwrite the destination. Like <code>Object.assign</code> does.</li>
+</ul>
+
+<h2>Answers with <code>for..in</code> or <code>Object.keys</code> are misleading</h2>
+
+<p>Making a deep copy seems so basic and common practice that we expect to find a one-liner or, at least, a quick win via simple recursion. We don't expect we should need a library or write a custom function of 100 lines.</p>
+
+<p>When I first read <a href="https://stackoverflow.com/a/34749873/8122487">Salakar's answer</a>, I genuinely thought I could do better and simpler (you can compare it with <code>Object.assign</code> on <code>x={a:1}, y={a:{b:1}}</code>). Then I read <a href="https://stackoverflow.com/a/28248548/8122487">the8472's answer</a> and I thought... there is no getting away so easily, improving already given answers won't get us far.</p>
+
+<p>Let's let deep copy and recursive aside an instant. Just consider how (wrongly) people parse properties to copy a very simple object.</p>
+
+<pre><code>const y = Object.create(
+    { proto : 1 },
+    { a: { enumerable: true, value: 1},
+      [Symbol('b')] : { enumerable: true, value: 1} } )
+
+Object.assign({},y)
+&gt; { 'a': 1, Symbol(b): 1 } // All (enumerable) properties are copied
+
+((x,y) =&gt; Object.keys(y).reduce((acc,k) =&gt; Object.assign(acc, { [k]: y[k] }), x))({},y)
+&gt; { 'a': 1 } // Missing a property!
+
+((x,y) =&gt; {for (let k in y) x[k]=y[k];return x})({},y)
+&gt; { 'a': 1, 'proto': 1 } // Missing a property! Prototype's property is copied too!
+</code></pre>
+
+<p><code>Object.keys</code> will omit own non-enumerable properties, own symbol-keyed properties and all prototype's properties. It may be fine if your objects don't have any of those. But keep it mind that <code>Object.assign</code> handles own symbol-keyed enumerable properties. So your custom copy lost its bloom.</p>
+
+<p><code>for..in</code> will provide properties of the source, of its prototype and of the full prototype chain without you wanting it (or knowing it). Your target may end up with too many properties, mixing up prototype properties and own properties.</p>
+
+<p>If you're writing a general purpose function and you're not using <code>Object.getOwnPropertyDescriptors</code>, <code>Object.getOwnPropertyNames</code>, <code>Object.getOwnPropertySymbols</code> or <code>Object.getPrototypeOf</code>, you're most probably doing it wrong.</p>
+
+<h2>Things to consider before writing your function</h2>
+
+<p>First, make sure you understand what a Javascript object is. In Javascript, an object is made of its own properties and a (parent) prototype object. The prototype object in turn is made of its own properties and a prototype object. And so on, defining a prototype chain.</p>
+
+<p>A property is a pair of key (<code>string</code> or <code>symbol</code>) and descriptor (<code>value</code> or <code>get</code>/<code>set</code> accessor, and attributes like <code>enumerable</code>).</p>
+
+<p>Finally, there are <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects" rel="noreferrer">many types of objects</a>. You may want to handle differently an object Object from an object Date or an object Function.</p>
+
+<p>So, writing your deep copy, you should answer at least those questions:</p>
+
+<ol>
+<li>What do I consider deep (proper for recursive look up) or flat? </li>
+<li>What properties do I want to copy? (enumerable/non-enumerable, string-keyed/symbol-keyed, own properties/prototype's own properties, values/descriptors...)</li>
+</ol>
+
+<p>For my example, I consider that only the <code>object Object</code>s are <em>deep</em>, because other objects created by other constructors may not be proper for an in-depth look. Customized from <a href="https://stackoverflow.com/a/7390612/8122487">this SO</a>.</p>
+
+<pre><code>function toType(a) {
+    // Get fine type (object, array, function, null, error, date ...)
+    return ({}).toString.call(a).match(/([a-z]+)(:?\])/i)[1];
+}
+
+function isDeepObject(obj) {
+    return "Object" === toType(obj);
+}
+</code></pre>
+
+<p>And I made an <code>options</code> object to choose what to copy (for demo purpose).</p>
+
+<pre><code>const options = {nonEnum:true, symbols:true, descriptors: true, proto:true};
+</code></pre>
+
+<h2>Proposed function</h2>
+
+<p>You can test it in <a href="https://plnkr.co/edit/srN3nFmabRJQSgTFGT8e?p=preview" rel="noreferrer">this plunker</a>.</p>
+
+<pre><code>function deepAssign(options) {
+    return function deepAssignWithOptions (target, ...sources) {
+        sources.forEach( (source) =&gt; {
+
+            if (!isDeepObject(source) || !isDeepObject(target))
+                return;
+
+            // Copy source's own properties into target's own properties
+            function copyProperty(property) {
+                const descriptor = Object.getOwnPropertyDescriptor(source, property);
+                //default: omit non-enumerable properties
+                if (descriptor.enumerable || options.nonEnum) {
+                    // Copy in-depth first
+                    if (isDeepObject(source[property]) &amp;&amp; isDeepObject(target[property]))
+                        descriptor.value = deepAssign(options)(target[property], source[property]);
+                    //default: omit descriptors
+                    if (options.descriptors)
+                        Object.defineProperty(target, property, descriptor); // shallow copy descriptor
+                    else
+                        target[property] = descriptor.value; // shallow copy value only
+                }
+            }
+
+            // Copy string-keyed properties
+            Object.getOwnPropertyNames(source).forEach(copyProperty);
+
+            //default: omit symbol-keyed properties
+            if (options.symbols)
+                Object.getOwnPropertySymbols(source).forEach(copyProperty);
+
+            //default: omit prototype's own properties
+            if (options.proto)
+                // Copy souce prototype's own properties into target prototype's own properties
+                deepAssign(Object.assign({},options,{proto:false})) (// Prevent deeper copy of the prototype chain
+                    Object.getPrototypeOf(target),
+                    Object.getPrototypeOf(source)
+                );
+
+        });
+        return target;
+    }
+}
+</code></pre>
+
+<p>That can be used like this:</p>
+
+<pre><code>const x = { a: { a: 1 } },
+      y = { a: { b: 1 } };
+deepAssign(options)(x,y); // { a: { a: 1, b: 1 } }
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 51 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

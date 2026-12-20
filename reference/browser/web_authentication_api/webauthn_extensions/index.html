@@ -1,0 +1,458 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Web Authentication extensions</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="web_authentication_api/webauthn_extensions"><main><h1>Web Authentication extensions</h1><p>The <a href="../index.html">Web Authentication API</a> has a system of extensions — extra functionality that can be requested during credential creation (<a href="../../credentialscontainer/create/index.html"><code>navigator.credentials.create()</code></a>) or authentication (<a href="../../credentialscontainer/get/index.html"><code>navigator.credentials.get()</code></a>) operations. This article explains how to request WebAuthn extensions, retrieve information about the responses from those requests, and the available extensions — including browser support and expected inputs and outputs.</p>
+<h2 id="how_to_use_webauthn_extensions">How to use WebAuthn extensions</h2>
+<p>When invoking <a href="../../credentialscontainer/create/index.html"><code>navigator.credentials.create()</code></a> or <a href="../../credentialscontainer/get/index.html"><code>navigator.credentials.get()</code></a>, the <code>publicKey</code> object parameter required to initiate a WebAuthn flow can include an <code>extensions</code> property. The value of <code>extensions</code> is itself an object, the properties of which are the input values for any extensions the relying party wishes to request the use of in the method you call.</p>
+<p>Behind the scenes, the inputs are processed by the user agent and/or the authenticator.</p>
+<p>For example, in a <code>publicKey</code> object for a <code>create()</code> call, we might want to request the use of two extensions:</p>
+<ol>
+<li>The <code>credProps</code> extension. Relying parties set <code>credProps</code> to request that the browser tells the relying party whether the credential is resident/discoverable after registration. This is useful when calling <code>create()</code> with <code>publicKey.authenticatorSelection.residentKey = &quot;preferred&quot;</code>. To request it, you also need to set <code>publicKey.extensions.credProps = true</code> when the browser makes a credential and, depending on the type of authenticator used, it will be discoverable (for example, the FIDO2 authenticator would typically make it discoverable; FIDO1/U2F security key would be non-discoverable). <code>credProps</code> is processed by the user agent only.</li>
+<li>The <code>minPinLength</code> extension allows relying parties to request the authenticator's minimum PIN length. This requires <code>extensions.minPinLength</code> to be set to <code>true</code>. <code>minPinLength</code> is processed by the authenticator, with the user agent only serving to pass the input data along to it.</li>
+</ol>
+<pre><code class="language-js">const publicKey = {
+  challenge: new Uint8Array([117, 61, 252, 231, 191, 241 /* … */]),
+  rp: { id: &quot;acme.com&quot;, name: &quot;ACME Corporation&quot; },
+  user: {
+    id: new Uint8Array([79, 252, 83, 72, 214, 7, 89, 26]),
+    name: &quot;jamiedoe&quot;,
+    displayName: &quot;Jamie Doe&quot;,
+  },
+  pubKeyCredParams: [{ type: &quot;public-key&quot;, alg: -7 }],
+  authenticatorSelection: {
+    residentKey: &quot;preferred&quot;,
+  },
+  extensions: {
+    credProps: true,
+    minPinLength: true,
+  },
+};
+</code></pre>
+<p>We can then pass the <code>publicKey</code> object into a <code>create()</code> call to initiate the credential creation flow:</p>
+<pre><code class="language-js">navigator.credentials.create({ publicKey });
+</code></pre>
+<h2 id="retrieving_extension_request_results">Retrieving extension request results</h2>
+<p>If successful, the <code>create()</code> call will return a <a href="../../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a> that resolves with a <a href="../../publickeycredential/index.html"><code>PublicKeyCredential</code></a> object. Once extension processing has completed, the results of the processing are communicated in the response (although not in all cases — it is possible for extensions to have no output).</p>
+<pre><code class="language-js">navigator.credentials
+  .create({ publicKey })
+  .then((publicKeyCred) =&gt; {
+    const myClientExtResults = publicKeyCred.getClientExtensionResults();
+    // myClientExtResults will contain the output of processing
+    // the &quot;credProps&quot; extension
+
+    const authData = publicKeyCred.response.getAuthenticatorData();
+    // authData will contain authenticator data, which will include
+    // authenticator extension processing results, i.e., minPinLength
+  })
+  .catch((err) =&gt; {
+    console.error(err);
+  });
+</code></pre>
+<p>As demonstrated by the above code snippet, there are two different places to find your output extension results:</p>
+<ol>
+<li>
+<p>You can find the results of client (user agent) extension processing by calling the <a href="../../publickeycredential/getclientextensionresults/index.html"><code>PublicKeyCredential.getClientExtensionResults()</code></a> method. This returns a <a href="../../../javascript/reference/global_objects/map/index.html"><code>map</code></a>, with each entry being an extensions' identifier string as the key, and the output from the processing of the extension by the client as the value. In the example above, if the browser supported the <code>credProps</code> extension and it was processed correctly, the <code>myClientExtResults</code> map object would contain one entry, <code>&quot;credProps&quot;</code>, with a value of <code>{ rk: true }</code>. This would verify that the created credential is indeed discoverable.</p>
+</li>
+<li>
+<p>You can find the results of authenticator extension processing in the authenticator data for the operation:</p>
+<ul>
+<li>In the case of <code>PublicKeyCredential</code>s returned from successful <code>create()</code> calls, this can be returned via a call to <a href="../../authenticatorattestationresponse/getauthenticatordata/index.html"><code>publicKeyCredential.response.getAuthenticatorData()</code></a>.</li>
+<li>In the case of <code>PublicKeyCredential</code>s returned from successful <code>get()</code> calls, this can be found in the <a href="../../authenticatorassertionresponse/authenticatordata/index.html"><code>publicKeyCredential.response.authenticatorData</code></a> property.</li>
+</ul>
+<p>Authenticator data takes the form of an <a href="../../../javascript/reference/global_objects/arraybuffer/index.html"><code>ArrayBuffer</code></a> with a consistent structure — see <a href="../authenticator_data/index.html">authenticator data</a>. The authenticator extension results data is always found in a section at the end, as a <a href="https://cbor.io/">CBOR map</a> representing the results. See <a href="../../authenticatorassertionresponse/authenticatordata/index.html"><code>AuthenticatorAssertionResponse.authenticatorData</code></a> for a detailed description of the complete authenticator data structure.</p>
+<p>Back to our example, if the relying party is authorized to receive the <code>minPinLength</code> value, the authenticator data would contain a representation of it in the following form: <code>&quot;minPinLength&quot;: uint</code>.</p>
+</li>
+</ol>
+<h2 id="available_extensions">Available extensions</h2>
+<p>The extensions below do not represent an exhaustive list of all the extensions available. We have elected to document extensions that we know to be standardized and supported by at least one rendering engine.</p>
+<h3 id="appid"><code>appid</code></h3>
+<ul>
+<li>Usable in: Authentication (<a href="../../credentialscontainer/get/index.html"><code>get()</code></a>)</li>
+<li>Processed by: User agent</li>
+<li>Specification: <a href="https://w3c.github.io/webauthn/#sctn-appid-extension">FIDO AppID Extension (appid)</a></li>
+</ul>
+<p>Allows a relying party to request an assertion for a credential previously registered using the legacy FIDO U2F JavaScript API, avoiding the hassle of re-registering the credential. The <code>appid</code> is that API's equivalent to the <code>rpId</code> in WebAuthn (although bear in mind that <code>appid</code>s are in the form of URLs, whereas <code>rpId</code>s are in the form of domains).</p>
+<h4 id="input">Input</h4>
+<p>The <code>publicKey</code>'s <code>extensions</code> property must contain an <code>appid</code> property, the value of which is the application identifier used in the legacy API. For example:</p>
+<pre><code class="language-js">({
+  extensions: {
+    appid: &quot;https://accounts.example.com&quot;,
+  },
+});
+</code></pre>
+<p>You must also list the FIDO U2F credential IDs in the <code>publicKey</code>'s <code>allowCredentials</code> property, for example:</p>
+<pre><code class="language-js">({
+  allowCredentials: [
+    {
+      id: arrayBuffer, // needs to contain decoded binary form of id
+      transports: [&quot;nfc&quot;, &quot;usb&quot;],
+      type: &quot;public-key&quot;,
+    },
+  ],
+});
+</code></pre>
+<h4 id="output">Output</h4>
+<p>Outputs <code>appid: true</code> if the <code>appid</code> was successfully used for the assertion, or <code>appid: false</code> otherwise.</p>
+<h3 id="appidexclude"><code>appidExclude</code></h3>
+<ul>
+<li>Usable in: Registration (<a href="../../credentialscontainer/create/index.html"><code>create()</code></a>)</li>
+<li>Processed by: User agent</li>
+<li>Specification: <a href="https://w3c.github.io/webauthn/#sctn-appid-exclude-extension">FIDO AppID Exclusion Extension (appidExclude)</a></li>
+</ul>
+<p>Allows a relying party to exclude authenticators containing specified credentials previously registered using the legacy FIDO U2F JavaScript API during registration. This is required because by default the contents of the <code>excludeCredentials</code> field are assumed to be WebAuthn credentials. When using this extension, you can include legacy FIDO U2F credentials inside <code>excludeCredentials</code>, and they will be recognized as such.</p>
+<h4 id="input_2">Input</h4>
+<p>The <code>publicKey</code>'s <code>extensions</code> property must contain an <code>appidExclude</code> property, the value of which is the identifier of the relying party requesting to exclude authenticators by legacy FIDO U2F credentials. For example:</p>
+<pre><code class="language-js">({
+  extensions: {
+    appidExclude: &quot;https://accounts.example.com&quot;,
+  },
+});
+</code></pre>
+<p>You can then list FIDO U2F credentials in the <code>publicKey</code>'s <code>excludeCredentials</code> property, for example:</p>
+<pre><code class="language-js">({
+  excludeCredentials: [
+    {
+      id: arrayBuffer, // needs to contain decoded binary form of id
+      transports: [&quot;nfc&quot;, &quot;usb&quot;],
+      type: &quot;public-key&quot;,
+    },
+  ],
+});
+</code></pre>
+<h4 id="output_2">Output</h4>
+<p>Outputs <code>appidExclude: true</code> if the extension was acted upon, or <code>appidExclude: false</code> otherwise.</p>
+<h3 id="credprops"><code>credProps</code></h3>
+<ul>
+<li>Usable in: Registration (<a href="../../credentialscontainer/create/index.html"><code>create()</code></a>)</li>
+<li>Processed by: User agent</li>
+<li>Specification: <a href="https://w3c.github.io/webauthn/#sctn-authenticator-credential-properties-extension">Credential Properties Extension (credProps)</a></li>
+</ul>
+<p>Allows a relying party to request additional information/properties about the credential that was created. This is currently only useful when calling <code>create()</code> with <code>publicKey.authenticatorSelection.residentKey = &quot;preferred&quot;</code>; it requests information on whether the created credential is discoverable.</p>
+<h4 id="input_3">Input</h4>
+<p>The <code>publicKey</code>'s <code>extensions</code> property must contain a <code>credProps</code> property with a value of <code>true</code>:</p>
+<pre><code class="language-js">({
+  extensions: {
+    credProps: true,
+  },
+});
+</code></pre>
+<p>You must also set <code>authenticatorSelection.requireResidentKey</code> to <code>true</code>, which indicates that a resident key is required.</p>
+<pre><code class="language-js">({
+  authenticatorSelection: {
+    requireResidentKey: true,
+  },
+});
+</code></pre>
+<h4 id="output_3">Output</h4>
+<p>Outputs the following if the registered <a href="../../publickeycredential/index.html"><code>PublicKeyCredential</code></a> is a client-side discoverable credential:</p>
+<pre><code class="language-js">({
+  credProps: {
+    rk: true,
+  },
+});
+</code></pre>
+<p>If <code>rk</code> is set to <code>false</code> in the output, the credential is a server-side credential. If <code>rk</code> is not present in the output, then it is not known whether the credential is client-side discoverable or server-side.</p>
+<h3 id="credprotect"><code>credProtect</code></h3>
+<ul>
+<li>Usable in: Registration (<a href="../../credentialscontainer/create/index.html"><code>create()</code></a>)</li>
+<li>Processed by: Authenticator</li>
+<li>Specification: <a href="https://fidoalliance.org/specs/fido-v2.1-ps-20210615/fido-client-to-authenticator-protocol-v2.1-ps-20210615.html#sctn-credProtect-extension">Credential Protection (credProtect)</a></li>
+</ul>
+<p>Allows a relying party to specify a minimum credential protection policy when creating a credential.</p>
+<h4 id="input_4">Input</h4>
+<p>The <code>publicKey</code>'s <code>extensions</code> property must contain a <code>credentialProtectionPolicy</code> property specifying the protection level of the credential to be created, and a boolean <code>enforceCredentialProtectionPolicy</code> property specifying whether the <code>create()</code> call should fail rather than creating a credential that does not conform to the specified policy:</p>
+<pre><code class="language-js">({
+  extensions: {
+    credentialProtectionPolicy: &quot;userVerificationOptional&quot;,
+    enforceCredentialProtectionPolicy: true,
+  },
+});
+</code></pre>
+<p>The available <code>credentialProtectionPolicy</code> values are as follows:</p>
+<ul>
+<li><code>&quot;userVerificationOptional&quot;</code> <em>(experimental)</em>
+<ul>
+<li class="def">User verification is optional. The equivalent <code>credProtect</code> value sent to the authenticator for processing is <code>0x01</code>.</li>
+</ul>
+</li>
+<li><code>&quot;userVerificationOptionalWithCredentialIDList&quot;</code>
+<ul>
+<li class="def">User verification is optional only if the credential is discoverable (i.e., it is client-side discoverable). The equivalent <code>credProtect</code> value sent to the authenticator for processing is <code>0x02</code>.</li>
+</ul>
+</li>
+<li><code>&quot;userVerificationRequired&quot;</code>
+<ul>
+<li class="def">User verification is always required. The equivalent <code>credProtect</code> value sent to the authenticator for processing is <code>0x03</code>.</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p><strong>Note:</strong>
+Chromium will default to <code>userVerificationOptionalWithCredentialIDList</code> or <code>userVerificationRequired</code>, depending on the type of request:</p>
+<ul>
+<li>Chromium will request a protection level of <code>userVerificationOptionalWithCredentialIDList</code> when creating a credential if <code>residentKey</code> is set to <code>preferred</code> or <code>required</code>. (Setting <code>requireResidentKey</code> is treated the same as required.) This ensures that simple physical possession of a security key does not allow the presence of a discoverable credential for a given <code>rpId</code> to be queried.</li>
+<li>Additionally, if <code>residentKey</code> is <code>required</code> and <code>userVerification</code> is preferred, the protection level will be increased to <code>userVerificationRequired</code>. This ensures that physical possession of a security key does not allow sign-in to a site that doesn't require user verification. (This is not complete protection; sites should still carefully consider the security of their users.)</li>
+<li>If the site requests an explicit <code>credProtect</code> level, that will override these defaults. These defaults never cause the protection level to be lower than the security key's default if that is higher.</li>
+</ul>
+<p>Suppose the <code>enforceCredentialProtectionPolicy</code> value is <code>true</code>. In that case, the <code>create()</code> call will fail if the policy cannot be adhered to (for example, it requires user verification, but the authenticator does not support user verification). If it is <code>false</code>, the system will make the best attempt to create a credential that conforms to the policy, but it will still create one that conforms as closely as it can if this is not possible.</p>
+</blockquote>
+<h4 id="output_4">Output</h4>
+<p>If the <code>create()</code> call is successful, the authenticator data will contain a representation of the <code>credProtect</code> value representing the set policy in the following form:</p>
+<pre><code class="language-js">({ credProtect: 0x01 });
+</code></pre>
+<h3 id="largeblob"><code>largeBlob</code></h3>
+<ul>
+<li>Usable in: Registration (<a href="../../credentialscontainer/create/index.html"><code>create()</code></a>) and authentication (<a href="../../credentialscontainer/get/index.html"><code>get()</code></a>)</li>
+<li>Processed by: User agent</li>
+<li>Specification: <a href="https://w3c.github.io/webauthn/#sctn-large-blob-extension">Large blob storage extension (largeBlob)</a></li>
+</ul>
+<p>Allows a relying party to store blobs associated with a credential on the authenticator — for example, it may wish to directly store certificates rather than run a centralized authentication service.</p>
+<h4 id="input_5">Input</h4>
+<p>During a <code>create()</code> call, the <code>publicKey</code>'s <code>extensions</code> property must contain a <code>largeBlob</code> property with the following object structure:</p>
+<pre><code class="language-js">({
+  extensions: {
+    largeBlob: {
+      support: &quot;required&quot;,
+    },
+  },
+});
+</code></pre>
+<p>The <code>support</code> property's value is a string, which can be one of the following:</p>
+<ul>
+<li><code>&quot;preferred&quot;</code>: The credential will be created with an authenticator that can store blobs if possible, but it will still create one if not. The output' supported' property reports the authenticator's ability to store blobs.</li>
+<li><code>&quot;required&quot;</code>: The credential will be created with an authenticator to store blobs. The <code>create()</code> call will fail if this is impossible.</li>
+</ul>
+<p>During a <code>get()</code> call, the <code>publicKey</code>'s <code>extensions</code> property must contain a <code>largeBlob</code> property with one of two sub-properties — <code>read</code> or <code>write</code> (<code>get()</code> fails if both are present):</p>
+<p>The <code>read</code> property is a boolean. A value of <code>true</code> indicates that the relying party would like to fetch a previously-written blob associated with the asserted credential:</p>
+<pre><code class="language-js">({
+  extensions: {
+    largeBlob: {
+      read: true,
+    },
+  },
+});
+</code></pre>
+<p>The <code>write</code> property takes as a value an <a href="../../../javascript/reference/global_objects/arraybuffer/index.html"><code>ArrayBuffer</code></a>, <a href="../../../javascript/reference/global_objects/typedarray/index.html"><code>TypedArray</code></a>, or <a href="../../../javascript/reference/global_objects/dataview/index.html"><code>DataView</code></a> representing a blob that the relying party wants to store alongside an existing credential:</p>
+<pre><code class="language-js">({
+  extensions: {
+    largeBlob: {
+      write: arrayBuffer,
+    },
+  },
+});
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+For a write authentication operation to be successful, <code>publicKey.allowCredentials</code> must contain only a single element representing the credential you want the blob stored alongside.</p>
+</blockquote>
+<h4 id="output_5">Output</h4>
+<p>A successful <code>create()</code> call provides the following extension output if the registered credential is capable of storing blobs:</p>
+<pre><code class="language-js">({
+  largeBlob: {
+    supported: true, // false if it cannot store blobs
+  },
+});
+</code></pre>
+<p>A <code>get()</code> read call makes the blob available as an <a href="../../../javascript/reference/global_objects/arraybuffer/index.html"><code>ArrayBuffer</code></a> in the extension output if successful:</p>
+<pre><code class="language-js">({
+  largeBlob: {
+    blob: arrayBuffer,
+  },
+});
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+If unsuccessful, the <code>largeBlob</code> object will be returned, but <code>blob</code> will not be present.</p>
+</blockquote>
+<p>A <code>get()</code> write call indicates whether the write operation was successful with a <code>written</code> boolean value in the extension output. A <code>true</code> value means it was written successfully to the associated authenticator, and <code>false</code> means it was unsuccessful.</p>
+<pre><code class="language-js">({
+  largeBlob: {
+    written: true,
+  },
+});
+</code></pre>
+<h3 id="minpinlength"><code>minPinLength</code></h3>
+<ul>
+<li>Usable in: Registration (<a href="../../credentialscontainer/create/index.html"><code>create()</code></a>)</li>
+<li>Processed by: Authenticator</li>
+<li>Specification: <a href="https://fidoalliance.org/specs/fido-v2.1-ps-20210615/fido-client-to-authenticator-protocol-v2.1-ps-20210615.html#sctn-minpinlength-extension">Minimum PIN Length Extension (minPinLength)</a></li>
+</ul>
+<p>Allows relying parties to request the authenticator's minimum PIN length.</p>
+<h4 id="input_6">Input</h4>
+<p>The <code>publicKey</code>'s <code>extensions</code> property must contain a <code>minPinLength</code> property with a value of <code>true</code>:</p>
+<pre><code class="language-js">({
+  extensions: {
+    minPinLength: true,
+  },
+});
+</code></pre>
+<h4 id="output_6">Output</h4>
+<p>If the relying party is authorized to receive the <code>minPinLength</code> value (if its <code>rpId</code> is present on the authenticator's authorized relying party list), the authenticator data will contain a representation of it in the following form:</p>
+<pre><code class="language-js">({ minPinLength: uint });
+</code></pre>
+<p>If the relying party is not authorized, the extension is ignored, and no <code>&quot;minPinLength&quot;</code> output value is provided.</p>
+<h3 id="payment"><code>payment</code></h3>
+<ul>
+<li>Usable in: Registration (<a href="../../credentialscontainer/create/index.html"><code>create()</code></a>)</li>
+<li>Processed by: User agent</li>
+<li>Specification: <a href="https://w3c.github.io/secure-payment-confirmation/">Secure Payment Confirmation</a></li>
+</ul>
+<p>Allows a relying party to request the creation of a WebAuthn credential that may be used – by both the Relying Party and other parties – with Secure Payment Confirmation; see <a href="../../payment_request_api/using_secure_payment_confirmation/index.html">Using Secure Payment Confirmation</a>.</p>
+<h4 id="input_7">Input</h4>
+<p>The inputs for the <code>payment</code> extension are defined in the <a href="https://w3c.github.io/secure-payment-confirmation/#dictdef-authenticationextensionspaymentinputs">AuthenticationExtensionsPaymentInputs dictionary</a></p>
+<ul>
+<li><code>isPayment</code>
+<ul>
+<li class="def">A boolean that indicates that the extension is active.</li>
+</ul>
+</li>
+<li><code>rpID</code>
+<ul>
+<li class="def">The <a href="https://w3c.github.io/webauthn/#relying-party">Relying Party</a> id of the credential(s) being used. Only used at authentication time; not registration.</li>
+</ul>
+</li>
+<li><code>topOrigin</code>
+<ul>
+<li class="def">The origin of the top-level frame. Only used at authentication time; not registration.</li>
+</ul>
+</li>
+<li><code>payeeName</code>
+<ul>
+<li class="def">The payee name, if present, that was displayed to the user. Only used at authentication time; not registration.</li>
+</ul>
+</li>
+<li><code>payeeOrigin</code>
+<ul>
+<li class="def">The payee origin, if present, that was displayed to the user. Only used at authentication time; not registration.</li>
+</ul>
+</li>
+<li><code>total</code>
+<ul>
+<li class="def">The transaction amount that was displayed to the user. Only used at authentication time; not registration. The total is of type <a href="https://w3c.github.io/payment-request/#dom-paymentcurrencyamount">PaymentCurrencyAmount</a>.</li>
+</ul>
+</li>
+<li><code>instrument</code>
+<ul>
+<li class="def">The instrument details that were displayed to the user. Only used at authentication time; not registration. The instrument is of type <a href="https://w3c.github.io/secure-payment-confirmation/#dictdef-paymentcredentialinstrument">PaymentCredentialInstrument</a>.</li>
+</ul>
+</li>
+</ul>
+<h4 id="output_7">Output</h4>
+<p>None</p>
+<h3 id="prf"><code>prf</code></h3>
+<ul>
+<li>Usable in: Registration (<a href="../../credentialscontainer/create/index.html"><code>create()</code></a>) and authentication (<a href="../../credentialscontainer/get/index.html"><code>get()</code></a>)</li>
+<li>Processed by: User agent</li>
+<li>Specification: <a href="https://w3c.github.io/webauthn/#prf-extension">Pseudo-random function extension (prf)</a></li>
+</ul>
+<p>Allows a relying party to get outputs for either one or two inputs from a pseudo-random function (PRF) associated with a credential.
+A PRF is effectively a <a href="https://en.wikipedia.org/wiki/Random_oracle">random oracle</a> — a function that returns a random value for any given input, but will always return the same value for the same input.</p>
+<p>The ability to generate a random number associated with a user's credential is useful in a number of cryptographic applications.
+For example, it can be used to generate a symmetric key for encrypting sensitive data, and that can only be decrypted by a user who has the seed and the associated authenticator.
+It could similarly be used to create a symmetric key for end-to-end encryption, seeded with a value from the server and unique for that credential and session.</p>
+<p>The extension allows you to pass buffer values of type <a href="../../../javascript/reference/global_objects/arraybuffer/index.html"><code>ArrayBuffer</code></a> or <a href="../../../javascript/reference/global_objects/typedarray/index.html"><code>TypedArray</code></a> to the authenticator, which will return the result of evaluating the value with the PRF of the associated credential.
+This can be done in an assertion, as part of the authentication workflow — specifying the credential or credentials for which the result is to be evaluated.
+It can also be done when creating a credential; but fewer authenticators support the generation of outputs when creating credentials.</p>
+<h4 id="input_8">Input</h4>
+<p>During a <code>create()</code> call, the <code>publicKey</code>'s <code>extensions</code> property may contain a <code>prf</code> property which has <code>eval</code> object with the property <code>first</code> and optional property <code>second</code>.
+These properties are either <a href="../../../javascript/reference/global_objects/arraybuffer/index.html"><code>ArrayBuffer</code></a> or <a href="../../../javascript/reference/global_objects/typedarray/index.html"><code>TypedArray</code></a> instances that the contain values to pass to the PRF for the credential.</p>
+<p>For example, the definition below might be used when creating a new credential in order to create a new symmetric key from a server-provided secret.</p>
+<pre><code class="language-js">({
+  extensions: {
+    prf: {
+      eval: { first: new TextEncoder().encode(&quot;Salt for new symmetric key&quot;) },
+    },
+  },
+});
+</code></pre>
+<p>The optional <code>second</code> property can be used if two random values need to be created for a credential, such as in a workflow where the encryption key is rotated on each session.
+As an example of such a workflow, in each session you pass two salts: the <code>first</code> salt returns a value that can be used to decrypt the previous session data, while the <code>second</code> salt returns a value that can be used to encrypt this session data.
+In subsequent sessions the <code>second</code> salt is moved to the position of the <code>first</code> salt, so the lifetime where a particular salt can be usefully compromised is bounded.</p>
+<pre><code class="language-js">({
+  extensions: {
+    prf: {
+      eval: {
+        first: currentSessionKey, // salt for current session
+        second: nextSessionKey, // salt for next session
+      },
+    },
+  },
+});
+</code></pre>
+<p>The <code>create()</code> call may reject with the following exceptions:</p>
+<ul>
+<li><code>NotSupportedError</code> <a href="../../domexception/index.html"><code>DomException</code></a>
+<ul>
+<li>The <code>evalByCredential</code> key is present in the <code>eval</code> object.</li>
+</ul>
+</li>
+</ul>
+<p>Note that evaluating a PRF when creating a credential may not be supported, and this would be reported in the output.
+You could still try evaluating the PRF in an assertion as shown below.</p>
+<p>During a <code>get()</code> call, the <code>publicKey</code>'s <code>extensions</code> property may contain a <code>prf</code> property with the <code>evalByCredential</code> sub-property.
+This is an object that maps <a href="https://developer.mozilla.org/en-US/docs/Glossary/Base64">Base64</a> URL-encoded credential IDs to evaluation objects with the same form as shown above.
+In other words, this allows you to specify values to evaluate for different credentials.</p>
+<pre><code class="language-js">({
+  extensions: {
+    prf: {
+      evalByCredential: {
+        &quot;&lt;credentialId&gt;&quot;: { first: bufferOne, second: bufferTwo },
+        // …
+        &quot;&lt;credentialId2&gt;&quot;: {
+          first: anotherBufferOne,
+          second: anotherBufferTwo,
+        },
+      },
+    },
+  },
+});
+</code></pre>
+<p>The <code>get()</code> call may reject with the following exceptions:</p>
+<ul>
+<li><code>NotSupportedError</code> <a href="../../domexception/index.html"><code>DomException</code></a>
+<ul>
+<li class="def">If <code>eval</code> is the <code>prf</code> object, or if <code>allowCredentials</code> is empty when <code>evalByCredential</code> is not empty.</li>
+</ul>
+</li>
+<li><code>SyntaxError</code> <a href="../../domexception/index.html"><code>DomException</code></a>
+<ul>
+<li class="def">Any key in <code>evalByCredential</code> is the empty string or is not a valid Base64 URL encoding, or does not match the id of some element with <a href="../../publickeycredentialrequestoptions/index.html#allowcredentials"><code>publicKey.allowCredentials</code></a>.</li>
+</ul>
+</li>
+</ul>
+<h4 id="output_8">Output</h4>
+<p>A successful <code>create()</code> call provides the following extension output if the registered credential supports using the PRF when creating credentials.</p>
+<pre><code class="language-js">({
+  prf: {
+    enabled: true, // PRF can be used when creating credentials.
+    results: { first: outputBuffer1, second: outputBuffer2 },
+  },
+});
+</code></pre>
+<p>The <code>enabled</code> property indicates whether the PRF can be used when creating credentials.
+The <code>first</code> and <code>second</code> properties contain the result of evaluating <code>first</code> and <code>second</code> on the input, and <code>second</code> will be omitted if the corresponding input was not specified.</p>
+<p>If the authenticator doesn't support using the PRF on creation, the output on <code>create()</code> will look like this:</p>
+<pre><code class="language-js">({
+  prf: {
+    enabled: false, // PRF cannot be used when creating credentials.
+  },
+});
+</code></pre>
+<p>A <code>get()</code> returns a same <code>prf</code> object with the same structure as <code>create()</code>, except that it omits the <code>enabled</code> key.
+The object contains PRF values that correspond to the inputs for the credential that was selected by the user.</p>
+<pre><code class="language-js">({
+  prf: {
+    results: { first: outputBuffer1, second: outputBuffer2 },
+  },
+});
+</code></pre>
+<p>Note that <code>enabled</code> is only present as an output for <code>create()</code>, and indicates if PRF is supported by the authenticator when a credential is created.
+If the authenticator doesn't support PRF at all, the result for the <code>get()</code> call will be:</p>
+<pre><code class="language-js">({
+  prf: {},
+});
+</code></pre>
+<h2 id="specifications">Specifications</h2>
+<p>There are a number of places that WebAuthn extensions are specified. IANA's <a href="https://www.iana.org/assignments/webauthn#webauthn-extension-ids">WebAuthn Extension Identifiers</a> provides a registry of all extensions, but bear in mind that some may be deprecated.</p>
+<ul><li><a href="https://w3c.github.io/webauthn/#dom-publickeycredentialcreationoptions-extensions">w3c.github.io/webauthn/#dom-publickeycredentialcreationoptions-extensions</a></li><li><a href="https://w3c.github.io/webauthn/#dom-publickeycredentialrequestoptions-extensions">w3c.github.io/webauthn/#dom-publickeycredentialrequestoptions-extensions</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The compatibility data for WebAuthn extensions has been broken down into two tables — extensions that can be used during credential registration (<a href="../../credentialscontainer/create/index.html"><code>create()</code></a>), and extensions that can be used during authentication (<a href="../../credentialscontainer/get/index.html"><code>get()</code></a>). Some extensions are usable during both operations.</p>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>create()</code> extensions</th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 60</td><td class="yes">✔ Since 13</td><td class="yes">✔ Since 70</td><td class="yes">✔ Since 13</td></tr><tr><th><code>appidExclude</code> extension</th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 60</td><td class="yes">✔ Since 13</td><td class="yes">✔ Since 70</td><td class="yes">✔ Since 13</td></tr><tr><th><code>credProps</code> extension</th><td class="yes">✔ Since 89</td><td class="yes">✔ Since 89</td><td class="yes">✔ Since 119</td><td class="no">✘ No</td><td class="yes">✔ Since 108</td><td class="no">✘ No</td></tr><tr><th><code>credProtect</code> extension</th><td class="yes">✔ Since 76</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 139</td><td class="no">✘ No</td><td class="yes">✔ Since 76</td><td class="no">✘ No</td></tr><tr><th><code>largeBlob</code> extension</th><td class="yes">✔ Since 113</td><td class="yes">✔ Since 113</td><td class="yes">✔ Since 139</td><td class="yes">✔ Since 17</td><td class="no">✘ No</td><td class="yes">✔ Since 17</td></tr><tr><th><code>minPinLength</code> extension</th><td class="yes">✔ Since 98</td><td class="yes">✔ Since 98</td><td class="yes">✔ Since 120</td><td class="no">✘ No</td><td class="yes">✔ Since 98</td><td class="no">✘ No</td></tr><tr><th><code>payment</code> extension</th><td class="yes">✔ Since 95</td><td class="yes">✔ Since 95</td><td class="no">✘ No</td><td class="no">✘ No</td><td class="yes">✔ Since 95</td><td class="no">✘ No</td></tr><tr><th><code>prf</code> extension (pseudo-random function)</th><td class="yes">✔ Since 116</td><td class="yes">✔ Since 116</td><td class="yes">✔ Since 139</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 116</td><td class="yes">✔ Since 18</td></tr><tr><th><code>get()</code> extensions</th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 60</td><td class="yes">✔ Since 13</td><td class="yes">✔ Since 70</td><td class="yes">✔ Since 13</td></tr><tr><th><code>appid</code> extension</th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 60</td><td class="yes">✔ Since 13</td><td class="yes">✔ Since 70</td><td class="yes">✔ Since 13</td></tr><tr><th><code>largeBlob</code> extension</th><td class="yes">✔ Since 113</td><td class="yes">✔ Since 113</td><td class="yes">✔ Since 139</td><td class="no">✘ No</td><td class="yes">✔ Since 113</td><td class="no">✘ No</td></tr><tr><th><code>prf</code> extension (pseudo-random function)</th><td class="yes">✔ Since 116</td><td class="yes">✔ Since 116</td><td class="yes">✔ Since 139</td><td class="no">✘ No</td><td class="yes">✔ Since 116</td><td class="no">✘ No</td></tr></table>
+<hr><p class="meta">“Web Authentication extensions” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Authentication_API/WebAuthn_extensions/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Authentication_API/WebAuthn_extensions">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

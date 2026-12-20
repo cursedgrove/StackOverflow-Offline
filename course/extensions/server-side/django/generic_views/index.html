@@ -1,0 +1,547 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Django Tutorial Part 6: Generic list and detail views</title><link rel="stylesheet" href="../../../../../style.css"></head><body data-root="../../../../../" data-section="course" data-tree="course" data-path="extensions/server-side/django/generic_views"><main><h1>Django Tutorial Part 6: Generic list and detail views</h1><p>This tutorial extends our <a href="../tutorial_local_library_website/index.html">LocalLibrary</a> website, adding list and detail pages for books and authors. Here we'll learn about generic class-based views, and show how they can reduce the amount of code you have to write for common use cases. We'll also go into URL handling in greater detail, showing how to perform basic pattern matching.</p>
+<table>
+  <tbody>
+    <tr>
+      <th scope="row">Prerequisites:</th>
+      <td>
+        Complete all previous tutorial topics, including <a href="../home_page/index.html">Django Tutorial Part 5: Creating our home page</a>.
+      </td>
+    </tr>
+    <tr>
+      <th scope="row">Objective:</th>
+      <td>
+        To understand where and how to use generic class-based views, and how to extract patterns from URLs and pass the information to views.
+      </td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="overview">Overview</h2>
+<p>In this tutorial we're going to complete the first version of the <a href="../tutorial_local_library_website/index.html">LocalLibrary</a> website by adding list and detail pages for books and authors (or to be more precise, we'll show you how to implement the book pages, and get you to create the author pages yourself!)</p>
+<p>The process is similar to creating the index page, which we showed in the previous tutorial. We'll still need to create URL maps, views, and templates. The main difference is that for the detail pages, we'll have the additional challenge of extracting information from patterns in the URL and passing it to the view. For these pages, we're going to demonstrate a completely different type of view: generic class-based list and detail views. These can significantly reduce the amount of view code needed, making them easier to write and maintain.</p>
+<p>The final part of the tutorial will demonstrate how to paginate your data when using generic class-based list views.</p>
+<h2 id="book_list_page">Book list page</h2>
+<p>The book list page will display a list of all the available book records in the page, accessed using the URL: <code>catalog/books/</code>. The page will display a title and author for each record, with the title being a hyperlink to the associated book detail page. The page will have the same structure and navigation as all other pages in the site, and we can, therefore, extend the base template (<strong>base_generic.html</strong>) we created in the previous tutorial.</p>
+<h3 id="url_mapping">URL mapping</h3>
+<p>Open <strong>/catalog/urls.py</strong> and copy in the line setting the path for <code>'books/'</code>, as shown below.
+Just as for the index page, this <code>path()</code> function defines a pattern to match against the URL (<strong>'books/'</strong>), a view function that will be called if the URL matches (<code>views.BookListView.as_view()</code>), and a name for this particular mapping.</p>
+<pre><code class="language-python">urlpatterns = [
+    path('', views.index, name='index'),
+    path('books/', views.BookListView.as_view(), name='books'),
+]
+</code></pre>
+<p>As discussed in the previous tutorial the URL must already have matched <code>/catalog</code>, so the view will actually be called for the URL: <code>/catalog/books/</code>.</p>
+<p>The view function has a different format than before — that's because this view will actually be implemented as a class. We will be inheriting from an existing generic view function that already does most of what we want this view function to do, rather than writing our own from scratch.</p>
+<p>For Django class-based views we access an appropriate view function by calling the class method <code>as_view()</code>. This does all the work of creating an instance of the class, and making sure that the right handler methods are called for incoming HTTP requests.</p>
+<h3 id="view_class-based">View (class-based)</h3>
+<p>We could quite easily write the book list view as a regular function (just like our previous index view), which would query the database for all books, and then call <code>render()</code> to pass the list to a specified template. Instead, however, we're going to use a class-based generic list view (<code>ListView</code>) — a class that inherits from an existing view. Because the generic view already implements most of the functionality we need and follows Django best-practice, we will be able to create a more robust list view with less code, less repetition, and ultimately less maintenance.</p>
+<p>Open <strong>catalog/views.py</strong>, and copy the following code into the bottom of the file:</p>
+<pre><code class="language-python">from django.views import generic
+
+class BookListView(generic.ListView):
+    model = Book
+</code></pre>
+<p>That's it! The generic view will query the database to get all records for the specified model (<code>Book</code>) then render a template located at <strong>/catalog/templates/catalog/book_list.html</strong> (which we will create below). Within the template you can access the list of books with the template variable named <code>object_list</code> OR <code>book_list</code> (i.e., generically <code>&lt;the model name&gt;_list</code>).</p>
+<blockquote>
+<p><strong>Note:</strong>
+This awkward path for the template location isn't a misprint — the generic views look for templates in <code>/application_name/the_model_name_list.html</code> (<code>catalog/book_list.html</code> in this case) inside the application's <code>/application_name/templates/</code> directory (<code>/catalog/templates/</code>).</p>
+</blockquote>
+<p>You can add attributes to change the default behavior above. For example, you can specify another template file if you need to have multiple views that use this same model, or you might want to use a different template variable name if <code>book_list</code> is not intuitive for your particular template use-case. Possibly the most useful variation is to change/filter the subset of results that are returned — so instead of listing all books you might list top 5 books that were read by other users.</p>
+<pre><code class="language-python">class BookListView(generic.ListView):
+    model = Book
+    context_object_name = 'book_list'   # your own name for the list as a template variable
+    queryset = Book.objects.filter(title__icontains='war')[:5] # Get 5 books containing the title war
+    template_name = 'books/my_arbitrary_template_name_list.html'  # Specify your own template name/location
+</code></pre>
+<h4 id="overriding_methods_in_class-based_views">Overriding methods in class-based views</h4>
+<p>While we don't need to do so here, you can also override some of the class methods.</p>
+<p>For example, we can override the <code>get_queryset()</code> method to change the list of records returned. This is more flexible than just setting the <code>queryset</code> attribute as we did in the preceding code fragment (though there is no real benefit in this case):</p>
+<pre><code class="language-python">class BookListView(generic.ListView):
+    model = Book
+
+    def get_queryset(self):
+        return Book.objects.filter(title__icontains='war')[:5] # Get 5 books containing the title war
+</code></pre>
+<p>We might also override <code>get_context_data()</code> in order to pass additional context variables to the template (e.g., the list of books is passed by default). The fragment below shows how to add a variable named <code>some_data</code> to the context (it would then be available as a template variable).</p>
+<pre><code class="language-python">class BookListView(generic.ListView):
+    model = Book
+
+    def get_context_data(self, **kwargs):
+        # Call the base implementation first to get the context
+        context = super().get_context_data(**kwargs)
+        # Create any data and add it to the context
+        context['some_data'] = 'This is just some data'
+        return context
+</code></pre>
+<p>When doing this it is important to follow the pattern used above:</p>
+<ul>
+<li>First get the existing context from our superclass.</li>
+<li>Then add your new context information.</li>
+<li>Then return the new (updated) context.</li>
+</ul>
+<blockquote>
+<p><strong>Note:</strong>
+Check out <a href="https://docs.djangoproject.com/en/6.1/topics/class-based-views/generic-display/">Built-in class-based generic views</a> (Django docs) for many more examples of what you can do.</p>
+</blockquote>
+<h3 id="creating_the_list_view_template">Creating the List View template</h3>
+<p>Create the HTML file <strong>/catalog/templates/catalog/book_list.html</strong> and copy in the text below. As discussed above, this is the default template file expected by the generic class-based list view (for a model named <code>Book</code> in an application named <code>catalog</code>).</p>
+<p>Templates for generic views are just like any other templates (although of course the context/information passed to the template may differ).
+As with our <em>index</em> template, we extend our base template in the first line and then replace the block named <code>content</code>.</p>
+<pre><code class="language-django">{% extends &quot;base_generic.html&quot; %}
+
+{% block content %}
+  &lt;h1&gt;Book List&lt;/h1&gt;
+  {% if book_list %}
+    &lt;ul&gt;
+      {% for book in book_list %}
+      &lt;li&gt;
+        &lt;a href=&quot;{{ book.get_absolute_url }}&quot;&gt;{{ book.title }}&lt;/a&gt;
+        ({{book.author}})
+      &lt;/li&gt;
+      {% endfor %}
+    &lt;/ul&gt;
+  {% else %}
+    &lt;p&gt;There are no books in the library.&lt;/p&gt;
+  {% endif %}
+{% endblock %}
+</code></pre>
+<p>The view passes the context (list of books) by default as <code>object_list</code> and <code>book_list</code> aliases; either will work.</p>
+<h4 id="conditional_execution">Conditional execution</h4>
+<p>We use the <a href="https://docs.djangoproject.com/en/6.1/ref/templates/builtins/#if"><code>if</code></a>, <code>else</code>, and <code>endif</code> template tags to check whether the <code>book_list</code> has been defined and is not empty.
+If <code>book_list</code> is empty, then the <code>else</code> clause displays text explaining that there are no books to list.
+If <code>book_list</code> is not empty, then we iterate through the list of books.</p>
+<pre><code class="language-django">{% if book_list %}
+  &lt;!-- code here to list the books --&gt;
+{% else %}
+  &lt;p&gt;There are no books in the library.&lt;/p&gt;
+{% endif %}
+</code></pre>
+<p>The condition above only checks for one case, but you can test on additional conditions using the <code>elif</code> template tag (e.g., <code>{% elif var2 %}</code>).
+For more information about conditional operators see: <a href="https://docs.djangoproject.com/en/6.1/ref/templates/builtins/#if">if</a> and <a href="https://docs.djangoproject.com/en/6.1/ref/templates/builtins/#ifchanged">ifchanged</a> in <a href="https://docs.djangoproject.com/en/6.1/ref/templates/builtins/">Built-in template tags and filters</a> (Django Docs).</p>
+<h4 id="for_loops">For loops</h4>
+<p>The template uses the <a href="https://docs.djangoproject.com/en/6.1/ref/templates/builtins/#for">for</a> and <code>endfor</code> template tags to loop through the book list, as shown below.
+Each iteration populates the <code>book</code> template variable with information for the current list item.</p>
+<pre><code class="language-django">{% for book in book_list %}
+  &lt;li&gt;&lt;!-- code here get information from each book item --&gt;&lt;/li&gt;
+{% endfor %}
+</code></pre>
+<p>You might also use the <code>{% empty %}</code> template tag to define what happens if the book list is empty (although our template chooses to use a conditional instead):</p>
+<pre><code class="language-django">&lt;ul&gt;
+  {% for book in book_list %}
+    &lt;li&gt;&lt;!-- code here get information from each book item --&gt;&lt;/li&gt;
+  {% empty %}
+    &lt;p&gt;There are no books in the library.&lt;/p&gt;
+  {% endfor %}
+&lt;/ul&gt;
+</code></pre>
+<p>While not used here, within the loop Django will also create other variables that you can use to track the iteration.
+For example, you can test the <code>forloop.last</code> variable to perform conditional processing the last time that the loop is run.</p>
+<h4 id="accessing_variables">Accessing variables</h4>
+<p>The code inside the loop creates a list item for each book that shows both the title (as a link to the yet-to-be-created detail view) and the author.</p>
+<pre><code class="language-django">&lt;a href=&quot;{{ book.get_absolute_url }}&quot;&gt;{{ book.title }}&lt;/a&gt; ({{book.author}})
+</code></pre>
+<p>We access the <em>fields</em> of the associated book record using the &quot;dot notation&quot; (e.g., <code>book.title</code> and <code>book.author</code>), where the text following the <code>book</code> item is the field name (as defined in the model).</p>
+<p>We can also call <em>functions</em> in the model from within our template — in this case we call <code>Book.get_absolute_url()</code> to get a URL you could use to display the associated detail record. This works provided the function does not have any arguments (there is no way to pass arguments!)</p>
+<blockquote>
+<p><strong>Note:</strong>
+We have to be a little careful of &quot;side effects&quot; when calling functions in templates. Here we just get a URL to display, but a function can do pretty much anything — we wouldn't want to delete our database (for example) just by rendering our template!</p>
+</blockquote>
+<h4 id="update_the_base_template">Update the base template</h4>
+<p>Open the base template (<strong>/catalog/templates/base_generic.html</strong>) and insert <strong>{% url 'books' %}</strong> into the URL link for <strong>All books</strong>, as shown below. This will enable the link in all pages (we can successfully put this in place now that we've created the &quot;books&quot; URL mapper).</p>
+<pre><code class="language-django">&lt;li&gt;&lt;a href=&quot;{% url 'index' %}&quot;&gt;Home&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href=&quot;{% url 'books' %}&quot;&gt;All books&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href=&quot;&quot;&gt;All authors&lt;/a&gt;&lt;/li&gt;
+</code></pre>
+<h3 id="what_does_it_look_like">What does it look like?</h3>
+<p>You won't be able to build the book list yet, because we're still missing a dependency — the URL map for the book detail pages, which is needed to create hyperlinks to individual books. We'll show both list and detail views after the next section.</p>
+<h2 id="book_detail_page">Book detail page</h2>
+<p>The book detail page will display information about a specific book, accessed using the URL <code>catalog/book/&lt;id&gt;</code> (where <code>&lt;id&gt;</code> is the primary key for the book). In addition to fields in the <code>Book</code> model (author, summary, ISBN, language, and genre), we'll also list the details of the available copies (<code>BookInstances</code>) including the status, expected return date, imprint, and id. This will allow our readers to not only learn about the book, but also to confirm whether/when it is available.</p>
+<h3 id="url_mapping_2">URL mapping</h3>
+<p>Open <strong>/catalog/urls.py</strong> and add the path named '<strong>book-detail</strong>' shown below.
+This <code>path()</code> function defines a pattern, associated generic class-based detail view, and a name.</p>
+<pre><code class="language-python">urlpatterns = [
+    path('', views.index, name='index'),
+    path('books/', views.BookListView.as_view(), name='books'),
+    path('book/&lt;int:pk&gt;', views.BookDetailView.as_view(), name='book-detail'),
+]
+</code></pre>
+<p>For the <em>book-detail</em> path the URL pattern uses a special syntax to capture the specific id of the book that we want to see.
+The syntax is very simple: angle brackets define the part of the URL to be captured, enclosing the name of the variable that the view can use to access the captured data.
+For example, <strong>&lt;something&gt;</strong>, will capture the marked pattern and pass the value to the view as a variable &quot;something&quot;. You can optionally precede the variable name with a <a href="https://docs.djangoproject.com/en/6.1/topics/http/urls/#path-converters">converter specification</a> that defines the type of data (int, str, slug, uuid, path).</p>
+<p>In this case we use <code>'&lt;int:pk&gt;'</code> to capture the book id, which must be a specially formatted string and pass it to the view as a parameter named <code>pk</code> (short for primary key). This is the id that is being used to store the book uniquely in the database, as defined in the Book Model.</p>
+<blockquote>
+<p><strong>Note:</strong>
+As discussed previously, our matched URL is actually <code>catalog/book/&lt;digits&gt;</code> (because we are in the <strong>catalog</strong> application, <code>/catalog/</code> is assumed).</p>
+</blockquote>
+<blockquote>
+<p><strong>Warning:</strong>
+The generic class-based detail view <em>expects</em> to be passed a parameter named <strong>pk</strong>. If you're writing your own function view you can use whatever parameter name you like, or indeed pass the information in an unnamed argument.</p>
+</blockquote>
+<h4 id="advanced_path_matchingregular_expression_primer">Advanced path matching/regular expression primer</h4>
+<blockquote>
+<p><strong>Note:</strong>
+You won't need this section to complete the tutorial! We provide it because knowing this option is likely to be useful in your Django-centric future.</p>
+</blockquote>
+<p>The pattern matching provided by <code>path()</code> is simple and useful for the (very common) cases where you just want to capture <em>any</em> string or integer. If you need more refined filtering (for example, to filter only strings that have a certain number of characters) then you can use the <a href="https://docs.djangoproject.com/en/6.1/ref/urls/#django.urls.re_path">re_path()</a> method.</p>
+<p>This method is used just like <code>path()</code> except that it allows you to specify a pattern using a <a href="https://docs.python.org/3/library/re.html">Regular expression</a>. For example, the previous path could have been written as shown below:</p>
+<pre><code class="language-python">re_path(r'^book/(?P&lt;pk&gt;\d+)$', views.BookDetailView.as_view(), name='book-detail'),
+</code></pre>
+<p><em>Regular expressions</em> are an incredibly powerful pattern mapping tool. They are, frankly, quite unintuitive and can be intimidating for beginners. Below is a very short primer!</p>
+<p>The first thing to know is that regular expressions should usually be declared using the raw string literal syntax (i.e., they are enclosed as shown: <strong>r'&lt;your regular expression text goes here&gt;'</strong>).</p>
+<p>The main parts of the syntax you will need to know for declaring the pattern matches are:</p>
+<table class="standard-table no-markdown">
+  <thead>
+    <tr>
+      <th scope="col">Symbol</th>
+      <th scope="col">Meaning</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>^</td>
+      <td>Match the beginning of the text</td>
+    </tr>
+    <tr>
+      <td>$</td>
+      <td>Match the end of the text</td>
+    </tr>
+    <tr>
+      <td>\d</td>
+      <td>Match a digit (0, 1, 2, … 9)</td>
+    </tr>
+    <tr>
+      <td>\w</td>
+      <td>
+        Match a word character, e.g., any upper- or lower-case character in the
+        alphabet, digit or the underscore character (_)
+      </td>
+    </tr>
+    <tr>
+      <td>+</td>
+      <td>
+        Match one or more of the preceding character. For example, to match one
+        or more digits you would use <code>\d+</code>. To match one or more "a"
+        characters, you could use <code>a+</code>
+      </td>
+    </tr>
+    <tr>
+      <td>*</td>
+      <td>
+        Match zero or more of the preceding character. For example, to match
+        nothing or a word you could use <code>\w*</code>
+      </td>
+    </tr>
+    <tr>
+      <td>( )</td>
+      <td>
+        Capture the part of the pattern inside the parentheses. Any captured values
+        will be passed to the view as unnamed parameters (if multiple patterns
+        are captured, the associated parameters will be supplied in the order
+        that the captures were declared).
+      </td>
+    </tr>
+    <tr>
+      <td>(?P&#x3C;<em>name</em>>...)</td>
+      <td>
+        Capture the pattern (indicated by ...) as a named variable (in this case
+        "name"). The captured values are passed to the view with the name
+        specified. Your view must therefore declare a parameter with the same
+        name!
+      </td>
+    </tr>
+    <tr>
+      <td>[ ]</td>
+      <td>
+        Match against one character in the set. For example, [abc] will match on
+        'a' or 'b' or 'c'. [-\w] will match on the '-' character or any word
+        character.
+      </td>
+    </tr>
+  </tbody>
+</table>
+<p>Most other characters can be taken literally!</p>
+<p>Let's consider a few real examples of patterns:</p>
+<table class="standard-table">
+  <thead>
+    <tr>
+      <th scope="col">Pattern</th>
+      <th scope="col">Description</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>r'^book/(?P&#x3C;pk>\d+)$'</strong></td>
+      <td>
+        <p>
+          This is the RE used in our URL mapper. It matches a string that has
+          <code>book/</code> at the start of the line (<strong>^book/</strong>),
+          then has one or more digits (<code>\d+</code>), and then ends (with no
+          non-digit characters before the end of line marker).
+        </p>
+        <p>
+          It also captures all the digits <strong>(?P&#x3C;pk>\d+)</strong> and
+          passes them to the view in a parameter named 'pk'.
+          <strong>The captured values are always passed as a string!</strong>
+        </p>
+        <p>
+          For example, this would match <code>book/1234</code>, and send a
+          variable <code>pk='1234'</code> to the view.
+        </p>
+      </td>
+    </tr>
+    <tr>
+      <td><strong>r'^book/(\d+)$'</strong></td>
+      <td>
+        This matches the same URLs as the preceding case. The captured
+        information would be sent as an unnamed argument to the view.
+      </td>
+    </tr>
+    <tr>
+      <td><strong>r'^book/(?P&#x3C;stub>[-\w]+)$'</strong></td>
+      <td>
+        <p>
+          This matches a string that has <code>book/</code> at the start of the
+          line (<strong>^book/</strong>), then has one or more characters that
+          are <em>either</em> a '-' or a word character
+          (<strong>[-\w]+</strong>), and then ends. It also captures this set of
+          characters and passes them to the view in a parameter named 'stub'.
+        </p>
+        <p>
+          This is a fairly typical pattern for a "stub". Stubs are URL-friendly
+          word-based primary keys for data. You might use a stub if you wanted
+          your book URL to be more informative. For example
+          <code>/catalog/book/the-secret-garden</code> rather than
+          <code>/catalog/book/33</code>.
+        </p>
+      </td>
+    </tr>
+  </tbody>
+</table>
+<p>You can capture multiple patterns in the one match, and hence encode lots of different information in a URL.</p>
+<blockquote>
+<p><strong>Note:</strong>
+As a challenge, consider how you might encode a URL to list all books released in a particular year, month, day, and the RE that could be used to match it.</p>
+</blockquote>
+<h4 id="passing_additional_options_in_your_url_maps">Passing additional options in your URL maps</h4>
+<p>One feature that we haven't used here, but which you may find valuable, is that you can pass a <a href="https://docs.djangoproject.com/en/6.1/topics/http/urls/#views-extra-options">dictionary containing additional options</a> to the view (using the third un-named argument to the <code>path()</code> function). This approach can be useful if you want to use the same view for multiple resources, and pass data to configure its behavior in each case.</p>
+<p>For example, given the path shown below, for a request to <code>/my-url/halibut/</code> Django will call <code>views.my_view(request, fish='halibut', my_template_name='some_path')</code>.</p>
+<pre><code class="language-python">path('my-url/&lt;fish&gt;', views.my_view, {'my_template_name': 'some_path'}, name='aurl'),
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+Both named captured patterns and dictionary options are passed to the view as <em>named</em> arguments. If you use the <strong>same name</strong> for both a capture pattern and a dictionary key, then the dictionary option will be used.</p>
+</blockquote>
+<h3 id="view_class-based_2">View (class-based)</h3>
+<p>Open <strong>catalog/views.py</strong>, and copy the following code into the bottom of the file:</p>
+<pre><code class="language-python">class BookDetailView(generic.DetailView):
+    model = Book
+</code></pre>
+<p>That's it! All you need to do now is create a template called <strong>/catalog/templates/catalog/book_detail.html</strong>, and the view will pass it the database information for the specific <code>Book</code> record extracted by the URL mapper. Within the template you can access the book's details with the template variable named <code>object</code> OR <code>book</code> (i.e., generically <code>the_model_name</code>).</p>
+<p>If you need to, you can change the template used and the name of the context object used to reference the book in the template. You can also override methods to, for example, add additional information to the context.</p>
+<h4 id="what_happens_if_the_record_doesnt_exist">What happens if the record doesn't exist?</h4>
+<p>If a requested record does not exist then the generic class-based detail view will raise an <code>Http404</code> exception for you automatically — in production, this will automatically display an appropriate &quot;resource not found&quot; page, which you can customize if desired.</p>
+<p>Just to give you some idea of how this works, the code fragment below demonstrates how you would implement the class-based view as a function if you were <strong>not</strong> using the generic class-based detail view.</p>
+<pre><code class="language-python">def book_detail_view(request, primary_key):
+    try:
+        book = Book.objects.get(pk=primary_key)
+    except Book.DoesNotExist:
+        raise Http404('Book does not exist')
+
+    return render(request, 'catalog/book_detail.html', context={'book': book})
+</code></pre>
+<p>The view first tries to get the specific book record from the model. If this fails the view should raise an <code>Http404</code> exception to indicate that the book is &quot;not found&quot;. The final step is then, as usual, to call <code>render()</code> with the template name and the book data in the <code>context</code> parameter (as a dictionary).</p>
+<p>Another way you could do this if you were not using a generic view would be to call the <code>get_object_or_404()</code> function.
+This is a shortcut to raise an <code>Http404</code> exception if the record is not found.</p>
+<pre><code class="language-python">from django.shortcuts import get_object_or_404
+
+def book_detail_view(request, primary_key):
+    book = get_object_or_404(Book, pk=primary_key)
+    return render(request, 'catalog/book_detail.html', context={'book': book})
+</code></pre>
+<h3 id="creating_the_detail_view_template">Creating the Detail View template</h3>
+<p>Create the HTML file <strong>/catalog/templates/catalog/book_detail.html</strong> and give it the below content. As discussed above, this is the default template file name expected by the generic class-based <em>detail</em> view (for a model named <code>Book</code> in an application named <code>catalog</code>).</p>
+<pre><code class="language-django">{% extends &quot;base_generic.html&quot; %}
+
+{% block content %}
+  &lt;h1&gt;Title: {{ book.title }}&lt;/h1&gt;
+
+  &lt;p&gt;&lt;strong&gt;Author:&lt;/strong&gt; &lt;a href=&quot;&quot;&gt;{{ book.author }}&lt;/a&gt;&lt;/p&gt;
+  &lt;!-- author detail link not yet defined --&gt;
+  &lt;p&gt;&lt;strong&gt;Summary:&lt;/strong&gt; {{ book.summary }}&lt;/p&gt;
+  &lt;p&gt;&lt;strong&gt;ISBN:&lt;/strong&gt; {{ book.isbn }}&lt;/p&gt;
+  &lt;p&gt;&lt;strong&gt;Language:&lt;/strong&gt; {{ book.language }}&lt;/p&gt;
+  &lt;p&gt;&lt;strong&gt;Genre:&lt;/strong&gt; {{ book.genre.all|join:&quot;, &quot; }}&lt;/p&gt;
+
+  &lt;div class=&quot;ms-4 mt-4&quot;&gt;
+    &lt;h4&gt;Copies&lt;/h4&gt;
+
+    {% for copy in book.bookinstance_set.all %}
+      &lt;hr /&gt;
+      &lt;p
+        class=&quot;{% if copy.status == copy.LoanStatus.AVAILABLE %}text-success{% elif copy.status == copy.LoanStatus.MAINTENANCE %}text-danger{% else %}text-warning{% endif %}&quot;&gt;
+        {{ copy.get_status_display }}
+      &lt;/p&gt;
+      {% if copy.status != copy.LoanStatus.AVAILABLE %}
+        &lt;p&gt;&lt;strong&gt;Due to be returned:&lt;/strong&gt; {{ copy.due_back }}&lt;/p&gt;
+      {% endif %}
+      &lt;p&gt;&lt;strong&gt;Imprint:&lt;/strong&gt; {{ copy.imprint }}&lt;/p&gt;
+      &lt;p class=&quot;text-muted&quot;&gt;&lt;strong&gt;Id:&lt;/strong&gt; {{ copy.id }}&lt;/p&gt;
+    {% endfor %}
+  &lt;/div&gt;
+{% endblock %}
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+The author link in the template above has an empty URL because we've not yet created an author detail page to link to.
+Once the detail page exists we can get its URL with either of these two approaches:</p>
+<ul>
+<li>
+<p>Use the <code>url</code> template tag to reverse the 'author-detail' URL (defined in the URL mapper), passing it the author instance for the book:</p>
+<pre><code class="language-django">&lt;a href=&quot;{% url 'author-detail' book.author.pk %}&quot;&gt;{{ book.author }}&lt;/a&gt;
+</code></pre>
+</li>
+<li>
+<p>Call the author model's <code>get_absolute_url()</code> method (this performs the same reversing operation):</p>
+<pre><code class="language-django">&lt;a href=&quot;{{ book.author.get_absolute_url }}&quot;&gt;{{ book.author }}&lt;/a&gt;
+</code></pre>
+</li>
+</ul>
+<p>While both methods effectively do the same thing, <code>get_absolute_url()</code> is preferred because it helps you write more consistent and maintainable code (any changes only need to be done in one place: the author model).</p>
+</blockquote>
+<p>Though a little larger, almost everything in this template has been described previously:</p>
+<ul>
+<li>We extend our base template and override the &quot;content&quot; block.</li>
+<li>We use conditional processing to determine whether or not to display specific content.</li>
+<li>We use <code>for</code> loops to loop through lists of objects.</li>
+<li>We access the context fields using the dot notation (because we've used the detail generic view, the context is named <code>book</code>; we could also use <code>object</code>)</li>
+</ul>
+<p>The first interesting thing we haven't seen before is the function <code>book.bookinstance_set.all()</code>. This method is &quot;automagically&quot; constructed by Django in order to return the set of <code>BookInstance</code> records associated with a particular <code>Book</code>.</p>
+<pre><code class="language-django">{% for copy in book.bookinstance_set.all %}
+  &lt;!-- code to iterate across each copy/instance of a book --&gt;
+{% endfor %}
+</code></pre>
+<p>This method is needed because you declare a <code>ForeignKey</code> (one-to many) field only in the &quot;many&quot; side of the relationship (the <code>BookInstance</code>). Since you don't do anything to declare the relationship in the other (&quot;one&quot;) model, it (the <code>Book</code>) doesn't have any field to get the set of associated records. To overcome this problem, Django constructs an appropriately named &quot;reverse lookup&quot; function that you can use. The name of the function is constructed by lower-casing the model name where the <code>ForeignKey</code> was declared, followed by <code>_set</code> (i.e., so the function created in <code>Book</code> is <code>bookinstance_set()</code>).</p>
+<blockquote>
+<p><strong>Note:</strong>
+Here we use <code>all()</code> to get all records (the default). While you can use the <code>filter()</code> method to get a subset of records in code, you can't do this directly in templates because you can't specify arguments to functions.</p>
+</blockquote>
+<p>The second interesting (and non-obvious) thing in the template is where we display the status text for each book instance (&quot;available&quot;, &quot;maintenance&quot;, etc.).
+Astute readers will note that the method <code>BookInstance.get_status_display()</code> that we use to get the status text does not appear elsewhere in the code.</p>
+<pre><code class="language-django"> &lt;p class=&quot;{% if copy.status == copy.LoanStatus.AVAILABLE %}text-success{% elif copy.status == copy.LoanStatus.MAINTENANCE %}text-danger{% else %}text-warning{% endif %}&quot;&gt;
+ {{ copy.get_status_display }} &lt;/p&gt;
+</code></pre>
+<p>This function is automatically created because <code>BookInstance.status</code> is a <a href="https://docs.djangoproject.com/en/6.1/ref/models/fields/#choices">choices field</a>.
+Django automatically creates a method <code>get_foo_display()</code> for every choices field <code>foo</code> in a model, which can be used to get the current value of the field.</p>
+<blockquote>
+<p><strong>Note:</strong>
+<code>copy.LoanStatus</code> resolves to the <code>LoanStatus</code> class we defined on <code>BookInstance</code> (see <a href="../models/index.html">Django Tutorial Part 3: Using models</a>), so <code>copy.LoanStatus.AVAILABLE</code> equals the stored code <code>'a'</code>.
+Comparing against the named member instead of the raw code makes the template easier to read.
+Django's <code>TextChoices</code> classes are designed to be referenced from templates in this way.</p>
+</blockquote>
+<h2 id="what_does_it_look_like_2">What does it look like?</h2>
+<p>At this point, we should have created everything needed to display both the book list and book detail pages. Run the server (<code>python3 manage.py runserver</code>) and open your browser to <code>http://127.0.0.1:8000/</code>.</p>
+<blockquote>
+<p><strong>Warning:</strong>
+Don't click any author or author detail links yet — you'll create those in the challenge!</p>
+</blockquote>
+<p>Click the <strong>All books</strong> link to display the list of books.</p>
+<p><img src="book_list_page_no_pagination.png" alt="Book List Page" /></p>
+<p>Then click a link to one of your books. If everything is set up correctly, you should see something like the following screenshot.</p>
+<p><img src="book_detail_page_no_pagination.png" alt="Book Detail Page" /></p>
+<h2 id="pagination">Pagination</h2>
+<p>If you've just got a few records, our book list page will look fine. However, as you get into the tens or hundreds of records the page will take progressively longer to load (and have far too much content to browse sensibly). The solution to this problem is to add pagination to your list views, reducing the number of items displayed on each page.</p>
+<p>Django has excellent inbuilt support for pagination. Even better, this is built into the generic class-based list views so you don't have to do very much to enable it!</p>
+<h3 id="views">Views</h3>
+<p>Open <strong>catalog/views.py</strong>, and add the <code>paginate_by</code> line shown below.</p>
+<pre><code class="language-python">class BookListView(generic.ListView):
+    model = Book
+    paginate_by = 10
+</code></pre>
+<p>With this addition, as soon as you have more than 10 records the view will start paginating the data it sends to the template.
+The different pages are accessed using GET parameters — to access page 2 you would use the URL <code>/catalog/books/?page=2</code>.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Pagination only works reliably if records are returned in a consistent order.
+If you paginate a list view for a model that has no default ordering, the development server will display a warning like this one:</p>
+<pre><code class="language-plain">/foo/local_library/venv/lib/python3.12/site-packages/django/views/generic/list.py:91: UnorderedObjectListWarning: Pagination may yield inconsistent results with an unordered object_list: &lt;class 'catalog.models.Book'&gt; QuerySet.
+  return self.paginator_class(
+</code></pre>
+<p>You won't see this for books or authors, because we set an <code>ordering</code> in the <code>class Meta</code> of both models when we <a href="../models/index.html">defined them</a>.
+For a model without a default ordering, you can either add <code>ordering</code> to its <code>class Meta</code>, or set an <code>ordering</code> attribute on the list view itself (for example, <code>ordering = ['title']</code>).
+Whichever you choose, order by a field that has a database index (unique or not) to avoid performance issues.
+This won't matter with so few books, but it's worth keeping in mind for future projects.</p>
+</blockquote>
+<h3 id="templates">Templates</h3>
+<p>Now that the data is paginated, we need to add support to the template to scroll through the results set. Because we might want paginate all list views, we'll add this to the base template.</p>
+<p>Open <strong>/catalog/templates/base_generic.html</strong> and find the &quot;content block&quot; (as shown below).</p>
+<pre><code class="language-django">{% block content %}{% endblock %}
+</code></pre>
+<p>Copy in the following pagination block immediately following the <code>{% endblock %}</code>. The code first checks if pagination is enabled on the current page. If so, it adds <em>next</em> and <em>previous</em> links as appropriate (and the current page number).</p>
+<pre><code class="language-django">{% block pagination %}
+    {% if is_paginated %}
+        &lt;div class=&quot;pagination&quot;&gt;
+            &lt;span class=&quot;page-links&quot;&gt;
+                {% if page_obj.has_previous %}
+                    &lt;a href=&quot;{% querystring page=page_obj.previous_page_number %}&quot;&gt;previous&lt;/a&gt;
+                {% endif %}
+                &lt;span class=&quot;page-current&quot;&gt;
+                    Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}.
+                &lt;/span&gt;
+                {% if page_obj.has_next %}
+                    &lt;a href=&quot;{% querystring page=page_obj.next_page_number %}&quot;&gt;next&lt;/a&gt;
+                {% endif %}
+            &lt;/span&gt;
+        &lt;/div&gt;
+    {% endif %}
+  {% endblock %}
+</code></pre>
+<p>The <code>page_obj</code> is a <a href="https://docs.djangoproject.com/en/6.1/ref/paginator/#django.core.paginator.Page">Page</a> object that will exist if pagination is being used on the current page. It allows you to get all the information about the current page, previous pages, how many pages there are, etc.</p>
+<p>We use the <a href="https://docs.djangoproject.com/en/6.1/ref/templates/builtins/#querystring"><code>querystring</code></a> template tag to create the pagination links.
+This takes the query parameters of the current URL, sets <code>page</code> to the value we pass in, keeps any other parameters (such as search filters), and returns the result as a query string such as <code>?page=2</code>.
+A link that contains only a query string goes to the current page, so the same code works for any list we paginate.</p>
+<p>That's it!</p>
+<h3 id="what_does_it_look_like_3">What does it look like?</h3>
+<p>The screenshot below shows what the pagination looks like — if you haven't entered more than 10 titles into your database, then you can test it more easily by lowering the number specified in the <code>paginate_by</code> line in your <strong>catalog/views.py</strong> file. To get the below result we changed it to <code>paginate_by = 2</code>.</p>
+<p>The pagination links are displayed on the bottom, with next/previous links being displayed depending on which page you're on.</p>
+<p><img src="book_list_paginated.png" alt="Book List Page - paginated" /></p>
+<h2 id="challenge_yourself">Challenge yourself</h2>
+<p>The challenge in this article is to create the author detail and list views required to complete the project. These should be made available at the following URLs:</p>
+<ul>
+<li><code>catalog/authors/</code> — The list of all authors.</li>
+<li><code>catalog/author/&lt;id&gt;</code> — The detail view for the specific author with a primary key field named <code>&lt;id&gt;</code></li>
+</ul>
+<p>The code required for the URL mappers and the views should be virtually identical to the <code>Book</code> list and detail views we created above. The templates will be different but will share similar behavior.</p>
+<blockquote>
+<p><strong>Note:</strong></p>
+<ul>
+<li>
+<p>Once you've created the URL mapper for the author list page you will also need to update the <strong>All authors</strong> link in the base template.
+Follow the <a href="#update_the_base_template">same process</a> as we did when we updated the <strong>All books</strong> link.</p>
+</li>
+<li>
+<p>Once you've created the URL mapper for the author detail page, you should also update the <a href="#creating_the_detail_view_template">book detail view template</a> (<strong>/catalog/templates/catalog/book_detail.html</strong>) so that the author link points to your new author detail page (rather than being an empty URL).
+The recommended way to do this is to call <code>get_absolute_url()</code> on the author model as shown below.</p>
+<pre><code class="language-django">&lt;p&gt;
+  &lt;strong&gt;Author:&lt;/strong&gt;
+  &lt;a href=&quot;{{ book.author.get_absolute_url }}&quot;&gt;{{ book.author }}&lt;/a&gt;
+&lt;/p&gt;
+</code></pre>
+</li>
+</ul>
+</blockquote>
+<p>When you are finished, your pages should look something like the screenshots below.</p>
+<p><img src="author_list_page_no_pagination.png" alt="Author List Page" /></p>
+<p><img src="author_detail_page_no_pagination.png" alt="Author Detail Page" /></p>
+<h2 id="summary">Summary</h2>
+<p>Congratulations, our basic library functionality is now complete!</p>
+<p>In this article, we've learned how to use the generic class-based list and detail views and used them to create pages to view our books and authors. Along the way we've learned about pattern matching with regular expressions, and how you can pass data from URLs to your views. We've also learned a few more tricks for using templates. Last of all we've shown how to paginate list views so that our lists are manageable even when we have many records.</p>
+<p>In our next articles, we'll extend this library to support user accounts, and thereby demonstrate user authentication, permissions, sessions, and forms.</p>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="https://docs.djangoproject.com/en/6.1/topics/class-based-views/generic-display/">Built-in class-based generic views</a> (Django docs)</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/class-based-views/generic-display/">Generic display views</a> (Django docs)</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/topics/class-based-views/intro/">Introduction to class-based views</a> (Django docs)</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/ref/templates/builtins/">Built-in template tags and filters</a> (Django docs)</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/topics/pagination/">Pagination</a> (Django docs)</li>
+<li><a href="https://docs.djangoproject.com/en/6.1/topics/db/queries/#related-objects">Making queries &gt; Related objects</a> (Django docs)</li>
+</ul>
+<hr><p class="meta">“Django Tutorial Part 6: Generic list and detail views” by <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/Django/Generic_views/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/Django/Generic_views">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../../nav-course.js"></script><script src="../../../../../site.js"></script></body></html>

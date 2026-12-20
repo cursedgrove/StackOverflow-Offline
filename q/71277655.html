@@ -1,0 +1,118 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Prevent page flash in Next.js 12 with Tailwind CSS class-based dark mode</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/colors-fonts-and-dark-mode.html">Colors, fonts and dark mode</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Prevent page flash in Next.js 12 with Tailwind CSS class-based dark mode</h1>
+<p class="meta"><b>19 votes</b> · asked 2022-02-26 by user2723025 · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">next.js</span><span class="tag">tailwind-css</span> · <a href="https://stackoverflow.com/questions/71277655/prevent-page-flash-in-next-js-12-with-tailwind-css-class-based-dark-mode">original on Stack Overflow</a></p>
+<p>How can one prevent the page flash when using class-based dark mode in Tailwind CSS with Next.js v12 without using any 3rd party pkgs like next-themes?</p>
+<p>I've looked at:</p>
+<ul>
+<li>this Q&amp;A <a href="67094919.html">How to fix dark mode background color flicker in NextJS?</a> and while it's a valid/working solution in Next.js &lt;v12, in v12 it no longer works and throws warnings in dev which suprisingly turn to a build blocking error in prod env
+<code>Do not add &lt;script&gt; tags using next/head (see inline &lt;script&gt;). Use next/script instead.  See more info here: https://nextjs.org/docs/messages/no-script-tags-in-head-component</code></li>
+<li>This article <a href="https://www.vidyasource.com/blog/dark-mode-nextjs-tailwindcss-react-hooks" rel="noreferrer">https://www.vidyasource.com/blog/dark-mode-nextjs-tailwindcss-react-hooks</a> however including the script <code>&lt;Script strategy=&quot;beforeInteractive&quot; src=&quot;/scripts/darkMode.js&quot;/&gt;</code> still results in a page flash as it adds <code>defer</code> to it in the <code>head</code></li>
+<li>This official Tailwind CSS dark mode doc on what's required <a href="https://tailwindcss.com/docs/dark-mode#toggling-dark-mode-manually" rel="noreferrer">https://tailwindcss.com/docs/dark-mode#toggling-dark-mode-manually</a></li>
+</ul>
+<pre class="lang-js prettyprint-override"><code>// On page load or when changing themes, best to add inline in `head` to avoid FOUC
+if (localStorage.theme === 'dark' || (!('theme' in localStorage) &amp;&amp; window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+    document.documentElement.classList.add('dark')
+} else {
+    document.documentElement.classList.remove('dark')
+}
+</code></pre>
+<p>I think they restrict putting things in <code>Head</code> from v12 to prepare for Suspense / Streaming / React v18.</p>
+<p>Either way, I'm lost on how to do it without next-themes, does anyone know how can we just inject that bit of script to prevent that page flash?</p>
+<p>Hope this question makes sense, if not, please give me a shout.</p>
+<p>I like simple and minimalistic things, hence the aim to reduce the dependency on 3rd party pkgs, such a simple thing should be possible without overcomplicated solution IMO.</p>
+
+<div class="ans acc"><p class="meta"><b>19 votes</b> · ✔ accepted answer · by Ronald Blüthl · 2022-03-14 · <a href="https://stackoverflow.com/a/71470060">original</a></p><p>I had the same problem and solved it like this in Next 12.1.0:</p>
+<ol>
+<li>Create <code>theme.js</code> within the <code>public</code> folder (mine has the following content):</li>
+</ol>
+<pre class="lang-js prettyprint-override"><code>;(function initTheme() {
+  var theme = localStorage.getItem('theme') || 'light'
+  if (theme === 'dark') {
+    document.querySelector('html').classList.add('dark')
+  }
+})()
+</code></pre>
+<ol start="2">
+<li>Add <code>&lt;Script src=&quot;/theme.js&quot; strategy=&quot;beforeInteractive&quot; /&gt;</code> to <code>_app.tsx</code> or <code>_app.jsx</code>. This is important - I tried putting it inside <code>_document.tsx</code> which didn't work. The final <code>_app.tsx</code> looks like this:</li>
+</ol>
+<pre class="lang-js prettyprint-override"><code>import '../styles/globals.css'
+import type { AppProps } from 'next/app'
+import Head from 'next/head'
+import Script from 'next/script'
+
+function App({ Component, pageProps }: AppProps) {
+  return &lt;&gt;
+    &lt;Head&gt;
+      &lt;meta name=&quot;viewport&quot; content=&quot;initial-scale=1.0, width=device-width&quot; /&gt;
+    &lt;/Head&gt;
+    &lt;Script src=&quot;/theme.js&quot; strategy=&quot;beforeInteractive&quot; /&gt;
+    &lt;Component {...pageProps} /&gt;
+  &lt;/&gt;
+}
+
+export default App
+</code></pre>
+<p>Works like a charm for me - no flickering and all Next.js magic. :) Hope this works for you too.</p>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Fausto German · 2023-05-27 · <a href="https://stackoverflow.com/a/76350200">original</a></p><p>NextJS 13 with App Router:</p>
+<p>After looking at the Page Source Code for the Twailwind website directly (by clicking <code>command+option+u</code> on Chrome MacOS), we can see that they are using the exact strategy they describe in their <a href="https://tailwindcss.com/docs/dark-mode" rel="noreferrer">Dark Mode documentation</a>.</p>
+<p>However, combining this with <a href="https://nextjs.org/docs/app/building-your-application/optimizing/scripts#inline-scripts" rel="noreferrer">NextJs' Inline Script Optimizations</a> will not work because they wrap the content of inline scripts inside a call to next_js, which ultimately requires the page to load NextJS before setting the dark mode (hence the FOUC).</p>
+<p>To avoid this, we can use a plain <code>script</code> tag without optimization inside our <strong>root</strong> layout and set its content using the <code>dangerouslySetInnerHTML</code> property like so:</p>
+<pre><code>&lt;html lang=&quot;en&quot; suppressHydrationWarning&gt;
+  &lt;head&gt;
+    &lt;script dangerouslySetInnerHTML={{
+      __html: `
+        try {
+          if (localStorage.theme === 'dark' || (!('theme' in localStorage) &amp;&amp; window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+            document.documentElement.classList.add('dark')
+          } else {
+            document.documentElement.classList.remove('dark')
+          }
+        } catch (_) {}
+      `
+    }}/&gt;
+
+    {/* Other Meta Tags, Links, Etc... */}
+  &lt;/head&gt;
+  
+  &lt;body className=&quot;text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900&quot;&gt;
+    {/* Content */}
+  &lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+<p>That way, our script will be one of the first to execute when the page loads, preventing a flash of unstyled content.</p>
+<p><strong>[EDIT]</strong>:</p>
+<p>This approach causes NextJS to throw a <code>Prop 'className' did not match</code> warning in dev mode when the &quot;dark&quot; class is present in the client HTML but not in the server-rendered HTML. This is to be expected since we changed the structure of the HTML before NextJS had a chance to verify it. We can manually suppress the warning by setting <code>suppressHydrationWarning</code> on the opening HTML tag.</p>
+<p>Cheers!</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Abhishek Patel · 2023-07-18 · <a href="https://stackoverflow.com/a/76715478">original</a></p><p>Piggybacking on @Fausto's answer:</p>
+<p>NextJS 13 with App Router:</p>
+<p>With the app router, there is a way to do this using fully server side rendering, but I had to go with @Fausto's approach, as I needed SSG. You can use the <code>cookies()</code> dynamic function in the <code>RootLayout</code> (since that can be an async function itself), and then the theme will be applied to the html prior to the page being rendered.</p>
+<pre><code>    const cookieStore = cookies();
+    const theme = cookieStore.get(&quot;theme&quot;);
+
+    return (
+        &lt;html lang=&quot;en&quot; data-theme={theme}&gt;
+        ...
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by ShueiYang · 2023-03-09 · <a href="https://stackoverflow.com/a/75686773">original</a></p><p>In nextjs 13 it should work in the _document.tsx in the Pages Router if you write it like this:</p>
+<pre><code>import { Html, Head, Main, NextScript } from 'next/document'
+import Script from 'next/script'
+
+export default function Document() {
+  return (
+    &lt;Html lang=&quot;en&quot;&gt;
+      &lt;Head &gt;
+        &lt;Script src=&quot;/theme.js&quot; strategy=&quot;beforeInteractive&quot;/&gt;
+      &lt;/Head&gt;
+      &lt;body 
+        &lt;Main /&gt;
+        &lt;NextScript /&gt;
+      &lt;/body&gt;
+    &lt;/Html&gt;
+  )
+}
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

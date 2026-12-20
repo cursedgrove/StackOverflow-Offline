@@ -1,0 +1,226 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Waiting for image to load in JavaScript</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/images-and-galleries.html">Images and galleries</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Waiting for image to load in JavaScript</h1>
+<p class="meta"><b>98 votes</b> · asked 2010-02-26 by Jeenyus · <span class="tag">javascript</span><span class="tag">image</span><span class="tag">load</span><span class="tag">wait</span> · <a href="https://stackoverflow.com/questions/2342132/waiting-for-image-to-load-in-javascript">original on Stack Overflow</a></p>
+<p>I'm making an Ajax call which returns me some info including an image path.</p>
+
+<p>I prepare all this information in my HTML which will be displayed as a kind of popup. I just toggle the visibility of by popup div from hidden to visible.</p>
+
+<p>To set the position of my popup div, I have to calculate depending on the height of the image. So, I have to wait for the image to load to know its dimension before setting position and switching visibility to visible.</p>
+
+<p>I tried tricks with recursion, setTimeout, complete img property, while loop... without success.</p>
+
+<p>So, how can I do this? Maybe I should return dimensions in my Ajax call.</p>
+
+<div class="ans acc"><p class="meta"><b>165 votes</b> · ✔ accepted answer · by Josh Stodola · 2010-02-26 · <a href="https://stackoverflow.com/a/2342181">original</a></p><pre><code>var img = new Image();
+img.onload = function() { alert("Height: " + this.height); }
+img.src = "http://path/to/image.jpg";
+</code></pre>
+
+<p>Note that it's important to do it in the order above: <strong>First</strong> attach the handler, <strong>then</strong> set the <code>src</code>. If you do it the other way around, and the image is in cache, you may miss the event. JavaScript is run on a single thread in browsers (unless you're using web workers), but <em>browsers</em> are not single-threaded. It's perfectly valid for the browser to see the <code>src</code>, identify the resource is available, load it, trigger the event, look at the element to see if it has any handlers that need to be queued for callback, not see any, and complete the event processing, all between the <code>src</code> line and the line attaching the handler. (The callbacks wouldn't happen between the lines if they were registered, they'd wait in the queue, but if there aren't any, the event isn't required to wait.)</p>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by ggorlen · 2021-02-12 · <a href="https://stackoverflow.com/a/66180709">original</a></p><p>Now <a href="https://developer.mozilla.org/en-US/docs/Web/API/HTMLImageElement/decode" rel="nofollow noreferrer"><code>.decode()</code></a> is the best approach, bringing native promise functionality to image loading:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const img = new Image();
+img.src = "https://picsum.photos/85/150";
+img
+  .decode()
+  .then(() =&gt; {
+    document.body.appendChild(img);
+  })
+  .catch(encodingError =&gt; console.error(encodingError));</code></pre>
+</div>
+</div>
+</p>
+<p>Extending the above code, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all" rel="nofollow noreferrer"><code>Promise.all</code></a> can be used to load a batch of images in parallel (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/allSettled" rel="nofollow noreferrer"><code>Promise.allSettled</code></a> is useful if you want to keep going even if some images don't load).</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const loadImage = async src =&gt; {
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  return img;
+};
+
+const imageUrls = [
+  "https://picsum.photos/85/150",
+  "https://picsum.photos/85/130",
+  "https://picsum.photos/85/110",
+];
+Promise.all(imageUrls.map(loadImage))
+  .then(images =&gt; {
+    const canvas = document.createElement("canvas");
+    document.body.appendChild(canvas);
+    const ctx = canvas.getContext("2d");
+    images.forEach((image, i) =&gt;
+      ctx.drawImage(image, i * 90, 0, image.width, image.height)
+    );
+  })
+  .catch(err =&gt; console.error(err));</code></pre>
+</div>
+</div>
+</p>
+<hr />
+<p>For environments that don't support <code>.decode()</code>, you can promisify the <code>onload</code> and <code>onerror</code> callbacks.</p>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const loadImage = src =&gt;
+  new Promise((resolve, reject) =&gt; {
+    const img = new Image();
+    img.onload = () =&gt; resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+
+loadImage("https://picsum.photos/85/150").then(image =&gt; 
+  console.log(image, `\nloaded? ${image.complete}`)
+);</code></pre>
+</div>
+</div>
+</p>
+<p>With the above function, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all" rel="nofollow noreferrer"><code>Promise.all</code></a> or <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/allSettled" rel="nofollow noreferrer"><code>Promise.allSettled</code></a> can be used to load a batch of images in parallel.</p>
+<p><div class="snippet" data-lang="js" data-hide="true" data-console="true" data-babel="false">
+<div class="snippet-code snippet-currently-hidden">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const loadImage = src =&gt;
+  new Promise((resolve, reject) =&gt; {
+    const img = new Image();
+    img.onload = () =&gt; resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+
+const imageUrls = [
+  "https://picsum.photos/85/150",
+  "https://picsum.photos/85/130",
+  "https://picsum.photos/85/110",
+];
+Promise.all(imageUrls.map(loadImage))
+  .then(images =&gt; {
+    const canvas = document.createElement("canvas");
+    document.body.appendChild(canvas);
+    const ctx = canvas.getContext("2d");
+    images.forEach((image, i) =&gt;
+      ctx.drawImage(image, i * 90, 0, image.width, image.height)
+    );
+  })
+  .catch(err =&gt; console.error(err));</code></pre>
+</div>
+</div>
+</p>
+<p>Improvements to <code>loadImage</code> might include additional parameters (such as <code>crossOrigin</code>, for example). A <code>settings</code> object or providing an <code>Image</code> as a parameter is another approach to generalize the function (setting <code>src</code> fires the request, so that should go last after handlers have been added).</p>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by Sagi · 2010-02-26 · <a href="https://stackoverflow.com/a/2342169">original</a></p><p>If you use jQuery, you can use its <a href="http://api.jquery.com/load-event/" rel="noreferrer">load</a> event.</p>
+
+<p>Have a look at the example:</p>
+
+<pre><code>$('img.userIcon').load(function(){
+    if($(this).height() &gt; 100) {
+        $(this).addClass('bigImg');
+    }
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>9 votes</b> · by ya_dimon · 2021-10-07 · <a href="https://stackoverflow.com/a/69486344">original</a></p><h3>Function to wait for image, that is <em>already in HTML</em>.</h3>
+<h5>Promise example. Does not rejects just waits for load or fail:</h5>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function waitForImage(imgElem) {
+    return new Promise(res =&gt; {
+        if (imgElem.complete) {
+            return res();
+        }
+        imgElem.onload = () =&gt; res();
+        imgElem.onerror = () =&gt; res();
+    });
+}
+
+
+
+// test
+(async () =&gt; {
+  const img = document.querySelector('img');
+  // to not to cache in the test, set src dynamically
+  img.src = 'https://www.gravatar.com/avatar/71094909be9f40bd576b1974a74966aa?s=48&amp;d=identicon&amp;r=PG&amp;f=1';
+
+  console.log('height before', img.naturalHeight); // 0
+  await waitForImage(img);
+  console.log('height after', img.naturalHeight); // 48
+})();</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;img src=""/&gt;</code></pre>
+</div>
+</div>
+</p>
+<h5>Version with reject, if you need to know, if its failed:</h5>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function waitForImage(imgElem) {
+    return new Promise((res, rej) =&gt; {
+        if (imgElem.complete) {
+            return res();
+        }
+        imgElem.onload = () =&gt; res();
+        imgElem.onerror = () =&gt; rej(imgElem);
+    });
+}
+
+
+
+// test
+(async () =&gt; {
+  const img = document.querySelector('#rightone');
+  // to not to cache in the test, set src dynamically
+  img.src = 'https://www.gravatar.com/avatar/71094909be9f40bd576b1974a74966aa?s=48&amp;d=identicon&amp;r=PG&amp;f=1';
+
+  console.log('height before', img.naturalHeight); // 0
+  await waitForImage(img); // success
+  console.log('height after', img.naturalHeight); // 48
+
+  try {
+    const failImg = document.querySelector('#wrongone');
+    failImg.src = 'https://wrongimage';
+    await waitForImage(failImg); // rejects after some time
+  } catch(e) {
+    console.log('failed to load image', e)
+  }
+
+
+})();</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;img id="rightone" src=""&gt;
+&lt;img id="wrongone" src=""&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by amara mohamed amine · 2020-03-02 · <a href="https://stackoverflow.com/a/60490149">original</a></p><p>just wrap your image onload in a function with a promise and then call it with await.</p>
+
+<pre><code>async drawImg(ctx, image){
+
+    return new Promise(resolve =&gt; {
+
+          image.onload = function () {
+                ctx.drawImage(image, 10, 10, 200, 180);
+                resolve('resolved');
+             }
+
+    });
+
+  }
+</code></pre>
+
+<p>it should work just fine</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by Billy Mitchell · 2021-03-29 · <a href="https://stackoverflow.com/a/66863559">original</a></p><p>How about the window load event?</p>
+<pre><code>window.addEventListener('load', (event) =&gt; {
+  //do stuff with images
+});
+</code></pre>
+<p>or</p>
+<pre><code>window.onload = (event) =&gt; {
+  //do stuff with images
+};
+</code></pre>
+<p><a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/load_event" rel="nofollow noreferrer">https://developer.mozilla.org/en-US/docs/Web/API/Window/load_event</a></p>
+<p>This worked for me where I needed the browser to calculate the size of the images before running a layout script.</p>
+</div>
+<p class="meta">Showing 6 of 8 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

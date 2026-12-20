@@ -1,0 +1,242 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nginx fails to load CSS files</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../css.html">CSS</a></p>
+<h1>Nginx fails to load CSS files</h1>
+<p class="meta"><b>130 votes</b> · asked 2012-04-09 by user337620 · <span class="tag">css</span><span class="tag">nginx</span><span class="tag">mime</span> · <a href="https://stackoverflow.com/questions/10075304/nginx-fails-to-load-css-files">original on Stack Overflow</a></p>
+<p>I've recently decided to switch from Apache2 to Nginx. I installed Nginx on my CentOS server and setup a basic configuration.
+When I tried to load my site in browser (FF/Chrome) I noticed that css file is not loaded. I checked the error console and saw this message:</p>
+<p><code>Error: The stylesheet http://example.com/style.css was not loaded because its MIME type, &quot;text/html&quot;, is not &quot;text/css&quot;.</code></p>
+<p>I checked Nginx configuration and everything seems to be fine:</p>
+<pre><code>http {
+    include /etc/nginx/mime.types;
+    ..........
+}
+</code></pre>
+<p>The mime type for css files is correctly set in /etc/nginx/mime.types.</p>
+<p><code>text/css css;</code></p>
+<p>Everything seems to be well configured but my css files are still not loaded. I have no explanation.</p>
+<p>Another thing worth mentioning. Initially I installed Nginx using epel repositories and i got an old version: 0.8... It appeared to me that my problem was a bug in that version so I uninstalled 0.8 version, added nginx repository to yum and then installed latest version: 1.0.14. I thought the new version will solve my problem, but unfortunately it didn't so I am running out of ideas.</p>
+<p>Configuration files:</p>
+<p><strong>/etc/nginx/nginx.conf</strong></p>
+<pre><code>user  nginx;
+worker_processes  1;
+
+error_log  /var/log/nginx/error.log warn;
+pid        /var/run/nginx.pid;
+
+
+events {
+    worker_connections  1024;
+}
+
+
+http {
+    include       /etc/nginx/mime.types;
+    default_type  application/octet-stream;
+
+    log_format  main  '$remote_addr - $remote_user [$time_local] &quot;$request&quot; '
+                      '$status $body_bytes_sent &quot;$http_referer&quot; '
+                      '&quot;$http_user_agent&quot; &quot;$http_x_forwarded_for&quot;';
+
+    access_log  /var/log/nginx/access.log  main;
+
+    sendfile        on;
+    #tcp_nopush     on;
+
+    keepalive_timeout  65;
+
+    #gzip  on;
+
+    include /etc/nginx/conf.d/*.conf;
+}
+</code></pre>
+<p><strong>/etc/nginx/conf.d/default.conf</strong></p>
+<pre><code>server {
+    listen       80;
+    server_name  localhost;
+
+    #charset koi8-r;
+    #access_log  /var/log/nginx/log/host.access.log  main;
+
+    location / {
+         root    /usr/share/nginx/html;
+         index  index.html index.htm index.php;
+         fastcgi_pass   127.0.0.1:9000;
+         fastcgi_index  index.php;
+         fastcgi_param  SCRIPT_FILENAME  /usr/share/nginx/html$fastcgi_script_name;
+         include        fastcgi_params;
+    }
+
+    #error_page  404              /404.html;
+
+    # redirect server error pages to the static page /50x.html
+    #
+    error_page   500 502 503 504  /50x.html;
+    location = /50x.html {
+        root   /usr/share/nginx/html;
+    }
+
+    # proxy the PHP scripts to Apache listening on 127.0.0.1:80
+    #
+    #location ~ \.php$ {
+    #    proxy_pass   http://127.0.0.1;
+    #}
+
+    # pass the PHP scripts to FastCGI server listening on 127.0.0.1:9000
+    #
+    #location ~ \.php$ {
+    #    root           html;
+    #    fastcgi_pass   127.0.0.1:9000;
+    #    fastcgi_index  index.php;
+    #    fastcgi_param  SCRIPT_FILENAME  /scripts$fastcgi_script_name;
+    #    include        fastcgi_params;
+    #}
+
+    # deny access to .htaccess files, if Apache's document root
+    # concurs with nginx's one
+    #
+    #location ~ /\.ht {
+    #    deny  all;
+    #}
+}
+</code></pre>
+<p><strong>/etc/nginx/mime.types</strong></p>
+<pre><code>types {
+    text/html                             html htm shtml;
+    text/css                              css;
+    text/xml                              xml;
+    image/gif                             gif;
+    image/jpeg                            jpeg jpg;
+    application/x-javascript              js;
+    application/atom+xml                  atom;
+    application/rss+xml                   rss;
+    ..........................................
+    other types here
+    ..........................................
+}
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>53 votes</b> · ✔ accepted answer · by user337620 · 2012-04-11 · <a href="https://stackoverflow.com/a/10111608">original</a></p><p>I found a workaround on the web. I added to <code>/etc/nginx/conf.d/default.conf</code> the following:</p>
+<pre><code>location ~ \.css {
+    add_header  Content-Type    text/css;
+}
+location ~ \.js {
+    add_header  Content-Type    application/x-javascript;
+}
+</code></pre>
+<p>The problem now is that a request to my css file isn't redirected well, as if root is not correctly set.
+In error.log I see</p>
+<blockquote>
+<p>2012/04/11 14:01:23 [error] 7260#0: *2 open() &quot;/etc/nginx//html/style.css&quot;</p>
+</blockquote>
+<p>So as a second workaround I added the root to each defined location.
+Now it works, but seems a little redundant. Isn't root inherited from / location?</p>
+</div>
+<div class="ans"><p class="meta"><b>154 votes</b> · by Amnon · 2012-08-08 · <a href="https://stackoverflow.com/a/11875443">original</a></p><p>Putting the  <code>include  /etc/nginx/mime.types;</code> under <code>location / {</code> instead of under <code>http {</code> solved the issue for me.</p>
+</div>
+<div class="ans"><p class="meta"><b>27 votes</b> · by omniadonum · 2014-04-24 · <a href="https://stackoverflow.com/a/23282158">original</a></p><p><code>style.css</code> is actually being process via fastcgi due to your "location /" directive. So it is fastcgi that is serving up the file (<code>nginx &gt; fastcgi &gt; filesystem</code>), and not the filesystem directly (<code>nginx &gt; filesystem</code>).</p>
+
+<p>For a reason I have yet to figure out (I'm sure there's a directive somewhere), NGINX applies the mime type <code>text/html</code> to anything being served from fastcgi, unless the backend application explicitly says otherwise.</p>
+
+<p>The culprit is this configuration block specifically:</p>
+
+<pre><code>location / {
+     root    /usr/share/nginx/html;
+     index  index.html index.htm index.php;
+     fastcgi_pass   127.0.0.1:9000;
+     fastcgi_index  index.php;
+     fastcgi_param  SCRIPT_FILENAME  /usr/share/nginx/html$fastcgi_script_name;
+     include        fastcgi_params;
+}
+</code></pre>
+
+<p>It should be:</p>
+
+<pre><code>location ~ \.php$ { # this line
+     root    /usr/share/nginx/html;
+     index  index.html index.htm index.php;
+     fastcgi_split_path_info ^(.+\.php)(/.+)$; #this line
+     fastcgi_pass   127.0.0.1:9000;
+     fastcgi_index  index.php;
+     fastcgi_param  SCRIPT_FILENAME  $document_root$fastcgi_script_name; # update this too
+     include        fastcgi_params;
+}
+</code></pre>
+
+<p>This change makes sure only <code>*.php</code> files are requested from fastcgi. At this point, NGINX will apply the correct MIME type. If you have any URL rewriting happening, you must handle this <em>before</em> the location directive (<code>location ~\.php$</code>) so that the correct extension is derived and properly routed to fastcgi.</p>
+
+<p>Be sure to check out <a href="https://nealpoole.com/blog/2011/04/setting-up-php-fastcgi-and-nginx-dont-trust-the-tutorials-check-your-configuration/">this article regarding additional security considerations using <code>try_files</code></a>. Given the security implications, I consider this a feature and not a bug.</p>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by Jonathan Vanasco · 2014-01-04 · <a href="https://stackoverflow.com/a/20926364">original</a></p><p>I ran into this issue too.  It confused me until I realized what was wrong:</p>
+
+<p>You have this:</p>
+
+<pre><code>include       /etc/nginx/mime.types;
+default_type  application/octet-stream;
+</code></pre>
+
+<p>You want this:</p>
+
+<pre><code>default_type  application/octet-stream;
+include       /etc/nginx/mime.types;
+</code></pre>
+
+<p>there appears to either be a bug in nginx or a deficiency in the docs (this could be the intended behavior, but it is odd)</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by GilbertS · 2019-10-24 · <a href="https://stackoverflow.com/a/58537214">original</a></p><ol>
+<li><p>In your nginx.conf file, add mime.types to your <code>http</code> body like so:</p>
+
+<pre><code>http {
+    include /etc/nginx/mime.types;
+    include /etc/nginx/conf.d/*.conf;
+}
+</code></pre></li>
+<li><p>Now go to the terminal and run the following to reload the server:</p>
+
+<pre><code>sudo nginx -s reload
+</code></pre></li>
+<li><p>Open your web browser and do a hard reload: Right click on the reload button and select hard reload. On Chrome you can do <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd></p></li>
+</ol>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by unVerum · 2015-06-18 · <a href="https://stackoverflow.com/a/30913808">original</a></p><p>I followed some tips from the rest answers and discovered that these odd actions helped (at least in my case).</p>
+
+<p>1) I added to server block the following:</p>
+
+<pre><code>location ~ \.css {
+ add_header Content-Type text/css;
+}
+</code></pre>
+
+<p>I reloaded nginx and got this in error.log:</p>
+
+<p>2015/06/18 11:32:29 [error] 3430#3430: *169 open() "/etc/nginx/html/css/mysite.css" failed (2: No such file or directory)</p>
+
+<p>2) I deleted the rows, reloaded nginx and got working css.
+I can't explain what happend because my conf file became such as before.</p>
+
+<p>My case was clean xubuntu 14.04 on VirtualBox, nginx/1.9.2, a row <code>127.51.1.1 mysite</code> in /etc/hosts and pretty simple /etc/nginx/nginx.conf with a server block:</p>
+
+<pre><code>user nginx;
+worker_processes 1;
+
+error_log /var/log/nginx/error.log warn;
+pid /var/run/nginx.pid;
+
+events {
+    worker_connections  1024;
+}
+
+http {
+    include /etc/nginx/mime.types;
+
+    server {
+        listen 80;
+        server_name mysite;
+
+        location / {
+            root /home/testuser/dev/mysite/;
+        }
+    }
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 17 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

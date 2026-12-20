@@ -1,0 +1,229 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How do I uniquely identify computers visiting my web site?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How do I uniquely identify computers visiting my web site?</h1>
+<p class="meta"><b>231 votes</b> · asked 2008-10-19 by thatisvaliant · <span class="tag">javascript</span><span class="tag">cookies</span><span class="tag">browser</span> · <a href="https://stackoverflow.com/questions/216542/how-do-i-uniquely-identify-computers-visiting-my-web-site">original on Stack Overflow</a></p>
+<p>I need to figure out a way uniquely identify each computer which visits the web site I am creating. Does anybody have any advice on how to achieve this?</p>
+<p>Because i want the solution to work on all machines and all browsers (within reason) I am trying to create a solution using javascript.</p>
+<p>Cookies will not do.</p>
+<p>I need the ability to basically create a guid which is unique to a computer and repeatable, assuming no hardware changes have happened to the computer. Directions i am thinking of are getting the MAC of the network card and other information of this nature which will id the machine visiting the web site.</p>
+
+<div class="ans"><p class="meta"><b>118 votes</b> · by Walter · 2017-01-10 · <a href="https://stackoverflow.com/a/41575609">original</a></p><h1>Introduction</h1>
+<p>I don't know if there is or ever will be a way to uniquely identify machines using a browser alone. The main reasons are:</p>
+<ul>
+<li>You will need to save data on the users computer. This data can be
+deleted by the user any time. Unless you have a way to recreate this
+data which is unique for each and every machine then your stuck.</li>
+<li>Validation. You need to guard against spoofing, session hijacking, etc.</li>
+</ul>
+<p>Even if there are ways to track a computer without using cookies there will always be a way to bypass it and software that will do this automatically. If you really need to track something based on a computer you will have to write a native application (Apple Store / Android Store / Windows Program / etc).</p>
+<p>I might not be able to give you an answer to the question you asked but I can show you how to implement session tracking. With session tracking you try to track the browsing session instead of the computer visiting your site. By tracking the session, your database schema will look like this:</p>
+<pre><code>sesssion:
+  sessionID: string
+  // Global session data goes here
+  
+  computers: [{
+     BrowserID: string
+     ComputerID: string
+     FingerprintID: string
+     userID: string
+     authToken: string
+     ipAddresses: [&quot;203.525....&quot;, &quot;203.525...&quot;, ...]
+     // Computer session data goes here
+  }, ...]
+</code></pre>
+<p>Advantages of session based tracking:</p>
+<ol>
+<li>For logged in users, you can always generate the same session id from the users <code>username</code> / <code>password</code> / <code>email</code>.</li>
+<li>You can still track guest users using <code>sessionID</code>.</li>
+<li>Even if several people use the same computer (ie cybercafe) you can track them separately if they log in.</li>
+</ol>
+<p>Disadvantages of session based tracking:</p>
+<ol>
+<li>Sessions are browser based and not computer based. If a user uses 2 different browsers it will result in 2 different sessions. If this is a problem you can stop reading here.</li>
+<li>Sessions expire if user is not logged in. If a user is not logged in, then they will use a guest session which will be invalidated if user deletes cookies and browser cache.</li>
+</ol>
+<h1>Implementation</h1>
+<p>There are many ways of implementing this. I don't think I can cover them all I'll just list my favorite which would make this an <strong>opinionated answer</strong>. Bear that in mind.</p>
+<h2>Basics</h2>
+<p>I will track the session by using what is known as a forever cookie. This is data which will automagically recreate itself even if the user deletes his cookies or updates his browser. It will not however survive the user deleting both their cookies and their browsing cache.</p>
+<p>To implement this I will use the browsers caching mechanism (<a href="https://www.rfc-editor.org/rfc/rfc2616#section-13.3" rel="noreferrer">RFC</a>), WebStorage API (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API" rel="noreferrer">MDN</a>) and browser cookies (<a href="https://www.rfc-editor.org/rfc/rfc6265" rel="noreferrer">RFC</a>, <a href="https://developers.google.com/analytics/devguides/collection/analyticsjs/cookie-usage" rel="noreferrer">Google Analytics</a>).</p>
+<h2>Legal</h2>
+<p>In order to utilize tracking ids you need to add them to both your privacy policy and your terms of use preferably under the sub-heading <strong>Tracking</strong>. We will use the following keys on both <code>document.cookie</code> and  <code>window.localStorage</code>:</p>
+<ul>
+<li><strong>_ga</strong>: Google Analytics data</li>
+<li><strong>__utma</strong>: Google Analytics tracking cookie</li>
+<li><strong>sid</strong>: SessionID</li>
+</ul>
+<p>Make sure you include links to your Privacy policy and terms of use on all pages that use tracking.</p>
+<h2>Where do I store my session data?</h2>
+<p>You can either store your session data in your website database or on the users computer. Since I normally work on smaller sites (let than 10 thousand continuous connections) that use 3rd party applications (Google Analytics / Clicky / etc) it's best for me to store data on clients computer. This has the following advantages:</p>
+<ol>
+<li>No database lookup / overhead / load / latency / space / etc.</li>
+<li>User can delete their data whenever they want without the need to write me annoying emails.</li>
+</ol>
+<p>and disadvantages:</p>
+<ol>
+<li>Data has to be encrypted / decrypted and signed / verified which creates cpu overhead on client (not so bad) and server (bah!).</li>
+<li>Data is deleted when user deletes their cookies and cache. (this is what I want really)</li>
+<li>Data is unavailable for analytics when users go off-line. (analytics for currently browsing users only)</li>
+</ol>
+<h2>UUIDS</h2>
+<ul>
+<li><strong>BrowserID</strong>: Unique id generated from the browsers user agent string. <code>Browser|BrowserVersion|OS|OSVersion|Processor|MozzilaMajorVersion|GeckoMajorVersion</code></li>
+<li><strong>ComputerID</strong>: Generated from users IP Address and HTTPS session key.
+<code>getISP(requestIP)|getHTTPSClientKey()</code></li>
+<li><strong>FingerPrintID</strong>: JavaScript based fingerprinting based on a modified <a href="https://github.com/Valve/fingerprintjs2/" rel="noreferrer">fingerprint.js</a>. <code>FingerPrint.get()</code></li>
+<li><strong>SessionID</strong>: Random key generated when user 1st visits site. <code>BrowserID|ComputerID|randombytes(256)</code></li>
+<li><strong>GoogleID</strong>: Generated from <code>__utma</code> cookie. <code>getCookie(__utma).uniqueid</code></li>
+</ul>
+<h2>Mechanism</h2>
+<p>The other day I was watching the <a href="http://www.wendyshow.com" rel="noreferrer">wendy williams show</a> with my girlfriend and was completely horrified when the host advised her viewers to delete their browser history at least once a month. Deleting browser history normally has the following effects:</p>
+<ol>
+<li>Deletes history of visited websites.</li>
+<li>Deletes cookies and <code>window.localStorage</code> (aww man).</li>
+</ol>
+<p>Most modern browsers make this option readily available but fear not friends. For there is a solution. The browser has a caching mechanism to store scripts / images and other things. Usually even if we delete our history, this browser cache still remains. All we need is a way to store our data here. There are 2 methods of doing this. The better one is to use a SVG image and store our data inside its tags. This way data can still be extracted even if JavaScript is disabled using flash. However since that is a bit complicated I will demonstrate the other approach which uses JSONP (<a href="https://en.wikipedia.org/wiki/JSONP" rel="noreferrer">Wikipedia</a>)</p>
+<p><strong>example.com/assets/js/tracking.js</strong> (actually tracking.php)</p>
+<pre><code>var now = new Date();
+var window.__sid = &quot;SessionID&quot;; // Server generated
+
+setCookie(&quot;sid&quot;, window.__sid, now.setFullYear(now.getFullYear() + 1, now.getMonth(), now.getDate() - 1));
+
+if( &quot;localStorage&quot; in window ) {
+  window.localStorage.setItem(&quot;sid&quot;, window.__sid);
+}
+</code></pre>
+<p>Now we can get our session key any time:</p>
+<p><code>window.__sid || window.localStorage.getItem(&quot;sid&quot;) || getCookie(&quot;sid&quot;) || &quot;&quot;</code></p>
+<p><strong>How do I make tracking.js stick in browser?</strong></p>
+<p>We can achieve this using <a href="https://www.rfc-editor.org/rfc/rfc2616#section-14.9" rel="noreferrer">Cache-Control</a>, <a href="https://www.rfc-editor.org/rfc/rfc2616#section-14.29" rel="noreferrer">Last-Modified</a> and <a href="https://www.rfc-editor.org/rfc/rfc2616#section-14.19" rel="noreferrer">ETag</a> HTTP headers. We can use the <code>SessionID</code> as value for etag header:</p>
+<pre><code>setHeaders({
+  &quot;ETag&quot;: SessionID,
+  &quot;Last-Modified&quot;: new Date(0).toUTCString(),
+  &quot;Cache-Control&quot;: &quot;private, max-age=31536000, s-max-age=31536000, must-revalidate&quot;
+})
+</code></pre>
+<p><code>Last-Modified</code> header tells the browser that this file is basically never modified. <code>Cache-Control</code> tells proxies and gateways not to cache the document but tells the browser to cache it for 1 year.</p>
+<p>The next time the browser requests the document, it will send <code>If-Modified-Since</code> and <code>If-None-Match</code> headers. We can use these to return a <code>304 Not Modified</code> response.</p>
+<p><strong>example.com/assets/js/tracking.php</strong></p>
+<pre><code>$sid = getHeader(&quot;If-None-Match&quot;) ?: getHeader(&quot;if-none-match&quot;) ?: getHeader(&quot;IF-NONE-MATCH&quot;) ?: &quot;&quot;; 
+$ifModifiedSince = hasHeader(&quot;If-Modified-Since&quot;) ?: hasHeader(&quot;if-modified-since&quot;) ?: hasHeader(&quot;IF-MODIFIED-SINCE&quot;);
+
+if( validateSession($sid) ) {
+  if( sessionExists($sid) ) {
+    continueSession($sid);
+    send304();
+  } else {
+    startSession($sid);
+    send304();
+  }
+} else if( $ifModifiedSince ) {
+  send304();
+} else {
+  startSession();
+  send200();
+}
+</code></pre>
+<p>Now every time the browser requests <code>tracking.js</code> our server will respond with a <code>304 Not Modified</code> result and force an execute of the local copy of <code>tracking.js</code>.</p>
+<p><strong>I still don't understand. Explain it to me</strong></p>
+<p>Lets suppose the user clears their browsing history and refreshes the page. The only thing left on the users computer is a copy of <code>tracking.js</code> in browser cache. When the browser requests <code>tracking.js</code> it recieves a <code>304 Not Modified</code> response which causes it to execute the 1st version of <code>tracking.js</code> it recieved. <code>tracking.js</code> executes and restores the <code>SessionID</code> that was deleted.</p>
+<h2>Validation</h2>
+<p>Suppose Haxor X steals our customers cookies while they are still logged in. How do we protect them? Cryptography and Browser fingerprinting to the rescue. Remember our original definition for <code>SessionID</code> was:</p>
+<pre><code>BrowserID|ComputerID|randomBytes(256)
+</code></pre>
+<p>We can change this to:</p>
+<pre><code>Timestamp|BrowserID|ComputerID|encrypt(randomBytes(256), hk)|sign(Timestamp|BrowserID|ComputerID|randomBytes(256), hk)
+</code></pre>
+<p>Where <code>hk = sign(Timestamp|BrowserID|ComputerID, serverKey)</code>.</p>
+<p>Now we can validate our <code>SessionID</code> using the following algorithm:</p>
+<pre><code>if( getTimestamp($sid) is older than 1 year ) return false;
+if( getBrowserID($sid) !== createBrowserID($_Request, $_Server) ) return false;
+if( getComputerID($sid) !== createComputerID($_Request, $_Server) return false;
+
+$hk = sign(getTimestamp($sid) + getBrowserID($sid) + getComputerID($sid), $SERVER[&quot;key&quot;]);
+
+if( !verify(getTimestamp($sid) + getBrowserID($sid) + getComputerID($sid) + decrypt(getRandomBytes($sid), hk), getSignature($sid), $hk) ) return false;
+
+return true; 
+</code></pre>
+<p>Now in order for Haxor's attack to work they must:</p>
+<ol>
+<li>Have same <code>ComputerID</code>. That means they have to have the same ISP provider as victim (Tricky). This will give our victim the opportunity to take legal action in their own country. Haxor must also obtain HTTPS session key from victim (Hard).</li>
+<li>Have same <code>BrowserID</code>. Anyone can spoof User-Agent string (Annoying).</li>
+<li>Be able to create their own fake <code>SessionID</code> (Very Hard). Volume atacks won't work because we use a time-stamp to generate encryption / signing key so basically its like generating a new key for each session. On top of that we encrypt random bytes so a simple dictionary attack is also out of the question.</li>
+</ol>
+<p>We can improve validation by forwarding <code>GoogleID</code> and <code>FingerprintID</code> (via ajax or hidden fields) and matching against those.</p>
+<pre><code>if( GoogleID != getStoredGoodleID($sid) ) return false;
+if( byte_difference(FingerPrintID, getStoredFingerprint($sid) &gt; 10%) return false;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>63 votes</b> · by Jonathan · 2010-07-20 · <a href="https://stackoverflow.com/a/3287761">original</a></p><p>These people have developed a fingerprinting method for recognising a user with a high level of accuracy:</p>
+<p><a href="https://panopticlick.eff.org/static/browser-uniqueness.pdf" rel="nofollow noreferrer">https://panopticlick.eff.org/static/browser-uniqueness.pdf</a></p>
+<blockquote>
+<p>We  investigate  the  degree  to  which  modern  web  browsers
+are  subject  to  “device  fingerprinting”  via  the  version  and  configuration information that they will transmit to websites upon request. We
+implemented one possible fingerprinting algorithm, and collected these
+fingerprints from a large sample of browsers that visited our test side,
+<a href="https://panopticlick.eff.org/static/panopticlick.eff.org" rel="nofollow noreferrer">panopticlick.eff.org</a>. We observe that the distribution of our finger-
+print  contains  at  least  18.1  bits  of  entropy,  meaning  that  if  we  pick  a
+browser  at  random,  at  best  we  expect  that  only  one  in  286,777  other
+browsers will share its fingerprint. Among browsers that support Flash
+or Java, the situation is worse, with the average browser carrying at least
+18.8 bits of identifying information. 94.2% of browsers with Flash or Java
+were unique in our sample.</p>
+</blockquote>
+<p>By observing returning visitors, we estimate how rapidly browser fingerprints might change over time. In our sample, fingerprints changed quite
+rapidly, but even a simple heuristic was usually able to guess when a fingerprint was an “upgraded” version of a previously observed browser’s
+fingerprint, with 99.1% of guesses correct and a false positive rate of only
+0.86%.</p>
+<blockquote>
+</blockquote>
+<p>We discuss what privacy threat browser fingerprinting poses in practice,
+and what countermeasures may be appropriate to prevent it. There is a
+tradeoff between protection against fingerprintability and certain kinds of
+debuggability, which in current browsers is weighted heavily against privacy. Paradoxically, anti-fingerprinting privacy technologies can be self-
+defeating if they are not used by a sufficient number of people; we show
+that  some  privacy  measures  currently  fall  victim  to  this  paradox,  but
+others do not.</p>
+</div>
+<div class="ans"><p class="meta"><b>31 votes</b> · by erickson · 2008-10-19 · <a href="https://stackoverflow.com/a/216552">original</a></p><p>It's not possible to identify the computers accessing a web site without the cooperation of their owners. If they let you, however, you can store a cookie to identify the machine when it visits your site again. The key is, the visitor is in control; they can remove the cookie and appear as a new visitor any time they wish.</p>
+</div>
+<div class="ans"><p class="meta"><b>30 votes</b> · by Joeri Sebrechts · 2008-10-19 · <a href="https://stackoverflow.com/a/216599">original</a></p><p>A possibility is using <a href="http://yro.slashdot.org/article.pl?sid=08/10/14/1656251&amp;from=rss" rel="noreferrer">flash cookies</a>:</p>
+
+<ul>
+<li>Ubiquitous availability (95 percent of visitors will probably have flash)</li>
+<li>You can store more data per cookie (up to 100 KB)</li>
+<li>Shared across browsers, so more likely to uniquely identify a machine</li>
+<li>Clearing the browser cookies does not remove the flash cookies.</li>
+</ul>
+
+<p>You'll need to build a small (hidden) flash movie to read and write them.</p>
+
+<p>Whatever route you pick, make sure your users opt IN to being tracked, otherwise you're invading their privacy and become one of the bad guys.</p>
+</div>
+<div class="ans"><p class="meta"><b>28 votes</b> · by Per Quested Aronsson · 2015-06-16 · <a href="https://stackoverflow.com/a/30876378">original</a></p><p>There is a popular method called canvas fingerprinting, described in this scientific article: <a href="https://securehomes.esat.kuleuven.be/~gacar/persistent/the_web_never_forgets.pdf">The Web Never Forgets:
+Persistent Tracking Mechanisms in the Wild</a>. Once you start looking for it, you'll be surprised how frequently it is used. The method creates a unique fingerprint, which is consistent for each browser/hardware combination.</p>
+
+<p>The article also reviews other persistent tracking methods, like evercookies, respawning http and Flash cookies, and cookie syncing.</p>
+
+<p><strong>More info about canvas fingerprinting here:</strong> </p>
+
+<ul>
+<li><a href="https://cseweb.ucsd.edu/~hovav/dist/canvas.pdf">Pixel Perfect: Fingerprinting Canvas in HTML5</a></li>
+<li><a href="https://en.wikipedia.org/wiki/Canvas_fingerprinting">https://en.wikipedia.org/wiki/Canvas_fingerprinting</a></li>
+</ul>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by Brian Armstrong · 2012-05-13 · <a href="https://stackoverflow.com/a/10574175">original</a></p><p>You may want to try setting a unique ID in an evercookie (it will work cross browser, see their FAQs):
+<a href="http://samy.pl/evercookie/" rel="noreferrer">http://samy.pl/evercookie/</a></p>
+
+<p>There is also a company called ThreatMetrix that is used by a lot of big companies to solve this problem:
+<a href="http://threatmetrix.com/our-solutions/solutions-by-product/trustdefender-id/" rel="noreferrer">http://threatmetrix.com/our-solutions/solutions-by-product/trustdefender-id/</a>
+They are quite expensive and some of their other products aren't very good, but their device id works well.</p>
+
+<p>Finally, there is this open source jquery implementation of the panopticlick idea:
+<a href="https://github.com/carlo/jquery-browser-fingerprint" rel="noreferrer">https://github.com/carlo/jquery-browser-fingerprint</a>
+It looks pretty half baked right now but could be expanded upon.</p>
+
+<p>Hope it helps!</p>
+</div>
+<p class="meta">Showing 6 of 22 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

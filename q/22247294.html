@@ -1,0 +1,330 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How do I get the Back Button to work with an AngularJS ui-router state machine?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/forms-and-buttons.html">Forms and buttons</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How do I get the Back Button to work with an AngularJS ui-router state machine?</h1>
+<p class="meta"><b>87 votes</b> · asked 2014-03-07 by biofractal · <span class="tag">javascript</span><span class="tag">angularjs</span><span class="tag">coffeescript</span><span class="tag">angular-ui-router</span> · <a href="https://stackoverflow.com/questions/22247294/how-do-i-get-the-back-button-to-work-with-an-angularjs-ui-router-state-machine">original on Stack Overflow</a></p>
+<p>I have implemented an angularjs single page application using <a href="https://github.com/angular-ui/ui-router">ui-router</a>. </p>
+
+<p>Originally I identified each state using a distinct url however this made for unfriendly, GUID packed urls.</p>
+
+<p>So I have now defined my site as a much simpler state-machine. The states are not identified by urls but are simply transitioned to as required, like this:</p>
+
+<p><strong>Define Nested States</strong></p>
+
+<pre><code>angular
+.module 'app', ['ui.router']
+.config ($stateProvider) -&gt;
+    $stateProvider
+    .state 'main', 
+        templateUrl: 'main.html'
+        controller: 'mainCtrl'
+        params: ['locationId']
+
+    .state 'folder', 
+        templateUrl: 'folder.html'
+        parent: 'main'
+        controller: 'folderCtrl'
+        resolve:
+            folder:(apiService) -&gt; apiService.get '#base/folder/#locationId'
+</code></pre>
+
+<p><strong>Transition to a Defined State</strong></p>
+
+<pre><code>#The ui-sref attrib transitions to the 'folder' state
+
+a(ui-sref="folder({locationId:'{{folder.Id}}'})")
+    | {{ folder.Name }}
+</code></pre>
+
+<p>This system works very well and I love its clean syntax. However, as I am not using urls the back button does not work. </p>
+
+<p>How do I keep my neat ui-router state-machine but enable the back button functionality? </p>
+
+<div class="ans acc"><p class="meta"><b>78 votes</b> · ✔ accepted answer · by biofractal · 2014-03-14 · <a href="https://stackoverflow.com/a/22402285">original</a></p><h2>Note</h2>
+
+<p>The answers that suggest using variations of <code>$window.history.back()</code> have all missed a crucial part of the question: How to <em>restore the application's state</em> to the correct state-location as the history jumps (back/forward/refresh). With that in mind; please, read on.</p>
+
+<hr>
+
+<p>Yes, it is possible to have the browser back/forward (history) and refresh whilst running a pure <code>ui-router</code> state-machine but it takes a bit of doing. </p>
+
+<p>You need several components:</p>
+
+<ul>
+<li><p><em>Unique URLs</em>. The browser only enables the back/forward buttons when you change urls, so you must generate a unique url per visited state. These urls need not contain any state information though.</p></li>
+<li><p><em>A Session Service</em>. Each generated url is correlated to a particular state so you need a way to store your url-state pairs so that you can retrieve the state information after your angular app has been restarted by back / forward or refresh clicks.</p></li>
+<li><p><em>A State History</em>. A simple dictionary of ui-router states keyed by unique url. If you can rely on HTML5 then you can use the <a href="https://html.spec.whatwg.org/multipage/browsers.html#history" rel="noreferrer">HTML5 History API</a>, but if, like me, you can't then you can implement it yourself in a few lines of code (see below).</p></li>
+<li><p><em>A Location Service</em>. Finally, you need to be able manage both ui-router state changes, triggered internally by your code, and normal browser url changes typically triggered by the user clicking browser buttons or typing stuff into the browser bar. This can all get a bit tricky because it is easy to get confused about what triggered what.</p></li>
+</ul>
+
+<p>Here is my implementation of each of these requirements. I have bundled everything up into three services:</p>
+
+<p><strong>The Session Service</strong></p>
+
+<pre><code>class SessionService
+
+    setStorage:(key, value) -&gt;
+        json =  if value is undefined then null else JSON.stringify value
+        sessionStorage.setItem key, json
+
+    getStorage:(key)-&gt;
+        JSON.parse sessionStorage.getItem key
+
+    clear: -&gt;
+        @setStorage(key, null) for key of sessionStorage
+
+    stateHistory:(value=null) -&gt;
+        @accessor 'stateHistory', value
+
+    # other properties goes here
+
+    accessor:(name, value)-&gt;
+        return @getStorage name unless value?
+        @setStorage name, value
+
+angular
+.module 'app.Services'
+.service 'sessionService', SessionService
+</code></pre>
+
+<p>This is a wrapper for the javascript <code>sessionStorage</code> object. I have cut it down for clarity here. For a full explanation of this please see: <a href="https://stackoverflow.com/q/21407534/776476">How do I handle page refreshing with an AngularJS Single Page Application</a></p>
+
+<p><strong>The State History Service</strong></p>
+
+<pre><code>class StateHistoryService
+    @$inject:['sessionService']
+    constructor:(@sessionService) -&gt;
+
+    set:(key, state)-&gt;
+        history = @sessionService.stateHistory() ? {}
+        history[key] = state
+        @sessionService.stateHistory history
+
+    get:(key)-&gt;
+        @sessionService.stateHistory()?[key]
+
+angular
+.module 'app.Services'
+.service 'stateHistoryService', StateHistoryService
+</code></pre>
+
+<p>The <code>StateHistoryService</code> looks after the storage and retrieval of historical states keyed by generated, unique urls. It is really just a convenience wrapper for a dictionary style object.</p>
+
+<p><strong>The State Location Service</strong></p>
+
+<pre><code>class StateLocationService
+    preventCall:[]
+    @$inject:['$location','$state', 'stateHistoryService']
+    constructor:(@location, @state, @stateHistoryService) -&gt;
+
+    locationChange: -&gt;
+        return if @preventCall.pop('locationChange')?
+        entry = @stateHistoryService.get @location.url()
+        return unless entry?
+        @preventCall.push 'stateChange'
+        @state.go entry.name, entry.params, {location:false}
+
+    stateChange: -&gt;
+        return if @preventCall.pop('stateChange')?
+        entry = {name: @state.current.name, params: @state.params}
+        #generate your site specific, unique url here
+        url = "/#{@state.params.subscriptionUrl}/#{Math.guid().substr(0,8)}"
+        @stateHistoryService.set url, entry
+        @preventCall.push 'locationChange'
+        @location.url url
+
+angular
+.module 'app.Services'
+.service 'stateLocationService', StateLocationService
+</code></pre>
+
+<p>The <code>StateLocationService</code> handles two events:</p>
+
+<ul>
+<li><p><em>locationChange</em>. This is called when the browsers location is changed, typically when the back/forward/refresh button is pressed or when the app first starts or when the user types in a url. If a state for the current location.url exists in the <code>StateHistoryService</code> then it is used to restore the state via ui-router's <code>$state.go</code>.</p></li>
+<li><p><em>stateChange</em>. This is called when you move state internally. The current state's name and params  are stored in the <code>StateHistoryService</code> keyed by a generated url. This generated url can be anything you want, it may or may not identify the state in a human readable way. In my case I am using a state param plus a randomly generated sequence of digits derived from a guid (see foot for the guid generator snippet). The generated url is displayed in the browser bar and, crucially, added to the browser's internal history stack using <code>@location.url url</code>. Its adding the url to the browser's history stack that enables the forward / back buttons.</p></li>
+</ul>
+
+<p>The big problem with this technique is that calling <code>@location.url url</code> in the <code>stateChange</code> method will trigger the <code>$locationChangeSuccess</code> event and so call the <code>locationChange</code> method. Equally calling the <code>@state.go</code> from <code>locationChange</code> will trigger the <code>$stateChangeSuccess</code> event and so the <code>stateChange</code> method. This gets very confusing and messes up the browser history no end.</p>
+
+<p>The solution is very simple. You can see the <code>preventCall</code> array being used as a stack (<code>pop</code> and <code>push</code>). Each time one of the methods is called it prevents the other method being called one-time-only. This technique does not interfere with the correct triggering of the $ events and keeps everything straight.</p>
+
+<p>Now all we need to do is call the <code>HistoryService</code> methods at the appropriate time in the state transition life-cycle. This is done in the AngularJS Apps <code>.run</code> method, like this:</p>
+
+<p><strong>Angular app.run</strong></p>
+
+<pre><code>angular
+.module 'app', ['ui.router']
+.run ($rootScope, stateLocationService) -&gt;
+
+    $rootScope.$on '$stateChangeSuccess', (event, toState, toParams) -&gt;
+        stateLocationService.stateChange()
+
+    $rootScope.$on '$locationChangeSuccess', -&gt;
+        stateLocationService.locationChange()
+</code></pre>
+
+<p><strong>Generate a Guid</strong></p>
+
+<pre><code>Math.guid = -&gt;
+    s4 = -&gt; Math.floor((1 + Math.random()) * 0x10000).toString(16).substring(1)
+    "#{s4()}#{s4()}-#{s4()}-#{s4()}-#{s4()}-#{s4()}#{s4()}#{s4()}"
+</code></pre>
+
+<p>With all this in place, the forward / back buttons and the refresh button all work as expected.</p>
+</div>
+<div class="ans"><p class="meta"><b>46 votes</b> · by Guillaume Massé · 2014-12-07 · <a href="https://stackoverflow.com/a/27349525">original</a></p><pre><code>app.run(['$window', '$rootScope', 
+function ($window ,  $rootScope) {
+  $rootScope.goBack = function(){
+    $window.history.back();
+  }
+}]);
+
+&lt;a href="#" ng-click="goBack()"&gt;Back&lt;/a&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>23 votes</b> · by bArraxas · 2015-08-17 · <a href="https://stackoverflow.com/a/32047079">original</a></p><p>After testing different proposals, I found that the easiest way is often the best.</p>
+
+<p>If you use angular ui-router and that you need a button to go back best is this:</p>
+
+<pre><code>&lt;button onclick="history.back()"&gt;Back&lt;/button&gt;
+</code></pre>
+
+<p>or</p>
+
+<pre><code>&lt;a onclick="history.back()&gt;Back&lt;/a&gt;
+</code></pre>
+
+<p>// Warning don't set the href or the path will be broken.</p>
+
+<p>Explanation:
+Suppose a standard management application.
+Search object -> View object -> Edit object</p>
+
+<p><strong>Using the angular solutions</strong>
+From this state :</p>
+
+<blockquote>
+  <p>Search -> View -> Edit</p>
+</blockquote>
+
+<p>To :</p>
+
+<blockquote>
+  <p>Search -> View</p>
+</blockquote>
+
+<p>Well that's what we wanted except if now you click the browser back button you'll be there again :</p>
+
+<blockquote>
+  <p>Search -> View -> Edit</p>
+</blockquote>
+
+<p>And that is not logical</p>
+
+<p><strong>However using the simple solution</strong></p>
+
+<pre><code>&lt;a onclick="history.back()"&gt; Back &lt;/a&gt;
+</code></pre>
+
+<p>from :</p>
+
+<blockquote>
+  <p>Search -> View -> Edit</p>
+</blockquote>
+
+<p>after click on button :</p>
+
+<blockquote>
+  <p>Search -> View</p>
+</blockquote>
+
+<p>after click on browser back button :</p>
+
+<blockquote>
+  <p>Search</p>
+</blockquote>
+
+<p>Consistency is respected. :-)</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by dgrant069 · 2014-07-16 · <a href="https://stackoverflow.com/a/24790053">original</a></p><p>If you are looking for the simplest "back" button, then you could set up a directive like so:</p>
+
+<pre><code>    .directive('back', function factory($window) {
+      return {
+        restrict   : 'E',
+        replace    : true,
+        transclude : true,
+        templateUrl: 'wherever your template is located',
+        link: function (scope, element, attrs) {
+          scope.navBack = function() {
+            $window.history.back();
+          };
+        }
+      };
+    });
+</code></pre>
+
+<p>Keep in mind this is a fairly unintelligent "back" button because it is using the browser's history. If you include it on your landing page, it will send a user back to any url they came from prior to landing on yours.</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by jfab fab · 2017-02-15 · <a href="https://stackoverflow.com/a/42264765">original</a></p><p><strong>browser's back/forward button solution</strong><br>
+I encountered the same problem and I solved it using the <code>popstate event</code> from the $window object and <code>ui-router's $state object</code>. A popstate event is dispatched to the window every time the active history entry changes.<br>
+The <code>$stateChangeSuccess</code> and <code>$locationChangeSuccess</code> events are not triggered on browser's button click even though the address bar indicates the new location.<br>
+So, assuming you've navigated from states <code>main</code> to <code>folder</code> to <code>main</code> again, when you hit <code>back</code> on the browser, you should be back to the <code>folder</code> route. The path is updated but the view is not and still displays whatever you have on <code>main</code>. try this:</p>
+
+<pre><code>angular
+.module 'app', ['ui.router']
+.run($state, $window) {
+
+     $window.onpopstate = function(event) {
+
+        var stateName = $state.current.name,
+            pathname = $window.location.pathname.split('/')[1],
+            routeParams = {};  // i.e.- $state.params
+
+        console.log($state.current.name, pathname); // 'main', 'folder'
+
+        if ($state.current.name.indexOf(pathname) === -1) {
+            // Optionally set option.notify to false if you don't want 
+            // to retrigger another $stateChangeStart event
+            $state.go(
+              $state.current.name, 
+              routeParams,
+              {reload:true, notify: false}
+            );
+        }
+    };
+}
+</code></pre>
+
+<p>back/forward buttons should work smoothly after that.</p>
+
+<p>note: check browser compatibility for window.onpopstate() to be sure</p>
+</div>
+<div class="ans"><p class="meta"><b>3 votes</b> · by hthetiot · 2017-04-01 · <a href="https://stackoverflow.com/a/43162816">original</a></p><p>Can be solved using a simple directive "go-back-history", this one is also closing window in case of no previous history.</p>
+
+<p>Directive usage</p>
+
+<pre><code>&lt;a data-go-back-history&gt;Previous State&lt;/a&gt;
+</code></pre>
+
+<p>Angular directive declaration</p>
+
+<pre><code>.directive('goBackHistory', ['$window', function ($window) {
+    return {
+        restrict: 'A',
+        link: function (scope, elm, attrs) {
+            elm.on('click', function ($event) {
+                $event.stopPropagation();
+                if ($window.history.length) {
+                    $window.history.back();
+                } else {
+                    $window.close();  
+                }
+            });
+        }
+    };
+}])
+</code></pre>
+
+<p>Note: Working using ui-router or not.</p>
+</div>
+<p class="meta">Showing 6 of 8 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

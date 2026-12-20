@@ -1,0 +1,158 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Using IIR filters</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="web_audio_api/using_iir_filters"><main><h1>Using IIR filters</h1><p>The <strong><code>IIRFilterNode</code></strong> interface of the <a href="../index.html">Web Audio API</a> is an <a href="../../audionode/index.html"><code>AudioNode</code></a> processor that implements a general <a href="https://en.wikipedia.org/wiki/Infinite_impulse_response">infinite impulse response</a> (IIR) filter; this type of filter can be used to implement tone control devices and graphic equalizers, and the filter response parameters can be specified, so that it can be tuned as needed. This article looks at how to implement one, and use it in a simple example.</p>
+<h2 id="demo">Demo</h2>
+<p>Our simple example for this guide provides a play/pause button that starts and pauses audio play, and a toggle that turns an IIR filter on and off, altering the tone of the sound. It also provides a canvas on which is drawn the frequency response of the audio, so you can see what effect the IIR filter has.</p>
+<p><img src="iir-filter-demo.png" alt="A demo featuring a play button, and toggle to turn a filter on and off, and a line graph showing the filter frequencies returned after the filter has been applied." /></p>
+<p>You can check out the <a href="https://mdn.github.io/webaudio-examples/iirfilter-node/">full demo live</a>. Also see the <a href="https://github.com/mdn/webaudio-examples/tree/main/iirfilter-node">source code on GitHub</a>. It includes some different coefficient values for different lowpass frequencies — you can change the value of the <code>filterNumber</code> constant to a value between 0 and 3 to check out the different available effects.</p>
+<h2 id="browser_support">Browser support</h2>
+<p><a href="../../iirfilternode/index.html">IIR filters</a> are supported well across modern browsers, although they have been implemented more recently than some of the more longstanding Web Audio API features, like <a href="../../biquadfilternode/index.html">Biquad filters</a>.</p>
+<h2 id="the_iirfilternode">The IIRFilterNode</h2>
+<p>The Web Audio API now comes with an <a href="../../iirfilternode/index.html"><code>IIRFilterNode</code></a> interface. But what is this and how does it differ from the <a href="../../biquadfilternode/index.html"><code>BiquadFilterNode</code></a> we have already?</p>
+<p>An IIR filter is an <strong>infinite impulse response filter</strong>. It's one of two primary types of filters used in audio and digital signal processing. The other type is FIR — <strong>finite impulse response filter</strong>. There's a really good overview to <a href="https://dspguru.com/dsp/faqs/iir/basics/">IIF filters and FIR filters here</a>.</p>
+<p>A <a href="https://www.mathworks.com/help/dsphdl/ref/biquadfilter.html">biquad filter</a> is actually a <em>specific type</em> of infinite impulse response filter. It's a commonly-used type and we already have it as a node in the Web Audio API. If you choose this node the hard work is done for you. For instance, if you want to filter lower frequencies from your sound, you can set the <a href="../../biquadfilternode/type/index.html">type</a> to <code>highpass</code> and then set which frequency to filter from (or cut off).</p>
+<p>When you are using an <a href="../../iirfilternode/index.html"><code>IIRFilterNode</code></a> instead of a <a href="../../biquadfilternode/index.html"><code>BiquadFilterNode</code></a> you are creating the filter yourself, rather than just choosing a pre-programmed type. So you can create a highpass filter, or a lowpass filter, or a more bespoke one. And this is where the IIR filter node is useful — you can create your own if none of the already available settings is right for what you want. As well as this, if your audio graph needed a highpass and a bandpass filter within it, you could just use one IIR filter node in place of the two biquad filter nodes you would otherwise need for this.</p>
+<p>With the IIR filter node it's up to you to set what <code>feedforward</code> and <code>feedback</code> values the filter needs — this determines the characteristics of the filter. The downside is that this involves some complex math.</p>
+<p>If you are looking to learn more there's some <a href="https://www.staff.ncl.ac.uk/oliver.hinton/eee305/Chapter5.pdf">information about the math behind IIR filters here</a>. This enters the realms of signal processing theory — don't worry if you look at it and feel like it's not for you.</p>
+<p>If you want to play with the IIR filter node and need some values to help along the way, there's <a href="https://www.dspguide.com/CH20.PDF">a table of already calculated values here</a>; on pages 4 &amp; 5 of the linked PDF the <code>an</code> values refer to the <code>feedForward</code> values and the <code>bn</code> values refer to the <code>feedback</code>. <a href="https://www.musicdsp.org/en/latest/">musicdsp.org</a> is also a great resource if you want to read more about different filters and how they are implemented digitally.</p>
+<p>With that all in mind, let's take a look at the code to create an IIR filter with the Web Audio API.</p>
+<h2 id="setting_our_iirfilter_coefficients">Setting our IIRFilter coefficients</h2>
+<p>When creating an IIR filter, we pass in the <code>feedforward</code> and <code>feedback</code> coefficients as options (coefficients is how we describe the values). Both of these parameters are arrays, neither of which can be larger than 20 items.</p>
+<p>When setting our coefficients, the <code>feedforward</code> values can't all be set to zero, otherwise nothing would be sent to the filter. Something like this is acceptable:</p>
+<pre><code class="language-js">const feedForward = [0.00020298, 0.0004059599, 0.00020298];
+</code></pre>
+<p>Our <code>feedback</code> values cannot start with zero, otherwise on the first pass nothing would be sent back:</p>
+<pre><code class="language-js">const feedBack = [1.0126964558, -1.9991880801, 0.9873035442];
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+These values are calculated based on the lowpass filter specified in the <a href="https://webaudio.github.io/web-audio-api/#filters-characteristics">filter characteristics of the Web Audio API specification</a>. As this filter node gains more popularity we should be able to collate more coefficient values.</p>
+</blockquote>
+<h2 id="using_an_iirfilter_in_an_audio_graph">Using an IIRFilter in an audio graph</h2>
+<p>Let's create our context and our filter node:</p>
+<pre><code class="language-js">const audioCtx = new AudioContext();
+
+const iirFilter = audioCtx.createIIRFilter(feedForward, feedBack);
+</code></pre>
+<p>We need a sound source to play. We set this up using a custom function, <code>playSoundNode()</code>, which <a href="../../baseaudiocontext/createbuffersource/index.html">creates a buffer source</a> from an existing <a href="../../audiobuffer/index.html"><code>AudioBuffer</code></a>, attaches it to the default destination, starts it playing, and returns it:</p>
+<pre><code class="language-js">function playSourceNode(audioContext, audioBuffer) {
+  const soundSource = audioContext.createBufferSource();
+  soundSource.buffer = audioBuffer;
+  soundSource.connect(audioContext.destination);
+  soundSource.start();
+  return soundSource;
+}
+</code></pre>
+<p>This function is called when the play button is pressed. The play button HTML looks like this:</p>
+<pre><code class="language-html">&lt;button
+  class=&quot;button-play&quot;
+  role=&quot;switch&quot;
+  data-playing=&quot;false&quot;
+  aria-pressed=&quot;false&quot;&gt;
+  Play
+&lt;/button&gt;
+</code></pre>
+<p>And the <code>click</code> event listener starts like so:</p>
+<pre><code class="language-js">playButton.addEventListener(&quot;click&quot;, () =&gt; {
+  if (playButton.dataset.playing === &quot;false&quot;) {
+    srcNode = playSourceNode(audioCtx, sample);
+    // …
+  }
+});
+</code></pre>
+<p>The toggle that turns the IIR filter on and off is set up in the similar way. First, the HTML:</p>
+<pre><code class="language-html">&lt;button
+  class=&quot;button-filter&quot;
+  role=&quot;switch&quot;
+  data-filteron=&quot;false&quot;
+  aria-pressed=&quot;false&quot;
+  aria-labelledby=&quot;label&quot;
+  disabled&gt;&lt;/button&gt;
+</code></pre>
+<p>The filter button's <code>click</code> handler then connects the <code>IIRFilter</code> up to the graph, between the source and the destination:</p>
+<pre><code class="language-js">filterButton.addEventListener(&quot;click&quot;, () =&gt; {
+  if (filterButton.dataset.filteron === &quot;false&quot;) {
+    srcNode.disconnect(audioCtx.destination);
+    srcNode.connect(iirFilter).connect(audioCtx.destination);
+    // …
+  }
+});
+</code></pre>
+<h3 id="frequency_response">Frequency response</h3>
+<p>We only have one method available on <a href="../../iirfilternode/index.html"><code>IIRFilterNode</code></a> instances, <code>getFrequencyResponse()</code>, this allows us to see what is happening to the frequencies of the audio being passed into the filter.</p>
+<p>Let's draw a frequency plot of the filter we've created with the data we get back from this method.</p>
+<p>We need to create three arrays. One of frequency values for which we want to receive the magnitude response and phase response for, and two empty arrays to receive the data. All three of these have to be of type <a href="../../../javascript/reference/global_objects/float32array/index.html"><code>float32array</code></a> and all be of the same size.</p>
+<pre><code class="language-js">// arrays for our frequency response
+const totalArrayItems = 30;
+let myFrequencyArray = new Float32Array(totalArrayItems);
+const magResponseOutput = new Float32Array(totalArrayItems);
+const phaseResponseOutput = new Float32Array(totalArrayItems);
+</code></pre>
+<p>Let's fill our first array with frequency values we want data to be returned on:</p>
+<pre><code class="language-js">myFrequencyArray = myFrequencyArray.map((item, index) =&gt; 1.4 ** index);
+</code></pre>
+<p>We could go for a linear approach, but it's far better when working with frequencies to take a log approach, so let's fill our array with frequency values that get larger further on in the array items.</p>
+<p>Now let's get our response data:</p>
+<pre><code class="language-js">iirFilter.getFrequencyResponse(
+  myFrequencyArray,
+  magResponseOutput,
+  phaseResponseOutput,
+);
+</code></pre>
+<p>We can use this data to draw a filter frequency plot. We'll do so on a 2d canvas context.</p>
+<pre><code class="language-js">// Create a canvas element and append it to our DOM
+const canvasContainer = document.querySelector(&quot;.filter-graph&quot;);
+const canvasEl = document.createElement(&quot;canvas&quot;);
+canvasContainer.appendChild(canvasEl);
+
+// Set 2d context and set dimensions
+const canvasCtx = canvasEl.getContext(&quot;2d&quot;);
+const width = canvasContainer.offsetWidth;
+const height = canvasContainer.offsetHeight;
+canvasEl.width = width;
+canvasEl.height = height;
+
+// Set background fill
+canvasCtx.fillStyle = &quot;white&quot;;
+canvasCtx.fillRect(0, 0, width, height);
+
+// Set up some spacing based on size
+const spacing = width / 16;
+const fontSize = Math.floor(spacing / 1.5);
+
+// Draw our axis
+canvasCtx.lineWidth = 2;
+canvasCtx.strokeStyle = &quot;grey&quot;;
+
+canvasCtx.beginPath();
+canvasCtx.moveTo(spacing, spacing);
+canvasCtx.lineTo(spacing, height - spacing);
+canvasCtx.lineTo(width - spacing, height - spacing);
+canvasCtx.stroke();
+
+// Axis is gain by frequency -&gt; make labels
+canvasCtx.font = `${fontSize}px sans-serif`;
+canvasCtx.fillStyle = &quot;grey&quot;;
+canvasCtx.fillText(&quot;1&quot;, spacing - fontSize, spacing + fontSize);
+canvasCtx.fillText(&quot;g&quot;, spacing - fontSize, (height - spacing + fontSize) / 2);
+canvasCtx.fillText(&quot;0&quot;, spacing - fontSize, height - spacing + fontSize);
+canvasCtx.fillText(&quot;Hz&quot;, width / 2, height - spacing + fontSize);
+canvasCtx.fillText(&quot;20k&quot;, width - spacing, height - spacing + fontSize);
+
+// Loop over our magnitude response data and plot our filter
+canvasCtx.beginPath();
+
+magResponseOutput.forEach((magResponseData, i) =&gt; {
+  if (i === 0) {
+    canvasCtx.moveTo(spacing, height - magResponseData * 100 - spacing);
+  } else {
+    canvasCtx.lineTo(
+      (width / totalArrayItems) * i,
+      height - magResponseData * 100 - spacing,
+    );
+  }
+});
+
+canvasCtx.stroke();
+</code></pre>
+<h2 id="summary">Summary</h2>
+<p>That's it for our IIRFilter demo. This should have shown you how to use the basics, and helped you to understand what it's useful for and how it works.</p>
+<hr><p class="meta">“Using IIR filters” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API/Using_IIR_filters/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API/Using_IIR_filters">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

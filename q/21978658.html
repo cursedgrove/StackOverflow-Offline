@@ -1,0 +1,146 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Invalidating JSON Web Tokens</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Invalidating JSON Web Tokens</h1>
+<p class="meta"><b>669 votes</b> · asked 2014-02-23 by funseiki · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">session</span><span class="tag">session-cookies</span><span class="tag">jwt</span> · <a href="https://stackoverflow.com/questions/21978658/invalidating-json-web-tokens">original on Stack Overflow</a></p>
+<p>For a new node.js project I'm working on, I'm thinking about switching over from a cookie based session approach (by this, I mean, storing an id to a key-value store containing user sessions in a user's browser) to a token-based session approach (no key-value store) using JSON Web Tokens (jwt).</p>
+
+<p>The project is a game that utilizes socket.io - having a token-based session would be useful in such a scenario where there will be multiple communication channels in a single session (web and socket.io)</p>
+
+<p>How would one provide token/session invalidation from the server using the jwt Approach? </p>
+
+<p>I also wanted to understand what common (or uncommon) pitfalls/attacks I should look out for with this sort of paradigm. For example, if this paradigm is vulnerable to the same/different kinds of attacks as the session store/cookie-based approach.</p>
+
+<p>So, say I have the following (adapted from <a href="http://blog.auth0.com/2014/01/15/auth-with-socket-io/" rel="noreferrer">this</a> and <a href="http://coderead.wordpress.com/2012/08/16/securing-node-js-restful-services-with-jwt-tokens/" rel="noreferrer">this</a>):</p>
+
+<p>Session Store Login:</p>
+
+<pre><code>app.get('/login', function(request, response) {
+    var user = {username: request.body.username, password: request.body.password };
+    // Validate somehow
+    validate(user, function(isValid, profile) {
+        // Create session token
+        var token= createSessionToken();
+
+        // Add to a key-value database
+        KeyValueStore.add({token: {userid: profile.id, expiresInMinutes: 60}});
+
+        // The client should save this session token in a cookie
+        response.json({sessionToken: token});
+    });
+}
+</code></pre>
+
+<p>Token-Based Login:</p>
+
+<pre><code>var jwt = require('jsonwebtoken');
+app.get('/login', function(request, response) {
+    var user = {username: request.body.username, password: request.body.password };
+    // Validate somehow
+    validate(user, function(isValid, profile) {
+        var token = jwt.sign(profile, 'My Super Secret', {expiresInMinutes: 60});
+        response.json({token: token});
+    });
+}
+</code></pre>
+
+<p>--</p>
+
+<p>A logout (or invalidate) for the Session Store approach would require an update to the KeyValueStore 
+database with the specified token.</p>
+
+<p>It seems like such a mechanism would not exist in the token-based approach since the token itself would contain the info that would normally exist in the key-value store.</p>
+
+<div class="ans acc"><p class="meta"><b>653 votes</b> · ✔ accepted answer · by Matt Way · 2014-04-15 · <a href="https://stackoverflow.com/a/23089839">original</a></p><p>I too have been researching this question, and while none of the ideas below are complete solutions, they might help others rule out ideas, or provide further ones.</p>
+<p><em>1) Simply remove the token from the client</em></p>
+<p>Obviously this does nothing for server side security, but it does stop an attacker by removing the token from existence (ie. they would have to have stolen the token prior to logout).</p>
+<p><em>2) Create a token blocklist</em></p>
+<p>You could store the invalid tokens until their initial expiry date, and compare them against incoming requests. This seems to negate the reason for going fully token based in the first place though, as you would need to touch the database for every request. The storage size would likely be lower though, as you would only need to store tokens that were between logout &amp; expiry time (this is a gut feeling, and is definitely dependent on context).</p>
+<p><em>3) Just keep token expiry times short and rotate them often</em></p>
+<p>If you keep the token expiry times at short enough intervals, and have the running client keep track and request updates when necessary, number 1 would effectively work as a complete logout system. The problem with this method, is that it makes it impossible to keep the user logged in between closes of the client code (depending on how long you make the expiry interval).</p>
+<p><em>Contingency Plans</em></p>
+<p>If there ever was an emergency, or a user token was compromised, one thing you could do is allow the user to change an underlying user lookup ID with their login credentials. This would render all associated tokens invalid, as the associated user would no longer be able to be found.</p>
+<p>I also wanted to note that it is a good idea to include the last login date with the token, so that you are able to enforce a relogin after some distant period of time.</p>
+<p>In terms of similarities/differences with regards to attacks using tokens, this post addresses the question: <a href="https://github.com/dentarg/auth0-blog/blob/master/_posts/2014-01-07-angularjs-authentication-with-cookies-vs-token.markdown" rel="noreferrer">https://github.com/dentarg/auth0-blog/blob/master/_posts/2014-01-07-angularjs-authentication-with-cookies-vs-token.markdown</a></p>
+</div>
+<div class="ans"><p class="meta"><b>135 votes</b> · by Andy · 2014-07-15 · <a href="https://stackoverflow.com/a/24773784">original</a></p><p>The ideas posted above are good, but a very simple and easy way to invalidate all the existing JWTs is simply to change the secret.</p>
+
+<p>If your server creates the JWT, signs it with a secret (JWS) then sends it to the client, simply changing the secret will invalidating all existing tokens and require all users to gain a new token to authenticate as their old token suddenly becomes invalid according to the server.</p>
+
+<p>It doesn't require any modifications to the actual token contents (or lookup ID).</p>
+
+<p>Clearly this only works for an emergency case when you wanted all existing tokens to expire, for per token expiry one of the solutions above is required (such as short token expiry time or invalidating a stored key inside the token).</p>
+</div>
+<div class="ans"><p class="meta"><b>126 votes</b> · by Ed J · 2016-04-27 · <a href="https://stackoverflow.com/a/36884683">original</a></p><p>This is primarily a long comment supporting and building on the <a href="https://stackoverflow.com/a/23089839/57091">answer by @mattway</a></p>
+<p><strong>Given:</strong></p>
+<p>Some of the other proposed solutions on this page advocate hitting the datastore on every request. If you hit the main datastore to validate every authentication request, then I see less reason to use JWT instead of other established token authentication mechanisms. You've essentially made JWT stateful, instead of stateless if you go to the datastore each time.</p>
+<p>(If your site receives a high volume of unauthorized requests, then JWT would deny them without hitting the datastore, which is helpful. There are probably other use cases like that.)</p>
+<p><strong>Given:</strong></p>
+<p>Truly stateless JWT authentication cannot be achieved for a typical, real world web app because stateless JWT does not have a way to provide <strong>immediate</strong> and <strong>secure</strong> support for the following important use cases:</p>
+<ul>
+<li><p>User's account is deleted/blocked/suspended.</p>
+</li>
+<li><p>User's password is changed.</p>
+</li>
+<li><p>User's roles or permissions are changed.</p>
+</li>
+<li><p>User is logged out by admin.</p>
+</li>
+<li><p>Any other application critical data in the JWT token is changed by the site admin.</p>
+</li>
+</ul>
+<p>You cannot wait for token expiration in these cases. The token invalidation must occur immediately. Also, you cannot trust the client not to keep and use a copy of the old token, whether with malicious intent or not.</p>
+<p><strong>Therefore:</strong></p>
+<p>I think the answer from @matt-way,  #2 TokenBlackList,  would be most efficient way to add the required state to JWT based authentication.</p>
+<p>You have a blacklist that holds these tokens until their expiration date is hit. The list of tokens will be quite small compared to the total number of users, since it only has to keep blacklisted tokens until their expiration. I'd implement by putting invalidated tokens in redis, memcached or another in-memory datastore that supports setting an expiration time on a key.</p>
+<p>You still have to make a call to your in-memory db for every authentication request that passes initial JWT auth, but you don't have to store keys for your entire set of users in there. (Which may or may not be a big deal for a given site.)</p>
+</div>
+<div class="ans"><p class="meta"><b>74 votes</b> · by DaftMonk · 2014-06-15 · <a href="https://stackoverflow.com/a/24235103">original</a></p><p>I would keep a record of the jwt version number on the user model. New jwt tokens would set their version to this. </p>
+
+<p>When you validate the jwt, simply check that it has a version number equal to the users current jwt version.</p>
+
+<p>Any time you want to invalidate old jwts, just bump the users jwt version number.</p>
+</div>
+<div class="ans"><p class="meta"><b>71 votes</b> · by Ashtonian · 2016-03-28 · <a href="https://stackoverflow.com/a/36275114">original</a></p><p>Haven't tried this yet, and it is uses a lot of information based on some of the other answers. The complexity here is to avoid a server side data store call per request for user information. Most of the other solutions require a db lookup per request to a user session store. That is fine in certain scenarios but this was created in an attempt to avoid such calls and make whatever required server side state to be very small. <strong>You will end up recreating a server side session, however small to provide all the force invalidation features. But if you want to do it here is the gist:</strong></p>
+<p><strong>Goals:</strong></p>
+<ul>
+<li>Mitigate use of a data store (state-less).</li>
+<li>Ability to force log out all users.</li>
+<li>Ability to force log out any individual at any time.</li>
+<li>Ability to require password re-entry after a certain amount of time.</li>
+<li>Ability to work with multiple clients.</li>
+<li>Ability to force a re-log in when a user clicks logout from a particular client. (To prevent someone &quot;un-deleting&quot; a client token after user walks away - see comments for additional information)</li>
+</ul>
+<p><strong>The Solution:</strong></p>
+<ul>
+<li>Use short lived (&lt;5m) access tokens paired with a longer lived (few hours) client stored <a href="https://auth0.com/docs/refresh-token" rel="nofollow noreferrer">refresh-token</a>.</li>
+<li>Every request checks either the auth or refresh token expiration date for validity.</li>
+<li>When the access token expires, the client uses the refresh token to refresh the access token.</li>
+<li>During the refresh token check, the server checks a small blacklist of user ids - if found reject the refresh request.</li>
+<li>When a client doesn't have a valid(not expired) refresh or auth token the user must log back in, as all other requests will be rejected.</li>
+<li>On login request, check user data store for ban.</li>
+<li>On logout - add that user to the session blacklist so they have to log back in. You would have to store additional information to not log them out of all devices in a multi device environment but it could be done by adding a device field to the user blacklist.</li>
+<li>To force re-entry after x amount of time - maintain last login date in the auth token, and check it per request.</li>
+<li>To force log out all users - reset token hash key.</li>
+</ul>
+<p>This requires you to maintain a blacklist(state) on the server, assuming the user table contains banned user information. The invalid sessions blacklist - is a list of user ids. This blacklist is only checked during a refresh token request. Entries are required to live on it as long as the refresh token TTL. Once the refresh token expires the user would be required to log back in.</p>
+<p><strong>Cons:</strong></p>
+<ul>
+<li>Still required to do a data store lookup on the refresh token request.</li>
+<li>Invalid tokens may continue to operate for access token's TTL.</li>
+</ul>
+<p><strong>Pros:</strong></p>
+<ul>
+<li>Provides desired functionality.</li>
+<li>Refresh token action is hidden from the user under normal operation.</li>
+<li>Only required to do a data store lookup on refresh requests instead of every request. ie 1 every 15 min instead of 1 per second.</li>
+<li>Minimizes server side state to a very small blacklist.</li>
+</ul>
+<p>With this solution an in memory data store like reddis isn't needed, at least not for user information as you are as the server is only making a db call every 15 or so minutes. If using reddis, storing a valid/invalid session list in there would be a very fast and simpler solution. No need for a refresh token. Each auth token would have a session id and device id, they could be stored in a reddis table on creation and invalidated when appropriate. Then they would be checked on every request and rejected when invalid.</p>
+</div>
+<div class="ans"><p class="meta"><b>27 votes</b> · by Brack Mo · 2015-07-24 · <a href="https://stackoverflow.com/a/31623739">original</a></p><p>An approach I've been considering is to always have an <code>iat</code> (issued at) value in the JWT. Then when a user logs out, store that timestamp on the user record. When validating the JWT just compare the <code>iat</code> to the last logged out timestamp. If the <code>iat</code> is older, then it's not valid. Yes, you have to go to the DB, but I'll always be pulling the user record anyway if the JWT is otherwise valid.</p>
+
+<p>The major downside I see to this is that it'd log them out of all their sessions if they're in multiple browsers, or have a mobile client too.</p>
+
+<p>This could also be a nice mechanism for invalidating all JWTs in a system. Part of the check could be against a global timestamp of the last valid <code>iat</code> time.</p>
+</div>
+<p class="meta">Showing 6 of 34 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

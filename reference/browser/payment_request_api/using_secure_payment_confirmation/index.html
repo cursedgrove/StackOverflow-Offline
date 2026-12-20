@@ -1,0 +1,151 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Using Secure Payment Confirmation</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="payment_request_api/using_secure_payment_confirmation"><main><h1>Using Secure Payment Confirmation</h1><p>Secure Payment Confirmation (SPC), available through the Payment Request API, provides a mechanism for strong customer authentication during checkout, thereby protecting against online payment fraud.</p>
+<h2 id="overview">Overview</h2>
+<p>To protect against online payment fraud, it is common to authenticate the account holder. Strong authentication lowers the risk of fraud, but increases the likelihood that friction during checkout will lead to shopping cart abandonment. Banks, merchants, payment services providers, and other entities in a payments ecosystem therefore consider a number of factors when deciding what type and strength of authentication to use for each transaction, including the amount, the items being purchased, the user's payment history, which party bears liability in the case of fraud, and regulatory requirements (such as <a href="https://en.wikipedia.org/wiki/Payment_Services_Directive#Revised_Directive_on_Payment_Services_(PSD2)">European Payment Services Directive 2</a> requirements for strong customer authentication and evidence of user consent).</p>
+<p>A number of mechanisms are used in combination for strong authentication, including passwords, one-time SMS codes, mobile applications, and Web Authentication. Each one has its advantages and disadvantages. For example, one-time SMS codes are now familiar to users but can involve usability issues (such as device unavailability) and security vulnerabilities. Web Authentication offers better security and is available in all major browsers and all modern mobile devices and computers. However, Web Authentication alone does not provide evidence of user consent to make a payment.</p>
+<p>SPC is designed to enable streamlined strong customer authentication (SCA) in a variety of payment systems, and to provide cryptographic evidence that the user has consented to the terms of a transaction. When the API is called, the browser displays elements of the transaction in a dialog box: the name of the merchant, payment instrument, and amount and currency of payment. For example, here is the Chrome browser (version M118) transaction dialog for SPC:</p>
+<p><img src="chrome-tx-dialog.png" alt="Chrome M118 transaction dialog for SPC" /></p>
+<p>Selecting &quot;Verify&quot; initiates a Web Authentication flow. When the user successfully authenticates (e.g., using biometric authenticators on their phone or laptop), the browser passes the data displayed in the dialog to the authenticator, which signs it and returns it as part of the resulting Web Authentication assertion. The assertion can then be passed to the Relying Party for validation. Because the browser passes the displayed data directly to the authenticator (with no JavaScript code able to alter the data), the Relying Party can have high confidence that the user consented to the displayed transaction data.</p>
+<p>Thus, SPC builds on Web Authentication to enable sites to perform streamlined strong authentication and provide evidence of user consent. SPC will typically be used as part of the authentication framework of a given payment system. For example, SPC is supported by both EMV® 3-D Secure (version 2.3.1) and EMV® Secure Remote Commerce (version 1.3) but is designed to work with a wide variety of payment types, including &quot;push payments&quot; like direct credit transfers and wallet payments.</p>
+<h2 id="payment_request_method">Payment request method</h2>
+<p>Secure Payment Confirmation leverages underlying capabilities of the Payment Request API. The standardized payment method identifier for the Secure Payment Confirmation payment handler is <a href="../concepts/index.html#secure-payment-confirmation"><code>&quot;secure-payment-confirmation&quot;</code></a>.</p>
+<h2 id="web_authentication_extension">Web authentication extension</h2>
+<p>Secure Payment Confirmation defines a <a href="../../web_authentication_api/webauthn_extensions/index.html">Web Authentication extension</a>, <a href="../../web_authentication_api/webauthn_extensions/index.html#payment"><code>payment</code></a>, which adds three payments-specific capabilities on top of traditional Web Authentication:</p>
+<ol>
+<li>When the Relying Party opts in, allows entities other than the Relying Party to initiate a payments authentication ceremony with the Relying Party's credentials. SPC decouples the authentication ceremony from validation of the authentication results. This allows merchants (or their payment service providers in a cross-origin iframe) to retain control over the user experience of authentication, without forwarding the user (via a redirect) to another Website or mobile app. If the Relying Party is the bank, for example, this enables a merchant to manage the user experience of authentication, while the bank can still validate the results of the authentication. Communication between parties (of credentials and authentication results) typically happens over payment system-specific rails such as EMV® 3-D Secure.</li>
+<li>Enforces that the User Agent appropriately communicates to the user that they are authenticating a transaction and the transaction details. Those details are then included in the assertion signed by the authenticator.</li>
+<li>Allows calling navigator.credentials.create in a cross-origin iframe, as long as a &quot;payment&quot; permission policy is set on the iframe.
+Note: This ability is now part of WebAuthn Level 3, where it uses the &quot;publickey-credential-create&quot; permission policy instead. Developers are encouraged to use that where available, instead of relying on SPC's &quot;payment&quot; permission.</li>
+</ol>
+<h2 id="examples">Examples</h2>
+<h3 id="creating_a_credential">Creating a credential</h3>
+<p>Creating a credential in Secure Payment Confirmation is done by the same <a href="../../credentialscontainer/create/index.html"><code>navigator.credentials.create()</code></a> call as with Web Authentication, but with a <code>payment</code> extension specified.</p>
+<pre><code class="language-js">const publicKey = {
+  challenge: Uint8Array.from(randomStringFromServer, (c) =&gt; c.charCodeAt(0)),
+  rp: {
+    name: &quot;Fancy Bank&quot;,
+  },
+  user: {
+    // Assuming that userId is ASCII-only
+    id: Uint8Array.from(userId, (c) =&gt; c.charCodeAt(0)),
+    name: &quot;jane.doe@example.org&quot;,
+    displayName: &quot;Jane Doe&quot;,
+  },
+  pubKeyCredParams: [
+    {
+      type: &quot;public-key&quot;,
+      alg: -7, // &quot;ES256&quot;
+    },
+    {
+      type: &quot;public-key&quot;,
+      alg: -257, // &quot;RS256&quot;
+    },
+  ],
+  authenticatorSelection: {
+    userVerification: &quot;required&quot;,
+    residentKey: &quot;required&quot;,
+    authenticatorAttachment: &quot;platform&quot;,
+  },
+  timeout: 60000, // 1 minute
+  extensions: {
+    payment: {
+      isPayment: true,
+    },
+  },
+};
+navigator.credentials
+  .create({ publicKey })
+  .then((newCredentialInfo) =&gt; {
+    // Send new credential info to server for verification and registration.
+  })
+  .catch((err) =&gt; {
+    // No acceptable authenticator or user refused consent. Handle appropriately.
+  });
+</code></pre>
+<h3 id="creating_a_credential_in_a_cross-origin_iframe">Creating a credential in a cross-origin iframe</h3>
+<p>SPC allows a credential to be created in a cross-origin iframe (e.g., if <code>merchant.com</code> embeds an iframe from <code>bank.com</code>).</p>
+<p>In this flow, as part of a transaction, the Relying Party (e.g., a bank) authenticates the account holder through some mechanism other than SPC (e.g., by using a one-time passcode or some other mechanism). The Relying Party then offers the user the option of registering an SPC credential to streamline future transactions. The user registers an SPC credential with the Relying Party.
+In order for these steps to happen in the merchant context (that is, without a redirect), the cross-origin iframe must have the <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy/payment"><code>payment</code></a> permission policy set.</p>
+<p>For example:</p>
+<pre><code class="language-html">&lt;!-- Assume parent origin is merchant.com --&gt;
+&lt;!-- Inside this cross-origin iframe, script would be allowed to create a SPC credential for example.org --&gt;
+&lt;iframe src=&quot;https://example.org&quot; allow=&quot;payment&quot;&gt;&lt;/iframe&gt;
+</code></pre>
+<h3 id="authenticating_a_payment">Authenticating a payment</h3>
+<p>An origin may invoke the Payment Request API with the <code>&quot;secure-payment-confirmation&quot;</code> payment method to prompt the user to verify a Secure Payment Confirmation credential created by any other origin. The browser will display a native user interface (the &quot;transaction dialog&quot;) with transaction details (e.g., the payment currency and amount and the payee origin).</p>
+<blockquote>
+<p><strong>Note:</strong>
+Per the Payment Request API, if <code>PaymentRequest</code> is used within a cross-origin iframe (e.g., if <code>merchant.com</code> embeds an iframe from <code>psp.com</code>, and <code>psp.com</code> wishes to use <code>PaymentRequest</code>), that iframe must have the <code>payment</code> permission policy set.</p>
+</blockquote>
+<pre><code class="language-js">const request = new PaymentRequest(
+  [
+    {
+      supportedMethods: &quot;secure-payment-confirmation&quot;,
+      data: {
+        // List of credential IDs obtained from the Account Provider.
+        credentialIds,
+        // The challenge is also obtained from the Account Provider.
+        challenge: new Uint8Array(randomStringFromServer, (c) =&gt;
+          c.charCodeAt(0),
+        ),
+        instrument: {
+          displayName: &quot;Fancy Card ****1234&quot;,
+          icon: &quot;https://fancybank.com/card-art.png&quot;,
+        },
+        payeeOrigin: &quot;https://merchant.com&quot;,
+        timeout: 60000, // 1 minute
+      },
+    },
+  ],
+  {
+    total: {
+      label: &quot;Total&quot;,
+      amount: {
+        currency: &quot;USD&quot;,
+        value: &quot;5.00&quot;,
+      },
+    },
+  },
+);
+try {
+  // NOTE: canMakePayment() checks only public information for whether the SPC
+  // call is valid. To preserve user privacy, it does not check whether any
+  // passed credentials match the current device.
+  const canMakePayment = await request.canMakePayment();
+  if (!canMakePayment) {
+    throw new Error(&quot;Cannot make payment&quot;);
+  }
+  const response = await request.show();
+  await response.complete(&quot;success&quot;);
+  // response.details is a PublicKeyCredential, with a clientDataJSON that
+  // contains the transaction data for verification by the issuing bank.
+  // send response.details to the issuing bank for verification
+} catch (err) {
+  // SPC cannot be used; merchant should fallback to traditional flows
+}
+</code></pre>
+<p>Before starting a payment flow, you can determine whether SPC is available by calling the <a href="../../paymentrequest/securepaymentconfirmationavailability_static/index.html"><code>PaymentRequest.securePaymentConfirmationAvailability()</code></a> static method. For example:</p>
+<pre><code class="language-js">async function spcSupport() {
+  const support = await PaymentRequest.securePaymentConfirmationAvailability();
+  if (support === &quot;available&quot;) {
+    // Commence SPC payment flow
+  } else {
+    // Fallback to traditional flows
+  }
+}
+</code></pre>
+<h2 id="specifications">Specifications</h2>
+<p>Not part of a current standard.</p>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="../index.html">Payment Request API</a></li>
+<li><a href="../concepts/index.html#payment_method_identifiers">Payment Method Identifiers</a></li>
+<li><a href="../../web_authentication_api/index.html">Web Authentication</a></li>
+<li><a href="https://github.com/w3c/secure-payment-confirmation/blob/main/explainers/secure-payment-confirmation.md">Secure Payment Confirmation Explainer</a></li>
+<li><a href="https://github.com/w3c/secure-payment-confirmation/blob/main/scope.md">Secure Payment Confirmation Scope</a></li>
+<li>General <a href="https://github.com/w3c/wpsig/blob/gh-pages/spc-general.png">flow diagram for SPC during a payment</a></li>
+<li><a href="https://wpt.fyi/results/secure-payment-confirmation?label=master&amp;label=experimental&amp;aligned">Secure Payment Confirmation Test Suite</a></li>
+<li><a href="https://developer.chrome.com/docs/payments/secure-payment-confirmation">Chrome developer documentation for SPC</a></li>
+<li><a href="https://www.emvco.com/emv-technologies/3-d-secure/">EMV® 3-D Secure (version 2.3)</a></li>
+<li><a href="https://www.emvco.com/emv-technologies/secure-remote-commerce/">EMV® Secure Remote Commerce (version 1.3)</a></li>
+</ul>
+<hr><p class="meta">“Using Secure Payment Confirmation” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Payment_Request_API/Using_secure_payment_confirmation/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Payment_Request_API/Using_secure_payment_confirmation">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

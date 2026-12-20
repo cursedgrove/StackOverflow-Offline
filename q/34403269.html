@@ -1,0 +1,195 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>What is the best way to deal with a fetch error in react redux?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>What is the best way to deal with a fetch error in react redux?</h1>
+<p class="meta"><b>116 votes</b> · asked 2015-12-21 by Dusan Plavak · <span class="tag">javascript</span><span class="tag">reactjs</span><span class="tag">redux</span> · <a href="https://stackoverflow.com/questions/34403269/what-is-the-best-way-to-deal-with-a-fetch-error-in-react-redux">original on Stack Overflow</a></p>
+<p>I have one reducer for Clients, one other for AppToolbar and some others...</p>
+
+<p>Now lets say that I created a fetch action to delete client, and if it fails I have code in the Clients reducer which should do some stuff, but also I want to display some global error in AppToolbar.</p>
+
+<p>But the Clients and the AppToolbar reducers do not share the same part of the state and I cannot create a new action in the reducer.</p>
+
+<p>So how am I suppose to show global error? Thanks</p>
+
+<p><strong>UPDATE 1:</strong></p>
+
+<p>I forget to mention that I use <a href="https://github.com/este/este" rel="noreferrer">este</a> devstack</p>
+
+<p><strong>UPDATE 2:</strong>
+I marked Eric's answer as correct, but I have to say that solution which I am using in este is more like combination of Eric and Dan's answer...
+You just have to find what fits you the best in your code...</p>
+
+<div class="ans acc"><p class="meta"><b>128 votes</b> · ✔ accepted answer · by Erik Aybar · 2015-12-21 · <a href="https://stackoverflow.com/a/34403521">original</a></p><p>If you want to have the concept of "global errors", you can create an <code>errors</code> reducer, which can listen for addError, removeError, etc... actions. Then, you can hook into your Redux state tree at <code>state.errors</code> and display them wherever appropriate.</p>
+
+<p>There are a number of ways you could approach this, but the general idea is that global errors/messages would merit their own reducer to live completely separate from <code>&lt;Clients /&gt;</code>/<code>&lt;AppToolbar /&gt;</code>. Of course if either of these components needs access to <code>errors</code> you could pass <code>errors</code> down to them as a prop wherever needed.</p>
+
+<p><strong>Update: Code Example</strong></p>
+
+<p>Here is one example of what it might look like if you were to pass the "global errors" <code>errors</code> into your top level <code>&lt;App /&gt;</code> and conditionally render it (if there are errors present). Using <a href="https://github.com/rackt/react-redux/blob/master/docs/api.md#connectmapstatetoprops-mapdispatchtoprops-mergeprops-options">react-redux's <code>connect</code></a> to hook up your <code>&lt;App /&gt;</code> component to some data.</p>
+
+<pre class="lang-js prettyprint-override"><code>// App.js
+// Display "global errors" when they are present
+function App({errors}) {
+  return (
+    &lt;div&gt;
+      {errors &amp;&amp; 
+        &lt;UserErrors errors={errors} /&gt;
+      }
+      &lt;AppToolbar /&gt;
+      &lt;Clients /&gt;
+    &lt;/div&gt;
+  )
+}
+
+// Hook up App to be a container (react-redux)
+export default connect(
+  state =&gt; ({
+    errors: state.errors,
+  })
+)(App);
+</code></pre>
+
+<p>And as far as the action creator is concerned, it would dispatch (<a href="https://github.com/gaearon/redux-thunk">redux-thunk</a>) success failure according to the response</p>
+
+<pre class="lang-js prettyprint-override"><code>export function fetchSomeResources() {
+  return dispatch =&gt; {
+    // Async action is starting...
+    dispatch({type: FETCH_RESOURCES});
+
+    someHttpClient.get('/resources')
+
+      // Async action succeeded...
+      .then(res =&gt; {
+        dispatch({type: FETCH_RESOURCES_SUCCESS, data: res.body});
+      })
+
+      // Async action failed...
+      .catch(err =&gt; {
+        // Dispatch specific "some resources failed" if needed...
+        dispatch({type: FETCH_RESOURCES_FAIL});
+
+        // Dispatch the generic "global errors" action
+        // This is what makes its way into state.errors
+        dispatch({type: ADD_ERROR, error: err});
+      });
+  };
+}
+</code></pre>
+
+<p>While your reducer could simply manage an array of errors, adding/removing entries appropriately.</p>
+
+<pre class="lang-js prettyprint-override"><code>function errors(state = [], action) {
+  switch (action.type) {
+
+    case ADD_ERROR:
+      return state.concat([action.error]);
+
+    case REMOVE_ERROR:
+      return state.filter((error, i) =&gt; i !== action.index);
+
+    default:
+      return state;
+  }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>116 votes</b> · by Dan Abramov · 2015-12-27 · <a href="https://stackoverflow.com/a/34482258">original</a></p><p><a href="https://stackoverflow.com/a/34403521/458193">Erik’s answer</a> is correct but I would like to add that you don’t have to fire separate actions for adding errors. An alternative approach is to have a reducer that handles <strong>any action with an <code>error</code> field</strong>. This is a matter of personal choice and convention.</p>
+
+<p>For example, from <a href="https://github.com/reactjs/redux/blob/master/examples/real-world/src/reducers/index.js#L16-L27" rel="noreferrer">Redux <code>real-world</code> example</a> that has error handling:</p>
+
+<pre><code>// Updates error message to notify about the failed fetches.
+function errorMessage(state = null, action) {
+  const { type, error } = action
+
+  if (type === ActionTypes.RESET_ERROR_MESSAGE) {
+    return null
+  } else if (error) {
+    return error
+  }
+
+  return state
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Gavin · 2016-04-21 · <a href="https://stackoverflow.com/a/36779521">original</a></p><p>The approach I'm currently taking for a few specific errors (user input validation) is to have my sub-reducers throw an exception, catch it in my root reducer, and attach it to the action object. Then I have a redux-saga that inspects action objects for an error and update the state tree with error data in that case.</p>
+
+<p>So:</p>
+
+<pre><code>function rootReducer(state, action) {
+  try {
+    // sub-reducer(s)
+    state = someOtherReducer(state,action);
+  } catch (e) {
+    action.error = e;
+  }
+  return state;
+}
+
+// and then in the saga, registered to take every action:
+function *errorHandler(action) {
+  if (action.error) {
+     yield put(errorActionCreator(error));
+  }
+}
+</code></pre>
+
+<p>And then adding the error to the state tree is as Erik describes.</p>
+
+<p>I use it pretty sparingly, but it keeps me from having to duplicate logic which legitimately belongs in the reducer (so it can protect itself from an invalid state).</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Khalid Azam · 2018-02-03 · <a href="https://stackoverflow.com/a/48600552">original</a></p><p>write custom Middleware to handle all the api related error. In this case your code will be more cleaner.</p>
+
+<pre><code>   failure/ error actin type ACTION_ERROR
+
+   export default  (state) =&gt; (next) =&gt; (action) =&gt; {
+
+      if(ACTION_ERROR.contains('_ERROR')){
+
+       // fire error action
+        store.dispatch(serviceError());
+
+       }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by meanstack · 2018-06-04 · <a href="https://stackoverflow.com/a/50688375">original</a></p><p>what I do is I centralize all error handling in the effect on a per effect basis</p>
+
+<pre><code>/**
+ * central error handling
+ */
+@Effect({dispatch: false})
+httpErrors$: Observable&lt;any&gt; = this.actions$
+    .ofType(
+        EHitCountsActions.HitCountsError
+    ).map(payload =&gt; payload)
+    .switchMap(error =&gt; {
+        return of(confirm(`There was an error accessing the server: ${error}`));
+    });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>-8 votes</b> · by Phu Do · 2016-12-20 · <a href="https://stackoverflow.com/a/41255057">original</a></p><p>You can use axios HTTP client. It already has implemented Interceptors feature. You can intercept requests or responses before they are handled by then or catch.</p>
+
+<p><a href="https://github.com/mzabriskie/axios#interceptors" rel="nofollow noreferrer">https://github.com/mzabriskie/axios#interceptors</a></p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// Add a request interceptor
+axios.interceptors.request.use(function (config) {
+    // Do something before request is sent
+    return config;
+  }, function (error) {
+    // Do something with request error
+    return Promise.reject(error);
+  });
+
+// Add a response interceptor
+axios.interceptors.response.use(function (response) {
+    // Do something with response data
+    return response;
+  }, function (error) {
+    // Do something with response error
+    return Promise.reject(error);
+  });</code></pre>
+</div>
+</div>
+</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

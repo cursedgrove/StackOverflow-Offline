@@ -1,0 +1,158 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Using Adobe Edge Animate with AngularJS and AngularUI Router</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Using Adobe Edge Animate with AngularJS and AngularUI Router</h1>
+<p class="meta"><b>26 votes</b> · asked 2015-03-23 by Rob Sinton · <span class="tag">javascript</span><span class="tag">angularjs</span><span class="tag">angular-ui-router</span><span class="tag">adobe-edge</span> · <a href="https://stackoverflow.com/questions/29209565/using-adobe-edge-animate-with-angularjs-and-angularui-router">original on Stack Overflow</a></p>
+<p>I'm working on a project at the moment which will incorporate multiple animations created with Adobe Edge Animate into an single AngularJS application. The idea is that these animations will act as the visuals for a game and I will control the composition based on input from the player. It's taken some experimenting to get to this stage but all of that is working perfectly.</p>
+
+<p>My problems start whenever the player chooses to exit the current view and access it for a second time. For some reason this causes an issue with the Adobe Edge Animate Javascript API and the composition fails to load.</p>
+
+<p>Essentially, I can load a composition once but no more. Whenever I attempt to load the composition for a second time I get the following Javascript errors...</p>
+
+<pre><code>Uncaught TypeError: Cannot read property 'stage' of undefined    edge.5.0.1.js:4872
+Uncaught TypeError: Cannot read property 'stage' of undefined    edge.5.0.1.js:4519
+</code></pre>
+
+<p>I'm currently loading the composition directly from within the controller as follows...</p>
+
+<pre><code>.controller('GameTest', function($scope, $state) {
+    AdobeEdge.loadComposition('edge-animate/GameTest', 'GameTest', {
+      scaleToFit: "width",
+      centerStage: "none",
+      minW: "0",
+      maxW: "undefined",
+      width: "2048px",
+      height: "1134px"
+    }, {dom: [ ]}, {dom: [ ]});
+})
+</code></pre>
+
+<p>I've also disabled caching for this state...</p>
+
+<pre><code>.state('game-test', {
+  cache: false,
+  url: "/games/test",
+  controller: 'GameTest',
+  templateUrl: 'templates/games/test.html'
+})
+</code></pre>
+
+<p>All suggestions welcome and appreciate any help!</p>
+
+<p>Thanks</p>
+
+<p><strong>Update: I've worked out a solution! Hopefully...</strong></p>
+
+<p>The issue seems to be resolved if the browser handles the contents of the relevant *_edge.js again. Since these are injected into the <code>&lt;head&gt;</code> whenever <code>AdobeEdge.loadComposition(...)</code> is called (via yepnope), and there doesn't appear to be any method of asking yepnope to reload injected Javascript, I have written a small service for Angular that I can use to handle this in place of the standard <code>AdobeEdge.loadComposition(...)</code> function. It's essentially a wrapper that will do the relevant checks beforehand.</p>
+
+<pre><code>.service('$AdobeEdge', function() {
+  var head = document.getElementsByTagName('head')[0],
+    scripts = head.getElementsByTagName('script');
+
+  return { 
+    loadComposition: function(projectPrefix, compId, opts, preloaderDOM, downLevelStageDOM) {
+      // Determine the filename for our project
+      var projectFile = projectPrefix + '_edge.js';
+      var newScript = null;
+
+      // Iterate through each script tag in the header to search for our file
+      angular.forEach(scripts, function(script, index, scripts) {
+
+        // Does the script src tag end with our project filename?
+        if (script.src.substr(script.src.length - projectFile.length) == projectFile) {
+
+          // It's already loaded! Let's go about removing it and injecting a fresh script tag...
+          script.remove();
+          newScript = document.createElement('script');
+          newScript.setAttribute('type', 'text/javascript');
+          newScript.setAttribute('src', script.src);
+          head.insertBefore(newScript, scripts[0]);
+
+          // Let's also delete the composition within the Adobe Edge API so that events
+          // like 'compositionReady' are fired again when we call loadComposition()
+          delete AdobeEdge.compositions[compId];
+        }
+      });
+
+      // Ultimately we always need to call loadComposition() no matter what
+      AdobeEdge.loadComposition(projectPrefix, compId, opts, preloaderDOM, downLevelStageDOM);
+    }
+  }
+})
+</code></pre>
+
+<p>Using this method I can simply invoke this service in the relevant controllers and load a composition in a similar manner to normal. In this particular case...</p>
+
+<pre><code>.controller('GameTest', function($scope, $state, $AdobeEdge) {
+  $AdobeEdge.loadComposition('edge-animate/GameTest', 'GameTest', {
+    scaleToFit: "width",
+    centerStage: "none",
+    minW: "0",
+    maxW: "undefined",
+    width: "2048px",
+    height: "1134px"
+  }, {dom: [ ]}, {dom: [ ]});
+});
+</code></pre>
+
+<p>So far it's been working great! I'll use it to build out the rest of the games in our project and post any issues I run into.</p>
+
+<p>Hopefully this saves someone else a lot of heartache!</p>
+
+<div class="ans acc"><p class="meta"><b>2 votes</b> · ✔ accepted answer · by Raphi · 2016-01-20 · <a href="https://stackoverflow.com/a/34904980">original</a></p><p><strong>Answer by Rob Sinton</strong>:</p>
+
+<p>The issue seems to be resolved if the browser handles the contents of the relevant *_edge.js again. Since these are injected into the <code>&lt;head&gt;</code> whenever <code>AdobeEdge.loadComposition(...)</code> is called (via yepnope), and there doesn't appear to be any method of asking yepnope to reload injected Javascript, I have written a small service for Angular that I can use to handle this in place of the standard <code>AdobeEdge.loadComposition(...)</code> function. It's essentially a wrapper that will do the relevant checks beforehand.</p>
+
+<pre><code>.service('$AdobeEdge', function() {
+  var head = document.getElementsByTagName('head')[0],
+    scripts = head.getElementsByTagName('script');
+
+  return { 
+    loadComposition: function(projectPrefix, compId, opts, preloaderDOM, downLevelStageDOM) {
+      // Determine the filename for our project
+      var projectFile = projectPrefix + '_edge.js';
+      var newScript = null;
+
+      // Iterate through each script tag in the header to search for our file
+      angular.forEach(scripts, function(script, index, scripts) {
+
+        // Does the script src tag end with our project filename?
+        if (script.src.substr(script.src.length - projectFile.length) == projectFile) {
+
+          // It's already loaded! Let's go about removing it and injecting a fresh script tag...
+          script.remove();
+          newScript = document.createElement('script');
+          newScript.setAttribute('type', 'text/javascript');
+          newScript.setAttribute('src', script.src);
+          head.insertBefore(newScript, scripts[0]);
+
+          // Let's also delete the composition within the Adobe Edge API so that events
+          // like 'compositionReady' are fired again when we call loadComposition()
+          delete AdobeEdge.compositions[compId];
+        }
+      });
+
+      // Ultimately we always need to call loadComposition() no matter what
+      AdobeEdge.loadComposition(projectPrefix, compId, opts, preloaderDOM, downLevelStageDOM);
+    }
+  }
+})
+</code></pre>
+
+<p>Using this method I can simply invoke this service in the relevant controllers and load a composition in a similar manner to normal. In this particular case...</p>
+
+<pre><code>.controller('GameTest', function($scope, $state, $AdobeEdge) {
+  $AdobeEdge.loadComposition('edge-animate/GameTest', 'GameTest', {
+    scaleToFit: "width",
+    centerStage: "none",
+    minW: "0",
+    maxW: "undefined",
+    width: "2048px",
+    height: "1134px"
+  }, {dom: [ ]}, {dom: [ ]});
+});
+</code></pre>
+
+<p>So far it's been working great! I'll use it to build out the rest of the games in our project and post any issues I run into.</p>
+
+<p>Hopefully this saves someone else a lot of heartache!</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

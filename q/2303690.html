@@ -1,0 +1,390 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Resizing an image in an HTML5 canvas</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/images-and-galleries.html">Images and galleries</a> · <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Resizing an image in an HTML5 canvas</h1>
+<p class="meta"><b>338 votes</b> · asked 2010-02-20 by Telanor · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">canvas</span><span class="tag">image-resizing</span> · <a href="https://stackoverflow.com/questions/2303690/resizing-an-image-in-an-html5-canvas">original on Stack Overflow</a></p>
+<p>I'm trying to create a thumbnail image on the client side using javascript and a canvas element, but when I shrink the image down, it looks terrible.  It looks as if it was downsized in photoshop with the resampling set to 'Nearest Neighbor' instead of Bicubic.  I know its possible to get this to look right, because <a href="http://www.rigasa.ch/~labo/labo/pixastic/editor/" rel="noreferrer">this site</a> can do it just fine using a canvas as well.  I've tried using the same code they do as shown in the "[Source]" link, but it still looks terrible.  Is there something I'm missing, some setting that needs to be set or something?</p>
+
+<p>EDIT:</p>
+
+<p>I'm trying to resize a jpg.  I have tried resizing the same jpg on the linked site and in photoshop, and it looks fine when downsized.</p>
+
+<p>Here is the relevant code:</p>
+
+<pre><code>reader.onloadend = function(e)
+{
+    var img = new Image();
+    var ctx = canvas.getContext("2d");
+    var canvasCopy = document.createElement("canvas");
+    var copyContext = canvasCopy.getContext("2d");
+
+    img.onload = function()
+    {
+        var ratio = 1;
+
+        if(img.width &gt; maxWidth)
+            ratio = maxWidth / img.width;
+        else if(img.height &gt; maxHeight)
+            ratio = maxHeight / img.height;
+
+        canvasCopy.width = img.width;
+        canvasCopy.height = img.height;
+        copyContext.drawImage(img, 0, 0);
+
+        canvas.width = img.width * ratio;
+        canvas.height = img.height * ratio;
+        ctx.drawImage(canvasCopy, 0, 0, canvasCopy.width, canvasCopy.height, 0, 0, canvas.width, canvas.height);
+    };
+
+    img.src = reader.result;
+}
+</code></pre>
+
+<p>EDIT2:</p>
+
+<p>Seems I was mistaken, the linked website wasn't doing any better of a job of downsizing the image.  I tried the other methods suggested and none of them look any better.  This is what the different methods resulted in:</p>
+
+<p>Photoshop:</p>
+
+<p><img src="https://i.sstatic.net/K6ztq.png" alt="alt text"></p>
+
+<p>Canvas:</p>
+
+<p><img src="https://i.sstatic.net/nD3FJ.png" alt="alt text"></p>
+
+<p>Image with image-rendering: optimizeQuality set and scaled with width/height:</p>
+
+<p><img src="https://i.sstatic.net/I6RkV.png" alt="alt text"></p>
+
+<p>Image with image-rendering: optimizeQuality set and scaled with -moz-transform:</p>
+
+<p><img src="https://i.sstatic.net/ZWiVC.png" alt="alt text"></p>
+
+<p>Canvas resize on pixastic:</p>
+
+<p><img src="https://i.sstatic.net/PEsYM.png" alt="alt text"></p>
+
+<p>I guess this means firefox isn't using bicubic sampling like its supposed to.  I'll just have to wait until they actually add it.</p>
+
+<p>EDIT3:</p>
+
+<p><a href="https://i.sstatic.net/5x1UP.jpg" rel="noreferrer">Original Image</a></p>
+
+<div class="ans acc"><p class="meta"><b>404 votes</b> · ✔ accepted answer · by syockit · 2010-07-11 · <a href="https://stackoverflow.com/a/3223466">original</a></p><p>So what do you do if all the browsers (actually, Chrome 5 gave me quite good one) won't give you good enough resampling quality? You implement them yourself then! Oh come on, we're entering the new age of Web 3.0, HTML5 compliant browsers, super optimized JIT javascript compilers, multi-core(†) machines, with tons of memory, what are you afraid of? Hey, there's the word java in javascript, so that should guarantee the performance, right? Behold, the thumbnail generating code:</p>
+<pre><code>// returns a function that calculates lanczos weight
+function lanczosCreate(lobes) {
+    return function(x) {
+        if (x &gt; lobes)
+            return 0;
+        x *= Math.PI;
+        if (Math.abs(x) &lt; 1e-16)
+            return 1;
+        var xx = x / lobes;
+        return Math.sin(x) * Math.sin(xx) / x / xx;
+    };
+}
+
+// elem: canvas element, img: image element, sx: scaled width, lobes: kernel radius
+function thumbnailer(elem, img, sx, lobes) {
+    this.canvas = elem;
+    elem.width = img.width;
+    elem.height = img.height;
+    elem.style.display = &quot;none&quot;;
+    this.ctx = elem.getContext(&quot;2d&quot;);
+    this.ctx.drawImage(img, 0, 0);
+    this.img = img;
+    this.src = this.ctx.getImageData(0, 0, img.width, img.height);
+    this.dest = {
+        width : sx,
+        height : Math.round(img.height * sx / img.width),
+    };
+    this.dest.data = new Array(this.dest.width * this.dest.height * 3);
+    this.lanczos = lanczosCreate(lobes);
+    this.ratio = img.width / sx;
+    this.rcp_ratio = 2 / this.ratio;
+    this.range2 = Math.ceil(this.ratio * lobes / 2);
+    this.cacheLanc = {};
+    this.center = {};
+    this.icenter = {};
+    setTimeout(this.process1, 0, this, 0);
+}
+
+thumbnailer.prototype.process1 = function(self, u) {
+    self.center.x = (u + 0.5) * self.ratio;
+    self.icenter.x = Math.floor(self.center.x);
+    for (var v = 0; v &lt; self.dest.height; v++) {
+        self.center.y = (v + 0.5) * self.ratio;
+        self.icenter.y = Math.floor(self.center.y);
+        var a, r, g, b;
+        a = r = g = b = 0;
+        for (var i = self.icenter.x - self.range2; i &lt;= self.icenter.x + self.range2; i++) {
+            if (i &lt; 0 || i &gt;= self.src.width)
+                continue;
+            var f_x = Math.floor(1000 * Math.abs(i - self.center.x));
+            if (!self.cacheLanc[f_x])
+                self.cacheLanc[f_x] = {};
+            for (var j = self.icenter.y - self.range2; j &lt;= self.icenter.y + self.range2; j++) {
+                if (j &lt; 0 || j &gt;= self.src.height)
+                    continue;
+                var f_y = Math.floor(1000 * Math.abs(j - self.center.y));
+                if (self.cacheLanc[f_x][f_y] == undefined)
+                    self.cacheLanc[f_x][f_y] = self.lanczos(Math.sqrt(Math.pow(f_x * self.rcp_ratio, 2)
+                            + Math.pow(f_y * self.rcp_ratio, 2)) / 1000);
+                weight = self.cacheLanc[f_x][f_y];
+                if (weight &gt; 0) {
+                    var idx = (j * self.src.width + i) * 4;
+                    a += weight;
+                    r += weight * self.src.data[idx];
+                    g += weight * self.src.data[idx + 1];
+                    b += weight * self.src.data[idx + 2];
+                }
+            }
+        }
+        var idx = (v * self.dest.width + u) * 3;
+        self.dest.data[idx] = r / a;
+        self.dest.data[idx + 1] = g / a;
+        self.dest.data[idx + 2] = b / a;
+    }
+
+    if (++u &lt; self.dest.width)
+        setTimeout(self.process1, 0, self, u);
+    else
+        setTimeout(self.process2, 0, self);
+};
+thumbnailer.prototype.process2 = function(self) {
+    self.canvas.width = self.dest.width;
+    self.canvas.height = self.dest.height;
+    self.ctx.drawImage(self.img, 0, 0, self.dest.width, self.dest.height);
+    self.src = self.ctx.getImageData(0, 0, self.dest.width, self.dest.height);
+    var idx, idx2;
+    for (var i = 0; i &lt; self.dest.width; i++) {
+        for (var j = 0; j &lt; self.dest.height; j++) {
+            idx = (j * self.dest.width + i) * 3;
+            idx2 = (j * self.dest.width + i) * 4;
+            self.src.data[idx2] = self.dest.data[idx];
+            self.src.data[idx2 + 1] = self.dest.data[idx + 1];
+            self.src.data[idx2 + 2] = self.dest.data[idx + 2];
+        }
+    }
+    self.ctx.putImageData(self.src, 0, 0);
+    self.canvas.style.display = &quot;block&quot;;
+};
+</code></pre>
+<p>...with which you can produce results like these!</p>
+<p><img src="https://i.sstatic.net/dpATi.png" alt="img717.imageshack.us/img717/8910/lanczos358.png" /></p>
+<p>so anyway, here is a 'fixed' version of your example:</p>
+<pre><code>img.onload = function() {
+    var canvas = document.createElement(&quot;canvas&quot;);
+    new thumbnailer(canvas, img, 188, 3); //this produces lanczos3
+    // but feel free to raise it up to 8. Your client will appreciate
+    // that the program makes full use of his machine.
+    document.body.appendChild(canvas);
+};
+</code></pre>
+<p>Now it's time to pit your best browsers out there and see which one will least likely increase your client's blood pressure!</p>
+<p>Umm, where's my sarcasm tag?</p>
+<p><em>(since many parts of the code is based on <a href="http://aggen.sourceforge.net/" rel="noreferrer">Anrieff Gallery Generator</a> is it also covered under GPL2? I don't know)</em></p>
+<p>† <em>actually due to limitation of javascript, multi-core is not supported.</em></p>
+</div>
+<div class="ans"><p class="meta"><b>43 votes</b> · by ViliusL · 2013-08-19 · <a href="https://stackoverflow.com/a/18320662">original</a></p><p>Fast image resize/resample algorithm using <strong>Hermite</strong> filter with JavaScript. Support transparency, gives good quality. Preview: 
+<br /><br /><img src="https://i.sstatic.net/oek4l.png" alt="enter image description here"><br /></p>
+
+<p><strong>Update</strong>: version 2.0 added on GitHub (faster, web workers + transferable objects). Finally i got it working!  </p>
+
+<p>Git: <a href="https://github.com/viliusle/Hermite-resize" rel="noreferrer">https://github.com/viliusle/Hermite-resize</a><br />
+Demo: <a href="http://viliusle.github.io/miniPaint/" rel="noreferrer">http://viliusle.github.io/miniPaint/</a></p>
+
+<pre><code>/**
+ * Hermite resize - fast image resize/resample using Hermite filter. 1 cpu version!
+ * 
+ * @param {HtmlElement} canvas
+ * @param {int} width
+ * @param {int} height
+ * @param {boolean} resize_canvas if true, canvas will be resized. Optional.
+ */
+function resample_single(canvas, width, height, resize_canvas) {
+    var width_source = canvas.width;
+    var height_source = canvas.height;
+    width = Math.round(width);
+    height = Math.round(height);
+
+    var ratio_w = width_source / width;
+    var ratio_h = height_source / height;
+    var ratio_w_half = Math.ceil(ratio_w / 2);
+    var ratio_h_half = Math.ceil(ratio_h / 2);
+
+    var ctx = canvas.getContext("2d");
+    var img = ctx.getImageData(0, 0, width_source, height_source);
+    var img2 = ctx.createImageData(width, height);
+    var data = img.data;
+    var data2 = img2.data;
+
+    for (var j = 0; j &lt; height; j++) {
+        for (var i = 0; i &lt; width; i++) {
+            var x2 = (i + j * width) * 4;
+            var weight = 0;
+            var weights = 0;
+            var weights_alpha = 0;
+            var gx_r = 0;
+            var gx_g = 0;
+            var gx_b = 0;
+            var gx_a = 0;
+            var center_y = (j + 0.5) * ratio_h;
+            var yy_start = Math.floor(j * ratio_h);
+            var yy_stop = Math.ceil((j + 1) * ratio_h);
+            for (var yy = yy_start; yy &lt; yy_stop; yy++) {
+                var dy = Math.abs(center_y - (yy + 0.5)) / ratio_h_half;
+                var center_x = (i + 0.5) * ratio_w;
+                var w0 = dy * dy; //pre-calc part of w
+                var xx_start = Math.floor(i * ratio_w);
+                var xx_stop = Math.ceil((i + 1) * ratio_w);
+                for (var xx = xx_start; xx &lt; xx_stop; xx++) {
+                    var dx = Math.abs(center_x - (xx + 0.5)) / ratio_w_half;
+                    var w = Math.sqrt(w0 + dx * dx);
+                    if (w &gt;= 1) {
+                        //pixel too far
+                        continue;
+                    }
+                    //hermite filter
+                    weight = 2 * w * w * w - 3 * w * w + 1;
+                    var pos_x = 4 * (xx + yy * width_source);
+                    //alpha
+                    gx_a += weight * data[pos_x + 3];
+                    weights_alpha += weight;
+                    //colors
+                    if (data[pos_x + 3] &lt; 255)
+                        weight = weight * data[pos_x + 3] / 250;
+                    gx_r += weight * data[pos_x];
+                    gx_g += weight * data[pos_x + 1];
+                    gx_b += weight * data[pos_x + 2];
+                    weights += weight;
+                }
+            }
+            data2[x2] = gx_r / weights;
+            data2[x2 + 1] = gx_g / weights;
+            data2[x2 + 2] = gx_b / weights;
+            data2[x2 + 3] = gx_a / weights_alpha;
+        }
+    }
+    //clear and resize canvas
+    if (resize_canvas === true) {
+        canvas.width = width;
+        canvas.height = height;
+    } else {
+        ctx.clearRect(0, 0, width_source, height_source);
+    }
+
+    //draw
+    ctx.putImageData(img2, 0, 0);
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>27 votes</b> · by Vitaly · 2014-09-24 · <a href="https://stackoverflow.com/a/26015296">original</a></p><p>Try <a href="https://github.com/nodeca/pica" rel="noreferrer">pica</a> - that's a highly optimized resizer with selectable algorythms. See <a href="http://nodeca.github.io/pica/demo/" rel="noreferrer">demo</a>. </p>
+
+<p>For example, original image from first post is resized in 120ms with Lanczos filter and 3px window or 60ms with Box filter and 0.5px window. For huge 17mb image 5000x3000px resize takes ~1s on desktop and 3s on mobile.</p>
+
+<p>All resize principles were described very well in this thread, and pica does not add rocket science. But it's optimized very well for modern JIT-s, and is ready to use out of box (via npm or bower). Also, it use webworkers when available to avoid interface freezes.</p>
+
+<p>I also plan to add unsharp mask support soon, because it's very useful after downscale.</p>
+</div>
+<div class="ans"><p class="meta"><b>15 votes</b> · by cesarsalazar · 2010-10-13 · <a href="https://stackoverflow.com/a/3928335">original</a></p><p>I know this is an old thread but it might be useful for some people such as myself that months after are hitting this issue for the first time.</p>
+
+<p>Here is some code that resizes the image every time you reload the image. I am aware this is not optimal at all, but I provide it as a proof of concept. </p>
+
+<p>Also, sorry for using jQuery for simple selectors but I just feel too comfortable with the syntax.</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>$(document).on('ready', createImage);
+$(window).on('resize', createImage);
+
+var createImage = function(){
+  var canvas = document.getElementById('myCanvas');
+  canvas.width = window.innerWidth || $(window).width();
+  canvas.height = window.innerHeight || $(window).height();
+  var ctx = canvas.getContext('2d');
+  img = new Image();
+  img.addEventListener('load', function () {
+    ctx.drawImage(this, 0, 0, w, h);
+  });
+  img.src = 'http://www.ruinvalor.com/Telanor/images/original.jpg';
+};</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>html, body{
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background: #000;
+}
+canvas{
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://ajax.googleapis.com/ajax/libs/jquery/2.1.1/jquery.min.js"&gt;&lt;/script&gt;
+&lt;html&gt;
+  &lt;head&gt;
+    &lt;meta charset="utf-8" /&gt;
+    &lt;title&gt;Canvas Resize&lt;/title&gt;
+  &lt;/head&gt;
+  &lt;body&gt;
+    &lt;canvas id="myCanvas"&gt;&lt;/canvas&gt;
+  &lt;/body&gt;
+&lt;/html&gt;</code></pre>
+</div>
+</div>
+</p>
+
+<p>My createImage function is called once when the document is loaded and after that it is called every time the window receives a resize event.</p>
+
+<p>I tested it in Chrome 6 and Firefox 3.6, both on the Mac. This "technique" eats processor as it if was ice cream in the summer, but it does the trick.</p>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by Daniel · 2011-10-26 · <a href="https://stackoverflow.com/a/7908517">original</a></p><p>I've put up some algorithms to do image interpolation on html canvas pixel arrays that might be useful here:</p>
+
+<p><a href="https://web.archive.org/web/20170104190425/http://jsperf.com:80/pixel-interpolation/2" rel="nofollow noreferrer">https://web.archive.org/web/20170104190425/http://jsperf.com:80/pixel-interpolation/2</a></p>
+
+<p>These can be copy/pasted and can be used inside of web workers to resize images (or any other operation that requires interpolation - I'm using them to defish images at the moment).</p>
+
+<p>I haven't added the lanczos stuff above, so feel free to add that as a comparison if you'd like.</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Christophe Marois · 2013-02-12 · <a href="https://stackoverflow.com/a/14845805">original</a></p><p>This is a javascript function adapted from @Telanor's code. When passing a image base64 as first argument to the function, it returns the base64 of the resized image. maxWidth and maxHeight are optional.</p>
+
+<pre><code>function thumbnail(base64, maxWidth, maxHeight) {
+
+  // Max size for thumbnail
+  if(typeof(maxWidth) === 'undefined') var maxWidth = 500;
+  if(typeof(maxHeight) === 'undefined') var maxHeight = 500;
+
+  // Create and initialize two canvas
+  var canvas = document.createElement("canvas");
+  var ctx = canvas.getContext("2d");
+  var canvasCopy = document.createElement("canvas");
+  var copyContext = canvasCopy.getContext("2d");
+
+  // Create original image
+  var img = new Image();
+  img.src = base64;
+
+  // Determine new ratio based on max size
+  var ratio = 1;
+  if(img.width &gt; maxWidth)
+    ratio = maxWidth / img.width;
+  else if(img.height &gt; maxHeight)
+    ratio = maxHeight / img.height;
+
+  // Draw original image in second canvas
+  canvasCopy.width = img.width;
+  canvasCopy.height = img.height;
+  copyContext.drawImage(img, 0, 0);
+
+  // Copy and resize second canvas to first canvas
+  canvas.width = img.width * ratio;
+  canvas.height = img.height * ratio;
+  ctx.drawImage(canvasCopy, 0, 0, canvasCopy.width, canvasCopy.height, 0, 0, canvas.width, canvas.height);
+
+  return canvas.toDataURL();
+
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 19 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

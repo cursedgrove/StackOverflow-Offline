@@ -1,0 +1,220 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WebCodecs API</title><link rel="stylesheet" href="../../../style.css"></head><body data-root="../../../" data-section="reference" data-tree="browser" data-path="webcodecs_api"><main><h1>WebCodecs API</h1><p class="meta">Also works in dedicated web workers.</p>
+<p>The <strong>WebCodecs API</strong> enables web developers to encode and decode video and audio in the browser efficiently (using hardware acceleration) and with very low-level control (processing on a per-frame basis).</p>
+<p>It is useful for web applications that do heavy media processing, or which require low-level control over the way media is encoded.
+This includes browser-based video and audio editing, as well as live-streaming and video conferencing.</p>
+<h2 id="concepts">Concepts</h2>
+<p>The WebCodecs API provides browser-native interfaces to represent raw video frames, encoded video frames, as well as raw and encoded audio.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Video</th>
+<th>Audio</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Raw</strong></td>
+<td><a href="../videoframe/index.html"><code>VideoFrame</code></a></td>
+<td><a href="../audiodata/index.html"><code>AudioData</code></a></td>
+</tr>
+<tr>
+<td><strong>Encoded</strong></td>
+<td><a href="../encodedvideochunk/index.html"><code>EncodedVideoChunk</code></a></td>
+<td><a href="../encodedaudiochunk/index.html"><code>EncodedAudioChunk</code></a></td>
+</tr>
+</tbody>
+</table>
+<p>The WebCodecs API also introduces the <a href="../videodecoder/index.html"><code>VideoDecoder</code></a> and <a href="../videoencoder/index.html"><code>VideoEncoder</code></a> interfaces, which transform <code>EncodedVideoChunk</code> objects into <code>VideoFrame</code> objects and vice-versa.</p>
+<p><img src="video-encoder-decoder.png" alt="VideoEncoder and VideoDecoder" /></p>
+<p>Likewise, the WebCodecs API also introduces the <a href="../audiodecoder/index.html"><code>AudioDecoder</code></a> and <a href="../audioencoder/index.html"><code>AudioEncoder</code></a> interfaces, which transform <code>EncodedAudioChunk</code> objects into <code>AudioData</code> objects and vice-versa.</p>
+<p><img src="audio-encoder-decoder.png" alt="AudioEncoder and AudioDecoder" /></p>
+<p>Generally there is a 1:1 correspondence between the raw and encoded versions of each media type. Decoding a number of <code>EncodedVideoChunk</code> objects will yield the same number of <code>VideoFrame</code> objects (and this is also true for audio).</p>
+<h3 id="video">Video</h3>
+<p>A <code>VideoFrame</code> represents a video frame, and is tied to actual pixel data on the device's graphics memory, as well as metadata such as the timestamp and duration (in microseconds), format and resolution. A <code>VideoFrame</code> can be constructed from any image source, and can also be rendered to a <a href="../canvas_api/index.html"><code>Canvas</code></a> using any of the canvas rendering methods.</p>
+<p><code>EncodedVideoChunk</code> represents the encoded (compressed) version of the same frame, tied to binary data in regular memory and the same metadata.
+The only difference is that it has one additional field: <code>type</code>, which can be &quot;key&quot; or &quot;delta&quot;, representing whether or not it corresponds to a <a href="https://webcodecsfundamentals.org/basics/encoded-video-chunk/#key-frames">key frame</a>. An <code>EncodedVideoChunk</code> typically stores 10 to 100 times less data than its corresponding raw <code>VideoFrame</code>.</p>
+<p><img src="video-frame.png" alt="VideoFrame and EncodedVideoChunk" /></p>
+<h3 id="audio">Audio</h3>
+<p>An <code>AudioData</code> object represents a number of individual audio samples (1024 is a typical number). Audio sample data can be extracted as a <a href="../../javascript/reference/global_objects/float32array/index.html"><code>Float32Array</code></a> via the <code>copyTo</code> method. There is no direct integration with the <a href="../web_audio_api/index.html">Web Audio API</a>; however, the extracted <code>Float32Array</code> samples can be copied directly into an <a href="../audiobuffer/index.html"><code>AudioBuffer</code></a> for playback.</p>
+<p>Likewise, the <code>EncodedAudioChunk</code> represents the encoded (compressed) version of an <code>AudioData</code> object, containing compressed audio sample data.</p>
+<p><img src="audio-data.png" alt="AudioData and EncodedAudioChunk" /></p>
+<h3 id="processing_model">Processing model</h3>
+<p>The WebCodecs API uses an asynchronous <a href="https://w3c.github.io/webcodecs/#codec-processing-model-section">processing model</a>. Each instance of an encoder or decoder maintains an internal, independent processing queue. When queueing a substantial number of encoded chunks for decoding or frames/samples for encoding, it's important to keep this model in mind.</p>
+<p>Methods named <a href="../videoencoder/configure/index.html"><code>configure()</code></a>, <a href="../videoencoder/encode/index.html"><code>encode()</code></a>, <a href="../videodecoder/decode/index.html"><code>decode()</code></a>, and <a href="../videoencoder/flush/index.html"><code>flush()</code></a> operate asynchronously by appending control messages to the end of the queue, while methods named <a href="../videoencoder/reset/index.html"><code>reset()</code></a> and <a href="../videoencoder/close/index.html"><code>close()</code></a> synchronously abort all pending work and purge the processing queue. After <code>reset()</code>, more work may be queued following a call to <code>configure()</code>, but <code>close()</code> is a permanent operation. These methods work for both Audio and Video decoders/encoders.</p>
+<p>The <code>flush()</code> method can be used to wait for the completion of all work that was pending at the time <code>flush()</code> was called. However, it should generally only be called once all desired work is queued — it is not intended to force progress at regular intervals. Calling it unnecessarily will affect encoder quality and cause decoders to require the next input to be a key frame.</p>
+<h3 id="codecs">Codecs</h3>
+<p>A codec is a specific algorithm for encoding (compressing) and decoding (decompressing) video and audio. There are several industry standard codecs for video, and a separate set of codecs for audio. Here are the major ones supported by the WebCodecs API:</p>
+<h4 id="video_codecs">Video codecs</h4>
+<ul>
+<li>H.264 (AVC)
+<ul>
+<li class="def">The most widely supported video codec. Most MP4 files use H.264.</li>
+</ul>
+</li>
+<li>VP9
+<ul>
+<li class="def">Open source, developed by Google. Better compression than H.264. Commonly used on YouTube and in WebM files.</li>
+</ul>
+</li>
+<li>AV1
+<ul>
+<li class="def">The newest open source codec, with better compression than VP9. Broad decoder support; hardware encoder support is still limited.</li>
+</ul>
+</li>
+<li>H.265 (HEVC)
+<ul>
+<li class="def">Better compression than H.264, but with significant gaps in browser support outside of Apple platforms.</li>
+</ul>
+</li>
+</ul>
+<h4 id="audio_codecs">Audio codecs</h4>
+<ul>
+<li>Opus
+<ul>
+<li class="def">Open source, low-latency. The recommended choice for most WebCodecs audio encoding.</li>
+</ul>
+</li>
+<li>AAC
+<ul>
+<li class="def">Widely supported. Common in MP4 files.</li>
+</ul>
+</li>
+<li>MP3
+<ul>
+<li class="def">Broadly supported for decoding, but not available as an encoder in WebCodecs.</li>
+</ul>
+</li>
+<li>PCM
+<ul>
+<li class="def">Uncompressed audio. No quality loss, but large file sizes.</li>
+</ul>
+</li>
+</ul>
+<p>The WebCodecs specification supports a particular set of codecs, and individual devices and browsers may only support a subset of those. Encoders and decoders must be configured with fully specified codec strings (such as <code>&quot;vp09.00.40.08.00&quot;</code> for VP9 or <code>&quot;avc1.4d0034&quot;</code> for H.264) instead of ambiguous codec names like <code>&quot;vp9&quot;</code> or <code>&quot;h264&quot;</code>. The <a href="codec_selection/index.html">Codec selection guide</a> provides guidance on choosing an appropriate codec string (see the <a href="https://webcodecsfundamentals.org/datasets/codec-support-table/">Codec Support Table</a> (webcodecsfundamentals.org) for a complete list of codec strings and their browser support).</p>
+<h3 id="muxing_and_demuxing">Muxing and demuxing</h3>
+<p>The WebCodecs API only deals with encoding and decoding, with encoded chunks just representing binary data. It does not provide a built-in way to read <code>EncodedVideoChunk</code> objects from a video file, or write them to a playable video file.</p>
+<p>Reading encoded chunks from a video file is a completely different process called demuxing, and to fetch <code>EncodedVideoChunk</code> objects from a video file, you will need to use a demuxing library such as <a href="https://mediabunny.dev/">Mediabunny</a> or <a href="https://github.com/bilibili/web-demuxer">web-demuxer</a>.</p>
+<p><img src="decoder-demuxer.png" alt="Demuxer" /></p>
+<p>These libraries will follow the video container specifications (e.g., webm, mp4) to extract the track data and byte offsets for each encoded chunk, and provide methods for extracting the actual chunks from the raw file.</p>
+<p>Likewise, to write to a playable video file, you will need a muxing library, with <a href="https://mediabunny.dev/">Mediabunny</a> being the primary option. Muxing libraries handle formatting the binary encoded data, and placing it in the correct byte position in the output file stream according to the container specification, so that the output video is playable.</p>
+<p>You can find more information on muxing and demuxing in the <a href="https://webcodecsfundamentals.org/basics/muxing/">Muxing and Demuxing guide</a> (webcodecsfundamentals.org).</p>
+<h2 id="guides">Guides</h2>
+<ul>
+<li><a href="video_processing_concepts/index.html">Video processing concepts</a>
+<ul>
+<li class="def">A brief primer on video processing, covering codecs and containers, muxing and demuxing, and conceptual information that explains how the WebCodecs API implements these concepts.</li>
+</ul>
+</li>
+<li><a href="using_the_webcodecs_api/index.html">Using the WebCodecs API</a>
+<ul>
+<li class="def">In depth guide to how to actually use the WebCodecs API, including how to instantiate and configure encoders and decoders, how to create and consume video frames, and how to extract samples from <code>AudioData</code>.</li>
+</ul>
+</li>
+<li><a href="codec_selection/index.html">Codec selection</a>
+<ul>
+<li class="def">The WebCodecs API requires codec strings — precise identifiers that specify not just the codec family but also the profile, level, and other parameters. This guide explains how codec strings work and how to choose the right codec for common use cases.</li>
+</ul>
+</li>
+</ul>
+<h2 id="interfaces">Interfaces</h2>
+<ul>
+<li><a href="../audiodecoder/index.html"><code>AudioDecoder</code></a>
+<ul>
+<li class="def">Decodes <a href="../encodedaudiochunk/index.html"><code>EncodedAudioChunk</code></a> objects.</li>
+</ul>
+</li>
+<li><a href="../videodecoder/index.html"><code>VideoDecoder</code></a>
+<ul>
+<li class="def">Decodes <a href="../encodedvideochunk/index.html"><code>EncodedVideoChunk</code></a> objects.</li>
+</ul>
+</li>
+<li><a href="../audioencoder/index.html"><code>AudioEncoder</code></a>
+<ul>
+<li class="def">Encodes <a href="../audiodata/index.html"><code>AudioData</code></a> objects.</li>
+</ul>
+</li>
+<li><a href="../videoencoder/index.html"><code>VideoEncoder</code></a>
+<ul>
+<li class="def">Encodes <a href="../videoframe/index.html"><code>VideoFrame</code></a> objects.</li>
+</ul>
+</li>
+<li><a href="../encodedaudiochunk/index.html"><code>EncodedAudioChunk</code></a>
+<ul>
+<li class="def">Represents codec-specific encoded audio bytes.</li>
+</ul>
+</li>
+<li><a href="../encodedvideochunk/index.html"><code>EncodedVideoChunk</code></a>
+<ul>
+<li class="def">Represents codec-specific encoded video bytes.</li>
+</ul>
+</li>
+<li><a href="../audiodata/index.html"><code>AudioData</code></a>
+<ul>
+<li class="def">Represents unencoded audio data.</li>
+</ul>
+</li>
+<li><a href="../videoframe/index.html"><code>VideoFrame</code></a>
+<ul>
+<li class="def">Represents a frame of unencoded video data.</li>
+</ul>
+</li>
+<li><a href="../videocolorspace/index.html"><code>VideoColorSpace</code></a>
+<ul>
+<li class="def">Represents the color space of a video frame.</li>
+</ul>
+</li>
+<li><a href="../imagedecoder/index.html"><code>ImageDecoder</code></a>
+<ul>
+<li class="def">Unpacks and decodes image data, giving access to the sequence of frames in an animated image.</li>
+</ul>
+</li>
+<li><a href="../imagetracklist/index.html"><code>ImageTrackList</code></a>
+<ul>
+<li class="def">Represents the list of tracks available in the image.</li>
+</ul>
+</li>
+<li><a href="../imagetrack/index.html"><code>ImageTrack</code></a>
+<ul>
+<li class="def">Represents an individual image track.</li>
+</ul>
+</li>
+</ul>
+<h2 id="examples">Examples</h2>
+<h3 id="basic_usage">Basic usage</h3>
+<p>To instantiate a <code>VideoEncoder</code>, we pass an object that specifies a callback function that will be called when <code>EncodedVideoChunk</code> instances are available for processing, and an error function that will be called if there are errors.
+This is shown in the following code:</p>
+<pre><code class="language-js">const encoder = new VideoEncoder({
+  output(chunk, meta) {
+    // Do something with chunk, typically send to muxing library
+  },
+  error(e) {
+    console.warn(e);
+  },
+});
+</code></pre>
+<p>You then need to configure the encoder with the codec parameter and various other fields.</p>
+<pre><code class="language-js">encoder.configure({
+  codec: &quot;vp09.00.40.08.00&quot;, // See codec selection guide
+  width: 1280,
+  height: 720,
+  bitrate: 1_000_000, // 1 Mbps
+  framerate: 30,
+});
+</code></pre>
+<p>You can then start encoding frames to the encoder. You can construct a <code>VideoFrame</code> from a <code>Canvas</code>.</p>
+<pre><code class="language-js">for (let i = 0; i &lt; 60; i++) {
+  const frame = new VideoFrame(canvas, { timestamp: (i * 1e6) / 30 }); // 30 fps, in microseconds
+  encoder.encode(frame, { keyFrame: i % 60 === 0 });
+}
+</code></pre>
+<p>See <a href="using_the_webcodecs_api/index.html">Using the WebCodecs API</a> for more examples.</p>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="https://developer.chrome.com/docs/web-platform/best-practices/webcodecs">Video processing with WebCodecs</a></li>
+<li><a href="https://w3c.github.io/webcodecs/samples/">WebCodecs API Samples</a></li>
+<li><a href="https://webcodecsfundamentals.org/">WebCodecsFundamentals</a></li>
+<li><a href="https://webrtchacks.com/real-time-video-processing-with-webcodecs-and-streams-processing-pipelines-part-1/">Real-Time Video Processing with WebCodecs and Streams: Processing Pipelines</a></li>
+<li><a href="https://webrtchacks.com/video-frame-processing-on-the-web-webassembly-webgpu-webgl-webcodecs-webnn-and-webtransport/">Video Frame Processing on the Web – WebAssembly, WebGPU, WebGL, WebCodecs, WebNN, and WebTransport</a></li>
+</ul>
+<hr><p class="meta">“WebCodecs API” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/WebCodecs_API/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/WebCodecs_API">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../nav-browser.js"></script><script src="../../../site.js"></script></body></html>

@@ -1,0 +1,666 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Login extras: forgot password, pictures and an admin page</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="lessons" data-tree="lessons" data-path="67-project-login-extras"><main><h1>Login extras: forgot password, pictures and an admin page</h1>
+<p>Add password reset by email, profile pictures, account deletion and an admin page to your login.</p>
+<h2 id="what_youll_build">What you'll build</h2>
+<p>A bigger version of <a href="66-project-login.html">Project: login and signup with Google Sheets</a>. Do that one first. This lesson has the full new script and the full new page.</p>
+<h2 id="how_a_password_reset_works">How a password reset works</h2>
+<p>Nobody can look up a forgotten password, because only a scrambled version is saved. So people prove who they are in another way:</p>
+<ol>
+<li>They type their username.</li>
+<li>The script emails a random code to the address they signed up with. The code works once, for 15 minutes.</li>
+<li>They type the code and a new password.</li>
+<li>All their old logins stop working, in case someone else was using the account.</li>
+</ol>
+<p>The page always says &quot;<strong>If</strong> that account exists, we sent it a code&quot;. Otherwise, strangers could use it to find out who has an account.</p>
+<h2 id="how_pictures_fit_in_a_sheet">How pictures fit in a sheet</h2>
+<p>A cell can only hold 50,000 characters, and a phone photo is millions. So the page draws the photo onto a small <strong>canvas</strong> first and saves it as a 96 by 96 pixel JPEG. That turns into a few thousand characters of text.</p>
+<h2 id="how_the_admin_page_stays_safe">How the admin page stays safe</h2>
+<p>The page hides the <strong>Admin</strong> link from normal people, but that's only for looks. The real check is <code>checkAdmin</code> in the script. It runs <strong>every</strong> time, before anything is sent or deleted.</p>
+<h2 id="step_1_add_three_columns">Step 1: Add three columns</h2>
+<p>Open your sheet and go to the <strong>Users</strong> tab. After <strong>Joined</strong>, add these names in the first row: <strong>Email</strong>, <strong>Role</strong> and <strong>Picture</strong>. Starting with a new sheet? Then skip this, because the script makes them.</p>
+<p>Accounts from before have no email. You can type their addresses in yourself.</p>
+<h2 id="step_2_replace_the_script">Step 2: Replace the script</h2>
+<p>Choose <strong>Extensions &gt; Apps Script</strong>, replace everything with this, and save:</p>
+<pre><code class="language-js">const DAYS = 7;   // how long a login lasts
+
+function doPost(e) {
+  const actions = new Map([[&quot;signup&quot;, signup], [&quot;login&quot;, login], [&quot;load&quot;, load], [&quot;save&quot;, save], [&quot;logout&quot;, logout],
+    [&quot;forgot&quot;, forgot], [&quot;reset&quot;, reset], [&quot;picture&quot;, picture], [&quot;remove&quot;, remove],
+    [&quot;people&quot;, people], [&quot;removePerson&quot;, removePerson]]);
+  const lock = LockService.getScriptLock();
+  let answer;
+  try {
+    lock.waitLock(10000);                       // one request at a time
+    const action = actions.get(e.parameter.action);
+    if (!action) throw new Error(&quot;Unknown action.&quot;);
+    answer = { ok: true, ...action(e.parameter) };
+  } catch (error) {
+    answer = { ok: false, error: error.message };
+  } finally {
+    lock.releaseLock();
+  }
+  return ContentService.createTextOutput(JSON.stringify(answer)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// ----- What the page can ask for -----
+function signup({ username, proof, email }) {
+  const name = checkName(username);
+  email = String(email || &quot;&quot;).trim();
+  if (email.length &gt; 200 || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(email)) throw new Error(&quot;That email address doesn't look right.&quot;);
+  checkProof(proof);
+  if (tries(&quot;signups&quot;) &gt;= 30) throw new Error(&quot;Too many new accounts. Try again later.&quot;);
+  if (find(&quot;Users&quot;, name)) throw new Error(&quot;That username is taken.&quot;);
+  addTry(&quot;signups&quot;);
+  const salt = Utilities.getUuid();
+  table(&quot;Users&quot;).appendRow([text(name), text(salt), text(hash(proof, salt)), &quot;&quot;, new Date(), text(email), &quot;&quot;, &quot;&quot;]);
+  return startSession(name);
+}
+
+function login({ username, proof }) {
+  const name = checkName(username);
+  checkProof(proof);
+  if (tries(&quot;login-&quot; + name) &gt;= 5) throw new Error(&quot;Too many tries. Wait 15 minutes.&quot;);
+  const user = find(&quot;Users&quot;, name);
+  if (!user || user.cells[2] !== hash(proof, user.cells[1])) {
+    addTry(&quot;login-&quot; + name);
+    throw new Error(&quot;Wrong username or password.&quot;);
+  }
+  CacheService.getScriptCache().remove(&quot;tries-login-&quot; + name);
+  return startSession(name);
+}
+
+function load({ token }) {
+  const user = whoIs(token);
+  return {
+    username: user.cells[0],
+    note: String(user.cells[3]),
+    admin: user.cells[6] === &quot;admin&quot;,
+    picture: String(user.cells[7] || &quot;&quot;),
+  };
+}
+
+function save({ token, note }) {
+  const user = whoIs(token);
+  table(&quot;Users&quot;).getRange(user.row, 4).setValue(text(String(note || &quot;&quot;).slice(0, 2000)));
+  return {};
+}
+
+function logout({ token }) {
+  const session = find(&quot;Sessions&quot;, hash(token, &quot;session&quot;));
+  if (session) table(&quot;Sessions&quot;).deleteRow(session.row);
+  return {};
+}
+
+// ----- Forgotten password -----
+function forgot({ username }) {
+  const name = checkName(username);
+  if (tries(&quot;forgot-&quot; + name) &gt;= 3 || tries(&quot;emails&quot;) &gt;= 30) throw new Error(&quot;Too many emails. Wait 15 minutes.&quot;);
+  addTry(&quot;forgot-&quot; + name);
+  const user = find(&quot;Users&quot;, name);
+  if (user &amp;&amp; user.cells[5]) {
+    addTry(&quot;emails&quot;);
+    const code = Utilities.getUuid().slice(0, 8).toUpperCase();
+    CacheService.getScriptCache().put(&quot;code-&quot; + name, hash(code, &quot;code&quot;), 900);   // works for 15 minutes
+    MailApp.sendEmail(user.cells[5], &quot;Your code&quot;, &quot;Your code is &quot; + code + &quot;. It works for 15 minutes.\n\nIf you didn't ask for it, ignore this email.&quot;);
+  }
+  return {};   // the same answer, whether or not the account exists
+}
+
+function reset({ username, code, proof }) {
+  const name = checkName(username);
+  checkProof(proof);
+  if (tries(&quot;code-&quot; + name) &gt;= 5) throw new Error(&quot;Too many tries. Wait 15 minutes.&quot;);
+  const saved = CacheService.getScriptCache().get(&quot;code-&quot; + name);
+  const user = find(&quot;Users&quot;, name);
+  if (!user || !saved || saved !== hash(String(code || &quot;&quot;).trim().toUpperCase(), &quot;code&quot;)) {
+    addTry(&quot;code-&quot; + name);
+    throw new Error(&quot;That code is wrong or too old.&quot;);
+  }
+  CacheService.getScriptCache().remove(&quot;code-&quot; + name);   // a code works once
+  const salt = Utilities.getUuid();
+  table(&quot;Users&quot;).getRange(user.row, 2).setValue(text(salt));
+  table(&quot;Users&quot;).getRange(user.row, 3).setValue(text(hash(proof, salt)));
+  endSessions(name);
+  return startSession(name);
+}
+
+// ----- Picture and deleting -----
+function picture({ token, picture }) {
+  const user = whoIs(token);
+  if (picture.length &gt; 40000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(picture)) throw new Error(&quot;That picture doesn't work.&quot;);
+  table(&quot;Users&quot;).getRange(user.row, 8).setValue(text(picture));
+  return {};
+}
+
+function remove({ token, proof }) {
+  const user = whoIs(token);
+  const name = user.cells[0];
+  if (tries(&quot;login-&quot; + name) &gt;= 5) throw new Error(&quot;Too many tries. Wait 15 minutes.&quot;);
+  if (user.cells[2] !== hash(proof, user.cells[1])) {
+    addTry(&quot;login-&quot; + name);
+    throw new Error(&quot;Wrong password.&quot;);
+  }
+  endSessions(name);
+  table(&quot;Users&quot;).deleteRow(user.row);
+  return {};
+}
+
+// ----- Only for admins -----
+function checkAdmin(token) {
+  const user = whoIs(token);
+  if (user.cells[6] !== &quot;admin&quot;) throw new Error(&quot;Only admins can do that.&quot;);
+  return user;
+}
+
+function people({ token }) {
+  checkAdmin(token);
+  const rows = table(&quot;Users&quot;).getDataRange().getValues().slice(1);
+  return { people: rows.map((cells) =&gt; ({ username: cells[0], joined: cells[4], admin: cells[6] === &quot;admin&quot; })) };
+}
+
+function removePerson({ token, username }) {
+  const admin = checkAdmin(token);
+  const user = find(&quot;Users&quot;, checkName(username));
+  if (!user) throw new Error(&quot;That person doesn't exist.&quot;);
+  if (user.cells[0] === admin.cells[0]) throw new Error(&quot;Use My page to delete your own account.&quot;);
+  endSessions(user.cells[0]);
+  table(&quot;Users&quot;).deleteRow(user.row);
+  return {};
+}
+
+// ----- Logins -----
+function endSessions(name) {
+  const rows = table(&quot;Sessions&quot;).getDataRange().getValues();
+  for (let i = rows.length - 1; i &gt; 0; i--) {
+    if (String(rows[i][1]) === name) table(&quot;Sessions&quot;).deleteRow(i + 1);
+  }
+}
+
+function startSession(name) {
+  const sheet = table(&quot;Sessions&quot;);
+  const rows = sheet.getDataRange().getValues();
+  for (let i = rows.length - 1; i &gt; 0; i--) {
+    if (rows[i][2] &lt; Date.now()) sheet.deleteRow(i + 1);   // remove old logins
+  }
+  const token = Utilities.getUuid() + Utilities.getUuid();
+  sheet.appendRow([text(hash(token, &quot;session&quot;)), text(name), Date.now() + DAYS * 24 * 60 * 60 * 1000]);
+  return { token, username: name };
+}
+
+function whoIs(token) {
+  const session = find(&quot;Sessions&quot;, hash(token, &quot;session&quot;));
+  const user = session &amp;&amp; session.cells[2] &gt; Date.now() &amp;&amp; find(&quot;Users&quot;, session.cells[1]);
+  if (!user) throw new Error(&quot;Please log in again.&quot;);
+  return user;
+}
+
+// ----- Checks -----
+function checkName(username) {
+  const name = String(username || &quot;&quot;).trim().toLowerCase();
+  if (!/^[a-z][a-z0-9_]{2,19}$/.test(name)) throw new Error(&quot;Usernames need 3 to 20 letters, numbers or _, starting with a letter.&quot;);
+  return name;
+}
+
+function checkProof(proof) {
+  if (!/^[0-9a-f]{64}$/.test(proof || &quot;&quot;)) throw new Error(&quot;The password didn't arrive correctly.&quot;);
+}
+
+// Counts tries for 15 minutes
+function tries(key) {
+  return Number(CacheService.getScriptCache().get(&quot;tries-&quot; + key)) || 0;
+}
+function addTry(key) {
+  CacheService.getScriptCache().put(&quot;tries-&quot; + key, String(tries(key) + 1), 900);
+}
+
+// ----- Scrambling -----
+function hash(value, salt) {
+  const store = PropertiesService.getScriptProperties();
+  let secret = store.getProperty(&quot;secret&quot;);
+  if (!secret) {
+    secret = Utilities.getUuid() + Utilities.getUuid();
+    store.setProperty(&quot;secret&quot;, secret);
+  }
+  return Utilities.base64Encode(Utilities.computeHmacSha256Signature(String(value || &quot;&quot;), secret + salt));
+}
+
+// ----- The sheet -----
+function table(name) {
+  const file = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = file.getSheetByName(name);
+  if (!sheet) {
+    sheet = file.insertSheet(name);
+    sheet.appendRow(name === &quot;Users&quot; ? [&quot;Username&quot;, &quot;Salt&quot;, &quot;Hash&quot;, &quot;Note&quot;, &quot;Joined&quot;, &quot;Email&quot;, &quot;Role&quot;, &quot;Picture&quot;] : [&quot;Token hash&quot;, &quot;Username&quot;, &quot;Ends&quot;]);
+  }
+  return sheet;
+}
+
+function find(name, value) {
+  const rows = table(name).getDataRange().getValues();
+  const index = rows.findIndex((cells, i) =&gt; i &gt; 0 &amp;&amp; String(cells[0]) === value);
+  return index &lt; 0 ? null : { row: index + 1, cells: rows[index] };
+}
+
+// The ' makes Google keep it as plain text, not as a formula or a date
+function text(value) {
+  return &quot;'&quot; + value;
+}
+</code></pre>
+<h2 id="step_3_put_the_new_version_online">Step 3: Put the new version online</h2>
+<ol>
+<li>In the script editor, choose <strong>forgot</strong> in the list next to <strong>Run</strong>, then click <strong>Run</strong>. Google asks for permission to send email as you. Allow it. An error about <code>username</code> afterwards is fine, because nobody typed one.</li>
+<li>Choose <strong>Deploy &gt; Manage deployments</strong> and click the pencil.</li>
+<li>Set <strong>Version</strong> to <strong>New version</strong>, then click <strong>Deploy</strong>. The address stays the same.</li>
+</ol>
+<h2 id="step_4_make_yourself_the_admin">Step 4: Make yourself the admin</h2>
+<p>Sign up on your page. Then open the sheet and type <code>admin</code> in the <strong>Role</strong> column of your row. Reload the page, and <strong>Admin</strong> appears in the menu.</p>
+<h2 id="try_it">Try it</h2>
+<p>Without a link, everything is pretend and stays in this browser. The first account you make is the admin, and the &quot;email&quot; shows up on the page.</p>
+<div class="play"><textarea spellcheck="false" aria-label="Code editor">
+&lt;!DOCTYPE html&gt;
+&lt;html lang=&quot;en&quot;&gt;
+&lt;head&gt;
+&lt;meta charset=&quot;utf-8&quot;&gt;
+&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1&quot;&gt;
+&lt;title&gt;My site&lt;/title&gt;
+&lt;style&gt;
+  body { margin: 0; font-family: system-ui, sans-serif; color: #222; }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 12px 20px; background: #1f3a5f; color: white; }
+  nav strong { margin-right: auto; }
+  nav a { padding: 8px 12px; border-radius: 8px; color: white; text-decoration: none; }
+  nav a[aria-current] { background: white; color: #1f3a5f; }
+  main { max-width: 420px; margin: auto; padding: 20px; }
+  h1:focus { outline: none; }
+  form { display: grid; gap: 14px; }
+  label { display: grid; gap: 4px; }
+  input, textarea, button { font: inherit; padding: 9px; }
+  small { color: #555; }
+  #status { min-height: 1.5em; font-weight: bold; }
+  #picture { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; background: #dde3ea; }
+  #people { padding: 0; list-style: none; }
+  #people li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid #ddd; }
+  #people span { flex: 1; }
+  .danger { background: #a32020; color: white; border: 0; border-radius: 6px; }
+  h2 { margin-top: 36px; }
+  [hidden] { display: none !important; }
+&lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;nav aria-label=&quot;Main&quot;&gt;
+    &lt;strong&gt;My site&lt;/strong&gt;
+    &lt;a href=&quot;#home&quot;&gt;Home&lt;/a&gt;
+    &lt;a href=&quot;#signup&quot; data-when=&quot;out&quot;&gt;Sign up&lt;/a&gt;
+    &lt;a href=&quot;#login&quot; data-when=&quot;out&quot;&gt;Log in&lt;/a&gt;
+    &lt;a href=&quot;#me&quot; data-when=&quot;in&quot;&gt;My page&lt;/a&gt;
+    &lt;a href=&quot;#admin&quot; data-when=&quot;admin&quot;&gt;Admin&lt;/a&gt;
+    &lt;button id=&quot;logout&quot; data-when=&quot;in&quot;&gt;Log out&lt;/button&gt;
+  &lt;/nav&gt;
+
+  &lt;main&gt;
+    &lt;section id=&quot;home&quot;&gt;
+      &lt;h1 tabindex=&quot;-1&quot;&gt;Welcome!&lt;/h1&gt;
+      &lt;p&gt;Everyone can see this part.&lt;/p&gt;
+    &lt;/section&gt;
+
+    &lt;section id=&quot;signup&quot;&gt;
+      &lt;h1 tabindex=&quot;-1&quot;&gt;Sign up&lt;/h1&gt;
+      &lt;form data-action=&quot;signup&quot;&gt;
+        &lt;label&gt;Username &lt;input name=&quot;username&quot; autocomplete=&quot;username&quot; minlength=&quot;3&quot; maxlength=&quot;20&quot; required&gt;&lt;/label&gt;
+        &lt;label&gt;Email &lt;input name=&quot;email&quot; type=&quot;email&quot; autocomplete=&quot;email&quot; maxlength=&quot;200&quot; required&gt;
+          &lt;small&gt;Only used if you forget your password.&lt;/small&gt;&lt;/label&gt;
+        &lt;label&gt;Password &lt;input name=&quot;password&quot; type=&quot;password&quot; autocomplete=&quot;new-password&quot; minlength=&quot;10&quot; required&gt;
+          &lt;small&gt;At least 10 characters. Don&#x27;t use one from another site.&lt;/small&gt;&lt;/label&gt;
+        &lt;button&gt;Make my account&lt;/button&gt;
+      &lt;/form&gt;
+    &lt;/section&gt;
+
+    &lt;section id=&quot;login&quot;&gt;
+      &lt;h1 tabindex=&quot;-1&quot;&gt;Log in&lt;/h1&gt;
+      &lt;form data-action=&quot;login&quot;&gt;
+        &lt;label&gt;Username &lt;input name=&quot;username&quot; autocomplete=&quot;username&quot; required&gt;&lt;/label&gt;
+        &lt;label&gt;Password &lt;input name=&quot;password&quot; type=&quot;password&quot; autocomplete=&quot;current-password&quot; required&gt;&lt;/label&gt;
+        &lt;button&gt;Log in&lt;/button&gt;
+      &lt;/form&gt;
+      &lt;p&gt;&lt;a href=&quot;#forgot&quot;&gt;Forgot your password?&lt;/a&gt;&lt;/p&gt;
+    &lt;/section&gt;
+
+    &lt;section id=&quot;forgot&quot;&gt;
+      &lt;h1 tabindex=&quot;-1&quot;&gt;Forgot your password?&lt;/h1&gt;
+      &lt;form id=&quot;forgot-form&quot;&gt;
+        &lt;label&gt;Username &lt;input name=&quot;username&quot; autocomplete=&quot;username&quot; required&gt;&lt;/label&gt;
+        &lt;button&gt;Email me a code&lt;/button&gt;
+      &lt;/form&gt;
+      &lt;form id=&quot;reset-form&quot; hidden&gt;
+        &lt;label&gt;Code from the email &lt;input name=&quot;code&quot; autocomplete=&quot;one-time-code&quot; required&gt;&lt;/label&gt;
+        &lt;label&gt;New password &lt;input name=&quot;password&quot; type=&quot;password&quot; autocomplete=&quot;new-password&quot; minlength=&quot;10&quot; required&gt;&lt;/label&gt;
+        &lt;button&gt;Change my password&lt;/button&gt;
+      &lt;/form&gt;
+    &lt;/section&gt;
+
+    &lt;section id=&quot;me&quot;&gt;
+      &lt;img id=&quot;picture&quot; alt=&quot;Your picture&quot;&gt;
+      &lt;h1 tabindex=&quot;-1&quot;&gt;Hi, &lt;span id=&quot;who&quot;&gt;&lt;/span&gt;!&lt;/h1&gt;
+      &lt;label&gt;Change picture &lt;input id=&quot;file&quot; type=&quot;file&quot; accept=&quot;image/*&quot;&gt;&lt;/label&gt;
+      &lt;form id=&quot;note-form&quot;&gt;
+        &lt;label&gt;Your private note &lt;textarea id=&quot;note&quot; rows=&quot;5&quot; maxlength=&quot;2000&quot;&gt;&lt;/textarea&gt;&lt;/label&gt;
+        &lt;button&gt;Save&lt;/button&gt;
+      &lt;/form&gt;
+
+      &lt;h2&gt;Delete my account&lt;/h2&gt;
+      &lt;form id=&quot;remove-form&quot;&gt;
+        &lt;label&gt;Password &lt;input name=&quot;password&quot; type=&quot;password&quot; autocomplete=&quot;current-password&quot; required&gt;
+          &lt;small&gt;This deletes your note and picture. You can&#x27;t undo it.&lt;/small&gt;&lt;/label&gt;
+        &lt;button class=&quot;danger&quot;&gt;Delete my account&lt;/button&gt;
+      &lt;/form&gt;
+    &lt;/section&gt;
+
+    &lt;section id=&quot;admin&quot;&gt;
+      &lt;h1 tabindex=&quot;-1&quot;&gt;Admin&lt;/h1&gt;
+      &lt;ul id=&quot;people&quot;&gt;&lt;/ul&gt;
+    &lt;/section&gt;
+
+    &lt;p id=&quot;status&quot; role=&quot;status&quot;&gt;&lt;/p&gt;
+  &lt;/main&gt;
+
+  &lt;script&gt;
+    const scriptLink = &quot;&quot;; // paste your web app address here (it ends in /exec)
+
+    const $ = (selector) =&gt; document.querySelector(selector);
+    const say = (text) =&gt; { $(&quot;#status&quot;).textContent = text; };
+    let user = null;        // { username, note, admin, picture } when logged in
+
+    // ----- Talking to the script -----
+    async function ask(action, data = {}) {
+      const token = sessionStorage.getItem(&quot;lesson-token-2&quot;) ?? &quot;&quot;;
+      const message = { action, token, ...data };
+      let answer;
+      if (scriptLink) {
+        const response = await fetch(scriptLink, { method: &quot;POST&quot;, body: new URLSearchParams(message) });
+        answer = await response.json();
+      } else {
+        answer = pretendScript(message);
+      }
+      if (!answer.ok) throw new Error(answer.error);
+      return answer;
+    }
+
+    // The password never leaves this page. Only this slow scramble of it does.
+    async function scramble(username, password) {
+      const bytes = (text) =&gt; new TextEncoder().encode(text);
+      const key = await crypto.subtle.importKey(&quot;raw&quot;, bytes(password), &quot;PBKDF2&quot;, false, [&quot;deriveBits&quot;]);
+      const salt = bytes(&quot;my-site:&quot; + username.trim().toLowerCase());
+      const bits = await crypto.subtle.deriveBits({ name: &quot;PBKDF2&quot;, hash: &quot;SHA-256&quot;, salt, iterations: 600000 }, key, 256);
+      return Array.from(new Uint8Array(bits), (byte) =&gt; byte.toString(16).padStart(2, &quot;0&quot;)).join(&quot;&quot;);
+    }
+
+    // ----- Sections -----
+    const blank = &quot;data:image/svg+xml,&quot; + encodeURIComponent(&#x27;&lt;svg xmlns=&quot;http://www.w3.org/2000/svg&quot; viewBox=&quot;0 0 96 96&quot;&gt;&lt;rect width=&quot;96&quot; height=&quot;96&quot; fill=&quot;#dde3ea&quot;/&gt;&lt;circle cx=&quot;48&quot; cy=&quot;38&quot; r=&quot;17&quot; fill=&quot;#8fa0b3&quot;/&gt;&lt;ellipse cx=&quot;48&quot; cy=&quot;88&quot; rx=&quot;31&quot; ry=&quot;27&quot; fill=&quot;#8fa0b3&quot;/&gt;&lt;/svg&gt;&#x27;);
+    const sections = [...document.querySelectorAll(&quot;main section&quot;)];
+    function show() {
+      let id = location.hash.slice(1);
+      if ((id === &quot;me&quot; || id === &quot;admin&quot;) &amp;&amp; !user) id = &quot;login&quot;;
+      if (id === &quot;admin&quot; &amp;&amp; !user.admin) id = &quot;me&quot;;
+      if ([&quot;login&quot;, &quot;signup&quot;, &quot;forgot&quot;].includes(id) &amp;&amp; user) id = &quot;me&quot;;
+      const current = sections.find((section) =&gt; section.id === id) ?? sections[0];
+      for (const section of sections) section.hidden = section !== current;
+      for (const item of document.querySelectorAll(&quot;[data-when]&quot;)) {
+        const when = { in: Boolean(user), out: !user, admin: Boolean(user?.admin) };
+        item.hidden = !when[item.dataset.when];
+      }
+      for (const link of document.querySelectorAll(&quot;nav a&quot;)) {
+        if (link.getAttribute(&quot;href&quot;) === &quot;#&quot; + current.id) link.setAttribute(&quot;aria-current&quot;, &quot;page&quot;);
+        else link.removeAttribute(&quot;aria-current&quot;);
+      }
+      $(&quot;#who&quot;).textContent = user?.username ?? &quot;&quot;;
+      $(&quot;#picture&quot;).src = user?.picture || blank;
+      if (current.id === &quot;admin&quot;) drawPeople();
+      return current;
+    }
+    let nextMessage = &quot;&quot;;    // shown after the section has changed
+    function go(id, message = &quot;&quot;) {
+      if (location.hash === &quot;#&quot; + id) {
+        show();
+        say(message);
+      } else {
+        nextMessage = message;
+        location.hash = id;
+      }
+    }
+    addEventListener(&quot;hashchange&quot;, () =&gt; {
+      say(nextMessage);
+      nextMessage = &quot;&quot;;
+      show().querySelector(&quot;h1&quot;).focus();
+    });
+
+    // ----- Logging in and out -----
+    function setUser(newUser) {
+      user = newUser;
+      $(&quot;#note&quot;).value = user?.note ?? &quot;&quot;;
+      if (!user) sessionStorage.removeItem(&quot;lesson-token-2&quot;);
+    }
+
+    // Turns the button off while waiting, and shows any error
+    async function busy(button, work) {
+      button.disabled = true;
+      say(&quot;One moment…&quot;);
+      try {
+        await work();
+      } catch (error) {
+        if (error.message === &quot;Please log in again.&quot;) {
+          setUser(null);
+          show();
+        }
+        say(error.message);
+      }
+      button.disabled = false;
+    }
+
+    async function enter(answer) {
+      sessionStorage.setItem(&quot;lesson-token-2&quot;, answer.token);
+      setUser(await ask(&quot;load&quot;));
+      go(&quot;me&quot;);
+    }
+
+    for (const form of document.querySelectorAll(&quot;[data-action]&quot;)) {
+      form.addEventListener(&quot;submit&quot;, (event) =&gt; {
+        event.preventDefault();
+        busy(form.querySelector(&quot;button&quot;), async () =&gt; {
+          const username = form.username.value;
+          const proof = await scramble(username, form.password.value);
+          const email = form.email?.value ?? &quot;&quot;;
+          await enter(await ask(form.dataset.action, { username, proof, email }));
+          form.reset();
+        });
+      });
+    }
+
+    $(&quot;#note-form&quot;).addEventListener(&quot;submit&quot;, (event) =&gt; {
+      event.preventDefault();
+      busy(event.target.querySelector(&quot;button&quot;), async () =&gt; {
+        await ask(&quot;save&quot;, { note: $(&quot;#note&quot;).value });
+        say(&quot;Saved!&quot;);
+      });
+    });
+
+    // ----- Forgotten password -----
+    const forgotForm = $(&quot;#forgot-form&quot;);
+    const resetForm = $(&quot;#reset-form&quot;);
+    forgotForm.addEventListener(&quot;submit&quot;, (event) =&gt; {
+      event.preventDefault();
+      busy(forgotForm.querySelector(&quot;button&quot;), async () =&gt; {
+        const answer = await ask(&quot;forgot&quot;, { username: forgotForm.username.value });
+        resetForm.hidden = false;
+        say(answer.pretendEmail ?? &quot;If that account exists, we sent it a code. Check your spam folder too.&quot;);
+      });
+    });
+    resetForm.addEventListener(&quot;submit&quot;, (event) =&gt; {
+      event.preventDefault();
+      busy(resetForm.querySelector(&quot;button&quot;), async () =&gt; {
+        const username = forgotForm.username.value;
+        const proof = await scramble(username, resetForm.password.value);
+        await enter(await ask(&quot;reset&quot;, { username, code: resetForm.code.value, proof }));
+        resetForm.reset();
+        resetForm.hidden = true;
+      });
+    });
+
+    // ----- Picture: cut out a square and make it small before sending -----
+    $(&quot;#file&quot;).addEventListener(&quot;change&quot;, () =&gt; busy($(&quot;#file&quot;), async () =&gt; {
+      const file = $(&quot;#file&quot;).files[0];
+      if (!file) return say(&quot;&quot;);
+      let photo;
+      try {
+        photo = await createImageBitmap(file);
+      } catch {
+        throw new Error(&quot;That file isn&#x27;t a picture this browser can open.&quot;);
+      }
+      const side = Math.min(photo.width, photo.height);
+      const canvas = document.createElement(&quot;canvas&quot;);
+      canvas.width = canvas.height = 96;
+      const pen = canvas.getContext(&quot;2d&quot;);
+      pen.fillStyle = &quot;white&quot;;
+      pen.fillRect(0, 0, 96, 96);
+      pen.drawImage(photo, (photo.width - side) / 2, (photo.height - side) / 2, side, side, 0, 0, 96, 96);
+      const picture = canvas.toDataURL(&quot;image/jpeg&quot;, 0.8);
+      await ask(&quot;picture&quot;, { picture });
+      user.picture = picture;
+      $(&quot;#picture&quot;).src = picture;
+      $(&quot;#file&quot;).value = &quot;&quot;;
+      say(&quot;Picture saved!&quot;);
+    }));
+
+    // ----- Delete my account -----
+    $(&quot;#remove-form&quot;).addEventListener(&quot;submit&quot;, (event) =&gt; {
+      event.preventDefault();
+      const form = event.target;
+      busy(form.querySelector(&quot;button&quot;), async () =&gt; {
+        const proof = await scramble(user.username, form.password.value);
+        await ask(&quot;remove&quot;, { proof });
+        form.reset();
+        setUser(null);
+        go(&quot;home&quot;, &quot;Your account is deleted.&quot;);
+      });
+    });
+
+    // ----- Admin page -----
+    async function drawPeople() {
+      try {
+        const { people } = await ask(&quot;people&quot;);
+        $(&quot;#people&quot;).replaceChildren(...people.map((person) =&gt; {
+          const item = document.createElement(&quot;li&quot;);
+          const name = document.createElement(&quot;span&quot;);
+          name.textContent = `${person.username}${person.admin ? &quot; (admin)&quot; : &quot;&quot;}, joined ${new Date(person.joined).toLocaleDateString()}`;
+          item.append(name);
+          if (person.username !== user.username) {
+            const button = document.createElement(&quot;button&quot;);
+            button.textContent = &quot;Delete&quot;;
+            button.setAttribute(&quot;aria-label&quot;, `Delete ${person.username}`);
+            button.addEventListener(&quot;click&quot;, () =&gt; {
+              if (button.textContent === &quot;Delete&quot;) { button.textContent = &quot;Really delete?&quot;; return; }
+              busy(button, async () =&gt; {
+                await ask(&quot;removePerson&quot;, { username: person.username });
+                await drawPeople();
+                say(`${person.username} is deleted.`);
+              });
+            });
+            item.append(button);
+          }
+          return item;
+        }));
+      } catch (error) {
+        say(error.message);
+      }
+    }
+
+    $(&quot;#logout&quot;).addEventListener(&quot;click&quot;, () =&gt; busy($(&quot;#logout&quot;), async () =&gt; {
+      try {
+        await ask(&quot;logout&quot;);
+      } finally {
+        setUser(null);      // log out here, even without internet
+        go(&quot;home&quot;, &quot;You&#x27;re logged out.&quot;);
+      }
+    }));
+
+    // ----- Offline practice: does the script&#x27;s job, but only in this browser -----
+    function pretendScript({ action, token, username = &quot;&quot;, proof, note, email, code, picture }) {
+      const data = JSON.parse(localStorage.getItem(&quot;lesson-accounts-2&quot;)) ?? { users: {}, sessions: {} };
+      const name = username.trim().toLowerCase();
+      const me = data.sessions[token];
+      const problem = (error) =&gt; ({ ok: false, error });
+      let answer = { ok: true };
+      if (action === &quot;signup&quot; || action === &quot;login&quot;) {
+        if (!/^[a-z][a-z0-9_]{2,19}$/.test(name)) return problem(&quot;Usernames need 3 to 20 letters, numbers or _, starting with a letter.&quot;);
+        const exists = Object.hasOwn(data.users, name);
+        if (action === &quot;signup&quot; &amp;&amp; exists) return problem(&quot;That username is taken.&quot;);
+        if (action === &quot;login&quot; &amp;&amp; !(exists &amp;&amp; data.users[name].proof === proof)) return problem(&quot;Wrong username or password.&quot;);
+        // For practice, the first account is the admin
+        if (action === &quot;signup&quot;) data.users[name] = { proof, email, note: &quot;&quot;, picture: &quot;&quot;, joined: Date.now(), admin: Object.keys(data.users).length === 0 };
+        answer.token = crypto.randomUUID();
+        data.sessions[answer.token] = name;
+      } else if (action === &quot;logout&quot;) {
+        delete data.sessions[token];
+      } else if (action === &quot;forgot&quot;) {
+        const newCode = crypto.randomUUID().slice(0, 8).toUpperCase();
+        if (Object.hasOwn(data.users, name)) data.users[name].code = newCode;
+        answer.pretendEmail = `Pretend email: your code is ${newCode}`;
+      } else if (action === &quot;reset&quot;) {
+        if (!Object.hasOwn(data.users, name) || !data.users[name].code || data.users[name].code !== code.trim().toUpperCase()) return problem(&quot;That code is wrong or too old.&quot;);
+        data.users[name].proof = proof;
+        delete data.users[name].code;
+        answer.token = crypto.randomUUID();
+        data.sessions = Object.fromEntries(Object.entries(data.sessions).filter(([, owner]) =&gt; owner !== name));
+        data.sessions[answer.token] = name;
+      } else if (!me || !Object.hasOwn(data.users, me)) {
+        return problem(&quot;Please log in again.&quot;);
+      } else if (action === &quot;load&quot;) {
+        const { note, admin, picture } = data.users[me];
+        answer = { ok: true, username: me, note, admin, picture };
+      } else if (action === &quot;save&quot;) {
+        data.users[me].note = note;
+      } else if (action === &quot;picture&quot;) {
+        data.users[me].picture = picture;
+      } else if (action === &quot;remove&quot;) {
+        if (data.users[me].proof !== proof) return problem(&quot;Wrong password.&quot;);
+        delete data.users[me];
+      } else if (!data.users[me].admin) {
+        return problem(&quot;Only admins can do that.&quot;);
+      } else if (action === &quot;people&quot;) {
+        answer.people = Object.entries(data.users).map(([username, { joined, admin }]) =&gt; ({ username, joined, admin }));
+      } else if (action === &quot;removePerson&quot;) {
+        delete data.users[name];
+      }
+      localStorage.setItem(&quot;lesson-accounts-2&quot;, JSON.stringify(data));
+      return answer;
+    }
+
+    // ----- Start: still logged in from before? -----
+    show();
+    if (sessionStorage.getItem(&quot;lesson-token-2&quot;)) {
+      busy($(&quot;#logout&quot;), async () =&gt; {
+        setUser(await ask(&quot;load&quot;));
+        say(&quot;&quot;);
+        show();
+      });
+    }
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;
+</textarea><iframe title="Preview"></iframe></div>
+<h2 id="make_it_your_own">Make it your own</h2>
+<ol>
+<li>Show the picture in the navbar.</li>
+<li>Let admins write a message that everyone sees on Home.</li>
+<li>Send a welcome email after signing up.</li>
+</ol>
+<h2 id="good_to_know">Good to know</h2>
+<ul>
+<li><strong>Emails come from your own address,</strong> because the script runs as you. A normal Gmail account can email about 100 people a day this way.</li>
+<li><strong>Collect as little as you can.</strong> You now have people's email addresses, so don't share the sheet, and don't use them for anything else.</li>
+<li><strong>Admins are powerful.</strong> Use a long password for that account, and don't make more admins than you need.</li>
+</ul>
+<h2 id="if_something_goes_wrong">If something goes wrong</h2>
+<ul>
+<li><strong>No email arrives:</strong> look in the spam folder. Then check the <strong>Email</strong> cell in the sheet, and that you allowed email in step 3.</li>
+<li><strong>&quot;Unknown action&quot;:</strong> the old script is still online. Repeat step 3.</li>
+<li><strong>The picture doesn't work:</strong> some phones make HEIC photos, which many browsers can't open. Save it as a JPEG first.</li>
+</ul>
+</main><script src="../nav-lessons.js"></script><script src="../site.js"></script></body></html>

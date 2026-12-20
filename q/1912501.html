@@ -1,0 +1,153 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Unescape HTML entities in JavaScript?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Unescape HTML entities in JavaScript?</h1>
+<p class="meta"><b>312 votes</b> · asked 2009-12-15 by Joseph Turian · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">escaping</span><span class="tag">xml-rpc</span> · <a href="https://stackoverflow.com/questions/1912501/unescape-html-entities-in-javascript">original on Stack Overflow</a></p>
+<p>I have some JavaScript code that communicates with an XML-RPC backend.
+The XML-RPC returns strings of the form:</p>
+<pre class="lang-html prettyprint-override"><code>&lt;img src='myimage.jpg'&gt;
+</code></pre>
+<p>However, when I use JavaScript to insert the strings into HTML, they render literally. I don't see an image, I see the string:</p>
+<pre class="lang-html prettyprint-override"><code>&lt;img src='myimage.jpg'&gt;
+</code></pre>
+<p>I guess that the HTML is being escaped over the XML-RPC channel.</p>
+<p>How can I unescape the string in JavaScript? I tried the techniques on this page, unsuccessfully: <a href="http://paulschreiber.com/blog/2008/09/20/javascript-how-to-unescape-html-entities/" rel="noreferrer">http://paulschreiber.com/blog/2008/09/20/javascript-how-to-unescape-html-entities/</a></p>
+<p>What are other ways to diagnose the issue?</p>
+
+<div class="ans acc"><p class="meta"><b>201 votes</b> · ✔ accepted answer · by Christian C. Salvadó · 2009-12-15 · <a href="https://stackoverflow.com/a/1912522">original</a></p><p><strong>EDIT:</strong> You should use the DOMParser API as <a href="https://stackoverflow.com/a/34064434/5445">Wladimir suggests</a>, I edited my previous answer since the function posted introduced a security vulnerability.</p>
+
+<p>The following snippet is the old answer's code with a small modification: using a <code>textarea</code> instead of a <code>div</code> reduces the XSS vulnerability, but it is still problematic in IE9 and Firefox.</p>
+
+<pre><code>function htmlDecode(input){
+  var e = document.createElement('textarea');
+  e.innerHTML = input;
+  // handle case of empty input
+  return e.childNodes.length === 0 ? "" : e.childNodes[0].nodeValue;
+}
+
+htmlDecode("&amp;lt;img src='myimage.jpg'&amp;gt;"); 
+// returns "&lt;img src='myimage.jpg'&gt;"
+</code></pre>
+
+<p>Basically I create a DOM element programmatically, assign the encoded HTML to its innerHTML and retrieve the nodeValue from the text node created on the innerHTML insertion.  Since it just creates an element but never adds it, no site HTML is modified.</p>
+
+<p>It will work cross-browser (including older browsers) and accept all the <a href="http://www.w3.org/TR/html4/sgml/entities.html" rel="noreferrer">HTML Character Entities</a>.</p>
+
+<p>EDIT: The old version of this code did not work on IE with blank inputs, as evidenced <a href="http://jsfiddle.net/HsNDj/5/" rel="noreferrer">here on jsFiddle</a> (view in IE). The version above works with all inputs.</p>
+
+<p>UPDATE: appears this doesn't work with large string, and it also introduces a <strong>security vulnerability</strong>, see comments.</p>
+</div>
+<div class="ans"><p class="meta"><b>729 votes</b> · by user785541 · 2015-12-03 · <a href="https://stackoverflow.com/a/34064434">original</a></p><p>Most answers given here have a huge disadvantage: if the string you are trying to convert isn't trusted then you will end up with a <a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/innerHTML#Security_considerations" rel="noreferrer">Cross-Site Scripting (XSS) vulnerability</a>. For the function in the <a href="https://stackoverflow.com/a/1912522/785541">accepted answer</a>, consider the following:</p>
+<pre><code>htmlDecode(&quot;&lt;img src='dummy' onerror='alert(/xss/)'&gt;&quot;);
+</code></pre>
+<p>The string here contains an unescaped HTML tag, so instead of decoding anything the <code>htmlDecode</code> function will actually run JavaScript code specified inside the string.</p>
+<p>This can be avoided by using <a href="https://developer.mozilla.org/en-US/docs/Web/API/DOMParser" rel="noreferrer">DOMParser</a> which is supported in <a href="https://developer.mozilla.org/en-US/docs/Web/API/DOMParser#Browser_compatibility" rel="noreferrer">all modern browsers</a>:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function htmlDecode(input) {
+  var doc = new DOMParser().parseFromString(input, "text/html");
+  return doc.documentElement.textContent;
+}
+
+console.log(  htmlDecode("&amp;lt;img src='myimage.jpg'&amp;gt;")  )    
+// "&lt;img src='myimage.jpg'&gt;"
+
+console.log(  htmlDecode("&lt;img src='dummy' onerror='alert(/xss/)'&gt;")  )  
+// ""</code></pre>
+</div>
+</div>
+</p>
+<p>This function is guaranteed to not run any JavaScript code as a side-effect. Any HTML tags will be ignored, only text content will be returned.</p>
+<p><em>Compatibility note</em>: Parsing HTML with <code>DOMParser</code> requires at least Chrome 30, Firefox 12, Opera 17, Internet Explorer 10, Safari 7.1 or Microsoft Edge. So all browsers without support are way past their EOL and as of 2017 the only ones that can still be seen in the wild occasionally are older Internet Explorer and Safari versions (usually these still aren't numerous enough to bother).</p>
+</div>
+<div class="ans"><p class="meta"><b>317 votes</b> · by LukeH · 2010-09-13 · <a href="https://stackoverflow.com/a/3700369">original</a></p><p>Do you need to decode all encoded HTML entities or just <code>&amp;amp;</code> itself?</p>
+
+<p>If you only need to handle <code>&amp;amp;</code> then you can do this:</p>
+
+<pre><code>var decoded = encoded.replace(/&amp;amp;/g, '&amp;');
+</code></pre>
+
+<p>If you need to decode all HTML entities then you can do it without jQuery:</p>
+
+<pre><code>var elem = document.createElement('textarea');
+elem.innerHTML = encoded;
+var decoded = elem.value;
+</code></pre>
+
+<p><strong>Please take note of Mark's comments below which highlight security holes in an earlier version of this answer and recommend using <code>textarea</code> rather than <code>div</code> to mitigate against potential XSS vulnerabilities. These vulnerabilities exist whether you use jQuery or plain JavaScript.</strong></p>
+</div>
+<div class="ans"><p class="meta"><b>114 votes</b> · by Jeremy · 2017-02-15 · <a href="https://stackoverflow.com/a/42254787">original</a></p><p>A more modern option for interpreting HTML (text and otherwise) from JavaScript is the HTML support in the <code>DOMParser</code> API (<a href="https://developer.mozilla.org/en-US/docs/Web/API/DOMParser" rel="noreferrer">see here in MDN</a>). This allows you to use the browser's native HTML parser to convert a string to an HTML document. It has been supported in new versions of all major browsers since late 2014.</p>
+
+<p>If we just want to decode some text content, we can put it as the sole content in a document body, parse the document, and pull out the its <code>.body.textContent</code>.</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>var encodedStr = 'hello &amp;amp; world';
+
+var parser = new DOMParser;
+var dom = parser.parseFromString(
+    '&lt;!doctype html&gt;&lt;body&gt;' + encodedStr,
+    'text/html');
+var decodedString = dom.body.textContent;
+
+console.log(decodedString);</code></pre>
+</div>
+</div>
+</p>
+
+<p>We can see in <a href="https://w3c.github.io/DOM-Parsing/#the-domparser-interface" rel="noreferrer">the draft specification for <code>DOMParser</code></a> that JavaScript is not enabled for the parsed document, so we can perform this text conversion without security concerns.</p>
+
+<blockquote>
+  <p>The <code>parseFromString(str, type)</code> method must run these steps, depending on <em>type</em>:</p>
+  
+  <ul>
+  <li><p><code>"text/html"</code></p>
+  
+  <p>Parse <em>str</em> with an <code>HTML parser</code>, and return the newly created <code>Document</code>.</p>
+  
+  <p>The scripting flag must be set to "disabled".</p>
+  
+  <blockquote>
+    NOTE
+    
+    <p><code>script</code> elements get marked unexecutable and the contents of <code>noscript</code> get parsed as markup.</p>
+  </blockquote></li>
+  </ul>
+</blockquote>
+
+<p>It's beyond the scope of this question, but <strong>please note</strong> that if you're taking the parsed DOM nodes themselves (not just their text content) and moving them to the live document DOM, it's possible that their scripting would be reenabled, and there could be security concerns. I haven't researched it, so please exercise caution.</p>
+</div>
+<div class="ans"><p class="meta"><b>55 votes</b> · by Mark Amery · 2015-07-10 · <a href="https://stackoverflow.com/a/31350391">original</a></p><p>Matthias Bynens has a library for this: <a href="https://github.com/mathiasbynens/he" rel="noreferrer">https://github.com/mathiasbynens/he</a></p>
+
+<p>Example:</p>
+
+<pre><code>console.log(
+    he.decode("J&amp;#246;rg &amp;amp J&amp;#xFC;rgen rocked to &amp;amp; fro ")
+);
+// Logs "Jörg &amp; Jürgen rocked to &amp; fro"
+</code></pre>
+
+<p>I suggest favouring it over hacks involving setting an element's HTML content and then reading back its text content. Such approaches can work, but are deceptively dangerous and present XSS opportunities if used on untrusted user input.</p>
+
+<p>If you really can't bear to load in a library, you can use the <code>textarea</code> hack described in <a href="https://stackoverflow.com/a/1395954/1709587">this answer</a> to a near-duplicate question, which, unlike various similar approaches that have been suggested, has no security holes that I know of:</p>
+
+<pre><code>function decodeEntities(encodedString) {
+    var textArea = document.createElement('textarea');
+    textArea.innerHTML = encodedString;
+    return textArea.value;
+}
+
+console.log(decodeEntities('1 &amp;amp; 2')); // '1 &amp; 2'
+</code></pre>
+
+<p>But take note of the security issues, affecting similar approaches to this one, that I list in the linked answer! This approach is a hack, and future changes to the permissible content of a <code>textarea</code> (or bugs in particular browsers) could lead to code that relies upon it suddenly having an XSS hole one day.</p>
+</div>
+<div class="ans"><p class="meta"><b>40 votes</b> · by Chris Fulstow · 2009-12-15 · <a href="https://stackoverflow.com/a/1912546">original</a></p><p>If you're using jQuery:</p>
+
+<pre><code>function htmlDecode(value){ 
+  return $('&lt;div/&gt;').html(value).text(); 
+}
+</code></pre>
+
+<p>Otherwise, use <a href="http://www.strictly-software.com/htmlencode" rel="noreferrer">Strictly Software's Encoder Object</a>, which has an excellent <code>htmlDecode()</code> function.</p>
+</div>
+<p class="meta">Showing 6 of 34 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

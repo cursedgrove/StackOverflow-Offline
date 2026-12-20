@@ -1,0 +1,154 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Preserving sessions across reloads</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="prompt_api/preserving_sessions"><main><h1>Preserving sessions across reloads</h1><p>One issue with the <a href="../index.html">Prompt API</a> is that the browser doesn't store session information across browser reloads — this is not a surprise, as the web is stateless by default, but it is an issue nonetheless. To restore session context after a reload or browser restart, you will have to implement a mechanism to save the conversation and restore it using a server- or client-side solution.</p>
+<p>This article shows you how to implement a basic query-and-respond example (much like the <a href="../using/index.html#complete_example">complete example</a> in our first Prompt API guide) that includes a session-preserving solution created using <a href="../../web_storage_api/index.html">Web Storage</a>.</p>
+<blockquote>
+<p><strong>Note:</strong>
+To check out the complete codebase in more detail, view <a href="https://github.com/mdn/dom-examples/tree/main/prompt-api-web-storage">the full source code</a>.</p>
+</blockquote>
+<h2 id="the_user_interface">The user interface</h2>
+<p>The HTML for this example features a <a href="../../../html/reference/elements/textarea/index.html"><code>&lt;textarea&gt;</code></a> element to enter prompts into, and a <a href="../../../html/reference/elements/p/index.html"><code>&lt;p&gt;</code></a> to write the API's responses into. It also features three <a href="../../../html/reference/elements/button/index.html"><code>&lt;button&gt;</code></a> elements — one to submit the prompt to the API, one to abort an ongoing prompt request, and one to clear the saved session history.</p>
+<pre><code class="language-html">&lt;h1&gt;Prompt API demo&lt;/h1&gt;
+&lt;p&gt;
+  This demo stores your previous session prompt history using the Web Storage
+  API, and provides an option to delete it. First released in Chrome 148.
+&lt;/p&gt;
+
+&lt;h2&gt;Input&lt;/h2&gt;
+
+&lt;form&gt;
+  &lt;div&gt;
+    &lt;label for=&quot;prompt-text&quot;&gt;Enter prompt text:&lt;/label&gt;
+    &lt;textarea id=&quot;prompt-text&quot; name=&quot;promptText&quot; rows=&quot;6&quot;&gt;&lt;/textarea&gt;
+  &lt;/div&gt;
+  &lt;button type=&quot;submit&quot; id=&quot;submit&quot;&gt;Submit query&lt;/button
+  &gt;&lt;button type=&quot;button&quot; id=&quot;abort&quot;&gt;Abort query&lt;/button&gt;
+  &lt;button type=&quot;button&quot; id=&quot;delete-session&quot;&gt;Delete saved prompt history&lt;/button&gt;
+&lt;/form&gt;
+
+&lt;h2&gt;Output&lt;/h2&gt;
+
+&lt;p class=&quot;prompt-output&quot;&gt;&lt;/p&gt;
+</code></pre>
+<p>For brevity, we won't show the CSS; there is nothing significant to discuss, style-wise.</p>
+<h2 id="retrieving_the_prompt_history">Retrieving the prompt history</h2>
+<p>When the page first loads, we need to check whether we have any prompt history saved, and if so, load it into the session.</p>
+<p>We start by defining a variable called <code>promptHistory</code> to store the saved history:</p>
+<pre><code class="language-js">let promptHistory;
+</code></pre>
+<p>We then check whether there is a property in <a href="../../window/localstorage/index.html"><code>localStorage</code></a> called <code>promptHistory</code>, which is the key we will store our prompt history under. If there is, we retrieve that storage item using <a href="../../storage/getitem/index.html"><code>getItem()</code></a>, parse it into an array using <a href="../../../javascript/reference/global_objects/json/parse/index.html"><code>JSON.parse()</code></a>, and store it in the variable. We also enable the delete <code>&lt;button&gt;</code> now that there is history to delete. If there is no stored key called <code>promptHistory</code>, we set the <code>promptHistory</code> variable to an empty array.</p>
+<pre><code class="language-js">if (localStorage.promptHistory) {
+  promptHistory = JSON.parse(localStorage.getItem(&quot;promptHistory&quot;));
+  deleteBtn.disabled = false;
+} else {
+  promptHistory = [];
+}
+</code></pre>
+<h2 id="adding_the_prompt_history_to_the_session">Adding the prompt history to the session</h2>
+<p>Next, we create a <code>session</code> variable to hold our session. Because using the API requires <a href="https://developer.mozilla.org/en-US/docs/Glossary/Transient_activation">transient activation</a>, we populate <code>session</code> inside a <code>focus</code> event handler on the <code>&lt;textarea&gt;</code>. When the user focuses the <code>&lt;textarea&gt;</code>, we first check whether the API is supported; if not, we print a non-support message and <code>return</code> early. Next, we check whether <code>session</code> already has a value assigned (we don't want to create a new session each time). If not, we run the <code>init()</code> function, which generates a <code>LanguageModel</code> instance using the custom <code>getSession()</code> function. We pass <code>getSession()</code> the <code>promptHistory</code> variable from earlier to add the saved history to the session on creation.</p>
+<p>Provided generation is successful, we assign the resulting <code>LanguageModel</code> instance to the <code>session</code> variable, print a success message to the output <code>&lt;p&gt;</code>, and enable the submit <code>&lt;button&gt;</code> (now the session is available, we can start prompting it).</p>
+<pre><code class="language-js">let session;
+textarea.addEventListener(&quot;focus&quot;, () =&gt; {
+  if (!(&quot;LanguageModel&quot; in window)) {
+    promptOutput.innerHTML = `&lt;span class=&quot;error&quot;&gt;Your browser doesn't support the Prompt API!&lt;/span&gt;`;
+    return;
+  }
+
+  if (!session) {
+    init();
+  }
+});
+
+async function init() {
+  session = await getSession(promptHistory);
+  promptOutput.textContent = `Session created.`;
+  submitBtn.disabled = false;
+}
+</code></pre>
+<p>Now we'll look at the <code>getSession()</code> function. The function starts by running our desired model requirements through the <code>availability()</code> method to see if it is available:</p>
+<ul>
+<li>If it returns <code>unavailable</code>, we print an appropriate error message to the output <code>&lt;p&gt;</code>.</li>
+<li>If it returns <code>available</code>, we create a session using the <code>create()</code> method, passing it several options including <code>initialPrompts</code>, which we set to our history parameter. This is what gives the session the previous prompt history as context after each page load.</li>
+<li>If it returns a different value (that is, <code>downloadable</code> or <code>downloading</code>), we run the same <code>create()</code> method call, but this time we include a <code>monitor</code> that prints out the percentage of the additional data downloaded to the output <code>&lt;p&gt;</code> each time the <a href="../../createmonitor/downloadprogress_event/index.html"><code>downloadprogress</code></a> event fires.</li>
+</ul>
+<pre><code class="language-js">async function getSession(history) {
+  const availability = await LanguageModel.availability({
+    expectedInputs: [{ type: &quot;text&quot;, languages: [&quot;en&quot;] }],
+    expectedOutputs: [{ type: &quot;text&quot;, languages: [&quot;en&quot;] }],
+  });
+  if (availability === &quot;unavailable&quot;) {
+    console.log(`Language model not available.`);
+    return undefined;
+  } else if (availability === &quot;available&quot;) {
+    return await LanguageModel.create({
+      initialPrompts: history,
+      expectedInputs: [{ type: &quot;text&quot;, languages: [&quot;en&quot;] }],
+      expectedOutputs: [{ type: &quot;text&quot;, languages: [&quot;en&quot;] }],
+    });
+  }
+  return await LanguageModel.create({
+    initialPrompts: history,
+    expectedInputs: [{ type: &quot;text&quot;, languages: [&quot;en&quot;] }],
+    expectedOutputs: [{ type: &quot;text&quot;, languages: [&quot;en&quot;] }],
+    monitor(monitor) {
+      monitor.addEventListener(&quot;downloadprogress&quot;, (e) =&gt; {
+        promptOutput.textContent = `Downloading model data ${Math.floor(e.loaded * 100)}%`;
+      });
+    },
+  });
+}
+</code></pre>
+<h2 id="updating_the_history_after_each_prompt">Updating the history after each prompt</h2>
+<p>When the form is submitted, the contents of the <code>&lt;textarea&gt;</code> are included in a <a href="../../languagemodel/prompt/index.html"><code>prompt()</code></a> call and the returned result is included in the output <code>&lt;p&gt;</code> so the user can see it.</p>
+<p>The most significant part of this example is how we store the history for later — note how after each successful operation, we <a href="../../../javascript/reference/global_objects/array/push/index.html"><code>push()</code></a> two objects to the <code>promptHistory</code> array, one representing the <code>user</code> prompt and one representing the <code>assistant</code> response, in the correct format for the API to interpret. We then <a href="../../../javascript/reference/global_objects/json/stringify/index.html"><code>stringify()</code></a> the updated <code>promptHistory</code> and store it in the <code>promptHistory</code> web storage item using <a href="../../storage/setitem/index.html"><code>setItem()</code></a>. At this point, we also enable the delete <code>&lt;button&gt;</code>, as there is definitely history to delete at this point.</p>
+<pre><code class="language-js">form.addEventListener(&quot;submit&quot;, handleSubmission);
+
+async function handleSubmission(e) {
+  e.preventDefault();
+
+  if (textarea.value === &quot;&quot;) {
+    promptOutput.innerHTML = `&lt;span class=&quot;error&quot;&gt;No text entered!&lt;/span&gt;`;
+    return;
+  }
+
+  try {
+    promptOutput.textContent = &quot;...generating response...&quot;;
+    submitBtn.disabled = true;
+    abortBtn.disabled = false;
+
+    const controller = new AbortController();
+    abortBtn.addEventListener(&quot;click&quot;, () =&gt; {
+      controller.abort(&quot;Query aborted by user.&quot;);
+      submitBtn.disabled = false;
+      abortBtn.disabled = true;
+    });
+
+    const response = await session.prompt(textarea.value, {
+      signal: controller.signal,
+    });
+
+    promptOutput.textContent = response;
+
+    submitBtn.disabled = false;
+    abortBtn.disabled = true;
+    console.log(`${session.contextUsage}/${session.contextWindow}`);
+
+    promptHistory.push({ role: &quot;user&quot;, content: textarea.value });
+    promptHistory.push({ role: &quot;assistant&quot;, content: response });
+    localStorage.setItem(&quot;promptHistory&quot;, JSON.stringify(promptHistory));
+    deleteBtn.disabled = false;
+  } catch (e) {
+    promptOutput.innerHTML = `&lt;span class=&quot;error&quot;&gt;${e}&lt;/span&gt;`;
+  }
+}
+</code></pre>
+<h2 id="wiring_up_the_delete_button">Wiring up the delete button</h2>
+<p>When the delete <code>&lt;button&gt;</code> is clicked, we remove the <code>promptHistory</code> item from local storage using <a href="../../storage/removeitem/index.html"><code>removeItem()</code></a>. We also reload the page using <a href="../../location/reload/index.html"><code>Location.reload()</code></a> as a cheap way to avoid continuity issues between the local storage and the model session.</p>
+<pre><code class="language-js">deleteBtn.addEventListener(&quot;click&quot;, () =&gt; {
+  localStorage.removeItem(&quot;promptHistory&quot;);
+  window.location.reload();
+});
+</code></pre>
+<h2 id="result">Result</h2>
+<p><a href="https://mdn.github.io/dom-examples/prompt-api-web-storage/">Run the demo</a> in a new tab to observe its functionality (see also <a href="https://github.com/mdn/dom-examples/tree/main/prompt-api-web-storage">the full source code</a>). We weren't able to provide a working version of this demo embedded in the page because MDN clears out all the storage data.</p>
+<p>Try submitting a prompt such as &quot;My favorite color is red&quot;, then reload the page and try submitting &quot;What is my favorite color?&quot;, for example. The model should remember your previous conversation.</p>
+<p>Now try the same thing, but press &quot;Delete saved prompt history&quot; in between. This time the model will not remember your previous conversation.</p>
+<hr><p class="meta">“Preserving sessions across reloads” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Prompt_API/Preserving_sessions/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Prompt_API/Preserving_sessions">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

@@ -1,0 +1,111 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Home page</title><link rel="stylesheet" href="../../../../../../style.css"></head><body data-root="../../../../../../" data-section="course" data-tree="course" data-path="extensions/server-side/express_nodejs/displaying_data/home_page"><main><h1>Home page</h1><p>The first page we'll create will be the website home page, which is accessible from either the site (<code>/</code>) or catalog (<code>catalog/</code>) root. This will display some static text describing the site, along with dynamically calculated &quot;counts&quot; of different record types in the database.</p>
+<p>We've already created a route for the home page. In order to complete the page we need to update our controller function to fetch &quot;counts&quot; of records from the database, and create a view (template) that we can use to render the page.</p>
+<blockquote>
+<p><strong>Note:</strong>
+We'll be using Mongoose for getting database information.
+Before continuing you may wish to re-read the <a href="../../mongoose/index.html#mongoose_primer">Mongoose primer</a> section on <a href="../../mongoose/index.html#searching_for_records">searching for records</a>.</p>
+</blockquote>
+<h2 id="route">Route</h2>
+<p>We created our index page routes in a <a href="../../routes/index.html">previous tutorial</a>.
+As a reminder, all the route functions are defined in <strong>routes/catalog.js</strong>:</p>
+<pre><code class="language-js">// GET catalog home page.
+router.get(&quot;/&quot;, bookController.index); // This actually maps to /catalog/ because we import the route with a /catalog prefix
+</code></pre>
+<p>The book controller index function passed as a parameter (<code>bookController.index</code>) has a &quot;placeholder&quot; implementation defined in <strong>controllers/bookController.js</strong>:</p>
+<pre><code class="language-js">export const index = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Site Home Page&quot;);
+};
+</code></pre>
+<p>It is this controller function that we extend to get information from our models and then render it using a template (view).</p>
+<h2 id="controller">Controller</h2>
+<p>The index controller function needs to fetch information about how many <code>Book</code>, <code>BookInstance</code> (all), <code>BookInstance</code> (available), <code>Author</code>, and <code>Genre</code> records we have in the database, render this data in a template to create an HTML page, and then return it in an HTTP response.</p>
+<p>Open <strong>controllers/bookController.js</strong>. Near the top of the file you should see the exported <code>index()</code> function.</p>
+<pre><code class="language-js">import Book from &quot;../models/book.js&quot;;
+
+export const index = async (req, res, next) =&gt; {
+  res.send(&quot;NOT IMPLEMENTED: Site Home Page&quot;);
+};
+</code></pre>
+<p>Replace all the code above with the following code fragment.
+The first thing this does is import all the models.
+We need to do this because we'll be using them to get our counts of documents.</p>
+<pre><code class="language-js">import Book from &quot;../models/book.js&quot;;
+import Author from &quot;../models/author.js&quot;;
+import Genre from &quot;../models/genre.js&quot;;
+import BookInstance from &quot;../models/bookinstance.js&quot;;
+
+export const index = async (req, res, next) =&gt; {
+  // Get details of books, book instances, authors and genre counts (in parallel)
+  const [
+    numBooks,
+    numBookInstances,
+    numAvailableBookInstances,
+    numAuthors,
+    numGenres,
+  ] = await Promise.all([
+    Book.countDocuments({}).exec(),
+    BookInstance.countDocuments({}).exec(),
+    BookInstance.countDocuments({ status: &quot;Available&quot; }).exec(),
+    Author.countDocuments({}).exec(),
+    Genre.countDocuments({}).exec(),
+  ]);
+
+  res.render(&quot;index&quot;, {
+    title: &quot;Local Library Home&quot;,
+    book_count: numBooks,
+    book_instance_count: numBookInstances,
+    book_instance_available_count: numAvailableBookInstances,
+    author_count: numAuthors,
+    genre_count: numGenres,
+  });
+};
+</code></pre>
+<p>We use the <a href="https://mongoosejs.com/docs/api/model.html#Model.countDocuments()"><code>countDocuments()</code></a> method to get the number of instances of each model.
+This method is called on a model, with an optional set of conditions to match against, and returns a <code>Query</code> object.
+The query can be executed by calling <a href="https://mongoosejs.com/docs/api/query.html#Query.prototype.exec"><code>exec()</code></a>, which returns a <code>Promise</code> that is either fulfilled with a result, or rejected if there is a database error.</p>
+<p>Because the queries for document counts are independent of each other we use <a href="../../../../../../reference/javascript/reference/global_objects/promise/all/index.html"><code>Promise.all()</code></a> to run them in parallel.
+The method returns a new promise that we <a href="../../../../../../reference/javascript/reference/operators/await/index.html"><code>await</code></a> for completion (execution pauses within <em>this function</em> at <code>await</code>).
+When all the queries complete, the promise returned by <code>all()</code> fulfills, continuing execution of the route handler function, and populating the array with the results of the database queries.</p>
+<p>We then call <a href="https://expressjs.com/en/5x/api/response/#resrender"><code>res.render()</code></a>, specifying a view (template) named '<strong>index</strong>' and objects mapping the results of the database queries to the view template.
+The data is supplied as key-value pairs, and can be accessed in the template using the key.</p>
+<blockquote>
+<p><strong>Note:</strong>
+If you use a key/variable in a Pug template that hasn't been passed in, then it will render as an empty string, and be evaluated as <code>false</code> in expressions.
+Other template languages may require that you pass in values for all objects that you use.</p>
+</blockquote>
+<p>Note that the code is very simple because we can assume that the database queries succeed.
+If any of the database operations fail, the exception that is thrown will cause the Promise to reject, and Express will pass the error to the <code>next</code> middleware handler in the chain.</p>
+<h2 id="view">View</h2>
+<p>Open <strong>views/index.pug</strong> and replace its content with the text below.</p>
+<pre><code class="language-pug">extends layout
+
+block content
+  h1= title
+  p Welcome to #[em LocalLibrary], a very basic Express website developed as a tutorial example on the Mozilla Developer Network.
+
+  h2 Dynamic content
+
+  p The library has the following record counts:
+
+  ul
+    li #[strong Books:] !{book_count}
+    li #[strong Copies:] !{book_instance_count}
+    li #[strong Copies available:] !{book_instance_available_count}
+    li #[strong Authors:] !{author_count}
+    li #[strong Genres:] !{genre_count}
+</code></pre>
+<p>The view is straightforward. We extend the <strong>layout.pug</strong> base template, overriding the <code>block</code> named '<strong>content</strong>'. The first <code>h1</code> heading will be the escaped text for the <code>title</code> variable that was passed into the <code>render()</code> function—note the use of the <code>h1=</code> so that the following text is treated as a JavaScript expression. We then include a paragraph introducing the LocalLibrary.</p>
+<p>Under the <em>Dynamic content</em> heading we list the number of copies of each model.
+Note that the template values for the data are the keys that were specified when <code>render()</code> was called in the route handler function.</p>
+<blockquote>
+<p><strong>Note:</strong>
+We didn't escape the count values (i.e., we used the <code>!{}</code> syntax) because the count values are calculated. If the information was supplied by end-users then we'd escape the variable for display.</p>
+</blockquote>
+<h2 id="what_does_it_look_like">What does it look like?</h2>
+<p>At this point we should have created everything needed to display the index page. Run the application and open your browser to <code>http://localhost:3000/</code>. If everything is set up correctly, your site should look something like the following screenshot.</p>
+<p><img src="locallibary_express_home.png" alt="Home page - Express Local Library site" /></p>
+<blockquote>
+<p><strong>Note:</strong>
+You won't be able to <em>use</em> the sidebar links yet because the URLs, views, and templates for those pages haven't been defined. If you try you'll get errors like &quot;NOT IMPLEMENTED: Book list&quot; for example, depending on the link you click on. These string literals (which will be replaced with proper data) were specified in the different controllers that live inside your &quot;controllers&quot; file.</p>
+</blockquote>
+<hr><p class="meta">“Home page” by <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/Express_Nodejs/Displaying_data/Home_page/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/Express_Nodejs/Displaying_data/Home_page">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../../../nav-course.js"></script><script src="../../../../../../site.js"></script></body></html>

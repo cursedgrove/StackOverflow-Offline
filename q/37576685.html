@@ -1,0 +1,241 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Using async/await with a forEach loop</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Using async/await with a forEach loop</h1>
+<p class="meta"><b>3354 votes</b> · asked 2016-06-01 by Saad · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">promise</span><span class="tag">async-await</span><span class="tag">ecmascript-2017</span> · <a href="https://stackoverflow.com/questions/37576685/using-async-await-with-a-foreach-loop">original on Stack Overflow</a></p>
+<p>Are there any issues with using <code>async</code>/<code>await</code> in a <code>forEach</code> loop? I'm trying to loop through an array of files and <code>await</code> on the contents of each file.</p>
+<pre><code>import fs from 'fs-promise'
+
+async function printFiles () {
+  const files = await getFilePaths() // Assume this works fine
+
+  files.forEach(async (file) =&gt; {
+    const contents = await fs.readFile(file, 'utf8')
+    console.log(contents)
+  })
+}
+
+printFiles()
+</code></pre>
+<p>This code does work, but could something go wrong with this? I had someone tell me that you're not supposed to use <code>async</code>/<code>await</code> in a higher-order function like this, so I just wanted to ask if there was any issue with this.</p>
+
+<div class="ans acc"><p class="meta"><b>5808 votes</b> · ✔ accepted answer · by Bergi · 2016-06-01 · <a href="https://stackoverflow.com/a/37576787">original</a></p><p>Sure the code does work, but I'm pretty sure it doesn't do what you expect it to do. It just fires off multiple asynchronous calls, but the <code>printFiles</code> function does immediately return after that.</p>
+
+<h3>Reading in sequence</h3>
+
+<p>If you want to read the files in sequence, <strong>you cannot use <code>forEach</code></strong> indeed. Just use a modern <code>for … of</code> loop instead, in which <code>await</code> will work as expected:</p>
+
+<pre><code>async function printFiles () {
+  const files = await getFilePaths();
+
+  for (const file of files) {
+    const contents = await fs.readFile(file, 'utf8');
+    console.log(contents);
+  }
+}
+</code></pre>
+
+<h3>Reading in parallel</h3>
+
+<p>If you want to read the files in parallel, <strong>you cannot use <code>forEach</code></strong> indeed. Each of the <code>async</code> callback function calls does return a promise, but you're throwing them away instead of awaiting them. Just use <code>map</code> instead, and you can await the array of promises that you'll get with <code>Promise.all</code>:</p>
+
+<pre><code>async function printFiles () {
+  const files = await getFilePaths();
+
+  await Promise.all(files.map(async (file) =&gt; {
+    const contents = await fs.readFile(file, 'utf8')
+    console.log(contents)
+  }));
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>691 votes</b> · by Cisco · 2018-06-15 · <a href="https://stackoverflow.com/a/50874507">original</a></p><p>With ES2018, you are able to greatly simplify all of the above answers to:</p>
+<pre><code>async function printFiles () {
+  const files = await getFilePaths()
+
+  for await (const contents of files.map(file =&gt; fs.readFile(file, 'utf8'))) {
+    console.log(contents)
+  }
+}
+</code></pre>
+<p>See spec: <a href="https://github.com/tc39/proposal-async-iteration" rel="nofollow noreferrer">proposal-async-iteration</a></p>
+<p><strong>Simplified:</strong></p>
+<pre><code>  for await (const results of array) {
+    await longRunningTask()
+  }
+  console.log('I will wait')
+</code></pre>
+<hr />
+<p>2018-09-10: This answer has been getting a lot of attention recently, please see <a href="https://web.archive.org/web/20260425121831/https://2ality.com/2016/10/asynchronous-iteration.html" rel="nofollow noreferrer">Axel Rauschmayer's blog post</a> for further information about asynchronous iteration.</p>
+</div>
+<div class="ans"><p class="meta"><b>218 votes</b> · by Timothy Zorn · 2018-03-26 · <a href="https://stackoverflow.com/a/49499491">original</a></p>
+
+<p>Instead of <code>Promise.all</code> in conjunction with <code>Array.prototype.map</code> (which does not guarantee the order in which the <code>Promise</code>s are resolved), I use <code>Array.prototype.reduce</code>, starting with a resolved <code>Promise</code>:</p>
+
+<pre class="lang-js prettyprint-override"><code>async function printFiles () {
+  const files = await getFilePaths();
+
+  await files.reduce(async (promise, file) =&gt; {
+    // This line will wait for the last async function to finish.
+    // The first iteration uses an already resolved Promise
+    // so, it will immediately continue.
+    await promise;
+    const contents = await fs.readFile(file, 'utf8');
+    console.log(contents);
+  }, Promise.resolve());
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>171 votes</b> · by Yilmaz · 2022-02-01 · <a href="https://stackoverflow.com/a/70946414">original</a></p><blockquote>
+<pre><code>files.forEach(async (file) =&gt; {
+    const contents = await fs.readFile(file, 'utf8')
+})
+</code></pre>
+</blockquote>
+<p>The issue is, the promise returned by the iteration function is ignored by <code>forEach()</code>. <code>forEach</code> does not wait to move to the next iteration after each async code execution is completed. All the <code>fs.readFile</code> functions
+will be invoked in the same round of the event loop, which means they are started in parallel, not in sequential, and the execution continues immediately after invoking forEach(), without
+waiting for all the <code>fs.readFile</code> operations to complete. Since forEach does not wait for each promise to resolve, the loop actually finishes iterating before promises are resolved. You are expecting that after <code>forEach</code> is completed, all the async code is already executed but that is not the case. You may end up trying to access values that are not available yet.</p>
+<p>Javascript has microtask queue where promises are handled <a href="https://javascript.info/microtask-queue" rel="noreferrer">Microtasks</a></p>
+<p>So each promise inside <code>forEach</code> loop is passed to the Microtask queue. While promises are handled here, since <code>forEach</code> is treated as sync code, it keeps iterating. The Event Loop processes this microtask queue after it finishes any synchronous tasks on the <code>call stack</code>. That is why if you check the code example, after <code>forEach</code> iteration is over, the <code>store</code> array is empty, because promises from <code>microtask</code> has not been executed on call stack</p>
+<p>you can test the behaviour with this example code</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false" data-babel-preset-react="false" data-babel-preset-ts="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const array = [1, 2, 3];
+
+const sleep = (ms) =&gt; new Promise(resolve =&gt; setTimeout(resolve, ms));
+const delayedSquare = (num) =&gt; sleep(100).then(() =&gt; num * num);
+
+const testForEach = (numbersArray) =&gt; {
+  const store = [];
+  // this code here treated as sync code
+  numbersArray.forEach(async (num) =&gt; {
+    const squaredNum = await delayedSquare(num);
+    // this will console corrent squaredNum value
+    // console.log(squaredNum) will log after console.log("store",store)
+    console.log(squaredNum);
+    store.push(squaredNum);
+  });
+  // you expect that store array is populated as [1,4,9] but it is not
+  // this will return []
+  console.log("store",store);
+};
+testForEach(array);
+// Notice, when you test, first "store []" will be logged
+// then squaredNum's inside forEach will log</code></pre>
+</div>
+</div>
+</p>
+<p>the solution is using the for-of loop.</p>
+<pre><code>for (const file of files){
+    const contents = await fs.readFile(file, 'utf8')
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>72 votes</b> · by krupesh Anadkat · 2021-05-18 · <a href="https://stackoverflow.com/a/67597038">original</a></p><h2>Picture worth 1000 words - For Sequential Approach Only</h2>
+<hr />
+<p><strong>Background</strong> : I was in similar situation last night. I used async function as foreach argument. The result was un-predictable. When I did testing for my code 3 times, it ran without issues 2 times and failed 1 time. (something weird)</p>
+<p>Finally I got my head around &amp; did some scratch pad testing.</p>
+<h3>Scenario 1 - How un-sequential it can get with async in foreach</h3>
+<p><a href="https://i.sstatic.net/VGXEa.png" rel="noreferrer"><img src="https://i.sstatic.net/VGXEa.png" alt="enter image description here" /></a></p>
+<pre class="lang-js prettyprint-override"><code>const getPromise = (time) =&gt; { 
+  return new Promise((resolve, reject) =&gt; {
+    setTimeout(() =&gt; {
+      resolve(`Promise resolved for ${time}s`)
+    }, time)
+  })
+}
+
+const main = async () =&gt; {
+  const myPromiseArray = [getPromise(1000), getPromise(500), getPromise(3000)]
+  console.log('Before For Each Loop')
+
+  myPromiseArray.forEach(async (element, index) =&gt; {
+    let result = await element;
+    console.log(result);
+  })
+
+  console.log('After For Each Loop')
+}
+
+main();
+</code></pre>
+<h3>Scenario 2 - Using <code>for - of</code> loop as @Bergi above suggested</h3>
+<p><a href="https://i.sstatic.net/QWbRI.png" rel="noreferrer"><img src="https://i.sstatic.net/QWbRI.png" alt="enter image description here" /></a></p>
+<pre class="lang-js prettyprint-override"><code>const getPromise = (time) =&gt; { 
+  return new Promise((resolve, reject) =&gt; {
+    setTimeout(() =&gt; {
+      resolve(`Promise resolved for ${time}s`)
+    }, time)
+  })
+}
+
+const main = async () =&gt; {
+  const myPromiseArray = [getPromise(1000), getPromise(500), getPromise(3000)]
+  console.log('Before For Each Loop')
+
+  // AVOID USING THIS
+  // myPromiseArray.forEach(async (element, index) =&gt; {
+  //   let result = await element;
+  //   console.log(result);
+  // })
+
+  // This works well
+  for (const element of myPromiseArray) {
+    let result = await element;
+    console.log(result)
+  }
+
+  console.log('After For Each Loop')
+}
+
+main();
+</code></pre>
+<p>If you are little old school like me, you could simply use the classic for loop, that works too :)</p>
+<pre class="lang-js prettyprint-override"><code>const getPromise = (time) =&gt; { 
+  return new Promise((resolve, reject) =&gt; {
+    setTimeout(() =&gt; {
+      resolve(`Promise resolved for ${time}s`)
+    }, time)
+  })
+}
+
+const main = async () =&gt; {
+  const myPromiseArray = [getPromise(1000), getPromise(500), getPromise(3000)]
+  console.log('Before For Each Loop')
+
+  // AVOID USING THIS
+  // myPromiseArray.forEach(async (element, index) =&gt; {
+  //   let result = await element;
+  //   console.log(result);
+  // })
+
+  // This works well too - the classic for loop :)
+  for (let i = 0; i &lt; myPromiseArray.length; i++) {
+    const result = await myPromiseArray[i];
+    console.log(result);
+  }
+
+  console.log('After For Each Loop')
+}
+
+main();
+</code></pre>
+<p>I hope this helps someone, good day, cheers!</p>
+</div>
+<div class="ans"><p class="meta"><b>63 votes</b> · by Antonio Val · 2017-07-10 · <a href="https://stackoverflow.com/a/45006966">original</a></p><p>The <a href="https://github.com/toniov/p-iteration" rel="noreferrer">p-iteration</a> module on npm implements the Array iteration methods so they can be used in a very straightforward way with async/await.</p>
+
+<p>An example with your case:</p>
+
+<pre><code>const { forEach } = require('p-iteration');
+const fs = require('fs-promise');
+
+(async function printFiles () {
+  const files = await getFilePaths();
+
+  await forEach(files, async (file) =&gt; {
+    const contents = await fs.readFile(file, 'utf8');
+    console.log(contents);
+  });
+})();
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 35 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

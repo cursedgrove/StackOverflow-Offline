@@ -1,0 +1,323 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Show loading animation for slow script using AngularJS?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/animation.html">Animation</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>Show loading animation for slow script using AngularJS?</h1>
+<p class="meta"><b>31 votes</b> · asked 2014-04-10 by Horen · <span class="tag">javascript</span><span class="tag">angularjs</span> · <a href="https://stackoverflow.com/questions/23003130/show-loading-animation-for-slow-script-using-angularjs">original on Stack Overflow</a></p>
+<p>In angularjs 1.2 operations like filtering an <code>ng-repeat</code> with many rows (>2,000 rows) can become quite slow (>1 sec).<br>
+I know I can optimize execution times using <code>limitTo</code>, pagination, custom filters, etc. but I'm still interested to know if it's possible to show a loading animation while the browser is busy running long scripts.</p>
+
+<p>In case of angular I think that could be invoked whenever <code>$digest</code> is running because that seems to be the main function that takes up most time and might be called several times.  </p>
+
+<p>In a <a href="https://stackoverflow.com/questions/22334822/angularjs-display-something-when-filtering-is-slow">related question</a> there were no useful answers given. Any help greatly appreciated!</p>
+
+<div class="ans"><p class="meta"><b>22 votes</b> · by Nikos Paraskevopoulos · 2014-04-15 · <a href="https://stackoverflow.com/a/23088231">original</a></p><p>The problem is that as long as Javascript is executing, the UI gets no chance to update. Even if you present a spinner <em>before</em> filtering, it will appear "frozen" as long as Angular is busy.</p>
+
+<p>A way to overcome this is to filter in chunks and, if more data are available, filter again after a small <code>$timeout</code>. The timeout gives the UI thread a chance to run and display changes and animations.</p>
+
+<p>A fiddle demonstrating the principle is <a href="http://jsfiddle.net/nikospara/b8thjobp/" rel="noreferrer">here</a>.</p>
+
+<p>It does not use Angular's filters (they are synchronous). Instead it filters the <code>data</code> array with the following function:</p>
+
+<pre><code>function filter() {
+    var i=0, filtered = [];
+    innerFilter();
+
+    function innerFilter() {
+        var counter;
+        for( counter=0; i &lt; $scope.data.length &amp;&amp; counter &lt; 5; counter++, i++ ) {
+            /////////////////////////////////////////////////////////
+            // REAL FILTER LOGIC; BETTER SPLIT TO ANOTHER FUNCTION //
+            if( $scope.data[i].indexOf($scope.filter) &gt;= 0 ) {
+                filtered.push($scope.data[i]);
+            }
+            /////////////////////////////////////////////////////////
+        }
+        if( i === $scope.data.length ) {
+            $scope.filteredData = filtered;
+            $scope.filtering = false;
+        }
+        else {
+            $timeout(innerFilter, 10);
+        }
+    }
+}
+</code></pre>
+
+<p>It requires 2 support variables: <code>$scope.filtering</code> is <code>true</code> when the filter is active, giving us the chance to display the spinner and disable the input; <code>$scope.filteredData</code> receives the result of the filter.</p>
+
+<p>There are 3 hidden parameters:</p>
+
+<ul>
+<li>the chunk size (<code>counter &lt; 5</code>) is small on purpose to demonstrate the effect</li>
+<li>the timeout delay (<code>$timeout(innerFilter, 10)</code>) should be small, but enough to give the UI thread some time to be responsive</li>
+<li>the actual filter logic, which should probably be a callback in real life scenarios.</li>
+</ul>
+
+<p>This is only a proof of concept; I would suggest refactoring it (to a directive probably) for real use.</p>
+</div>
+<div class="ans"><p class="meta"><b>8 votes</b> · by Onur Yıldırım · 2014-04-19 · <a href="https://stackoverflow.com/a/23175200">original</a></p><p>Here are the steps:</p>
+
+<ol>
+<li>First, you should use CSS animations. No JS
+driven animations and GIFs should be used within heavy processes bec. of the single thread limit. The animation will freeze. CSS animations are separated from the UI thread and they are supported on IE 10+ and all major browsers.</li>
+<li>Write a directive and place it outside of your <code>ng-view</code> with
+<code>fixed</code> positioning.</li>
+<li>Bind it to your app controller with some special flag.</li>
+<li>Toggle this directive's visibility before and after long/heavy processes.
+(You can even bind a text message to the directive to display some
+useful info to the user). -- Interacting with this or anything else directly within a loop of heavy process will take way longer time to finish. That's bad for the user!</li>
+</ol>
+
+<h3>Directive Template:</h3>
+
+<pre class="lang-html prettyprint-override"><code>&lt;div class="activity-box" ng-show="!!message"&gt;
+    &lt;img src="img/load.png" width="40" height="40" /&gt;
+    &lt;span&gt;{{ message }}&lt;/span&gt;
+&lt;/div&gt;
+</code></pre>
+
+<h3><code>activity</code> Directive:</h3>
+
+<p>A simple directive with a single attribute <code>message</code>. Note the <code>ng-show</code> directive in the template above. The <code>message</code> is used both to toggle the activity indicator and also to set the info text for the user.</p>
+
+<pre class="lang-js prettyprint-override"><code>app.directive('activity', [
+    function () {
+        return {
+            restrict: 'EA',
+            templateUrl: '/templates/activity.html',
+            replace: true,
+            scope: {
+                message: '@'
+            },
+            link: function (scope, element, attrs) {}
+        };
+    }
+]);
+</code></pre>
+
+<h3>SPA HTML:</h3>
+
+<pre class="lang-html prettyprint-override"><code>&lt;body ng-controller="appController"&gt;
+    &lt;div ng-view id="content-view"&gt;...&lt;/div&gt;
+    &lt;div activity message="{{ activityMessage }}"&gt;&lt;/div&gt;
+&lt;/body&gt;
+</code></pre>
+
+<p>Note that the <code>activity</code> directive placed outside of <code>ng-view</code>. It will be available on each section of your single-page-app.</p>
+
+<h3>APP Controller:</h3>
+
+<pre class="lang-js prettyprint-override"><code>app.controller('appController',
+    function ($scope, $timeout) {
+        // You would better place these two methods below, inside a 
+        // service or factory; so you can inject that service anywhere
+        // within the app and toggle the activity indicator on/off where needed
+        $scope.showActivity = function (msg) {
+            $timeout(function () {
+                $scope.activityMessage = msg;
+            });
+        };
+        $scope.hideActivity = function () {
+            $timeout(function () {
+                $scope.activityMessage = '';
+            }, 1000); // message will be visible at least 1 sec
+        };
+        // So here is how we do it:
+        // "Before" the process, we set the message and the activity indicator is shown
+        $scope.showActivity('Loading items...');
+        var i;
+        for (i = 0; i &lt; 10000; i += 1) {
+            // here goes some heavy process
+        }
+        // "After" the process completes, we hide the activity indicator.
+        $scope.hideActivity();
+    });
+</code></pre>
+
+<p>Of course, you can use this in other places too. e.g. you can call <code>$scope.hideActivity();</code> when a promise resolves. Or toggling the activity on <code>request</code> and <code>response</code> of the <code>httpInterceptor</code> is a good idea too.</p>
+
+<h3>Example CSS:</h3>
+
+<pre class="lang-css prettyprint-override"><code>.activity-box {
+    display: block;
+    position: fixed; /* fixed position so it doesn't scroll */
+    z-index: 9999; /* on top of everything else */
+    width: 250px;
+    margin-left: -125px; /* horizontally centered */
+    left: 50%;
+    top: 10px; /* displayed on the top of the page, just like Gmail's yellow info-box */
+    height: 40px;
+    padding: 10px;
+    background-color: #f3e9b5;
+    border-radius: 4px;
+}
+
+/* styles for the activity text */
+.activity-box span {
+    display: block;
+    position: relative;
+    margin-left: 60px;
+    margin-top: 10px;
+    font-family: arial;
+    font-size: 15px;
+}
+
+/* animating a static image */
+.activity-box img {
+    display: block;
+    position: absolute;
+    width: 40px;
+    height: 40px;
+    /* Below is the key for the rotating animation */
+    -webkit-animation: spin 1s infinite linear;
+    -moz-animation: spin 1s infinite linear;
+    -o-animation: spin 1s infinite linear;
+    animation: spin 1s infinite linear;
+}
+
+/* keyframe animation defined for various browsers */
+@-moz-keyframes spin {
+    0% { -moz-transform: rotate(0deg); }
+    100% { -moz-transform: rotate(359deg); }
+}
+@-webkit-keyframes spin {
+    0% { -webkit-transform: rotate(0deg); }
+    100% { -webkit-transform: rotate(359deg); }
+}
+@-o-keyframes spin {
+    0% { -o-transform: rotate(0deg); }
+    100% { -o-transform: rotate(359deg); }
+}
+@-ms-keyframes spin {
+    0% { -ms-transform: rotate(0deg); }
+    100% { -ms-transform: rotate(359deg); }
+}
+@keyframes spin {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(359deg); }
+}
+</code></pre>
+
+<p>Hope this helps.</p>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by Siri How · 2014-08-08 · <a href="https://stackoverflow.com/a/25200723">original</a></p><p>Use spin.js and the site <a href="http://fgnass.github.com/spin.js/" rel="noreferrer">http://fgnass.github.com/spin.js/</a> shows the step which is quite easy.
+the loading animation is in CSS which separated from the UI thread and therefore loaded smoothly.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Idkt · 2014-04-17 · <a href="https://stackoverflow.com/a/23129337">original</a></p><p>What you can do is detect the end of the <code>ngRepeat</code> as <a href="https://stackoverflow.com/a/13472605/1360368">this post</a> says.</p>
+
+<p>I'll do something like, in the controller:</p>
+
+<pre><code>$scope.READY = false;
+</code></pre>
+
+<p>And in the directive, as the post above says, I'll do something like:</p>
+
+<pre><code>if (scope.$last) {
+    $scope.READY = true;
+}
+</code></pre>
+
+<p>And you can have a css based loader/spinner with</p>
+
+<pre><code>&lt;div class="loader" ng-show="!READY"&gt;
+&lt;/div&gt;
+</code></pre>
+
+<p>Ofcourse you can also have css based animations which are independent of js execution.</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by user1563700 · 2014-04-22 · <a href="https://stackoverflow.com/a/23222273">original</a></p><p>You could run the filter in another thread using <a href="http://html5rocks.com/en/tutorials/workers/basics" rel="nofollow">WebWorkers</a>, so your angularjs page won't block.</p>
+
+<p>If you don't use webworkers the browser could get a javascript execution timeout and stop your angular app completely and even if you don't get any timeout your application freezes until the calculation is done.</p>
+
+<p><strong>UPDATE 23.04.14</strong></p>
+
+<p>I've seen a major performance improvement in a large scale project using <a href="https://github.com/scalyr/angular" rel="nofollow">scalyr</a> and <a href="https://github.com/Pasvaz/bindonce" rel="nofollow">bindonce</a></p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by Vikas Gautam · 2016-05-10 · <a href="https://stackoverflow.com/a/37151838">original</a></p><p>Here is an working example :-</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>angular
+  .module("APP", [])
+  .controller("myCtrl", function ($scope, $timeout) {
+    var mc = this
+    
+    mc.loading = true
+    mc.listRendered = []
+    mc.listByCategory = []
+    mc.categories = ["law", "science", "chemistry", "physics"]
+    
+    
+    mc.filterByCategory = function (category) {
+      mc.loading = true
+      // This timeout will start on the next event loop so 
+      // filterByCategory function will exit just triggering 
+      // the show of Loading... status
+
+      // When the function inside timeout is called, it will
+      // filter and set the model values and when finished call 
+      // an inbuilt $digest at the end.
+      $timeout(function () {
+        mc.listByCategory = mc.listFetched.filter(function (ele) {
+          return ele.category === category          
+        })
+        mc.listRendered = mc.listByCategory
+        $scope.$emit("loaded")
+      }, 50)
+    }
+    
+    // This timeout is replicating the data fetch from a server
+    $timeout(function () {
+      mc.listFetched = makeList()
+      mc.listRendered = mc.listFetched
+      mc.loading = false    
+    }, 50)
+    
+    $scope.$on("loaded", function () { mc.loading = false })
+  })
+  
+  function makeList() {
+    var list = [
+      {name: "book1", category: "law"},
+      {name: "book2", category: "science"},
+      {name: "book1", category: "chemistry"},
+      {name: "book1", category: "physics"}      
+    ]
+    var bigList = []
+    for (var i = 0; i &lt;= 5000; i++) {
+      bigList = bigList.concat(list)
+    }
+    return bigList
+  }</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>button {
+  display: inline-block;      
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;html&gt;
+  &lt;head&gt;
+    &lt;title&gt;This is an Angular Js Filter Workaround!!&lt;/title&gt;
+  &lt;/head&gt;
+   
+  &lt;body ng-app="APP"&gt;
+    
+    &lt;div ng-controller="myCtrl as mc"&gt;
+      &lt;div class = "buttons"&gt;
+        &lt;label&gt;Select Category:- &lt;/label&gt;
+        &lt;button ng-repeat="category in mc.categories" ng-click="mc.filterByCategory(category)"&gt;{{category}}&lt;/button&gt;
+      &lt;/div&gt;
+      
+      &lt;h1 ng-if="mc.loading"&gt;Loading...&lt;/h1&gt;
+      
+      &lt;ul ng-if="!mc.loading"&gt;
+        &lt;li ng-repeat="ele in mc.listRendered track by $index"&gt;{{ele.name}} - {{ele.category}}&lt;/li&gt;
+      &lt;/ul&gt;
+    &lt;/div&gt;
+    
+    &lt;script src="https://ajax.googleapis.com/ajax/libs/angularjs/1.5.5/angular.min.js"&gt;&lt;/script&gt;
+    
+  &lt;/body&gt;
+  
+&lt;html&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<p class="meta">Showing 6 of 8 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

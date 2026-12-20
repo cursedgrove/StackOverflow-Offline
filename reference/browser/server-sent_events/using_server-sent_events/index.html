@@ -1,0 +1,168 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Using server-sent events</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="server-sent_events/using_server-sent_events"><main><h1>Using server-sent events</h1><p>Developing a web application that uses <a href="../index.html">server-sent events</a> is straightforward. You'll need a bit of code on the server to stream events to the front-end, but the client-side code works almost identically to <a href="../../websockets_api/index.html">websockets</a> in part of handling incoming events. This is a one-way connection, so you can't send events from a client to a server.</p>
+<h2 id="receiving_events_from_the_server">Receiving events from the server</h2>
+<p>The server-sent event API is contained in the <a href="../../eventsource/index.html"><code>EventSource</code></a> interface.</p>
+<h3 id="creating_an_eventsource_instance">Creating an <code>EventSource</code> instance</h3>
+<p>To open a connection to the server to begin receiving events from it, create a new <code>EventSource</code> object with the URL of a script that generates the events. For example:</p>
+<pre><code class="language-js">const evtSource = new EventSource(&quot;sse-demo.php&quot;);
+</code></pre>
+<p>If the event generator script is hosted on a different origin, a new <code>EventSource</code> object should be created with both the URL and an options dictionary. For example, assuming the client script is on <code>example.com</code>:</p>
+<pre><code class="language-js">const evtSource = new EventSource(&quot;//api.example.com/sse-demo.php&quot;, {
+  withCredentials: true,
+});
+</code></pre>
+<h3 id="listening_for_message_events">Listening for <code>message</code> events</h3>
+<p>Messages sent from the server that don't have an <a href="#event"><code>event</code></a> field are received as <code>message</code> events. To receive message events, attach a handler for the <a href="../../eventsource/message_event/index.html"><code>message</code></a> event:</p>
+<pre><code class="language-js">evtSource.onmessage = (event) =&gt; {
+  const newElement = document.createElement(&quot;li&quot;);
+  const eventList = document.getElementById(&quot;list&quot;);
+
+  newElement.textContent = `message: ${event.data}`;
+  eventList.appendChild(newElement);
+};
+</code></pre>
+<p>This code listens for incoming message events and appends the message text to a list in the document's HTML.</p>
+<h3 id="listening_for_custom_events">Listening for custom events</h3>
+<p>Messages from the server that do have an <code>event</code> field defined are received as events with the name given in <code>event</code>. For example:</p>
+<pre><code class="language-js">evtSource.addEventListener(&quot;ping&quot;, (event) =&gt; {
+  const newElement = document.createElement(&quot;li&quot;);
+  const eventList = document.getElementById(&quot;list&quot;);
+  const time = JSON.parse(event.data).time;
+  newElement.textContent = `ping at ${time}`;
+  eventList.appendChild(newElement);
+});
+</code></pre>
+<p>This code will be called whenever the server sends a message with the <code>event</code> field set to <code>ping</code>; it then parses the JSON in the <code>data</code> field and outputs that information.</p>
+<blockquote>
+<p><strong>Warning:</strong>
+When <strong>not used over HTTP/2</strong>, SSE suffers from a limitation to the maximum number of open connections, which can be especially painful when opening multiple tabs, as the limit is <em>per browser</em> and is set to a very low number (6). The issue has been marked as &quot;Won't fix&quot; in <a href="https://crbug.com/275955">Chrome</a> and <a href="https://bugzil.la/906896">Firefox</a>. This limit is per browser + domain, which means that you can open 6 SSE connections across all of the tabs to <code>www.example1.com</code> and another 6 SSE connections to <code>www.example2.com</code> (per <a href="https://stackoverflow.com/questions/5195452/websockets-vs-server-sent-events-eventsource/5326159">Stack Overflow</a>). When using HTTP/2, the maximum number of simultaneous <em>HTTP streams</em> is negotiated between the server and the client (defaults to 100).</p>
+</blockquote>
+<h2 id="sending_events_from_the_server">Sending events from the server</h2>
+<p>The server-side script that sends events needs to respond using the MIME type <code>text/event-stream</code>. Each notification is sent as a block of text terminated by a pair of newlines. For details on the format of the event stream, see <a href="#event_stream_format">Event stream format</a>.</p>
+<p>The <a href="https://developer.mozilla.org/en-US/docs/Glossary/PHP">PHP</a> code for the example we're using here follows:</p>
+<pre><code class="language-php">date_default_timezone_set(&quot;America/New_York&quot;);
+header(&quot;X-Accel-Buffering: no&quot;);
+header(&quot;Content-Type: text/event-stream&quot;);
+header(&quot;Cache-Control: no-cache&quot;);
+
+$counter = rand(1, 10);
+while (true) {
+  // Every second, send a &quot;ping&quot; event.
+
+  echo &quot;event: ping\n&quot;;
+  $curDate = date(DATE_ISO8601);
+  echo 'data: {&quot;time&quot;: &quot;' . $curDate . '&quot;}';
+  echo &quot;\n\n&quot;;
+
+  // Send a simple message at random intervals.
+
+  $counter--;
+
+  if (!$counter) {
+    echo 'data: This is a message at time ' . $curDate . &quot;\n\n&quot;;
+    $counter = rand(1, 10);
+  }
+
+  if (ob_get_contents()) {
+      ob_end_flush();
+  }
+  flush();
+
+  // Break the loop if the client aborted the connection (closed the page)
+
+  if (connection_aborted()) break;
+
+  sleep(1);
+}
+</code></pre>
+<p>The code above generates an event every second, with the event type &quot;ping&quot;. Each event's data is a JSON object containing the ISO 8601 timestamp corresponding to the time at which the event was generated. At random intervals, a simple message (with no event type) is sent.
+The loop will keep running independent of the connection status, so a check is included
+to break the loop if the connection has been closed (e.g., client closes the page).</p>
+<blockquote>
+<p><strong>Note:</strong>
+You can find a full example that uses the code shown in this article on GitHub — see <a href="https://github.com/mdn/dom-examples/tree/main/server-sent-events">Simple SSE demo using PHP</a>.</p>
+</blockquote>
+<h2 id="error_handling">Error handling</h2>
+<p>If the server responds with an <code>error</code> key (e.g., <code>JSON.parse(event.data.error)</code> or another problem occurs (such as a network timeout or issues pertaining to <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS">access control</a>), an error event is generated. You can take action on this programmatically by implementing the <code>onerror</code> callback on the <code>EventSource</code> object:</p>
+<pre><code class="language-js">evtSource.onerror = (err) =&gt; {
+  console.error(&quot;EventSource failed:&quot;, err);
+};
+</code></pre>
+<h2 id="closing_event_streams">Closing event streams</h2>
+<p>By default, if the connection between the client and server closes, the connection is restarted. The connection is terminated with the <code>.close()</code> method.</p>
+<pre><code class="language-js">evtSource.close();
+</code></pre>
+<h2 id="event_stream_format">Event stream format</h2>
+<p>The event stream is a simple stream of text data which must be encoded using <a href="https://developer.mozilla.org/en-US/docs/Glossary/UTF-8">UTF-8</a>. Messages in the event stream are separated by a pair of newline characters. A colon as the first character of a line is in essence a comment, and is ignored.</p>
+<blockquote>
+<p><strong>Note:</strong>
+The comment line can be used to prevent connections from timing out; a server can send a comment periodically to keep the connection alive.</p>
+</blockquote>
+<p>Each message consists of one or more lines of text listing the fields for that message. Each field is represented by the field name, followed by a colon, followed by the text data for that field's value.</p>
+<h3 id="fields">Fields</h3>
+<p>Each message received has some combination of the following fields, one per line:</p>
+<ul>
+<li><code>event</code>
+<ul>
+<li class="def">A string identifying the type of event described. If this is specified, an event will be dispatched on the browser to the listener for the specified event name; the website source code should use <code>addEventListener()</code> to listen for named events. The <code>onmessage</code> handler is called if no event name is specified for a message.</li>
+</ul>
+</li>
+<li><code>data</code>
+<ul>
+<li class="def">The data field for the message. When the <code>EventSource</code> receives multiple consecutive lines that begin with <code>data:</code>, <a href="https://html.spec.whatwg.org/multipage/#dispatchMessage">it concatenates them</a>, inserting a newline character between each one. Trailing newlines are removed.</li>
+</ul>
+</li>
+<li><code>id</code>
+<ul>
+<li class="def">The event ID to set the <a href="../../eventsource/index.html"><code>EventSource</code></a> object's last event ID value.</li>
+</ul>
+</li>
+<li><code>retry</code>
+<ul>
+<li class="def">The reconnection time. If the connection to the server is lost, the browser will wait for the specified time before attempting to reconnect. This must be an integer, specifying the reconnection time in milliseconds. If a non-integer value is specified, the field is ignored.</li>
+</ul>
+</li>
+</ul>
+<p>All other field names are ignored.</p>
+<blockquote>
+<p><strong>Note:</strong>
+If a line doesn't contain a colon, the entire line is treated as the field name with an empty value string.</p>
+</blockquote>
+<h3 id="examples">Examples</h3>
+<h4 id="data-only_messages">Data-only messages</h4>
+<p>In the following example, there are three messages sent. The first is just a comment, since it starts with a colon character. As mentioned previously, this can be useful as a keep-alive mechanism if messages might not be sent regularly.</p>
+<p>The second message contains a data field with the value &quot;some text&quot;. The third message contains a data field with the value &quot;another message\nwith two lines&quot;. Note the newline special character in the value.</p>
+<pre><code class="language-bash">: this is a test stream
+
+data: some text
+
+data: another message
+data: with two lines
+</code></pre>
+<h4 id="named_events">Named events</h4>
+<p>This example sends named events. Each has an event name specified by the <code>event</code> field, and a <code>data</code> field whose value is an appropriate JSON string with the data needed for the client to act on the event. The <code>data</code> field could, of course, have any string data; it doesn't have to be JSON.</p>
+<pre><code class="language-bash">event: userconnect
+data: {&quot;username&quot;: &quot;bobby&quot;, &quot;time&quot;: &quot;02:33:48&quot;}
+
+event: usermessage
+data: {&quot;username&quot;: &quot;bobby&quot;, &quot;time&quot;: &quot;02:34:11&quot;, &quot;text&quot;: &quot;Hi everyone.&quot;}
+
+event: userdisconnect
+data: {&quot;username&quot;: &quot;bobby&quot;, &quot;time&quot;: &quot;02:34:23&quot;}
+
+event: usermessage
+data: {&quot;username&quot;: &quot;sean&quot;, &quot;time&quot;: &quot;02:34:36&quot;, &quot;text&quot;: &quot;Bye, bobby.&quot;}
+</code></pre>
+<h4 id="mixing_and_matching">Mixing and matching</h4>
+<p>You don't have to use just unnamed messages or typed events; you can mix them together in a single event stream.</p>
+<pre><code class="language-bash">event: userconnect
+data: {&quot;username&quot;: &quot;bobby&quot;, &quot;time&quot;: &quot;02:33:48&quot;}
+
+data: Here's a system message of some kind that will get used
+data: to accomplish some task.
+
+event: usermessage
+data: {&quot;username&quot;: &quot;bobby&quot;, &quot;time&quot;: &quot;02:34:11&quot;, &quot;text&quot;: &quot;Hi everyone.&quot;}
+</code></pre>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>EventSource</code></th><td class="yes">✔ Since 6</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 6</td><td class="yes">✔ Since 5</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 5</td></tr><tr><th><code>EventSource()</code> constructor</th><td class="yes">✔ Since 6</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 6</td><td class="yes">✔ Since 5</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 5</td></tr><tr><th><code>close</code></th><td class="yes">✔ Since 6</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 6</td><td class="yes">✔ Since 5</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 5</td></tr><tr><th><code>error</code> event</th><td class="yes">✔ Since 6</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 6</td><td class="yes">✔ Since 5</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 5</td></tr><tr><th><code>message</code> event</th><td class="yes">✔ Since 6</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 6</td><td class="yes">✔ Since 5</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 5</td></tr><tr><th><code>open</code> event</th><td class="yes">✔ Since 6</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 6</td><td class="yes">✔ Since 5</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 5</td></tr><tr><th><code>readyState</code></th><td class="yes">✔ Since 6</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 6</td><td class="yes">✔ Since 5</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 5</td></tr><tr><th><code>url</code></th><td class="yes">✔ Since 18</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 6</td><td class="yes">✔ Since 6</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 6</td></tr><tr><th><code>withCredentials</code></th><td class="yes">✔ Since 26</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 6</td><td class="yes">✔ Since 7</td><td class="yes">✔ Since 26</td><td class="yes">✔ Since 7</td></tr><tr><th>Available in workers</th><td class="yes">✔ Since 6</td><td class="yes">✔ Since 79</td><td class="yes">✔ Since 133</td><td class="yes">✔ Since 5</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 5</td></tr></table>
+<hr><p class="meta">“Using server-sent events” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

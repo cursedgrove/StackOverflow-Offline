@@ -1,0 +1,185 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>React &quot;after render&quot; code?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>React &quot;after render&quot; code?</h1>
+<p class="meta"><b>492 votes</b> · asked 2014-10-24 by Oscar Godson · <span class="tag">javascript</span><span class="tag">reactjs</span> · <a href="https://stackoverflow.com/questions/26556436/react-after-render-code">original on Stack Overflow</a></p>
+<p>I have an app where I need to set the height of an element (lets say "app-content") dynamically. It takes the height of the "chrome" of the app and subtracts it and then sets the height of the "app-content" to fit 100% within those constraints. This is super simple with vanilla JS, jQuery, or Backbone views, but I'm struggling to figure out what the right process would be for doing this in React?</p>
+
+<p>Below is an example component. I want to be able to set <code>app-content</code>'s height to be 100% of the window minus the size of the <code>ActionBar</code> and <code>BalanceBar</code>, but how do I know when everything is rendered and where would I put the calculation stuff in this React Class?</p>
+
+<pre><code>/** @jsx React.DOM */
+var List = require('../list');
+var ActionBar = require('../action-bar');
+var BalanceBar = require('../balance-bar');
+var Sidebar = require('../sidebar');
+var AppBase = React.createClass({
+  render: function () {
+    return (
+      &lt;div className="wrapper"&gt;
+        &lt;Sidebar /&gt;
+        &lt;div className="inner-wrapper"&gt;
+          &lt;ActionBar title="Title Here" /&gt;
+          &lt;BalanceBar balance={balance} /&gt;
+          &lt;div className="app-content"&gt;
+            &lt;List items={items} /&gt;
+          &lt;/div&gt;
+        &lt;/div&gt;
+      &lt;/div&gt;
+    );
+  }
+});
+
+module.exports = AppBase;
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>354 votes</b> · ✔ accepted answer · by Harborhoffer · 2014-10-24 · <a href="https://stackoverflow.com/a/26559473">original</a></p><p><a href="https://react.dev/reference/react/Component#componentdidmount" rel="nofollow noreferrer">componentDidMount()</a></p>
+<p>This method is called once after your component is rendered. So your code would look like so.</p>
+<pre><code>var AppBase = React.createClass({
+  componentDidMount: function() {
+    var $this = $(ReactDOM.findDOMNode(this));
+    // set el height and width etc.
+  },
+
+  render: function () {
+    return (
+      &lt;div className=&quot;wrapper&quot;&gt;
+        &lt;Sidebar /&gt;
+          &lt;div className=&quot;inner-wrapper&quot;&gt;
+            &lt;ActionBar title=&quot;Title Here&quot; /&gt;
+            &lt;BalanceBar balance={balance} /&gt;
+            &lt;div className=&quot;app-content&quot;&gt;
+              &lt;List items={items} /&gt;
+          &lt;/div&gt;
+        &lt;/div&gt;
+      &lt;/div&gt;
+    );
+  }
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>282 votes</b> · by Graham P Heath · 2015-02-26 · <a href="https://stackoverflow.com/a/28748160">original</a></p><p>One drawback of using <code>componentDidUpdate</code>, or <code>componentDidMount</code> is that they are actually executed before the dom elements are done being drawn, but after they've been passed from React to the browser's DOM.</p>
+
+<p>Say for example if you needed set node.scrollHeight to the rendered node.scrollTop, then React's DOM elements may not be enough. You need to wait until the elements are done being painted to get their height.</p>
+
+<p>Solution:</p>
+
+<p>Use <code>requestAnimationFrame</code> to ensure that your code is run after the painting of  your newly rendered object </p>
+
+<pre><code>scrollElement: function() {
+  // Store a 'this' ref, and
+  var _this = this;
+  // wait for a paint before running scrollHeight dependent code.
+  window.requestAnimationFrame(function() {
+    var node = _this.getDOMNode();
+    if (node !== undefined) {
+      node.scrollTop = node.scrollHeight;
+    }
+  });
+},
+componentDidMount: function() {
+  this.scrollElement();
+},
+// and or
+componentDidUpdate: function() {
+  this.scrollElement();
+},
+// and or
+render: function() {
+  this.scrollElement()
+  return [...]
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>126 votes</b> · by Elliot Chong · 2016-01-25 · <a href="https://stackoverflow.com/a/34999925">original</a></p><p>In my experience <code>window.requestAnimationFrame</code> wasn't enough to ensure that the DOM had been fully rendered / reflow-complete from <code>componentDidMount</code>. I have code running that accesses the DOM immediately after a <code>componentDidMount</code> call and using solely <code>window.requestAnimationFrame</code> would result in the element being present in the DOM; however, updates to the element's dimensions aren't reflected yet since a reflow hasn't yet occurred.</p>
+
+<p>The only truly reliable way for this to work was to wrap my method in a <code>setTimeout</code> and a <code>window.requestAnimationFrame</code> to ensure React's current call stack gets cleared before registering for the next frame's render.</p>
+
+<pre><code>function onNextFrame(callback) {
+    setTimeout(function () {
+        requestAnimationFrame(callback)
+    })
+}
+</code></pre>
+
+<p>If I had to speculate on why this is occurring / necessary I could see React batching DOM updates and not actually applying the changes to the DOM until after the current stack is complete.</p>
+
+<p>Ultimately, if you're using DOM measurements in the code you're firing after the React callbacks you'll probably want to use this method.</p>
+</div>
+<div class="ans"><p class="meta"><b>47 votes</b> · by P Fuster · 2019-06-06 · <a href="https://stackoverflow.com/a/56475574">original</a></p><p>Just to update a bit this question with the new Hook methods, you can simply use the <code>useEffect</code> hook:</p>
+
+<pre><code>import React, { useEffect } from 'react'
+
+export default function App(props) {
+
+     useEffect(() =&gt; {
+         // your post layout code (or 'effect') here.
+         ...
+     },
+     // array of variables that can trigger an update if they change. Pass an
+     // an empty array if you just want to run it once after component mounted. 
+     [])
+}
+</code></pre>
+
+<p>Also if you want to run before the layout paint use the <code>useLayoutEffect</code> hook:</p>
+
+<pre><code>import React, { useLayoutEffect } from 'react'
+
+export default function App(props) {
+
+     useLayoutEffect(() =&gt; {
+         // your pre layout code (or 'effect') here.
+         ...
+     }, [])
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by Joseph238 · 2018-08-01 · <a href="https://stackoverflow.com/a/51639584">original</a></p><p>You can change the state and then do your calculations in the <a href="https://reactjs.org/docs/react-component.html#setstate" rel="noreferrer">setState callback</a>. According to the React documentation, this is "guaranteed to fire after the update has been applied".</p>
+
+<p>This should be done in <code>componentDidMount</code> or somewhere else in the code (like on a resize event handler) rather than in the constructor.</p>
+
+<p>This is a good alternative to <code>window.requestAnimationFrame</code> and it does not have the issues some users have mentioned here (needing to combine it with <code>setTimeout</code> or call it multiple times). For example:</p>
+
+<pre><code>class AppBase extends React.Component {
+    state = {
+        showInProcess: false,
+        size: null
+    };
+
+    componentDidMount() {
+        this.setState({ showInProcess: true }, () =&gt; {
+            this.setState({
+                showInProcess: false,
+                size: this.calculateSize()
+            });
+        });
+    }
+
+    render() {
+        const appStyle = this.state.showInProcess ? { visibility: 'hidden' } : null;
+
+        return (
+            &lt;div className="wrapper"&gt;
+                ...
+                &lt;div className="app-content" style={appStyle}&gt;
+                    &lt;List items={items} /&gt;
+                &lt;/div&gt;
+                ...
+            &lt;/div&gt;
+        );
+    }
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by Jaakko Karhu · 2016-11-23 · <a href="https://stackoverflow.com/a/40768222">original</a></p><p>I feel that this solution is dirty, but here we go:</p>
+
+<pre><code>componentDidMount() {
+    this.componentDidUpdate()
+}
+
+componentDidUpdate() {
+    // A whole lotta functions here, fired after every render.
+}
+</code></pre>
+
+<p>Now I am just going to sit here and wait for the down votes.</p>
+</div>
+<p class="meta">Showing 6 of 20 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

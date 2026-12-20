@@ -1,0 +1,466 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Web Authentication API</title><link rel="stylesheet" href="../../../style.css"></head><body data-root="../../../" data-section="reference" data-tree="browser" data-path="web_authentication_api"><main><h1>Web Authentication API</h1><p class="meta"><b>Needs a secure page:</b> works on <code>https://</code> sites and on <code>localhost</code>.</p>
+<p>The Web Authentication API (WebAuthn) is an extension of the <a href="../credential_management_api/index.html">Credential Management API</a> that enables strong authentication with public key cryptography, enabling passwordless authentication and secure <a href="https://developer.mozilla.org/en-US/docs/Glossary/multi-factor_authentication">multi-factor authentication</a> (MFA) without SMS texts.</p>
+<p>On the web, <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Authentication/Passkeys">passkeys</a> are implemented using the Web Authentication API.</p>
+<h2 id="webauthn_concepts_and_usage">WebAuthn concepts and usage</h2>
+<p>WebAuthn uses <a href="https://en.wikipedia.org/wiki/Public-key_cryptography">asymmetric (public-key) cryptography</a> instead of passwords or SMS texts for registering, authenticating, and <a href="https://developer.mozilla.org/en-US/docs/Glossary/multi-factor_authentication">multi-factor authentication</a> with websites. This has some benefits:</p>
+<ul>
+<li><strong>Protection against phishing:</strong> An attacker who creates a fake login website can't login as the user because the signature changes with the <a href="https://developer.mozilla.org/en-US/docs/Glossary/Origin">origin</a> of the website.</li>
+<li><strong>Reduced impact of data breaches:</strong> Developers don't need to hash the public key, and if an attacker gets access to the public key used to verify the authentication, it can't authenticate because it needs the private key.</li>
+<li><strong>Invulnerable to password attacks:</strong> Some users might reuse passwords, and an attacker may obtain the user's password for another website (e.g., via a data breach). Also, text passwords are much easier to brute-force than a digital signature.</li>
+</ul>
+<p>Many websites already have pages that allow users to register new accounts or log into an existing account, and WebAuthn acts as a replacement or enhancement for the authentication part of the system. It extends the <a href="../credential_management_api/index.html">Credential Management API</a>, abstracting communication between the user agent and an authenticator and providing the following new functionality:</p>
+<ul>
+<li>When <a href="../credentialscontainer/create/index.html"><code>navigator.credentials.create()</code></a> is used with the <code>publicKey</code> option, the user agent creates new credentials via an authenticator — either for registering a new account or for associating a new asymmetric key pair with an existing account.
+<ul>
+<li>When registering a new account, these credentials are stored on a server (also referred to as a service or a <a href="https://en.wikipedia.org/wiki/Relying_party">relying party</a>) and can be subsequently used to log a user in.</li>
+<li>The asymmetric key pair is stored in the authenticator, which can then be used to authenticate a user with a relying party for example during MFA. The authenticator may be embedded into the user agent, into an operating system, such as Windows Hello, or it may be a physical token, such as a USB or Bluetooth Security Key.</li>
+</ul>
+</li>
+<li>When <a href="../credentialscontainer/get/index.html"><code>navigator.credentials.get()</code></a> is used with the <code>publicKey</code> option, the user agent uses an existing set of credentials to authenticate to a relying party (either as the primary login or to provide an additional factor during MFA as described above).</li>
+</ul>
+<p>In their most basic forms, both <code>create()</code> and <code>get()</code> receive a very large random number called the &quot;challenge&quot; from the server and return the challenge signed by the private key back to the server. This proves to the server that a user has the private key required for authentication without revealing any secrets over the network.</p>
+<blockquote>
+<p><strong>Note:</strong>
+The &quot;challenge&quot; must be a buffer of random information at least 16 bytes in size.</p>
+</blockquote>
+<h3 id="creating_a_key_pair_and_registering_a_user">Creating a key pair and registering a user</h3>
+<p>To illustrate how the credential creation process works, let's describe the typical flow that occurs when a user wants to register a credential to a relying party:</p>
+<ol>
+<li>
+<p>The relying party server sends user and relying party information to the web app handling the registration process, along with the &quot;challenge&quot;, using an appropriate secure mechanism (for example <a href="../fetch_api/index.html">Fetch</a> or <a href="../xmlhttprequest/index.html">XMLHttpRequest</a>).</p>
+<blockquote>
+<p><strong>Note:</strong>
+The format for sharing information between the relying party server and the web app is up to the application.
+A recommended approach is to exchange <a href="https://developer.mozilla.org/en-US/docs/Glossary/JSON_type_representation">JSON type representation</a> objects for credentials and credential options.
+Convenience methods have been created in <code>PublicKeyCredential</code> for converting from the JSON representations to the form required by the authentication APIs: <a href="../publickeycredential/parsecreationoptionsfromjson_static/index.html"><code>parseCreationOptionsFromJSON()</code></a>, <a href="../publickeycredential/parserequestoptionsfromjson_static/index.html"><code>parseRequestOptionsFromJSON()</code></a> and <a href="../publickeycredential/tojson/index.html"><code>PublicKeyCredential.toJSON()</code></a>.</p>
+</blockquote>
+</li>
+<li>
+<p>The web app initiates generation of a new credential via the authenticator, on behalf of the relying party, via a <a href="../credentialscontainer/create/index.html"><code>navigator.credentials.create()</code></a> call. This call is passed a <code>publicKey</code> option specifying device capabilities, e.g., whether the device provides its own user authentication (for example with biometrics).</p>
+<p>A typical <code>create()</code> call might look like so:</p>
+<pre><code class="language-js">let credential = await navigator.credentials.create({
+  publicKey: {
+    challenge: new Uint8Array([117, 61, 252, 231, 191, 241 /* … */]),
+    rp: { id: &quot;acme.com&quot;, name: &quot;ACME Corporation&quot; },
+    user: {
+      id: new Uint8Array([79, 252, 83, 72, 214, 7, 89, 26]),
+      name: &quot;jamiedoe&quot;,
+      displayName: &quot;Jamie Doe&quot;,
+    },
+    pubKeyCredParams: [{ type: &quot;public-key&quot;, alg: -7 }],
+  },
+});
+</code></pre>
+<p>The parameters of the <code>create()</code> call are passed to the authenticator, along with a SHA-256 hash that is signed to ensure that it isn't tampered with.</p>
+</li>
+<li>
+<p>After the authenticator obtains user consent, it generates a key pair and returns the public key and optional signed attestation to the web app. This is provided when the <a href="../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a> returned by the <code>create()</code> call fulfills, in the form of a <a href="../publickeycredential/index.html"><code>PublicKeyCredential</code></a> object instance (the <a href="../publickeycredential/response/index.html"><code>PublicKeyCredential.response</code></a> property contains the attestation information).</p>
+</li>
+<li>
+<p>The web app forwards the <a href="../publickeycredential/index.html"><code>PublicKeyCredential</code></a> to the relying party server, again using an appropriate mechanism.</p>
+</li>
+<li>
+<p>The relying party server stores the public key, coupled with the user identity, to remember the credential for future authentications. During this process, it performs a series of checks to ensure that the registration was complete and not tampered with. These include:</p>
+<ol>
+<li>Verifying that the challenge is the same as the challenge that was sent.</li>
+<li>Ensuring that the origin was the origin expected.</li>
+<li>Validating that the signature and attestation are using the correct certificate chain for the specific model of the authenticator used to generate the key pair in the first place.</li>
+</ol>
+</li>
+</ol>
+<blockquote>
+<p><strong>Warning:</strong>
+Attestation provides a way for a relying party to determine the provenance of an authenticator. Relying parties should not attempt to maintain allowlists of authenticators.</p>
+</blockquote>
+<h4 id="conditional_create">Conditional create</h4>
+<p>Many websites that want to adopt passkeys will have an existing userbase that uses passwords. These websites could ask users if they want to create a passkey alongside their existing password, but doing so can be an unwelcome interruption for users who are focused on signing in and actually using the site.</p>
+<p>With <em>conditional create</em>, a website can create a new passkey for a user's account without requiring any user interaction at all, when certain conditions are met.</p>
+<p>To request conditional create, a website calls <a href="../credentialscontainer/create/index.html"><code>CredentialsContainer.create()</code></a> to create a new public key credential, setting the <a href="../credentialscontainer/create/index.html#mediation"><code>mediation</code></a> option to <code>&quot;conditional&quot;</code>.</p>
+<ul>
+<li>
+<p>If the conditions are met, then the browser creates a new public key credential without asking the user. If this is successful, then the browser may use a non-modal UI element to tell the user that the credential was created.</p>
+</li>
+<li>
+<p>If the conditions are not met, then the <code>create()</code> call rejects with an error, which the website can catch and discard.</p>
+</li>
+</ul>
+<p>The specification allows some leeway for browsers in determining whether the conditions are met. However, as a rule, conditional create is allowed if the user has already created a credential (such as a password) in the credential manager, and has recently used that credential to sign into the site.</p>
+<p>The rationale for this is that if the user already trusts the credential manager to manage their account security, then they can trust the credential manager to create a new passkey for them.</p>
+<p>This means that the best time for a website to attempt conditional create is immediately after the user has successfully signed in, using a password that was stored in the credential manager.</p>
+<p>Note that:</p>
+<ul>
+<li>Before attempting conditional create, a website must abort any existing WebAuthn <code>create()</code> or <code>get()</code> calls. This applies especially to <a href="#autofill_ui">conditional get</a>, because these calls will wait until their conditions are met.</li>
+<li>Conditional create is not allowed from a cross-origin iframe: the call will reject with an <code>NotAllowedError</code> exception.</li>
+<li>The <a href="../authenticatorattestationresponse/attestationobject/index.html"><code>AuthenticatorAttestationResponse.attestationObject</code></a> object returned from the <code>create()</code> call will always have the User Presence (UP) <a href="../authenticatorattestationresponse/attestationobject/index.html#authdata">authenticator data</a> flag set to <code>false</code>. This means that in the case of conditional creation, the server should not require this flag to be set.</li>
+</ul>
+<p>The following code sample shows how a website might use conditional create:</p>
+<pre><code class="language-js">async function signInWithConditionalCreate() {
+  const accountDetails = await signIn();
+  try {
+    conditionalCreate(accountDetails);
+  } catch (e) {
+    // Conditional create failed: ignore the error
+  }
+}
+
+async function conditionalCreate(account) {
+  const capabilities = await PublicKeyCredential.getClientCapabilities();
+  // Only attempt conditional create if it is supported,
+  // and if the user doesn't already have a passkey
+  if (capabilities.conditionalCreate &amp;&amp; !account.hasPasskey) {
+    // Abort any existing WebAuthn calls
+    webAuthnController.abort();
+
+    // Get creation options, including the challenge value from the server
+    const pkOptions = await getNewPasskeyOptions();
+    const credential = await navigator.credentials.create({
+      publicKey: pkOptions,
+      mediation: &quot;conditional&quot;,
+    });
+    // Conditional create succeeded: send the new credential to the server
+    // for validation and storage
+    await processNewPasskey(credential);
+  }
+}
+</code></pre>
+<p>Note that the code:</p>
+<ul>
+<li>Attempts conditional create after a successful sign in.</li>
+<li>Only attempts conditional create if conditional create is supported and the user does not already have a passkey.</li>
+<li>Aborts any outstanding WebAuthn operations, by calling <a href="../abortcontroller/abort/index.html"><code>abort()</code></a> on the <code>AbortController</code> associated with the <a href="../credentialscontainer/get/index.html#signal"><code>signal</code></a> that was passed into the operation.</li>
+<li>Attempts conditional create, then processes the new passkey if it is successful, or ignores the error if it isn't.</li>
+</ul>
+<h3 id="authenticating_a_user">Authenticating a user</h3>
+<p>After a user has registered with WebAuthn, they can authenticate (login) with the service. The authentication flow looks similar to the registration flow, the main differences being that authentication:</p>
+<ol>
+<li>Doesn't require user or relying party information</li>
+<li>Creates an assertion using the previously-generated key pair for the service, rather than the authenticator's key pair.</li>
+</ol>
+<p>A typical authentication flow is as follows:</p>
+<ol>
+<li>
+<p>The relying party generates a &quot;challenge&quot; and sends it to the user agent using an appropriate secure mechanism, along with a list of relying party and user credentials. It can also indicate where to look for the credential, e.g., on a local built-in authenticator, or on an external one over USB, BLE, etc.</p>
+</li>
+<li>
+<p>The browser asks the authenticator to sign the challenge via a <a href="../credentialscontainer/get/index.html"><code>navigator.credentials.get()</code></a> call, which is passed the credentials in a <code>publicKey</code> option.</p>
+<p>A typical <code>get()</code> call might look like so:</p>
+<pre><code class="language-js">let credential = await navigator.credentials.get({
+  publicKey: {
+    challenge: new Uint8Array([139, 66, 181, 87, 7, 203 /* … */]),
+    rpId: &quot;acme.com&quot;,
+    allowCredentials: [
+      {
+        type: &quot;public-key&quot;,
+        id: new Uint8Array([64, 66, 25, 78, 168, 226, 174 /* … */]),
+      },
+    ],
+    userVerification: &quot;required&quot;,
+  },
+});
+</code></pre>
+<p>The parameters of the <code>get()</code> call are passed to the authenticator to handle the authentication.</p>
+</li>
+<li>
+<p>If the authenticator contains one of the given credentials and is able to successfully sign the challenge, it returns a signed assertion to the web app after receiving user consent. This is provided when the <a href="../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a> returned by the <code>get()</code> call fulfills, in the form of a <a href="../publickeycredential/index.html"><code>PublicKeyCredential</code></a> object instance (the <a href="../publickeycredential/response/index.html"><code>PublicKeyCredential.response</code></a> property contains the assertion information).</p>
+</li>
+<li>
+<p>The web app forwards the signed assertion to the relying party server for the relying party to validate. The validation checks include:</p>
+<ol>
+<li>Using the public key that was stored during the registration request to validate the signature by the authenticator.</li>
+<li>Ensuring that the challenge that was signed by the authenticator matches the challenge that was generated by the server.</li>
+<li>Checking that the Relying Party ID is the one expected for this service.</li>
+</ol>
+</li>
+<li>
+<p>Once verified by the server, the authentication flow is considered successful.</p>
+</li>
+</ol>
+<h4 id="autofill_ui">Autofill UI</h4>
+<p>Autofill UI, also sometimes called <em>conditional get</em>, is a feature that makes it easier for users to sign in using public key credentials, especially when they also have passwords for the site.</p>
+<p>It's expected that websites that adopt passkeys will typically add them alongside existing support for password-based authentication, so a user might, for a given site, have a password, one or more passkeys, or both. In this situation, a UI that asks them which method they want to sign in with can be confusing: they might not remember which method they have for which account. Autofill UI helps with this problem, by inviting users to sign in with a passkey if and only if a suitable passkey is currently available.</p>
+<p>To enable autofill UI, the website's sign-in page contains a form, which invites them to sign in. In the field for the username, the website includes an <a href="../../html/reference/attributes/autocomplete/index.html"><code>autocomplete</code></a> value of &quot;webauthn&quot;:</p>
+<pre><code class="language-html">&lt;input type=&quot;text&quot; name=&quot;username&quot; autocomplete=&quot;username webauthn&quot; /&gt;
+</code></pre>
+<p>When the page loads, the website first checks that conditional get is supported, and if it is, makes a call to <a href="../credentialscontainer/get/index.html"><code>CredentialsContainer.get()</code></a>. The call:</p>
+<ul>
+<li>Passes <code>&quot;conditional&quot;</code> as the value of the <a href="../credentialscontainer/get/index.html#mediation"><code>mediation</code></a> option.</li>
+<li>Omits the <a href="../publickeycredentialrequestoptions/index.html#allowcredentials"><code>allowCredentials</code></a> option, to indicate that any applicable credentials are acceptable.</li>
+</ul>
+<pre><code class="language-js">const support = await PublicKeyCredential.getClientCapabilities();
+const supported = support.conditionalGet;
+
+if (supported) {
+  const options = {
+    challenge: challengeFromServer,
+    rpId: &quot;example.com&quot;,
+    userVerification: &quot;required&quot;,
+    // allowCredentials is omitted here
+  };
+
+  const assertion = await navigator.credentials.get({
+    publicKey: options,
+    mediation: &quot;conditional&quot;,
+  });
+}
+</code></pre>
+<p>This will wait until the user has interacted with the username field.</p>
+<p>If and when the user does interact with the field, the browser will ask any available authenticators for public key credentials that can be used to sign into this website, and display the associated usernames as autofill options for the user, alongside any saved passwords for the account. If the user selects one of these options, the browser will use that credential to sign the user in.</p>
+<p>This essentially enables a website to provide a unified autofill, including both passwords and public key credentials for a single account.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Note that only <a href="#discoverable_and_non-discoverable_credentials">discoverable credentials</a> are included in calls that use conditional get, because the browser needs to request applicable credentials without knowing the credential ID values for them.</p>
+</blockquote>
+<h3 id="discoverable_and_non-discoverable_credentials">Discoverable and non-discoverable credentials</h3>
+<p>The WebAuthn API distinguishes between two types of public key credential:</p>
+<ul>
+<li>
+<p><em>Discoverable credentials</em>, also known as <em>resident keys</em></p>
+</li>
+<li>
+<p><em>Non-discoverable credentials</em>, also known as <em>non-resident keys</em></p>
+</li>
+</ul>
+<p>With non-discoverable credentials, the private key material, as well as additional information such as the username and the ID of the RP, are stored outside the authenticator, typically in the RP server (which is why these credentials are also sometimes called <em>server-side credentials</em>). To keep the private key safe in the server, it is encrypted using a master key that is stored in the authenticator, and the resulting ciphertext is used as the credential ID.</p>
+<p>When the authenticator generates a non-discoverable credential, it:</p>
+<ol>
+<li>Generates the key pair that will be used to authenticate the user.</li>
+<li>Encrypts the private key and other data with a master key stored in the authenticator.</li>
+<li>Returns the resulting ciphertext to the RP as the new credential's <a href="../credential/id/index.html"><code>id</code></a>, along with the rest of the credential, such as the public key.</li>
+</ol>
+<p>When the RP needs to sign in with a non-discoverable credential:</p>
+<ol>
+<li>The RP passes the credential ID into the <a href="../credentialscontainer/get/index.html"><code>CredentialsContainer.get()</code></a> call</li>
+<li>The authenticator decrypts the credential ID value into the private key and other data, using the authenticator's stored master key.</li>
+<li>The authenticator uses the private key to sign an assertion.</li>
+</ol>
+<p>With discoverable credentials, the authenticator itself stores:</p>
+<ul>
+<li>The private key material used to generate assertions.</li>
+<li>The username associated with the credential.</li>
+<li>The ID of the RP associated with the credential.</li>
+</ul>
+<p>The advantage of a non-discoverable credential is that the authenticator doesn't have to store any credential-specific data, and this means it could support an essentially infinite number of credentials.</p>
+<p>The disadvantage is that to use a non-discoverable credential, the user must first supply the username they want to sign in as, which the RP can then use to find a set of corresponding credential ID values, which the browser can provide to the authenticator.</p>
+<p>By contrast, with discoverable credentials, the browser can:</p>
+<ul>
+<li>Retrieve from the authenticator the information about all the discoverable credentials associated with the RP.</li>
+<li>Display their associated usernames to the user.</li>
+<li>Invite the user to choose the one they want to sign in with.</li>
+</ul>
+<p>This is the foundation of the <a href="#autofill_ui">autofill UI</a> feature.</p>
+<p>Use the <a href="../publickeycredentialcreationoptions/index.html#residentkey"><code>residentKey</code></a> option in <a href="../publickeycredentialcreationoptions/index.html"><code>PublicKeyCredentialCreationOptions</code></a> to control whether a new public key credential will be discoverable or non-discoverable.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Note that by definition, <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Authentication/Passkeys">passkeys</a> must always be discoverable credentials.</p>
+</blockquote>
+<h3 id="discoverable_credential_synchronization_methods">Discoverable credential synchronization methods</h3>
+<p>It is possible for the information stored in a user's authenticator about a discoverable credential to go out sync with the relying party's server. This might happen when the user deletes a credential or modifies their user/display name on the RP web app without updating the authenticator.</p>
+<p>The API provides methods to allow the relying party server to signal changes to the authenticator, so it can update its stored credentials:</p>
+<ul>
+<li><a href="../publickeycredential/signalallacceptedcredentials_static/index.html"><code>PublicKeyCredential.signalAllAcceptedCredentials()</code></a>: Signals to the authenticator all of the valid credential IDs that the RP server still holds for a particular user.</li>
+<li><a href="../publickeycredential/signalcurrentuserdetails_static/index.html"><code>PublicKeyCredential.signalCurrentUserDetails()</code></a>: Signals to the authenticator that a particular user has updated their user name and/or display name on the RP server.</li>
+<li><a href="../publickeycredential/signalunknowncredential_static/index.html"><code>PublicKeyCredential.signalUnknownCredential()</code></a>: Signals to the authenticator that a credential ID was not recognized by the RP server.</li>
+</ul>
+<p>It may seem like <code>signalUnknownCredential()</code> and <code>signalAllAcceptedCredentials()</code> have similar purposes, so what situation should each one be used in?</p>
+<ul>
+<li><code>signalAllAcceptedCredentials()</code> should be called after every successful sign-in, and when the user is logged in and you want to update the state of their credentials. It must only be called when a user is authenticated, as it shares the entire list of <code>credentialId</code>s for a given user. This would cause a privacy leak if the user is not authenticated.</li>
+<li><code>signalUnknownCredential()</code> should be called after an unsuccessful login, to signal to the authenticator that the <code>credentialId</code> of the selected credential cannot be validated, and should be removed. The method can safely be called when the user is not authenticated as it passes a single <code>credentialId</code> to the authenticator — the one the client just tried to authenticate with — and no user information.</li>
+</ul>
+<h3 id="customizing_workflows_based_on_client_capabilities">Customizing workflows based on client capabilities</h3>
+<p>The signup and login workflows can be customized based on the capabilities of the WebAuthn client (browser). The <a href="../publickeycredential/getclientcapabilities_static/index.html"><code>PublicKeyCredential.getClientCapabilities()</code></a> static method can be used to query those capabilities; it returns an object where each key refers to a WebAuthn capability or extension, and each value is a boolean indicating support for that feature.</p>
+<p>This can be used, for example, to check:</p>
+<ul>
+<li>Client support for various authenticators such as passkeys or biometric user verification.</li>
+<li>Whether the client <a href="#discoverable_credential_synchronization_methods">supports methods to keep relying party and authenticator credentials in sync</a>.</li>
+<li>Whether the client allows a single passkey to be used on different websites with the same origin.</li>
+</ul>
+<p>The code below shows how you might use <code>getClientCapabilities()</code> to check if the client supports authenticators that offer biometric user verification.
+Note that the actual actions performed depend on your site.
+For sites that <em>require</em> biometric authentication, you might replace the login UI with a message indicating that biometric authentication is needed, and the user should try a different browser or device.</p>
+<pre><code class="language-js">async function checkIsUserVerifyingPlatformAuthenticatorAvailable() {
+  const capabilities = await PublicKeyCredential.getClientCapabilities();
+  // Check the capability: userVerifyingPlatformAuthenticator
+  if (capabilities.userVerifyingPlatformAuthenticator) {
+    // Perform actions if biometric support is available
+  } else {
+    // Perform actions if biometric support is not available.
+  }
+}
+</code></pre>
+<h2 id="controlling_access_to_the_api">Controlling access to the API</h2>
+<p>The availability of WebAuthn can be controlled using a <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy">Permissions Policy</a>, specifying two directives in particular:</p>
+<ul>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy/publickey-credentials-create"><code>publickey-credentials-create</code></a>: Controls the availability of <a href="../credentialscontainer/create/index.html"><code>navigator.credentials.create()</code></a> with the <code>publicKey</code> option.</li>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy/publickey-credentials-get"><code>publickey-credentials-get</code></a>: Controls the availability of <a href="../credentialscontainer/get/index.html"><code>navigator.credentials.get()</code></a> with the <code>publicKey</code> option.</li>
+</ul>
+<p>Both directives have a default allowlist value of <code>&quot;self&quot;</code>, meaning that by default these methods can be used in top-level document contexts.
+In addition, <code>get()</code> can be used in nested browsing contexts loaded from the same origin as the top-most document.
+<code>get()</code> and <code>create()</code> can be used in nested browsing contexts loaded from the different origins to the top-most document (i.e., in cross-origin <code>&lt;iframes&gt;</code>), if allowed by the <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy/publickey-credentials-get"><code>publickey-credentials-get</code></a> and <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy/publickey-credentials-create"><code>publickey-credentials-create</code></a> <code>Permissions-Policy</code> directives, respectively.
+For cross-origin <code>create()</code> calls, where the permission was granted by <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy#iframes"><code>allow=</code> on an iframe</a>, the frame must also have <a href="https://developer.mozilla.org/en-US/docs/Glossary/Transient_activation">Transient activation</a>.</p>
+<blockquote>
+<p><strong>Note:</strong>
+Where a policy forbids use of these methods, the <a href="../../javascript/reference/global_objects/promise/index.html"><code>promises</code></a> returned by them will reject with a <code>NotAllowedError</code> <a href="../domexception/index.html"><code>DOMException</code></a>.</p>
+</blockquote>
+<h3 id="basic_access_control">Basic access control</h3>
+<p>If you wish to allow access to a specific subdomain only, you could provide it like this:</p>
+<pre><code class="language-http">Permissions-Policy: publickey-credentials-get=(&quot;https://subdomain.example.com&quot;)
+Permissions-Policy: publickey-credentials-create=(&quot;https://subdomain.example.com&quot;)
+</code></pre>
+<h3 id="allowing_embedded_create_and_get_calls_in_an_iframe">Allowing embedded <code>create</code> and <code>get()</code> calls in an <code>&lt;iframe&gt;</code></h3>
+<p>If you wish to authenticate with <code>get()</code> or <code>create()</code> in an <code>&lt;iframe&gt;</code>, there are a couple of steps to follow:</p>
+<ol>
+<li>
+<p>The site embedding the relying party site must provide permission via an <code>allow</code> attribute:</p>
+<ul>
+<li>
+<p>If using <code>get()</code>:</p>
+<pre><code class="language-html">&lt;iframe
+  src=&quot;https://auth.provider.com&quot;
+  allow=&quot;publickey-credentials-get *&quot;&gt;
+&lt;/iframe&gt;
+</code></pre>
+</li>
+<li>
+<p>If using <code>create()</code>:</p>
+<pre><code class="language-html">&lt;iframe
+  src=&quot;https://auth.provider.com&quot;
+  allow=&quot;publickey-credentials-create 'self' https://a.auth.provider.com https://b.auth.provider.com&quot;&gt;
+&lt;/iframe&gt;
+</code></pre>
+<p>The <code>&lt;iframe&gt;</code> must also have <a href="https://developer.mozilla.org/en-US/docs/Glossary/Transient_activation">Transient activation</a> if <code>create()</code> is called cross-origin.</p>
+</li>
+</ul>
+</li>
+<li>
+<p>The relying party site must provide permission for the above access via a <code>Permissions-Policy</code> header:</p>
+<pre><code class="language-http">Permissions-Policy: publickey-credentials-get=*
+Permissions-Policy: publickey-credentials-create=*
+</code></pre>
+<p>Or to allow only a specific URL to embed the relying party site in an <code>&lt;iframe&gt;</code>:</p>
+<pre><code class="language-http">Permissions-Policy: publickey-credentials-get=(&quot;https://subdomain.example.com&quot;)
+Permissions-Policy: publickey-credentials-create=(&quot;https://*.auth.provider.com&quot;)
+</code></pre>
+</li>
+</ol>
+<h2 id="interfaces">Interfaces</h2>
+<ul>
+<li><a href="../authenticatorassertionresponse/index.html"><code>AuthenticatorAssertionResponse</code></a>
+<ul>
+<li class="def">Provides proof to a service that an authenticator has the necessary key pair to successfully handle an authentication request initiated by a <a href="../credentialscontainer/get/index.html"><code>CredentialsContainer.get()</code></a> call. Available in the <a href="../publickeycredential/response/index.html"><code>response</code></a> property of the <a href="../publickeycredential/index.html"><code>PublicKeyCredential</code></a> instance obtained when the <code>get()</code> <a href="../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a> fulfills.</li>
+</ul>
+</li>
+<li><a href="../authenticatorattestationresponse/index.html"><code>AuthenticatorAttestationResponse</code></a>
+<ul>
+<li class="def">The result of a WebAuthn credential registration (i.e., a <a href="../credentialscontainer/create/index.html"><code>CredentialsContainer.create()</code></a> call). It contains information about the credential that the server needs to perform WebAuthn assertions, such as its credential ID and public key. Available in the <a href="../publickeycredential/response/index.html"><code>response</code></a> property of the <a href="../publickeycredential/index.html"><code>PublicKeyCredential</code></a> instance obtained when the <code>create()</code> <a href="../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a> fulfills.</li>
+</ul>
+</li>
+<li><a href="../authenticatorresponse/index.html"><code>AuthenticatorResponse</code></a>
+<ul>
+<li class="def">The base interface for <a href="../authenticatorattestationresponse/index.html"><code>AuthenticatorAttestationResponse</code></a> and <a href="../authenticatorassertionresponse/index.html"><code>AuthenticatorAssertionResponse</code></a>.</li>
+</ul>
+</li>
+<li><a href="../publickeycredential/index.html"><code>PublicKeyCredential</code></a>
+<ul>
+<li class="def">Provides information about a public key / private key pair, which is a credential for logging into a service using an un-phishable and data-breach resistant asymmetric key pair instead of a password. Obtained when the <a href="../../javascript/reference/global_objects/promise/index.html"><code>Promise</code></a> returned via a <a href="../credentialscontainer/create/index.html"><code>create()</code></a> or <a href="../credentialscontainer/get/index.html"><code>get()</code></a> call fulfills.</li>
+</ul>
+</li>
+</ul>
+<h2 id="extensions_to_other_interfaces">Extensions to other interfaces</h2>
+<ul>
+<li><a href="../credentialscontainer/create/index.html"><code>CredentialsContainer.create()</code></a>, the <code>publicKey</code> option
+<ul>
+<li class="def">Calling <code>create()</code> with a <code>publicKey</code> option initiates the creation of new asymmetric key credentials via an authenticator, as explained above.</li>
+</ul>
+</li>
+<li><a href="../credentialscontainer/get/index.html"><code>CredentialsContainer.get()</code></a>, the <code>publicKey</code> option
+<ul>
+<li class="def">Calling <code>get()</code> with a <code>publicKey</code> option instructs the user agent uses an existing set of credentials to authenticate to a relying party.</li>
+</ul>
+</li>
+</ul>
+<h2 id="examples">Examples</h2>
+<h3 id="demo_sites">Demo sites</h3>
+<ul>
+<li><a href="https://webauthn.bin.coffee/">Mozilla Demo</a> website and its <a href="https://github.com/jcjones/webauthn.bin.coffee">source code</a>.</li>
+<li><a href="https://try-webauthn.appspot.com/">Google Demo</a> website and its <a href="https://github.com/google/webauthndemo">source code</a>.</li>
+<li><a href="https://webauthn.io/">WebAuthn.io demo</a> website and its <a href="https://github.com/duo-labs/webauthn.io">source code</a>.</li>
+<li><a href="https://github.com/webauthn-open-source">github.com/webauthn-open-source</a> and its <a href="https://github.com/webauthn-open-source/webauthn-simple-app">client source code</a> and <a href="https://github.com/webauthn-open-source/fido2-lib">server source code</a></li>
+</ul>
+<h3 id="usage_example">Usage example</h3>
+<blockquote>
+<p><strong>Note:</strong>
+For security reasons, the Web Authentication API calls (<a href="../credentialscontainer/create/index.html"><code>create()</code></a> and <a href="../credentialscontainer/get/index.html"><code>get()</code></a>) are canceled if the browser window loses focus while the call is pending.</p>
+</blockquote>
+<pre><code class="language-js">// sample arguments for registration
+const createCredentialDefaultArgs = {
+  publicKey: {
+    // Relying Party (a.k.a. - Service):
+    rp: {
+      name: &quot;Acme&quot;,
+    },
+    // User:
+    user: {
+      id: new Uint8Array(16),
+      name: &quot;carina.p.anand@example.com&quot;,
+      displayName: &quot;Carina P. Anand&quot;,
+    },
+    pubKeyCredParams: [
+      {
+        type: &quot;public-key&quot;,
+        alg: -7,
+      },
+    ],
+    attestation: &quot;direct&quot;,
+    timeout: 60000,
+    challenge: new Uint8Array([
+      // must be a cryptographically random number sent from a server
+      0x8c, 0x0a, 0x26, 0xff, 0x22, 0x91, 0xc1, 0xe9, 0xb9, 0x4e, 0x2e, 0x17,
+      0x1a, 0x98, 0x6a, 0x73, 0x71, 0x9d, 0x43, 0x48, 0xd5, 0xa7, 0x6a, 0x15,
+      0x7e, 0x38, 0x94, 0x52, 0x77, 0x97, 0x0f, 0xef,
+    ]).buffer,
+  },
+};
+
+// sample arguments for login
+const getCredentialDefaultArgs = {
+  publicKey: {
+    timeout: 60000,
+    // allowCredentials: [newCredential] // see below
+    challenge: new Uint8Array([
+      // must be a cryptographically random number sent from a server
+      0x79, 0x50, 0x68, 0x71, 0xda, 0xee, 0xee, 0xb9, 0x94, 0xc3, 0xc2, 0x15,
+      0x67, 0x65, 0x26, 0x22, 0xe3, 0xf3, 0xab, 0x3b, 0x78, 0x2e, 0xd5, 0x6f,
+      0x81, 0x26, 0xe2, 0xa6, 0x01, 0x7d, 0x74, 0x50,
+    ]).buffer,
+  },
+};
+
+// register / create a new credential
+navigator.credentials
+  .create(createCredentialDefaultArgs)
+  .then((cred) =&gt; {
+    console.log(&quot;NEW CREDENTIAL&quot;, cred);
+    // normally the credential IDs available for an account would come from a server
+    // but we can just copy them from above…
+    const idList = [
+      {
+        id: cred.rawId,
+        transports: [&quot;usb&quot;, &quot;nfc&quot;, &quot;ble&quot;],
+        type: &quot;public-key&quot;,
+      },
+    ];
+    getCredentialDefaultArgs.publicKey.allowCredentials = idList;
+    return navigator.credentials.get(getCredentialDefaultArgs);
+  })
+  .then((assertion) =&gt; {
+    console.log(&quot;ASSERTION&quot;, assertion);
+  })
+  .catch((err) =&gt; {
+    console.log(&quot;ERROR&quot;, err);
+  });
+</code></pre>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://w3c.github.io/webauthn/#iface-pkcredential">w3c.github.io/webauthn/#iface-pkcredential</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>PublicKeyCredential</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 60</td><td class="yes">✔ Since 13</td><td class="yes">✔ Since 70</td><td class="yes">✔ Since 13</td></tr><tr><th><code>authenticatorAttachment</code></th><td class="yes">✔ Since 98</td><td class="yes">✔ Since 98</td><td class="yes">✔ Since 120</td><td class="yes">✔ Since 15.5</td><td class="yes">✔ Since 98</td><td class="yes">✔ Since 15.5</td></tr><tr><th><code>getClientCapabilities()</code> static method</th><td class="yes">✔ Since 133</td><td class="yes">✔ Since 133</td><td class="yes">✔ Since 135</td><td class="yes">✔ Since 17.4</td><td class="yes">✔ Since 133</td><td class="yes">✔ Since 17.4</td></tr><tr><th><code>getClientExtensionResults()</code> method</th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 60</td><td class="yes">✔ Since 13</td><td class="yes">✔ Since 70</td><td class="yes">✔ Since 13</td></tr><tr><th><code>isConditionalMediationAvailable()</code> static method</th><td class="yes">✔ Since 108</td><td class="yes">✔ Since 108</td><td class="yes">✔ Since 119</td><td class="yes">✔ Since 16</td><td class="yes">✔ Since 108</td><td class="yes">✔ Since 16</td></tr><tr><th><code>isUserVerifyingPlatformAuthenticatorAvailable()</code> static method</th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 60</td><td class="yes">✔ Since 13</td><td class="yes">✔ Since 70</td><td class="yes">✔ Since 13</td></tr><tr><th><code>parseCreationOptionsFromJSON()</code> static method</th><td class="yes">✔ Since 129</td><td class="yes">✔ Since 129</td><td class="yes">✔ Since 119</td><td class="yes">✔ Since 18.4</td><td class="yes">✔ Since 129</td><td class="yes">✔ Since 18.4</td></tr><tr><th><code>parseRequestOptionsFromJSON()</code> static method</th><td class="yes">✔ Since 129</td><td class="yes">✔ Since 129</td><td class="yes">✔ Since 119</td><td class="yes">✔ Since 18.4</td><td class="yes">✔ Since 129</td><td class="yes">✔ Since 18.4</td></tr><tr><th><code>rawId</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 60</td><td class="yes">✔ Since 13</td><td class="yes">✔ Since 70</td><td class="yes">✔ Since 13</td></tr><tr><th><code>response</code></th><td class="yes">✔ Since 67</td><td class="yes">✔ Since 18</td><td class="yes">✔ Since 60</td><td class="yes">✔ Since 13</td><td class="yes">✔ Since 70</td><td class="yes">✔ Since 13</td></tr><tr><th><code>signalAllAcceptedCredentials()</code> static method</th><td class="yes">✔ Since 132</td><td class="yes">✔ Since 132</td><td class="no">✘ No</td><td class="yes">✔ Since 26</td><td class="yes">✔ Since 132</td><td class="yes">✔ Since 26</td></tr><tr><th><code>signalCurrentUserDetails()</code> static method</th><td class="yes">✔ Since 132</td><td class="yes">✔ Since 132</td><td class="no">✘ No</td><td class="yes">✔ Since 26</td><td class="yes">✔ Since 132</td><td class="yes">✔ Since 26</td></tr><tr><th><code>signalUnknownCredential()</code> static method</th><td class="yes">✔ Since 132</td><td class="yes">✔ Since 132</td><td class="no">✘ No</td><td class="yes">✔ Since 26</td><td class="yes">✔ Since 132</td><td class="yes">✔ Since 26</td></tr><tr><th><code>toJSON()</code> method</th><td class="yes">✔ Since 129</td><td class="yes">✔ Since 129</td><td class="yes">✔ Since 119</td><td class="yes">✔ Since 18.4</td><td class="yes">✔ Since 129</td><td class="yes">✔ Since 18.4</td></tr></table>
+<hr><p class="meta">“Web Authentication API” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Authentication_API/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Authentication_API">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../nav-browser.js"></script><script src="../../../site.js"></script></body></html>

@@ -1,0 +1,146 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Angular form validation and bootstrap styles</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/forms-and-buttons.html">Forms and buttons</a> · <a href="../css.html">CSS</a></p>
+<h1>Angular form validation and bootstrap styles</h1>
+<p class="meta"><b>25 votes</b> · asked 2017-05-22 by Rémi PIOTAIX · <span class="tag">css</span><span class="tag">forms</span><span class="tag">angular</span><span class="tag">twitter-bootstrap-4</span> · <a href="https://stackoverflow.com/questions/44119219/angular-form-validation-and-bootstrap-styles">original on Stack Overflow</a></p>
+<p>I'm quite new with Angular and i'm trying to create a registration form using Angular and Bootstrap 4.</p>
+
+<p>The result i'd like is to use the styles of Bootstrap with the validation of Angular.
+More precisely, when validating the form, Angular applies styles (ng-valid, ng-invalid, etc.) in two different places: the input element and the form element.</p>
+
+<p>Two questions:</p>
+
+<p>1) As Bootstrap uses 'has-danger' and 'has-success' instead of 'ng-[in]valid', is it possible to configure angular to use these styles instead of the default one. Currently, i'm considering extending bootstrap by adding the angular styles (with @extend has-danger/success)</p>
+
+<p>2) Angular applies the style to the input and form elements whereas bootstrap expects it on the form-group element. Is it possible to have angular put the style there instead of the input element (or both?)</p>
+
+<p>I'm using reactive forms and i'd like to avoid things like (not tested):</p>
+
+<pre><code>&lt;form&gt;
+    &lt;div class="form-group" [class.has-error]="!fg.get('username').valid" [class.has-success]="fg.get('username').valid"&gt;
+        &lt;label&gt;Username&lt;/label&gt;
+        &lt;input formControlName="username" type="text"/&gt;
+    &lt;/div&gt;
+&lt;/form&gt;
+</code></pre>
+
+<p>Is there a simple way (not too verbose) of achieving this?</p>
+
+<div class="ans"><p class="meta"><b>40 votes</b> · by Oliver · 2017-10-03 · <a href="https://stackoverflow.com/a/46556443">original</a></p><p>If you're using SASS you can do the following with out needing to rewrite all the css.</p>
+
+<pre><code>.ng-touched.ng-invalid {
+  @extend .is-invalid;
+}
+</code></pre>
+
+<p>Note: you'll need to be importing bootstrap as part of your SASS build instead of reference it directly.</p>
+
+<p>If you're not using SASS it's pretty to install see here 
+<a href="https://stackoverflow.com/questions/36220256/angular-cli-sass-options">Angular CLI SASS options</a></p>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by yankee · 2017-12-28 · <a href="https://stackoverflow.com/a/48004959">original</a></p><p>Another option is this directive:</p>
+
+<pre><code>import {Directive, HostBinding, Self} from '@angular/core';
+import {NgControl} from '@angular/forms';
+
+@Directive({
+    selector: '[formControlName],[ngModel],[formControl]',
+})
+export class BootstrapValidationCssDirective {
+    constructor(@Self() private cd: NgControl) {}
+
+    @HostBinding('class.is-invalid')
+    get isInvalid(): boolean {
+        const control = this.cd.control;
+        return control ? control.invalid &amp;&amp; control.touched : false;
+    }
+}
+</code></pre>
+
+<p>It simply adds the <code>is-invalid</code> class to each field, if the field is touched or invalid. It basically behaves the same as Oliver's SASS-solution, but get's along without SASS and might also have a smaller compiled output.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Rémi PIOTAIX · 2017-05-23 · <a href="https://stackoverflow.com/a/44139548">original</a></p><p>The best idea that came to me while looking at the angular docs is to use a directive.
+My implementation works only with Reactive forms and if the element you want to apply the style contains the form control (which, if you use bootstrap is the case). Should be extended for compatibility with select and textarea.</p>
+
+<pre><code>import { Directive, ElementRef, Input, OnInit } from '@angular/core';
+import { FormControl, FormGroup } from '@angular/forms'
+
+@Directive({ selector: '[formValidationStyle]' })
+export class FormValidationStyleDirective implements OnInit {
+  @Input('formValidationStyle') private formGroup: FormGroup;
+  private component: FormControl;
+
+  static VALID_STYLE: string = 'has-success';
+  static INVALID_STYLE: string = 'has-danger';
+
+  constructor(private el: ElementRef) { }
+
+  ngOnInit(): void {
+    let componentName: string;
+    let inputElement = this.el.nativeElement.querySelector('input');
+    if (inputElement) {
+      componentName = inputElement.getAttribute('formControlName');
+    }
+    if (!componentName) {
+      console.error('FormValidationStyleDirective: Unable to get the control name. Is the formControlName attribute set correctly?')
+      return;
+    }
+
+    let control = this.formGroup.get(componentName)
+    if (!(control instanceof FormControl)) {
+      console.error(`FormValidationStyleDirective: Unable to get the FormControl from the form and the control name: ${componentName}.`)
+      return;
+    }
+    this.component = control as FormControl;
+
+    this.component.statusChanges.subscribe((status) =&gt; {
+      this.onStatusChange(status);
+    });
+    this.onStatusChange(this.component.status);
+  }
+
+  onStatusChange(status: string): void {
+    let cl = this.el.nativeElement.classList;
+
+    if (status == 'VALID') {
+      cl.add(FormValidationStyleDirective.VALID_STYLE)
+      cl.remove(FormValidationStyleDirective.INVALID_STYLE)
+    } else if (status == 'INVALID') {
+      cl.add(FormValidationStyleDirective.INVALID_STYLE)
+      cl.remove(FormValidationStyleDirective.VALID_STYLE)
+    }
+  }
+}
+</code></pre>
+
+<p>Example:</p>
+
+<p>The component:</p>
+
+<pre><code>@Component({
+  selector: 'security-register',
+  templateUrl: './register.component.html'
+})
+export class RegisterComponent {
+  registerForm: FormGroup;
+
+  constructor(private http: Http, private fb: FormBuilder) {
+    this.registerForm = this.fb.group({
+       username: ['', Validators.required]
+    });
+  }
+}
+</code></pre>
+
+<p>And its template:</p>
+
+<pre><code>&lt;form [formGroup]="registerForm" novalidate&gt;
+  &lt;div class="form-group" [formValidationStyle]="registerForm"&gt;
+    &lt;label class="form-control-label" for="dbz-register-username"&gt;Login&lt;/label&gt;
+    &lt;input formControlName="username" type="text" class="form-control" id="dbz-register-username" required&gt;
+  &lt;/div&gt;
+  &lt;div class="form-group"&gt;
+    &lt;button type="submit" class="btn btn-primary"&gt;Register&lt;/button&gt;
+  &lt;/div&gt;
+&lt;/form&gt;
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

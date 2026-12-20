@@ -1,0 +1,250 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Using Javascript&#x27;s atob to decode base64 doesn&#x27;t properly decode utf-8 strings</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Using Javascript&#x27;s atob to decode base64 doesn&#x27;t properly decode utf-8 strings</h1>
+<p class="meta"><b>270 votes</b> · asked 2015-05-07 by brandonscript · <span class="tag">javascript</span><span class="tag">encoding</span><span class="tag">utf-8</span> · <a href="https://stackoverflow.com/questions/30106476/using-javascripts-atob-to-decode-base64-doesnt-properly-decode-utf-8-strings">original on Stack Overflow</a></p>
+<p>I'm using the Javascript <code>window.atob()</code> function to decode a base64-encoded string (specifically the base64-encoded content from the GitHub API). Problem is I'm getting ASCII-encoded characters back (like <code>â¢</code> instead of <code>™</code>). How can I properly handle the incoming base64-encoded stream so that it's decoded as utf-8?</p>
+
+<div class="ans acc"><p class="meta"><b>579 votes</b> · ✔ accepted answer · by brandonscript · 2015-05-07 · <a href="https://stackoverflow.com/a/30106551">original</a></p><h2>The Unicode Problem</h2>
+<p>Though JavaScript (ECMAScript) has matured, the fragility of Base64, ASCII, and Unicode encoding has caused a lot of headaches (much of it is in this question's history).</p>
+<p>Consider the following example:</p>
+<pre><code>const ok = &quot;a&quot;;
+console.log(ok.codePointAt(0).toString(16)); //   61: occupies &lt; 1 byte
+
+const notOK = &quot;✓&quot;
+console.log(notOK.codePointAt(0).toString(16)); // 2713: occupies &gt; 1 byte
+
+console.log(btoa(ok));    // YQ==
+console.log(btoa(notOK)); // error
+</code></pre>
+<p>Why do we encounter this?</p>
+<blockquote>
+<p>Base64, by design, expects binary data as its input. In terms of JavaScript strings, this means strings in which each character occupies only one byte. So if you pass a string into btoa() containing characters that occupy more than one byte, you will get an error, because this is not considered binary data.</p>
+</blockquote>
+<p>Source: <a href="https://developer.mozilla.org/en-US/docs/Web/API/WindowOrWorkerGlobalScope/btoa#unicode_strings" rel="noreferrer">MDN</a> (2021)</p>
+<p>The original MDN article also covered the broken nature of <code>window.btoa</code> and <code>.atob</code>, which have since been mended in modern ECMAScript. The original, now-dead MDN article explained:</p>
+<blockquote>
+<p>The &quot;Unicode Problem&quot;
+Since <a href="https://developer.mozilla.org/en-US/docs/Web/API/DOMString" rel="noreferrer"><code>DOMString</code></a>s are 16-bit-encoded strings, in most browsers calling <code>window.btoa</code> on a UTF-8 string will cause a <code>Character Out Of Range exception</code> if a character exceeds the range of a 8-bit byte (0x00~0xFF).</p>
+</blockquote>
+<hr />
+<h2>Solution with binary interoperability</h2>
+<blockquote>
+<p><em>If you're not sure which solution you want, this is probably the one you want. Keep scrolling for the ASCII base64 solution and history of this answer.</em></p>
+<hr />
+<p>You may also be interested in some of the answers that use <code>TextDecoder</code> like <a href="https://stackoverflow.com/a/77383580/1214800">https://stackoverflow.com/a/77383580/1214800</a></p>
+</blockquote>
+<p>Source: <a href="https://developer.mozilla.org/en-US/docs/Web/API/WindowOrWorkerGlobalScope/btoa#unicode_strings" rel="noreferrer">MDN</a> (2021)</p>
+<p>The solution recommended by MDN is to actually encode to and from a binary string representation:</p>
+<h3>Encoding UTF-8 ⇢ binary</h3>
+<pre><code>// convert a UTF-8 string to a string in which
+// each 16-bit unit occupies only one byte
+function toBinary(string) {
+  const codeUnits = new Uint16Array(string.length);
+  for (let i = 0; i &lt; codeUnits.length; i++) {
+    codeUnits[i] = string.charCodeAt(i);
+  }
+  return btoa(String.fromCharCode(...new Uint8Array(codeUnits.buffer)));
+}
+
+// a string that contains characters occupying &gt; 1 byte
+let encoded = toBinary(&quot;✓ à la mode&quot;) // &quot;EycgAOAAIABsAGEAIABtAG8AZABlAA==&quot;
+</code></pre>
+<h3>Decoding binary ⇢ UTF-8</h3>
+<pre><code>function fromBinary(encoded) {
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i &lt; bytes.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return String.fromCharCode(...new Uint16Array(bytes.buffer));
+}
+
+// our previous Base64-encoded string
+let decoded = fromBinary(encoded) // &quot;✓ à la mode&quot;
+</code></pre>
+<p>Where this fails a little, is that you'll notice the encoded string <code>EycgAOAAIABsAGEAIABtAG8AZABlAA==</code> no longer matches the previous solution's string <code>4pyTIMOgIGxhIG1vZGU=</code>. This is because it is a binary-encoded native JavaScript string, not a UTF8-encoded string. If this doesn't matter to you (i.e., you aren't converting strings represented in Unicode from another system or are fine with JavaScript's native UTF-16LE encoding), then you're good to go. If, however, you want to preserve the UTF-8 functionality, you're better off using the solution described below.</p>
+<hr />
+<h2>Solution with ASCII base64 interoperability</h2>
+<p><em>The entire history of this question shows just how many different ways we've had to work around broken encoding systems over the years. Though the original MDN article no longer exists, this solution is still arguably a better one, and does a great job of solving &quot;The Unicode Problem&quot; while maintaining plain text base64 strings that you can decode on, say, <a href="https://www.base64decode.org" rel="noreferrer">base64decode.org</a>.</em></p>
+<p>There are two possible methods to solve this problem:</p>
+<blockquote>
+<ul>
+<li>the first one is to escape the whole string (see <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/encodeURIComponent" rel="noreferrer"><code>encodeURIComponent</code></a>) and then encode it;</li>
+<li>the second one is to convert the UTF-16 <a href="https://developer.mozilla.org/en-US/docs/Web/API/DOMString" rel="noreferrer"><code>DOMString</code></a> to an unsigned 8-bit integer array (<code>Uint8Array</code>) of characters and then encode it.</li>
+</ul>
+</blockquote>
+<p><em>A note on previous solutions: the MDN article originally suggested using <code>unescape</code> and <code>escape</code> to solve the <code>Character Out Of Range</code> exception problem, but they have since been deprecated. Some other answers here have suggested working around this with <code>decodeURIComponent</code> and <code>encodeURIComponent</code>, this has proven to be unreliable and unpredictable. The most recent update to this answer uses modern JavaScript functions to improve speed and modernize code.</em></p>
+<p><em>If you're trying to save yourself some time, you could also consider using a library:</em></p>
+<ul>
+<li><a href="https://www.npmjs.com/package/js-base64" rel="noreferrer">js-base64</a> (NPM, great for Node.js)</li>
+<li><a href="https://github.com/beatgammit/base64-js" rel="noreferrer">base64-js</a></li>
+</ul>
+<h3>Encoding UTF-8 ⇢ base64</h3>
+<pre><code>function b64EncodeUnicode(str) {
+    // first we use encodeURIComponent to get percent-encoded Unicode,
+    // then we convert the percent encodings into raw bytes which
+    // can be fed into btoa.
+    return btoa(encodeURIComponent(str).replace(/%([0-9A-F]{2})/g,
+        function toSolidBytes(match, p1) {
+            return String.fromCharCode('0x' + p1);
+    }));
+}
+
+b64EncodeUnicode('✓ à la mode'); // &quot;4pyTIMOgIGxhIG1vZGU=&quot;
+b64EncodeUnicode('\n'); // &quot;Cg==&quot;
+</code></pre>
+<h3>Decoding base64 ⇢ UTF-8</h3>
+<pre><code>function b64DecodeUnicode(str) {
+    // Going backwards: from bytestream, to percent-encoding, to original string.
+    return decodeURIComponent(atob(str).split('').map(function(c) {
+        return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2);
+    }).join(''));
+}
+
+b64DecodeUnicode('4pyTIMOgIGxhIG1vZGU='); // &quot;✓ à la mode&quot;
+b64DecodeUnicode('Cg=='); // &quot;\n&quot;
+</code></pre>
+<p>(Why do we need to do this? <code>('00' + c.charCodeAt(0).toString(16)).slice(-2)</code> prepends a 0 to single character strings, for example, when <code>c == \n</code>, the <code>c.charCodeAt(0).toString(16)</code> returns <code>a</code>, forcing <code>a</code> to be represented as <code>0a</code>).</p>
+<hr />
+<h3>TypeScript support</h3>
+<p>Here's the same solution with some additional TypeScript compatibility (via @MA-Maddin):</p>
+<pre><code>// Encoding UTF-8 ⇢ base64
+
+function b64EncodeUnicode(str) {
+    return btoa(encodeURIComponent(str).replace(/%([0-9A-F]{2})/g, function(match, p1) {
+        return String.fromCharCode(parseInt(p1, 16))
+    }))
+}
+
+// Decoding base64 ⇢ UTF-8
+
+function b64DecodeUnicode(str) {
+    return decodeURIComponent(Array.prototype.map.call(atob(str), function(c) {
+        return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2)
+    }).join(''))
+}
+</code></pre>
+<hr />
+<h3>The first solution (deprecated)</h3>
+<p>This used <code>escape</code> and <code>unescape</code> (which are now deprecated, though this still works in all modern browsers):</p>
+<pre><code>function utf8_to_b64( str ) {
+    return window.btoa(unescape(encodeURIComponent( str )));
+}
+
+function b64_to_utf8( str ) {
+    return decodeURIComponent(escape(window.atob( str )));
+}
+
+// Usage:
+utf8_to_b64('✓ à la mode'); // &quot;4pyTIMOgIGxhIG1vZGU=&quot;
+b64_to_utf8('4pyTIMOgIGxhIG1vZGU='); // &quot;✓ à la mode&quot;
+</code></pre>
+<hr />
+<p>And one last thing: I first encountered this problem when calling the GitHub API. To get this to work on (Mobile) Safari properly, I actually had to strip all white space from the base64 source <em>before</em> I could even decode the source. Whether or not this is still relevant in 2021, I don't know:</p>
+<pre><code>function b64_to_utf8( str ) {
+    str = str.replace(/\s/g, '');    
+    return decodeURIComponent(escape(window.atob( str )));
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>55 votes</b> · by Jackie Han · 2020-11-09 · <a href="https://stackoverflow.com/a/64752311">original</a></p><p>Decoding base64 to UTF8 String</p>
+<p>Below is current most voted answer by @brandonscript</p>
+<pre class="lang-js prettyprint-override"><code>function b64DecodeUnicode(str) {
+    // Going backwards: from bytestream, to percent-encoding, to original string.
+    return decodeURIComponent(atob(str).split('').map(function(c) {
+        return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2);
+    }).join(''));
+}
+</code></pre>
+<p>Above code can work, but it's very slow. If your input is a very large base64 string, for example 30,000 chars for a base64 html document. It will need lots of computation.</p>
+<p>Here is my answer, use built-in TextDecoder, nearly 10x faster than above code for large input.</p>
+<pre class="lang-js prettyprint-override"><code>function decodeBase64(base64) {
+    const text = atob(base64);
+    const length = text.length;
+    const bytes = new Uint8Array(length);
+    for (let i = 0; i &lt; length; i++) {
+        bytes[i] = text.charCodeAt(i);
+    }
+    const decoder = new TextDecoder(); // default is utf-8
+    return decoder.decode(bytes);
+}
+</code></pre>
+<p>From 2026, all browsers support two new methods <code>Uint8Array.fromBase64()</code> and <code>Uint8Array.prototype.toBase64()</code>. The above code can be simplified to:</p>
+<pre class="lang-js prettyprint-override"><code>function decodeBase64(base64) {
+    return new TextDecoder().decode(Uint8Array.fromBase64(base64));
+}
+
+function encodeBase64(str) {
+    return new TextEncoder().encode(str).toBase64();
+}
+</code></pre>
+<p>Note: <code>Uint8Array.fromBase64()</code> and <code>Uint8Array.prototype.toBase64()</code> also support an options parameter, that can specify base64 format (&quot;base64&quot; or &quot;base64url&quot;).</p>
+</div>
+<div class="ans"><p class="meta"><b>37 votes</b> · by Tedd Hansen · 2016-02-16 · <a href="https://stackoverflow.com/a/35450003">original</a></p><p>Things change. The <a href="http://www.w3schools.com/jsref/jsref_unescape.asp" rel="noreferrer">escape/unescape</a> methods have been deprecated.</p>
+
+<p>You can URI encode the string before you Base64-encode it. Note that this does't produce Base64-encoded UTF8, but rather Base64-encoded URL-encoded data. Both sides must agree on the same encoding.</p>
+
+<p>See working example here: <a href="http://codepen.io/anon/pen/PZgbPW" rel="noreferrer">http://codepen.io/anon/pen/PZgbPW</a></p>
+
+
+
+<pre><code>// encode string
+var base64 = window.btoa(encodeURIComponent('€ 你好 æøåÆØÅ'));
+// decode string
+var str = decodeURIComponent(window.atob(tmp));
+// str is now === '€ 你好 æøåÆØÅ'
+</code></pre>
+
+<p>For OP's problem a third party library such as <a href="https://github.com/dankogai/js-base64" rel="noreferrer">js-base64</a> should solve the problem.</p>
+</div>
+<div class="ans"><p class="meta"><b>27 votes</b> · by Enrike · 2020-06-23 · <a href="https://stackoverflow.com/a/62537645">original</a></p><p>The complete article that works for me: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Base64_encoding_and_decoding" rel="noreferrer">https://developer.mozilla.org/en-US/docs/Web/JavaScript/Base64_encoding_and_decoding</a></p>
+<p>The part where we encode from Unicode/UTF-8 is</p>
+<pre><code>function utf8_to_b64( str ) {
+   return window.btoa(unescape(encodeURIComponent( str )));
+}
+
+function b64_to_utf8( str ) {
+   return decodeURIComponent(escape(window.atob( str )));
+}
+
+// Usage:
+utf8_to_b64('✓ à la mode'); // &quot;4pyTIMOgIGxhIG1vZGU=&quot;
+b64_to_utf8('4pyTIMOgIGxhIG1vZGU='); // &quot;✓ à la mode&quot;
+</code></pre>
+<p>This is one of the most used methods nowadays.</p>
+</div>
+<div class="ans"><p class="meta"><b>24 votes</b> · by Riccardo Galli · 2017-04-06 · <a href="https://stackoverflow.com/a/43271130">original</a></p><p>If treating strings as bytes is more your thing, you can use the following functions</p>
+
+<pre><code>function u_atob(ascii) {
+    return Uint8Array.from(atob(ascii), c =&gt; c.charCodeAt(0));
+}
+
+function u_btoa(buffer) {
+    var binary = [];
+    var bytes = new Uint8Array(buffer);
+    for (var i = 0, il = bytes.byteLength; i &lt; il; i++) {
+        binary.push(String.fromCharCode(bytes[i]));
+    }
+    return btoa(binary.join(''));
+}
+
+
+// example, it works also with astral plane characters such as '𝒞'
+var encodedString = new TextEncoder().encode('✓');
+var base64String = u_btoa(encodedString);
+console.log('✓' === new TextDecoder().decode(u_atob(base64String)))
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>23 votes</b> · by Ricki-BumbleDev · 2023-10-29 · <a href="https://stackoverflow.com/a/77383580">original</a></p><p>TL;DR one-liner solution:</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const base64Decode = base64EncodedString =&gt;
+  new TextDecoder().decode(Uint8Array.from(atob(base64EncodedString), m =&gt; m.charCodeAt(0)));
+
+const decodedString = base64Decode('R8O8bnRlciBNw7hsbGVyIFPDoW5jaGV6IFBlw7FhIPCfjokK');
+console.log(decodedString); // Günter Møller Sánchez Peña 🎉</code></pre>
+</div>
+</div>
+</p>
+</div>
+<p class="meta">Showing 6 of 15 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

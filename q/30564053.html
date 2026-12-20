@@ -1,0 +1,206 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How can I synchronously determine a JavaScript Promise&#x27;s state?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How can I synchronously determine a JavaScript Promise&#x27;s state?</h1>
+<p class="meta"><b>288 votes</b> · asked 2015-05-31 by jokeyrhyme · <span class="tag">javascript</span><span class="tag">promise</span><span class="tag">es6-promise</span> · <a href="https://stackoverflow.com/questions/30564053/how-can-i-synchronously-determine-a-javascript-promises-state">original on Stack Overflow</a></p>
+<p>I have a pure JavaScript Promise (built-in implementation or poly-fill):</p>
+
+<p><code>var promise = new Promise(function (resolve, reject) { /* ... */ });</code></p>
+
+<p>From the <a href="http://people.mozilla.org/~jorendorff/es6-draft.html#sec-promise-objects" rel="noreferrer">specification</a>, a Promise can be one of:</p>
+
+<ul>
+<li>'settled' and 'resolved'</li>
+<li>'settled' and 'rejected'</li>
+<li>'pending'</li>
+</ul>
+
+<p>I have a use case where I wish to interrogate the Promise synchronously and determine:</p>
+
+<ul>
+<li><p>is the Promise settled?</p></li>
+<li><p>if so, is the Promise resolved?</p></li>
+</ul>
+
+<p>I know that I can use <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/then" rel="noreferrer"><code>#then()</code></a> to schedule work to be performed asynchronously after the Promise changes state. I am NOT asking how to do this.</p>
+
+<p>This question is specifically about <strong>synchronous interrogation of a Promise's state</strong>. How can I achieve this?</p>
+
+<div class="ans acc"><p class="meta"><b>135 votes</b> · ✔ accepted answer · by Benjamin Gruenbaum · 2015-05-31 · <a href="https://stackoverflow.com/a/30564128">original</a></p><p><strong>No such synchronous inspection API exists for native JavaScript promises.</strong> It is impossible to do this with native promises. The specification does not specify such a method.</p>
+
+<p>Userland libraries can do this, and if you're targeting a specific engine (like v8) and have access to <em>platform code</em> (that is, you can write code in <em>core</em>) then you can use specific tools (like private symbols) to achieve this. That's super specific though and not in userland.</p>
+</div>
+<div class="ans"><p class="meta"><b>132 votes</b> · by jib · 2016-03-05 · <a href="https://stackoverflow.com/a/35820220">original</a></p><p>Nope, no sync API, but here's my version of the async <code>promiseState</code> (with help from @Matthijs):</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>function promiseState(p) {
+  const t = {};
+  return Promise.race([p, t])
+    .then(v =&gt; (v === t)? "pending" : "fulfilled", () =&gt; "rejected");
+}
+
+var a = Promise.resolve();
+var b = Promise.reject();
+var c = new Promise(() =&gt; {});
+
+promiseState(a).then(state =&gt; console.log(state)); // fulfilled
+promiseState(b).then(state =&gt; console.log(state)); // rejected
+promiseState(c).then(state =&gt; console.log(state)); // pending</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>42 votes</b> · by 0xaB · 2018-11-15 · <a href="https://stackoverflow.com/a/53328182">original</a></p><p><a href="https://i.sstatic.net/20Uyc.png" rel="noreferrer"><img src="https://i.sstatic.net/20Uyc.png" alt="enter image description here"></a></p>
+
+<p><a href="https://www.npmjs.com/package/promise-status-async" rel="noreferrer">promise-status-async</a> does the trick. It is async but it does not use <code>then</code> to wait the promise to be resolved.</p>
+
+<pre><code>const {promiseStatus} = require('promise-status-async');
+// ...
+if (await promiseStatus(promise) === 'pending') {
+    const idle = new Promise(function(resolve) {
+        // can do some IDLE job meanwhile
+    });
+    return idle;
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by Steween · 2015-07-31 · <a href="https://stackoverflow.com/a/31758728">original</a></p><p>You can make a race with Promise.resolve<br>
+It's not synchronous but happens now</p>
+
+<pre><code>function promiseState(p, isPending, isResolved, isRejected) {
+  Promise.race([p, Promise.resolve('a value that p should not return')]).then(function(value) {
+    if (value == 'a value that p should not return') {
+      (typeof(isPending) === 'function') &amp;&amp; isPending();
+    }else {
+      (typeof(isResolved) === 'function') &amp;&amp; isResolved(value);
+    }
+  }, function(reason) {
+    (typeof(isRejected) === 'function') &amp;&amp; isRejected(reason);
+  });
+}
+</code></pre>
+
+<p>A little script for testing and  understand their meaning of asynchronously</p>
+
+<pre><code>var startTime = Date.now() - 100000;//padding trick "100001".slice(1) =&gt; 00001
+function log(msg) {
+  console.log((""+(Date.now() - startTime)).slice(1) + ' ' + msg);
+  return msg;//for chaining promises
+};
+
+function prefix(pref) { return function (value) { log(pref + value); return value; };}
+
+function delay(ms) {
+  return function (value) {
+    var startTime = Date.now();
+    while(Date.now() - startTime &lt; ms) {}
+    return value;//for chaining promises
+  };
+}
+setTimeout(log, 0,'timeOut 0 ms');
+setTimeout(log, 100,'timeOut 100 ms');
+setTimeout(log, 200,'timeOut 200 ms');
+
+var p1 = Promise.resolve('One');
+var p2 = new Promise(function(resolve, reject) { setTimeout(resolve, 100, "Two"); });
+var p3 = Promise.reject("Three");
+
+p3.catch(delay(200)).then(delay(100)).then(prefix('delayed L3 : '));
+
+promiseState(p1, prefix('p1 Is Pending '), prefix('p1 Is Resolved '), prefix('p1 Is Rejected '));
+promiseState(p2, prefix('p2 Is Pending '), prefix('p2 Is Resolved '), prefix('p2 Is Rejected '));
+promiseState(p3, prefix('p3 Is Pending '), prefix('p3 Is Resolved '), prefix('p3 Is Rejected '));
+
+p1.then(prefix('Level 1 : ')).then(prefix('Level 2 : ')).then(prefix('Level 3 : '));
+p2.then(prefix('Level 1 : ')).then(prefix('Level 2 : ')).then(prefix('Level 3 : '));
+p3.catch(prefix('Level 1 : ')).then(prefix('Level 2 : ')).then(prefix('Level 3 : '));
+log('end of promises');
+delay(100)();
+log('end of script');
+</code></pre>
+
+<p>results with delay(0) (comment the while in delay)</p>
+
+<pre><code>00001 end of promises
+00001 end of script
+00001 Level 1 : One
+00001 Level 1 : Three
+00001 p1 Is Resolved One
+00001 p2 Is Pending undefined
+00001 p3 Is Rejected Three
+00001 Level 2 : One
+00001 Level 2 : Three
+00001 delayed L3 : Three
+00002 Level 3 : One
+00002 Level 3 : Three
+00006 timeOut 0 ms
+00100 timeOut 100 ms
+00100 Level 1 : Two
+00100 Level 2 : Two
+00101 Level 3 : Two
+00189 timeOut 200 ms
+</code></pre>
+
+<p>and the results of this test with firefox(chrome keep the order)</p>
+
+<pre><code>00000 end of promises
+00100 end of script
+00300 Level 1 : One
+00300 Level 1 : Three
+00400 p1 Is Resolved One
+00400 p2 Is Pending undefined
+00400 p3 Is Rejected Three
+00400 Level 2 : One
+00400 Level 2 : Three
+00400 delayed L3 : Three
+00400 Level 3 : One
+00400 Level 3 : Three
+00406 timeOut 0 ms
+00406 timeOut 100 ms
+00406 timeOut 200 ms
+00406 Level 1 : Two
+00407 Level 2 : Two
+00407 Level 3 : Two
+</code></pre>
+
+<p>promiseState make .race and .then : Level 2<br></p>
+</div>
+<div class="ans"><p class="meta"><b>15 votes</b> · by amara · 2017-10-29 · <a href="https://stackoverflow.com/a/47009572">original</a></p><p>in node, say <a href="https://github.com/nodejs/node/issues/14038#issuecomment-312490451" rel="noreferrer">undocumented internal</a> <code>process.binding('util').getPromiseDetails(promise)</code></p>
+
+<pre><code>&gt; process.binding('util').getPromiseDetails(Promise.resolve({data: [1,2,3]}));
+[ 1, { data: [ 1, 2, 3 ] } ]
+
+&gt; process.binding('util').getPromiseDetails(Promise.reject(new Error('no')));
+[ 2, Error: no ]
+
+&gt; process.binding('util').getPromiseDetails(new Promise((resolve) =&gt; {}));
+[ 0, &lt;1 empty item&gt; ]
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by rabbitco · 2016-03-07 · <a href="https://stackoverflow.com/a/35852666">original</a></p><p>You can use an (ugly) hack in Node.js until a native method is offered:</p>
+
+<pre><code>util = require('util');
+
+var promise1 = new Promise (function (resolve) {
+}
+
+var promise2 = new Promise (function (resolve) {
+
+    resolve ('foo');
+}
+
+state1 = util.inspect (promise1);
+state2 = util.inspect (promise2);
+
+if (state1 === 'Promise { &lt;pending&gt; }') {
+
+    console.log('pending'); // pending
+}
+
+if (state2 === "Promise { 'foo' }") {
+
+    console.log ('foo') // foo
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 33 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

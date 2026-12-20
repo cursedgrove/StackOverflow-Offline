@@ -1,0 +1,208 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to download a file with Node.js (without using third-party libraries)?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How to download a file with Node.js (without using third-party libraries)?</h1>
+<p class="meta"><b>683 votes</b> · asked 2012-08-13 by greepow · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">download</span><span class="tag">fs</span> · <a href="https://stackoverflow.com/questions/11944932/how-to-download-a-file-with-node-js-without-using-third-party-libraries">original on Stack Overflow</a></p>
+<p>How do I download a file with Node.js <strong>without using third-party libraries</strong>?</p>
+
+<p>I don't need anything special. I only want to download a file from a given URL, and then save it to a given directory.</p>
+
+<div class="ans acc"><p class="meta"><b>919 votes</b> · ✔ accepted answer · by Michelle Tilley · 2012-08-13 · <a href="https://stackoverflow.com/a/11944984">original</a></p><p>As of Node 18, you can use <a href="https://nodejs.org/dist/latest/docs/api/globals.html#fetch" rel="noreferrer">the built-in <code>fetch</code> global</a>, which implements <a href="https://developer.mozilla.org/en-US/docs/Web/API/fetch#examples" rel="noreferrer">the Fetch API</a> to download data with several methods built in to directly work with the result as plain text, JS-converted-from-JSON, or binary data (as ArrayBuffer).</p>
+<p>For older versions of Node, you can create an HTTP <code>GET</code> request and pipe its <code>response</code> into a writable file stream:</p>
+<pre><code>const http = require('http'); // or 'https' for https:// URLs
+const fs = require('fs');
+
+const file = fs.createWriteStream(&quot;file.jpg&quot;);
+const request = http.get(&quot;http://i3.ytimg.com/vi/J---aiyznGQ/mqdefault.jpg&quot;, function(response) {
+   response.pipe(file);
+
+   // after download completed close filestream
+   file.on(&quot;finish&quot;, () =&gt; {
+       file.close();
+       console.log(&quot;Download Completed&quot;);
+   });
+});
+</code></pre>
+<p>If you want to support gathering information on the command line--like specifying a target file or directory, or URL--check out something like <a href="https://github.com/visionmedia/commander.js/" rel="noreferrer">Commander</a>.</p>
+<p>More detailed explanation in <a href="https://sebhastian.com/nodejs-download-file/" rel="noreferrer">https://sebhastian.com/nodejs-download-file/</a></p>
+</div>
+<div class="ans"><p class="meta"><b>592 votes</b> · by Vince Yuan · 2014-04-07 · <a href="https://stackoverflow.com/a/22907134">original</a></p><p>Don't forget to handle errors! The following code is based on Augusto Roman's answer.</p>
+
+<pre><code>var http = require('http');
+var fs = require('fs');
+
+var download = function(url, dest, cb) {
+  var file = fs.createWriteStream(dest);
+  var request = http.get(url, function(response) {
+    response.pipe(file);
+    file.on('finish', function() {
+      file.close(cb);  // close() is async, call cb after close completes.
+    });
+  }).on('error', function(err) { // Handle errors
+    fs.unlink(dest); // Delete the file async. (But we don't check the result)
+    if (cb) cb(err.message);
+  });
+};
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>180 votes</b> · by gfxmonk · 2013-07-16 · <a href="https://stackoverflow.com/a/17676794">original</a></p><p>As Michelle Tilley said, but with the appropriate control flow:</p>
+
+<pre><code>var http = require('http');
+var fs = require('fs');
+
+var download = function(url, dest, cb) {
+  var file = fs.createWriteStream(dest);
+  http.get(url, function(response) {
+    response.pipe(file);
+    file.on('finish', function() {
+      file.close(cb);
+    });
+  });
+}
+</code></pre>
+
+<p>Without waiting for the <code>finish</code> event, naive scripts may end up with an incomplete file.</p>
+
+<p><strong>Edit:</strong> Thanks to @Augusto Roman for pointing out that <code>cb</code> should be passed to <code>file.close</code>, not called explicitly.</p>
+</div>
+<div class="ans"><p class="meta"><b>94 votes</b> · by Buzut · 2015-08-21 · <a href="https://stackoverflow.com/a/32134846">original</a></p><p>Speaking of handling errors, it's even better listening to request errors too. I'd even validate by checking response code. Here it's considered success only for 200 response code, but other codes might be good.</p>
+<pre><code>const fs = require('fs');
+const http = require('http');
+
+const download = (url, dest, cb) =&gt; {
+    const file = fs.createWriteStream(dest);
+
+    const request = http.get(url, (response) =&gt; {
+        // check if response is success
+        if (response.statusCode !== 200) {
+            return cb('Response status was ' + response.statusCode);
+        }
+
+        response.pipe(file);
+    });
+
+    // close() is async, call cb after close completes
+    file.on('finish', () =&gt; file.close(cb));
+
+    // check for request error too
+    request.on('error', (err) =&gt; {
+        fs.unlink(dest, () =&gt; cb(err.message)); // delete the (partial) file and then return the error
+    });
+
+    file.on('error', (err) =&gt; { // Handle errors
+        fs.unlink(dest, () =&gt; cb(err.message)); // delete the (partial) file and then return the error
+    });
+};
+</code></pre>
+<p>Despite the relative simplicity of this code, I would advise to use the <a href="https://github.com/request/request" rel="noreferrer">request module</a> as it handles many more protocols (hello HTTPS!) which aren't natively supported by <code>http</code>.</p>
+<p>That would be done like so:</p>
+<pre><code>const fs = require('fs');
+const request = require('request');
+
+const download = (url, dest, cb) =&gt; {
+    const file = fs.createWriteStream(dest);
+    const sendReq = request.get(url);
+    
+    // verify response code
+    sendReq.on('response', (response) =&gt; {
+        if (response.statusCode !== 200) {
+            return cb('Response status was ' + response.statusCode);
+        }
+
+        sendReq.pipe(file);
+    });
+
+    // close() is async, call cb after close completes
+    file.on('finish', () =&gt; file.close(cb));
+
+    // check for request errors
+    sendReq.on('error', (err) =&gt; {
+        fs.unlink(dest, () =&gt; cb(err.message)); // delete the (partial) file and then return the error
+    });
+
+    file.on('error', (err) =&gt; { // Handle errors
+        fs.unlink(dest, () =&gt; cb(err.message)); // delete the (partial) file and then return the error
+    });
+};
+</code></pre>
+<p><strong>EDIT</strong>:</p>
+<p>To make it work with <code>https</code>, change</p>
+<pre><code>const http = require('http');
+</code></pre>
+<p>to</p>
+<pre><code>const http = require('https');
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>53 votes</b> · by Augusto Roman · 2014-04-01 · <a href="https://stackoverflow.com/a/22793628">original</a></p><p>gfxmonk's answer has a very tight data race between the callback and the <code>file.close()</code> completing.  <code>file.close()</code> actually takes a callback that is called when the close has completed.  Otherwise, immediate uses of the file may fail (very rarely!).</p>
+
+<p>A complete solution is:</p>
+
+<pre><code>var http = require('http');
+var fs = require('fs');
+
+var download = function(url, dest, cb) {
+  var file = fs.createWriteStream(dest);
+  var request = http.get(url, function(response) {
+    response.pipe(file);
+    file.on('finish', function() {
+      file.close(cb);  // close() is async, call cb after close completes.
+    });
+  });
+}
+</code></pre>
+
+<p>Without waiting for the finish event, naive scripts may end up with an incomplete file. Without scheduling the <code>cb</code> callback via close, you may get a race between accessing the file and the file actually being ready.</p>
+</div>
+<div class="ans"><p class="meta"><b>30 votes</b> · by Bjarke Pjedsted · 2017-07-10 · <a href="https://stackoverflow.com/a/45007624">original</a></p><p>Maybe node.js has changed, but it seems there are some problems with the other solutions (using node v8.1.2):</p>
+
+<ol>
+<li>You don't need to call <code>file.close()</code> in the <code>finish</code> event. Per default the <code>fs.createWriteStream</code> is set to autoClose: <a href="https://nodejs.org/api/fs.html#fs_fs_createwritestream_path_options" rel="noreferrer">https://nodejs.org/api/fs.html#fs_fs_createwritestream_path_options</a></li>
+<li><code>file.close()</code> should be called on error. Maybe this is not needed when the file is deleted (<code>unlink()</code>), but normally it is: <a href="https://nodejs.org/api/stream.html#stream_readable_pipe_destination_options" rel="noreferrer">https://nodejs.org/api/stream.html#stream_readable_pipe_destination_options</a></li>
+<li>Temp file is not deleted on <code>statusCode !== 200</code></li>
+<li><code>fs.unlink()</code> without a callback is deprecated (outputs warning)</li>
+<li>If <code>dest</code> file exists; it is overridden</li>
+</ol>
+
+<p>Below is a modified solution (using ES6 and promises) which handles these problems.</p>
+
+<pre><code>const http = require("http");
+const fs = require("fs");
+
+function download(url, dest) {
+    return new Promise((resolve, reject) =&gt; {
+        const file = fs.createWriteStream(dest, { flags: "wx" });
+
+        const request = http.get(url, response =&gt; {
+            if (response.statusCode === 200) {
+                response.pipe(file);
+            } else {
+                file.close();
+                fs.unlink(dest, () =&gt; {}); // Delete temp file
+                reject(`Server responded with ${response.statusCode}: ${response.statusMessage}`);
+            }
+        });
+
+        request.on("error", err =&gt; {
+            file.close();
+            fs.unlink(dest, () =&gt; {}); // Delete temp file
+            reject(err.message);
+        });
+
+        file.on("finish", () =&gt; {
+            resolve();
+        });
+
+        file.on("error", err =&gt; {
+            file.close();
+
+            if (err.code === "EEXIST") {
+                reject("File already exists");
+            } else {
+                fs.unlink(dest, () =&gt; {}); // Delete temp file
+                reject(err.message);
+            }
+        });
+    });
+}
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 34 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

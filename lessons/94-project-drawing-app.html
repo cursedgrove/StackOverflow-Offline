@@ -1,0 +1,191 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Project: a drawing app</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="lessons" data-tree="lessons" data-path="94-project-drawing-app"><main><h1>Project: a drawing app</h1>
+<p>Draw with a mouse, finger or pen, undo mistakes and save your picture.</p>
+<h2 id="what_youll_build">What you'll build</h2>
+<p>A canvas with colors, brush sizes, an eraser, undo and a download button.</p>
+<h2 id="step_1_one_kind_of_event_for_everything">Step 1: One kind of event for everything</h2>
+<p><strong>Pointer events</strong> work for the mouse, fingers and pens:</p>
+<ul>
+<li><code>pointerdown</code>: start a line</li>
+<li><code>pointermove</code>: continue it</li>
+<li><code>pointerup</code>: finish it</li>
+</ul>
+<p>On touch screens, the page would scroll instead of drawing. This line of CSS stops that:</p>
+<pre><code class="language-css">canvas { touch-action: none; }
+</code></pre>
+<h2 id="step_2_from_the_screen_to_the_canvas">Step 2: From the screen to the canvas</h2>
+<p>The canvas has its own size in pixels, and can look bigger or smaller on the screen. So convert the position:</p>
+<pre><code class="language-js">const box = canvas.getBoundingClientRect();
+const x = (event.clientX - box.left) * (canvas.width / box.width);
+</code></pre>
+<h2 id="step_3_remember_lines_not_pixels">Step 3: Remember lines, not pixels</h2>
+<p>Save every line as data: its color, its size and its points. Then undo is easy. Remove the last line and draw the rest again:</p>
+<pre><code class="language-js">lines.pop();
+drawAll();
+</code></pre>
+<h2 id="step_4_save_the_picture">Step 4: Save the picture</h2>
+<p><code>canvas.toBlob</code> turns the drawing into an image file. A hidden link with <code>download</code> saves it.</p>
+<h2 id="try_it">Try it</h2>
+<div class="play"><textarea spellcheck="false" aria-label="Code editor">
+&lt;!DOCTYPE html&gt;
+&lt;html lang=&quot;en&quot;&gt;
+&lt;head&gt;
+&lt;meta charset=&quot;utf-8&quot;&gt;
+&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1&quot;&gt;
+&lt;title&gt;Draw&lt;/title&gt;
+&lt;style&gt;
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 14px; font-family: system-ui, sans-serif; background: #e8ebf0; color: #222; }
+  .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
+  button { font: inherit; padding: 8px 14px; }
+  .color { width: 34px; height: 34px; padding: 0; border: 3px solid white; border-radius: 50%; cursor: pointer; }
+  .color[aria-pressed=&quot;true&quot;] { outline: 3px solid #222; }
+  canvas { display: block; width: 100%; max-width: 800px; border-radius: 10px; background: white; box-shadow: 0 2px 10px rgb(0 0 0 / 20%); touch-action: none; cursor: crosshair; }
+&lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class=&quot;tools&quot;&gt;
+    &lt;span id=&quot;colors&quot; role=&quot;group&quot; aria-label=&quot;Colors&quot;&gt;&lt;/span&gt;
+    &lt;label&gt;Size &lt;input id=&quot;size&quot; type=&quot;range&quot; min=&quot;2&quot; max=&quot;50&quot; value=&quot;8&quot;&gt;&lt;/label&gt;
+    &lt;button id=&quot;undo&quot;&gt;Undo&lt;/button&gt;
+    &lt;button id=&quot;redo&quot;&gt;Redo&lt;/button&gt;
+    &lt;button id=&quot;clear&quot;&gt;Clear&lt;/button&gt;
+    &lt;button id=&quot;save&quot;&gt;Save picture&lt;/button&gt;
+  &lt;/div&gt;
+  &lt;canvas id=&quot;canvas&quot; width=&quot;800&quot; height=&quot;600&quot; role=&quot;img&quot; aria-label=&quot;Your drawing&quot;&gt;&lt;/canvas&gt;
+
+  &lt;script&gt;
+    const $ = (selector) =&gt; document.querySelector(selector);
+    const canvas = $(&quot;#canvas&quot;);
+    const pen = canvas.getContext(&quot;2d&quot;);
+    pen.lineCap = pen.lineJoin = &quot;round&quot;;
+
+    // White on white paper is the eraser
+    const colors = { Black: &quot;#222222&quot;, Red: &quot;#e63946&quot;, Orange: &quot;#f4a261&quot;, Green: &quot;#2a9d8f&quot;, Blue: &quot;#1d6fd1&quot;, Purple: &quot;#8338ec&quot;, Eraser: &quot;#ffffff&quot; };
+    let color = colors.Black;
+    let lines = [];       // { color, size, points: [{ x, y }, ...] }
+    let undone = [];
+    let drawing = null;   // the line being drawn right now
+
+    // ----- Drawing -----
+    function drawPart(line, from) {
+      if (line.points.length === 1) {        // a single tap makes a dot
+        pen.fillStyle = line.color;
+        pen.beginPath();
+        pen.arc(line.points[0].x, line.points[0].y, line.size / 2, 0, 2 * Math.PI);
+        pen.fill();
+        return;
+      }
+      pen.strokeStyle = line.color;
+      pen.lineWidth = line.size;
+      pen.beginPath();
+      pen.moveTo(line.points[from].x, line.points[from].y);
+      for (const point of line.points.slice(from)) pen.lineTo(point.x, point.y);
+      pen.stroke();
+    }
+
+    function drawAll() {
+      pen.fillStyle = &quot;white&quot;;
+      pen.fillRect(0, 0, canvas.width, canvas.height);
+      for (const line of lines) drawPart(line, 0);
+      $(&quot;#undo&quot;).disabled = lines.length === 0;
+      $(&quot;#redo&quot;).disabled = undone.length === 0;
+    }
+
+    function position(event) {
+      const box = canvas.getBoundingClientRect();
+      return {
+        x: (event.clientX - box.left) * (canvas.width / box.width),
+        y: (event.clientY - box.top) * (canvas.height / box.height),
+      };
+    }
+
+    canvas.addEventListener(&quot;pointerdown&quot;, (event) =&gt; {
+      if (drawing || event.button !== 0) return;       // one finger at a time, left button only
+      drawing = { id: event.pointerId, color, size: Number($(&quot;#size&quot;).value), points: [position(event)] };
+      try { canvas.setPointerCapture(event.pointerId); } catch {}   // keep going outside the canvas
+      drawPart(drawing, 0);
+    });
+
+    canvas.addEventListener(&quot;pointermove&quot;, (event) =&gt; {
+      if (event.pointerId !== drawing?.id) return;
+      drawing.points.push(position(event));
+      drawPart(drawing, drawing.points.length - 2);    // only the newest bit, so it stays fast
+    });
+
+    function finish(event) {
+      if (event.pointerId !== drawing?.id) return;
+      lines.push(drawing);
+      drawing = null;
+      undone = [];
+      drawAll();
+    }
+    canvas.addEventListener(&quot;pointerup&quot;, finish);
+    canvas.addEventListener(&quot;pointercancel&quot;, finish);
+
+    // ----- Tools -----
+    for (const [name, value] of Object.entries(colors)) {
+      const button = document.createElement(&quot;button&quot;);
+      button.className = &quot;color&quot;;
+      button.style.background = value;
+      button.title = name;
+      button.setAttribute(&quot;aria-label&quot;, name);
+      button.setAttribute(&quot;aria-pressed&quot;, value === color);
+      button.addEventListener(&quot;click&quot;, () =&gt; {
+        color = value;
+        for (const other of $(&quot;#colors&quot;).children) other.setAttribute(&quot;aria-pressed&quot;, other === button);
+      });
+      $(&quot;#colors&quot;).append(button, &quot; &quot;);
+    }
+
+    function undo() {
+      if (lines.length) undone.push(lines.pop());
+      drawAll();
+    }
+    function redo() {
+      if (undone.length) lines.push(undone.pop());
+      drawAll();
+    }
+    $(&quot;#undo&quot;).addEventListener(&quot;click&quot;, undo);
+    $(&quot;#redo&quot;).addEventListener(&quot;click&quot;, redo);
+    document.addEventListener(&quot;keydown&quot;, (event) =&gt; {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== &quot;z&quot;) return;
+      event.preventDefault();
+      if (event.shiftKey) redo();
+      else undo();
+    });
+
+    $(&quot;#clear&quot;).addEventListener(&quot;click&quot;, () =&gt; {
+      undone = lines.reverse();      // Redo brings the lines back one by one
+      lines = [];
+      drawAll();
+    });
+
+    $(&quot;#save&quot;).addEventListener(&quot;click&quot;, () =&gt; {
+      canvas.toBlob((blob) =&gt; {
+        const link = document.createElement(&quot;a&quot;);
+        link.href = URL.createObjectURL(blob);
+        link.download = &quot;drawing.png&quot;;
+        link.click();
+        setTimeout(() =&gt; URL.revokeObjectURL(link.href), 10000);
+      });
+    });
+
+    drawAll();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;
+</textarea><iframe title="Preview"></iframe></div>
+<h2 id="make_it_your_own">Make it your own</h2>
+<ol>
+<li>Add a color box: <code>&lt;input type=&quot;color&quot;&gt;</code>.</li>
+<li>Add stamps, like ⭐, with <code>pen.fillText</code>.</li>
+<li>Save the lines in <code>localStorage</code>, so the drawing is still there tomorrow.</li>
+<li>Add straight lines and rectangles.</li>
+</ol>
+<h2 id="if_something_goes_wrong">If something goes wrong</h2>
+<ul>
+<li><strong>The line appears next to the mouse:</strong> the position from step 2 isn't converted.</li>
+<li><strong>It scrolls on a phone instead of drawing:</strong> <code>touch-action: none</code> is missing.</li>
+<li><strong>The saved picture is see-through:</strong> paint the background white first, as <code>drawAll</code> does.</li>
+</ul>
+</main><script src="../nav-lessons.js"></script><script src="../site.js"></script></body></html>

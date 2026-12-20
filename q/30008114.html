@@ -1,0 +1,429 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How do I promisify native XHR?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>How do I promisify native XHR?</h1>
+<p class="meta"><b>236 votes</b> · asked 2015-05-02 by SomeKittens · <span class="tag">javascript</span><span class="tag">xmlhttprequest</span><span class="tag">promise</span> · <a href="https://stackoverflow.com/questions/30008114/how-do-i-promisify-native-xhr">original on Stack Overflow</a></p>
+<p>I want to use (native) promises in my frontend app to perform XHR request but without all the tomfoolery of a massive framework.</p>
+
+<p>I want my xhr to return a promise but this doesn't work (giving me: <code>Uncaught TypeError: Promise resolver undefined is not a function</code>)</p>
+
+<pre class="lang-js prettyprint-override"><code>function makeXHRRequest (method, url, done) {
+  var xhr = new XMLHttpRequest();
+  xhr.open(method, url);
+  xhr.onload = function() { return new Promise().resolve(); };
+  xhr.onerror = function() { return new Promise().reject(); };
+  xhr.send();
+}
+
+makeXHRRequest('GET', 'http://example.com')
+.then(function (datums) {
+  console.log(datums);
+});
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>471 votes</b> · ✔ accepted answer · by SomeKittens · 2015-05-02 · <a href="https://stackoverflow.com/a/30008115">original</a></p><p>I'm assuming you know how to make a native XHR request (you can brush up <a href="https://stackoverflow.com/a/16825593/1216976">here</a> and <a href="https://gist.github.com/Zirak/3086939" rel="noreferrer">here</a>)</p>
+<p>Since <a href="http://caniuse.com/#feat=promises" rel="noreferrer">any browser that supports native promises</a> will also support <code>xhr.onload</code>, we can skip all the <code>onReadyStateChange</code> tomfoolery.  Let's take a step back and start with a basic XHR request function using callbacks:</p>
+<pre class="lang-js prettyprint-override"><code>function makeRequest (method, url, done) {
+  var xhr = new XMLHttpRequest();
+  xhr.open(method, url);
+  xhr.onload = function () {
+    done(null, xhr.response);
+  };
+  xhr.onerror = function () {
+    done(xhr.response);
+  };
+  xhr.send();
+}
+
+// And we'd call it as such:
+
+makeRequest('GET', 'http://example.com', function (err, datums) {
+  if (err) { throw err; }
+  console.log(datums);
+});
+</code></pre>
+<p>Hurrah!  This doesn't involve anything terribly complicated (like custom headers or POST data) but is enough to get us moving forwards.</p>
+<h2>The promise constructor</h2>
+<p>We can construct a promise like so:</p>
+<pre class="lang-js prettyprint-override"><code>new Promise(function (resolve, reject) {
+  // Do some Async stuff
+  // call resolve if it succeeded
+  // reject if it failed
+});
+</code></pre>
+<p>The promise constructor takes a function that will be passed two arguments (let's call them <code>resolve</code> and <code>reject</code>).  You can think of these as callbacks, one for success and one for failure.  Examples are awesome, let's update <code>makeRequest</code> with this constructor:</p>
+<pre class="lang-js prettyprint-override"><code>function makeRequest (method, url) {
+  return new Promise(function (resolve, reject) {
+    var xhr = new XMLHttpRequest();
+    xhr.open(method, url);
+    xhr.onload = function () {
+      if (xhr.status &gt;= 200 &amp;&amp; xhr.status &lt; 300) {
+        resolve(xhr.response);
+      } else {
+        reject({
+          status: xhr.status,
+          statusText: xhr.statusText
+        });
+      }
+    };
+    xhr.onerror = function () {
+      reject({
+        status: xhr.status,
+        statusText: xhr.statusText
+      });
+    };
+    xhr.send();
+  });
+}
+
+// Example:
+
+makeRequest('GET', 'http://example.com')
+.then(function (datums) {
+  console.log(datums);
+})
+.catch(function (err) {
+  console.error('Augh, there was an error!', err.statusText);
+});
+</code></pre>
+<p>Now we can tap into the power of promises, chaining multiple XHR calls (and the <code>.catch</code> will trigger for an error on either call):</p>
+<pre class="lang-js prettyprint-override"><code>makeRequest('GET', 'http://example.com')
+.then(function (datums) {
+  return makeRequest('GET', datums.url);
+})
+.then(function (moreDatums) {
+  console.log(moreDatums);
+})
+.catch(function (err) {
+  console.error('Augh, there was an error!', err.statusText);
+});
+</code></pre>
+<p>We can improve this still further, adding both POST/PUT params and custom headers.  Let's use an options object instead of multiple arguments, with the signature:</p>
+<pre class="lang-js prettyprint-override"><code>{
+  method: String,
+  url: String,
+  params: String | Object,
+  headers: Object
+}
+</code></pre>
+<p><code>makeRequest</code> now looks something like this:</p>
+<pre class="lang-js prettyprint-override"><code>function makeRequest (opts) {
+  return new Promise(function (resolve, reject) {
+    var xhr = new XMLHttpRequest();
+    xhr.open(opts.method, opts.url);
+    xhr.onload = function () {
+      if (xhr.status &gt;= 200 &amp;&amp; xhr.status &lt; 300) {
+        resolve(xhr.response);
+      } else {
+        reject({
+          status: xhr.status,
+          statusText: xhr.statusText
+        });
+      }
+    };
+    xhr.onerror = function () {
+      reject({
+        status: xhr.status,
+        statusText: xhr.statusText
+      });
+    };
+    if (opts.headers) {
+      Object.keys(opts.headers).forEach(function (key) {
+        xhr.setRequestHeader(key, opts.headers[key]);
+      });
+    }
+    var params = opts.params;
+    // We'll need to stringify if we've been given an object
+    // If we have a string, this is skipped.
+    if (params &amp;&amp; typeof params === 'object') {
+      params = Object.keys(params).map(function (key) {
+        return encodeURIComponent(key) + '=' + encodeURIComponent(params[key]);
+      }).join('&amp;');
+    }
+    xhr.send(params);
+  });
+}
+
+// Headers and params are optional
+makeRequest({
+  method: 'GET',
+  url: 'http://example.com'
+})
+.then(function (datums) {
+  return makeRequest({
+    method: 'POST',
+    url: datums.url,
+    params: {
+      score: 9001
+    },
+    headers: {
+      'X-Subliminal-Message': 'Upvote-this-answer'
+    }
+  });
+})
+.catch(function (err) {
+  console.error('Augh, there was an error!', err.statusText);
+});
+</code></pre>
+<p>A more comprehensive approach can be found at <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise#Example_using_new_XMLHttpRequest()" rel="noreferrer">MDN</a>.</p>
+<p>Alternatively, you could use the <a href="https://developer.mozilla.org/en-US/docs/Web/API/GlobalFetch/fetch" rel="noreferrer">fetch API</a> (<a href="https://github.com/github/fetch" rel="noreferrer">polyfill</a>).</p>
+</div>
+<div class="ans"><p class="meta"><b>62 votes</b> · by Peleg · 2015-05-15 · <a href="https://stackoverflow.com/a/30265431">original</a></p><p>This could be as simple as the following code.</p>
+
+<p>Keep in mind that this code will only fire the <code>reject</code> callback when <code>onerror</code> is called (<strong>network</strong> errors only) and not when the HTTP status code signifies an error. This will also exclude all other exceptions. Handling those should be up to you, IMO.</p>
+
+<p>Additionally, it is recommended to call the <code>reject</code> callback with an instance of <code>Error</code> and not the event itself, but for sake of simplicity, I left as is.</p>
+
+<pre><code>function request(method, url) {
+    return new Promise(function (resolve, reject) {
+        var xhr = new XMLHttpRequest();
+        xhr.open(method, url);
+        xhr.onload = resolve;
+        xhr.onerror = reject;
+        xhr.send();
+    });
+}
+</code></pre>
+
+<p>And invoking it could be this:</p>
+
+<pre><code>request('GET', 'http://google.com')
+    .then(function (e) {
+        console.log(e.target.response);
+    }, function (e) {
+        // handle errors
+    });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>20 votes</b> · by microo8 · 2017-07-06 · <a href="https://stackoverflow.com/a/44964294">original</a></p><p>For anyone who searches for this now, you can use the <a href="https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API" rel="noreferrer">fetch</a> function.
+It has some pretty good <a href="http://caniuse.com/#search=fetch" rel="noreferrer">support</a>.</p>
+<pre><code>fetch('http://example.com/movies.json')
+  .then(response =&gt; response.json())
+  .then(data =&gt; console.log(data));
+</code></pre>
+<p>I've firstly used @SomeKittens's answer, but then discovered <code>fetch</code> that does it for me out of the box :)</p>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by jpmc26 · 2017-11-22 · <a href="https://stackoverflow.com/a/47445455">original</a></p><p>I think we can make <a href="https://stackoverflow.com/a/30008115/1394393">the top answer</a> much more flexible and reusable by not having it create the <code>XMLHttpRequest</code> object. The only benefit of doing so is that we don't have to write 2 or 3 lines of code ourselves to do it, and it has the enormous drawback of taking away our access to many of the API's features, like setting headers. It also hides properties of the original object from the code that's supposed to handle the response (for both successes and errors). So we can make a more flexible, more widely applicable function by just accepting the <code>XMLHttpRequest</code> object as <em>input</em> and passing it as the <em>result</em>.</p>
+
+<p>This function converts an arbitrary <code>XMLHttpRequest</code> object into a promise, treating non-200 status codes as an error by default:</p>
+
+<pre><code>function promiseResponse(xhr, failNon2xx = true) {
+    return new Promise(function (resolve, reject) {
+        // Note that when we call reject, we pass an object
+        // with the request as a property. This makes it easy for
+        // catch blocks to distinguish errors arising here
+        // from errors arising elsewhere. Suggestions on a 
+        // cleaner way to allow that are welcome.
+        xhr.onload = function () {
+            if (failNon2xx &amp;&amp; (xhr.status &lt; 200 || xhr.status &gt;= 300)) {
+                reject({request: xhr});
+            } else {
+                resolve(xhr);
+            }
+        };
+        xhr.onerror = function () {
+            reject({request: xhr});
+        };
+        xhr.send();
+    });
+}
+</code></pre>
+
+<p>This function fits very naturally into a chain of <code>Promise</code>s, without sacrificing the flexibility of the <code>XMLHttpRequest</code> API:</p>
+
+<pre><code>Promise.resolve()
+.then(function() {
+    // We make this a separate function to avoid
+    // polluting the calling scope.
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', 'https://stackoverflow.com/');
+    return xhr;
+})
+.then(promiseResponse)
+.then(function(request) {
+    console.log('Success');
+    console.log(request.status + ' ' + request.statusText);
+});
+</code></pre>
+
+<p><code>catch</code> was omitted above to keep the sample code simpler. You should always have one, and of course we can:</p>
+
+<pre><code>Promise.resolve()
+.then(function() {
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', 'https://stackoverflow.com/doesnotexist');
+    return xhr;
+})
+.then(promiseResponse)
+.catch(function(err) {
+    console.log('Error');
+    if (err.hasOwnProperty('request')) {
+        console.error(err.request.status + ' ' + err.request.statusText);
+    }
+    else {
+        console.error(err);
+    }
+});
+</code></pre>
+
+<p>And disabling the HTTP status code handling doesn't require much change in the code:</p>
+
+<pre><code>Promise.resolve()
+.then(function() {
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', 'https://stackoverflow.com/doesnotexist');
+    return xhr;
+})
+.then(function(xhr) { return promiseResponse(xhr, false); })
+.then(function(request) {
+    console.log('Done');
+    console.log(request.status + ' ' + request.statusText);
+});
+</code></pre>
+
+<p>Our calling code is longer, but conceptually, it's still simple to understand what's going on. And we don't have to rebuild the entire web request API just to support its features.</p>
+
+<p>We can add a few convenience functions to tidy up our code, as well:</p>
+
+<pre><code>function makeSimpleGet(url) {
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', url);
+    return xhr;
+}
+
+function promiseResponseAnyCode(xhr) {
+    return promiseResponse(xhr, false);
+}
+</code></pre>
+
+<p>Then our code becomes:</p>
+
+<pre><code>Promise.resolve(makeSimpleGet('https://stackoverflow.com/doesnotexist'))
+.then(promiseResponseAnyCode)
+.then(function(request) {
+    console.log('Done');
+    console.log(request.status + ' ' + request.statusText);
+});
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>5 votes</b> · by t.animal · 2018-08-06 · <a href="https://stackoverflow.com/a/51705940">original</a></p><p>jpmc26's answer is quite close to perfect in my opinion. It has some drawbacks, though:</p>
+
+<ol>
+<li>It exposes the xhr request only until the last moment. This does not allow <code>POST</code>-requests to set the request body.</li>
+<li>It is harder to read as the crucial <code>send</code>-call is hidden inside a function.</li>
+<li>It introduces quite a bit of boilerplate when actually making the request.</li>
+</ol>
+
+<p>Monkey patching the xhr-object tackles these issues:</p>
+
+<pre><code>function promisify(xhr, failNon2xx=true) {
+    const oldSend = xhr.send;
+    xhr.send = function() {
+        const xhrArguments = arguments;
+        return new Promise(function (resolve, reject) {
+            // Note that when we call reject, we pass an object
+            // with the request as a property. This makes it easy for
+            // catch blocks to distinguish errors arising here
+            // from errors arising elsewhere. Suggestions on a 
+            // cleaner way to allow that are welcome.
+            xhr.onload = function () {
+                if (failNon2xx &amp;&amp; (xhr.status &lt; 200 || xhr.status &gt;= 300)) {
+                    reject({request: xhr});
+                } else {
+                    resolve(xhr);
+                }
+            };
+            xhr.onerror = function () {
+                reject({request: xhr});
+            };
+            oldSend.apply(xhr, xhrArguments);
+        });
+    }
+}
+</code></pre>
+
+<p>Now the usage is as simple as:</p>
+
+<pre><code>let xhr = new XMLHttpRequest()
+promisify(xhr);
+xhr.open('POST', 'url')
+xhr.setRequestHeader('Some-Header', 'Some-Value')
+
+xhr.send(resource).
+    then(() =&gt; alert('All done.'),
+         () =&gt; alert('An error occured.'));
+</code></pre>
+
+<p>Of course, this introduces a different drawback: Monkey-patching does hurt performance. However this should not be a problem assuming that the user is waiting mainly for the result of the xhr, that the request itself takes orders of magnitude longer than setting up the call and xhr requests not being sent frequently.</p>
+
+<p>PS: And of course if targeting modern browsers, use fetch!</p>
+
+<p>PPS: It has been pointed out in the comments that this method changes the standard API which can be confusing. For better clarity one could patch a different method onto the xhr object <code>sendAndGetPromise()</code>.</p>
+</div>
+<div class="ans"><p class="meta"><b>1 votes</b> · by PHP Guru · 2020-08-19 · <a href="https://stackoverflow.com/a/63496587">original</a></p><p>If you want your code to work in old browsers, put this in the &lt;head&gt; of your HTML document:</p>
+<pre><code>&lt;script&gt;
+self.Promise||document.write(&quot;&lt;script src=/path/to/promise/polyfill.js&gt;&lt;\/script&gt;&quot;);
+&lt;/script&gt;
+</code></pre>
+<p>Replace /path/to/promise/polyfill.js with the path to your Promise polyfill. This will create a Promise class if the class is not already native and allow your code to run on old browsers such as Internet Explorer. Internet Explorer and other old browsers make up a small minority of the market share which might seem insignificant, but this still translates to millions of users so I do not recommend totally dismissing these users.</p>
+<p>May I suggest this Promise polyfill:</p>
+<p><a href="https://github.com/stefanpenner/es6-promise/" rel="nofollow noreferrer">https://github.com/stefanpenner/es6-promise/</a></p>
+<p>Now you have access to the Promise class.</p>
+<p>If you want your code to work in really old browsers like IE 6-8 you need to use onreadystatechange instead of onload. There is no harm in this as onreadystatechange remains in use in all current browsers for backwards compatibility:</p>
+<pre><code>function send_request(xhr, data, timeout) {
+    return new Promise(function (resolve, reject) {
+        var s, p, i;
+        if (data &amp;&amp; data.constructor==Object) {// serialize object
+            s = &quot;_=&quot;+(new Date).getTime();
+            for (p in data) if (data.hasOwnProperty(p)) {
+                if (!data[p] || data[p].constructor!=Array) {
+                    data[p] = [data[p]]
+                }
+                for (i=0; i&lt;data[p].length; i++) {
+                    s+= &quot;&amp;&quot;+encodeuricomponent(p)+&quot;=&quot;+encodeuricomponent(data[p][i]);
+                }
+            }
+            data = s;
+        }
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState==4) {
+                resolve(xhr);
+            }
+        }
+        xhr.send(data);
+        if (timeout) {
+            settimeout(function() {
+                reject(&quot;timeout&quot;);
+                xhr.abort();
+            }, timeout);// milliseconds until timeout
+        }
+    });
+}
+
+xhr = new XMLHttpRequest();
+xhr.open(&quot;GET&quot;, &quot;/some/file&quot;, true);
+send_request(xhr).then(function(xhr) {
+    if (xhr.status&gt;=200 || xhr.status&lt;400) {
+        //success
+        alert(xhr.responseText);
+    }
+    else {
+        return Promise.reject(xhr.statusText? xhr.status+&quot; &quot;+xhr.statusText: &quot;error&quot;);
+    }
+})
+</code></pre>
+<p>Keep in mind that IE 6 does not support XMLHttpRequest so you would need to polyfill that as well which you can do with ActiveX. Something like the following in your document &lt;head&gt; might work:</p>
+<pre><code>&lt;!--[if lt IE 7]&gt;
+&lt;script&gt;
+// This is just an example. Use at your own risk.
+function XMLHttpRequest() {
+    try {
+        return new ActiveXObject(&quot;Msxml2.XMLHTTP.6.0&quot;)
+    }
+    catch (e) {
+        return new ActiveXObject(&quot;Msxml2.XMLHTTP.3.0&quot;)
+    }
+}
+&lt;/script&gt;
+&lt;![endif]--&gt;
+</code></pre>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

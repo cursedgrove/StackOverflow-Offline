@@ -1,0 +1,201 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>parseInt(null, 24) === 23... wait, what?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>parseInt(null, 24) === 23... wait, what?</h1>
+<p class="meta"><b>231 votes</b> · asked 2011-06-23 by Robert · <span class="tag">javascript</span><span class="tag">parseint</span> · <a href="https://stackoverflow.com/questions/6459758/parseintnull-24-23-wait-what">original on Stack Overflow</a></p>
+<p>Alright, so I was messing around with parseInt to see how it handles values not yet initialized and I stumbled upon this gem. The below happens for any radix 24 or above.</p>
+
+<pre><code>parseInt(null, 24) === 23 // evaluates to true
+</code></pre>
+
+<p>I tested it in IE, Chrome and Firefox and they all alert true, so I'm thinking it must be in the specification somewhere. A quick Google search didn't give me any results so here I am, hoping someone can explain.</p>
+
+<p>I remember listening to a Crockford speech where he was saying <code>typeof null === "object"</code> because of an oversight causing Object and Null to have a near identical type identifier in memory or something along those lines, but I can't find that video now.</p>
+
+<p>Try it: <a href="http://jsfiddle.net/robert/txjwP/" rel="noreferrer">http://jsfiddle.net/robert/txjwP/</a></p>
+
+<p><strong>Edit</strong> Correction: a higher radix returns different results, 32 returns 785077<br>
+<strong>Edit 2</strong> From zzzzBov: <code>[24...30]:23, 31:714695, 32:785077, 33:859935, 34:939407, 35:1023631, 36:1112745</code></p>
+
+<hr>
+
+<p><strong>tl;dr</strong></p>
+
+<p>Explain why <code>parseInt(null, 24) === 23</code> is a true statement.</p>
+
+<div class="ans acc"><p class="meta"><b>244 votes</b> · ✔ accepted answer · by Ignacio Vazquez-Abrams · 2011-06-23 · <a href="https://stackoverflow.com/a/6459925">original</a></p><p>It's converting <code>null</code> to the string <code>"null"</code> and trying to convert it. For radixes 0 through 23, there are no numerals it can convert, so it returns <code>NaN</code>. At 24, <code>"n"</code>, the 14th letter, is added to the numeral system. At 31, <code>"u"</code>, the 21st letter, is added and the entire string can be decoded. At 37 on there is no longer any valid numeral set that can be generated and NaN is returned.</p>
+
+<pre><code>js&gt; parseInt(null, 36)
+1112745
+
+&gt;&gt;&gt; reduce(lambda x, y: x * 36 + y, [(string.digits + string.lowercase).index(x) for x in 'null'])
+1112745
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>120 votes</b> · by Lightness Races in Orbit · 2011-06-23 · <a href="https://stackoverflow.com/a/6459923">original</a></p><p>Mozilla <a href="https://developer.mozilla.org/en/JavaScript/Reference/Global_Objects/parseInt">tells us</a>:</p>
+
+<blockquote>
+  <p>function parseInt <strong>converts its first
+  argument to a string</strong>, parses it, and
+  returns an integer or NaN. If not NaN,
+  the returned value will be the decimal
+  integer representation of the first
+  argument taken as a number in the
+  specified radix (base). For example, a
+  radix of 10 indicates to convert from
+  a decimal number, 8 octal, 16
+  hexadecimal, and so on. For radices
+  above 10, the letters of the alphabet
+  indicate numerals greater than 9. For
+  example, for hexadecimal numbers (base
+  16), A through F are used.</p>
+</blockquote>
+
+<p>In <a href="http://www.ecma-international.org/publications/files/ECMA-ST/ECMA-262.pdf">the spec</a>, 15.1.2.2/1 tells us that the conversion to string is performed using the built-in <code>ToString</code>, which (as per 9.8) yields <code>"null"</code> (not to be confused with <code>toString</code>, which would yield <code>"[object Window]"</code>!).</p>
+
+<p>So, let's consider <code>parseInt("null", 24)</code>.</p>
+
+<p>Of course, this isn't a base-24 numeric string in entirety, but "n" is: it's <em>decimal 23</em>. </p>
+
+<p>Now, parsing stops after the decimal 23 is pulled out, because <code>"u"</code> <em>isn't</em> found in the base-24 system:</p>
+
+<blockquote>
+  <p>If S contains any character that is
+  not a radix-R digit, then let Z be the
+  substring of S consisting of all
+  characters before the first such
+  character; otherwise, let Z be S. [15.1.2.2/11]</p>
+</blockquote>
+
+<p>(And this is why <code>parseInt(null, 23)</code> (and lower radices) gives you <code>NaN</code> rather than 23: <code>"n"</code> is not in the base-23 system.)</p>
+</div>
+<div class="ans"><p class="meta"><b>81 votes</b> · by David Titarenco · 2011-06-23 · <a href="https://stackoverflow.com/a/6460097">original</a></p><p>Ignacio Vazquez-Abrams is correct, but lets see exactly <a href="http://www.ecma-international.org/publications/files/ECMA-ST/ECMA-262.pdf">how it works</a>...</p>
+
+<p>From <code>15.1.2.2 parseInt (string , radix)</code>:</p>
+
+<blockquote>
+  <p>When the parseInt function is called,
+  the following steps are taken:</p>
+  
+  <ul>
+  <li><strong>Let inputString be ToString(string).</strong></li>
+  <li>Let S be a newly created substring of inputString consisting of the first
+  character that is not a
+  StrWhiteSpaceChar and all characters
+  following that character. (In other
+  words, remove leading white space.)</li>
+  <li>Let sign be 1.</li>
+  <li>If S is not empty and the first character of S is a minus sign -, let
+  sign be −1.</li>
+  <li>If S is not empty and the first character of S is a plus sign + or a
+  minus sign -, then remove the first
+  character from S.</li>
+  <li>Let R = ToInt32(radix).</li>
+  <li>Let stripPrefix be true.</li>
+  <li>If R ≠ 0, then a. If R &lt; 2 or R > 36, then return NaN. b. If R ≠ 16, let
+  stripPrefix be false.</li>
+  <li>Else, R = 0 a. Let R = 10.</li>
+  <li>If stripPrefix is true, then a. If the length of S is at least 2 and the
+  first two characters of S are either
+  “0x” or “0X”, then remove the first
+  two characters from S and let R = 16.</li>
+  <li><strong>If S contains any character that is not a radix-R digit, then let Z be the
+  substring of S consisting of all
+  characters before the first such
+  character; otherwise, let Z be S.</strong></li>
+  <li>If Z is empty, return NaN.</li>
+  <li>Let mathInt be the mathematical integer value that is represented by Z
+  in radix-R notation, using the letters
+  A-Z and a-z for digits with values 10
+  through 35. (However, if R is 10 and Z
+  contains more than 20 significant
+  digits, every significant digit after
+  the 20th may be replaced by a 0 digit,
+  at the option of the implementation;
+  and if R is not 2, 4, 8, 10, 16, or
+  32, then mathInt may be an
+  implementation-dependent approximation
+  to the mathematical integer value that
+  is represented by Z in radix-R
+  notation.)</li>
+  <li>Let number be the Number value for mathInt.</li>
+  <li>Return sign × number.</li>
+  </ul>
+  
+  <p><strong>NOTE parseInt may interpret only a
+  leading portion of string as an
+  integer value; it ignores any
+  characters that cannot be interpreted
+  as part of the notation of an integer,
+  and no indication is given that any
+  such characters were ignored.</strong></p>
+</blockquote>
+
+<p>There are two important parts here. I bolded both of them. So first of all, we have to find out what the <code>toString</code> representation of <code>null</code> is. We need to look at <code>Table 13 — ToString Conversions</code> in section 9.8.0 for that information:</p>
+
+<p><img src="https://i.sstatic.net/JF0Rn.png" alt="enter image description here"></p>
+
+<p>Great, so now we know that doing <code>toString(null)</code> internally yields a <code>'null'</code> string. Great, but how exactly does it handle digits (characters) that aren't valid within the radix provided?</p>
+
+<p>We look above to <code>15.1.2.2</code> and we see the following remark:</p>
+
+<blockquote>
+  <p>If S contains any character that is
+  not a radix-R digit, then let Z be the
+  substring of S consisting of all
+  characters before the first such
+  character; otherwise, let Z be S.</p>
+</blockquote>
+
+<p>That means that we handle all digits PRIOR to the specified radix and ignore everything else.</p>
+
+<p>Basically, doing <code>parseInt(null, 23)</code> is the same thing as <code>parseInt('null', 23)</code>. The <code>u</code> causes the two <code>l</code>'s to be ignored (even though they ARE part of the radix 23). Therefore, we only can only parse <code>n</code>, making the entire statement synonymous to <code>parseInt('n', 23)</code>. :)</p>
+
+<p>Either way, great question!</p>
+</div>
+<div class="ans"><p class="meta"><b>34 votes</b> · by Mike Samuel · 2011-06-23 · <a href="https://stackoverflow.com/a/6459942">original</a></p><pre><code>parseInt( null, 24 ) === 23
+</code></pre>
+
+<p>Is equivalent to</p>
+
+<pre><code>parseInt( String(null), 24 ) === 23
+</code></pre>
+
+<p>which is equivalent to</p>
+
+<pre><code>parseInt( "null", 24 ) === 23
+</code></pre>
+
+<p>The digits for base 24 are 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, a, b, c, d, e, f, ..., n.</p>
+
+<p>The language spec says</p>
+
+<blockquote>
+  <ol>
+  <li>If S contains any character that is not a radix-R digit, then let Z be the substring of S consisting of all characters before the first such character; otherwise, let Z be S.</li>
+  </ol>
+</blockquote>
+
+<p>which is the part that ensures that C-style integer literals like <code>15L</code> parse properly,
+so the above is equivalent to</p>
+
+<pre><code>parseInt( "n", 24 ) === 23
+</code></pre>
+
+<p><code>"n"</code> is the 23-rd letter of the digit list above.</p>
+
+<p>Q.E.D.</p>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by Floern · 2011-06-23 · <a href="https://stackoverflow.com/a/6459929">original</a></p><p>I guess <code>null</code> gets converted to a string <code>"null"</code>. So <code>n</code> is actually <code>23</code> in 'base24' (same in  'base25'+), <code>u</code> is invalid in 'base24' so the rest of the string <code>null</code> will be ignored. That's why it outputs <code>23</code> until <code>u</code> will become valid in 'base31'.</p>
+</div>
+<div class="ans"><p class="meta"><b>7 votes</b> · by fdaines · 2011-06-23 · <a href="https://stackoverflow.com/a/6459966">original</a></p><p>parseInt uses alphanumeric representation, then in base-24 "n" is valid, but "u" is invalid character, then parseInt only parses the value "n"....</p>
+
+<pre><code>parseInt("n",24) -&gt; 23
+</code></pre>
+
+<p>as an example, try with this:</p>
+
+<pre><code>alert(parseInt("3x", 24))
+</code></pre>
+
+<p>The result will be "3".</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

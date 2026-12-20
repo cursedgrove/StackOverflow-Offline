@@ -1,0 +1,169 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Combination of async function + await + setTimeout</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Combination of async function + await + setTimeout</h1>
+<p class="meta"><b>762 votes</b> · asked 2015-10-22 by JShinigami · <span class="tag">javascript</span><span class="tag">async-await</span><span class="tag">settimeout</span><span class="tag">ecmascript-2017</span> · <a href="https://stackoverflow.com/questions/33289726/combination-of-async-function-await-settimeout">original on Stack Overflow</a></p>
+<p>I am trying to use the new async features and I hope solving my problem will help others in the future. This is my code which is working:</p>
+<pre><code>  async function asyncGenerator() {
+    // other code
+    while (goOn) {
+      // other code
+      var fileList = await listFiles(nextPageToken);
+      var parents = await requestParents(fileList);
+      // other code
+    }
+    // other code
+  }
+
+  function listFiles(token) {
+    return gapi.client.drive.files.list({
+      'maxResults': sizeResults,
+      'pageToken': token,
+      'q': query
+    });
+  }
+</code></pre>
+<p>The problem is, that my <code>while</code> loop runs too fast and the script sends too many requests per second to the google API. Therefore I would like to build a sleep function which delays the request. Thus I could also use this function to delay other requests. If there is another way to delay the request, please let me know.</p>
+<p>Anyway, this is my new code which does not work. The response of the request is returned to the anonymous async function within the setTimeout, but I just do not know how I can return the response to the sleep function resp. to the initial asyncGenerator function.</p>
+<pre><code>  async function asyncGenerator() {
+    // other code
+    while (goOn) {
+      // other code
+      var fileList = await sleep(listFiles, nextPageToken);
+      var parents = await requestParents(fileList);
+      // other code
+    }
+    // other code
+  }
+
+  function listFiles(token) {
+    return gapi.client.drive.files.list({
+      'maxResults': sizeResults,
+      'pageToken': token,
+      'q': query
+    });
+  }
+
+  async function sleep(fn, par) {
+    return await setTimeout(async function() {
+      await fn(par);
+    }, 3000, fn, par);
+  }
+</code></pre>
+<p>I have already tried some options: storing the response in a global variable and return it from the sleep function, callback within the anonymous function, etc.</p>
+
+<div class="ans acc"><p class="meta"><b>1245 votes</b> · ✔ accepted answer · by Bergi · 2015-10-22 · <a href="https://stackoverflow.com/a/33292942">original</a></p><p>Your <code>sleep</code> function does not work because <code>setTimeout</code> does not (yet?) return a promise that could be <code>await</code>ed. You will need to promisify it manually:</p>
+<pre><code>function timeout(ms) {
+    return new Promise(resolve =&gt; setTimeout(resolve, ms));
+}
+async function sleep(fn, ...args) {
+    await timeout(3000);
+    return fn(...args);
+}
+</code></pre>
+<p>Btw, to slow down your loop you probably don't want to use a <code>sleep</code> function that takes a callback and defers it like this. I recommend:</p>
+<pre><code>while (goOn) {
+  // other code
+  var [parents] = await Promise.all([
+      listFiles(nextPageToken).then(requestParents),
+      timeout(5000)
+  ]);
+  // other code
+}
+</code></pre>
+<p>which lets the computation of <code>parents</code> take at least 5 seconds.</p>
+</div>
+<div class="ans"><p class="meta"><b>653 votes</b> · by FlavorScape · 2018-08-20 · <a href="https://stackoverflow.com/a/51939030">original</a></p><p>The quick one-liner, inline way</p>
+
+<pre><code> await new Promise(resolve =&gt; setTimeout(resolve, 1000));
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>263 votes</b> · by Harry · 2018-02-20 · <a href="https://stackoverflow.com/a/48882182">original</a></p><p><em>Since Node 7.6</em>, you can combine the functions <code>promisify</code> function from the utils module with <code>setTimeout()</code> . </p>
+
+<h3>Node.js</h3>
+
+<pre><code>const sleep = require('util').promisify(setTimeout)
+</code></pre>
+
+<h3>Javascript</h3>
+
+<pre><code>const sleep = m =&gt; new Promise(r =&gt; setTimeout(r, m))
+</code></pre>
+
+<h2>Usage</h2>
+
+<pre><code>(async () =&gt; {
+    console.time("Slept for")
+    await sleep(3000)
+    console.timeEnd("Slept for")
+})()
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>79 votes</b> · by t_dom93 · 2020-10-30 · <a href="https://stackoverflow.com/a/64608035">original</a></p><h2>Timers Promises API</h2>
+<p><code>await setTimeout</code> finally arrived with Node.js 16, removing the need to use <code>util.promisify()</code>:</p>
+<pre><code>import { setTimeout } from 'timers/promises';
+
+(async () =&gt; {
+  const result = await setTimeout(2000, 'resolved')
+  // Executed after 2 seconds
+  console.log(result); // &quot;resolved&quot;
+})()
+</code></pre>
+<p>Official Node.js docs: <a href="https://nodejs.org/api/timers.html#timers_timers_promises_api" rel="noreferrer">Timers Promises API</a> (library already built in Node)</p>
+</div>
+<div class="ans"><p class="meta"><b>61 votes</b> · by Leonid Beschastny · 2015-10-22 · <a href="https://stackoverflow.com/a/33292732">original</a></p><p><code>setTimeout</code> is not an <code>async</code> function, so you can't use it with ES7 async-await. But you could implement your <code>sleep</code> function using ES6 <a href="https://developer.mozilla.org/en/docs/Web/JavaScript/Reference/Global_Objects/Promise" rel="noreferrer">Promise</a>:</p>
+
+<pre><code>function sleep (fn, par) {
+  return new Promise((resolve) =&gt; {
+    // wait 3s before calling fn(par)
+    setTimeout(() =&gt; resolve(fn(par)), 3000)
+  })
+}
+</code></pre>
+
+<p>Then you'll be able to use this new <code>sleep</code> function with ES7 async-await:</p>
+
+<pre><code>var fileList = await sleep(listFiles, nextPageToken)
+</code></pre>
+
+<p><strong>Please, note</strong> that I'm only answering your question about combining ES7 async/await with <code>setTimeout</code>, though it may not help solve your problem with sending too many requests per second.</p>
+
+<hr>
+
+<p><strong>Update:</strong> Modern node.js versions has a buid-in async timeout implementation, accessible via <a href="https://nodejs.org/dist/latest-v8.x/docs/api/util.html#util_util_promisify_original" rel="noreferrer">util.promisify</a> helper:</p>
+
+<pre><code>const {promisify} = require('util');
+const setTimeoutAsync = promisify(setTimeout);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Dave Bitter · 2019-02-19 · <a href="https://stackoverflow.com/a/54772517">original</a></p><p>If you would like to use the same kind of syntax as <code>setTimeout</code> you can write a helper function like this:</p>
+
+<pre class="lang-js prettyprint-override"><code>const setAsyncTimeout = (cb, timeout = 0) =&gt; new Promise(resolve =&gt; {
+    setTimeout(() =&gt; {
+        cb();
+        resolve();
+    }, timeout);
+});
+</code></pre>
+
+<p>You can then call it like so:</p>
+
+<pre class="lang-js prettyprint-override"><code>const doStuffAsync = async () =&gt; {
+    await setAsyncTimeout(() =&gt; {
+        // Do stuff
+    }, 1000);
+
+    await setAsyncTimeout(() =&gt; {
+        // Do more stuff
+    }, 500);
+
+    await setAsyncTimeout(() =&gt; {
+        // Do even more stuff
+    }, 2000);
+};
+
+doStuffAsync();
+</code></pre>
+
+<p>I made a gist: <a href="https://gist.github.com/DaveBitter/f44889a2a52ad16b6a5129c39444bb57" rel="noreferrer">https://gist.github.com/DaveBitter/f44889a2a52ad16b6a5129c39444bb57</a></p>
+</div>
+<p class="meta">Showing 6 of 19 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

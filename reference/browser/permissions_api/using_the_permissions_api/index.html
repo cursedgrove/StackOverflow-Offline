@@ -1,0 +1,68 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Using the Permissions API</title><link rel="stylesheet" href="../../../../style.css"></head><body data-root="../../../../" data-section="reference" data-tree="browser" data-path="permissions_api/using_the_permissions_api"><main><h1>Using the Permissions API</h1><p>This article provides a basic guide to using the <a href="../index.html">Permissions API</a>, which provides a programmatic way to query the status of API permissions attributed to the current context.</p>
+<h2 id="the_trouble_with_asking_for_permission">The trouble with asking for permission…</h2>
+<p>Permissions on the Web are a necessary evil, but they are not much fun to deal with as developers.</p>
+<p>Historically, different APIs handle their own permissions inconsistently — for example the <a href="../../notifications_api/index.html">Notifications API</a> had its own methods for checking the permission status and requesting permission, whereas the <a href="../../geolocation_api/index.html">Geolocation API</a> did not.</p>
+<p>The <a href="../index.html">Permissions API</a> provides a consistent approach for developers, and allows them to implement a better user experience as far as permissions are concerned.
+Specifically, developers can use <a href="../../permissions/query/index.html"><code>Permissions.query()</code></a> to check whether permission to use a particular API in the current context is granted, denied, or requires specific user permission via a prompt.
+Querying permissions in the main thread is <a href="../index.html#api.navigator.permissions">broadly supported</a>, and also in <a href="../index.html#api.workernavigator.permissions">Workers</a> (with a notable exception).</p>
+<p>Many APIs now enable permission querying, such as the <a href="../../clipboard_api/index.html">Clipboard API</a>, <a href="../../notifications_api/index.html">Notifications API</a>, <a href="../../push_api/index.html">Push API</a>, and <a href="../../web_midi_api/index.html">Web MIDI API</a>. A list of many permission enabled APIs is provided in the <a href="../index.html#permission-aware_apis">API Overview</a>, and you can get a sense of browser support in the <a href="../index.html#api.permissions">compatibility table here</a>.</p>
+<p><a href="../../permissions/index.html"><code>Permissions</code></a> has other methods to specifically request permission to use an API, and to revoke permission, but these are deprecated (non-standard, and/or not broadly supported).</p>
+<h2 id="a_simple_example">A simple example</h2>
+<p>For this article, we have put together a simple demo called Location Finder. It uses Geolocation to query the user's current location and plot it out on a Google Map:</p>
+<p><img src="location-finder-with-permissions-api.png" alt="Screenshot showing a map of Greenfield, UK." /></p>
+<p>You can <a href="https://chrisdavidmills.github.io/location-finder-permissions-api/">run the example live</a>, or <a href="https://github.com/chrisdavidmills/location-finder-permissions-api/tree/gh-pages">view the source code on GitHub</a>. Most of the code is simple and unremarkable — below we'll just be walking through the Permissions API-related code, so check the code yourself if you want to study any of the other parts.</p>
+<h3 id="accessing_the_permissions_api">Accessing the Permissions API</h3>
+<p>The <a href="../../navigator/permissions/index.html"><code>Navigator.permissions</code></a> property has been added to the browser to allow access to the global <a href="../../permissions/index.html"><code>Permissions</code></a> object. This object will eventually include methods for querying, requesting, and revoking permissions, although currently it only contains <a href="../../permissions/query/index.html"><code>Permissions.query()</code></a>; see below.</p>
+<h3 id="querying_permission_state">Querying permission state</h3>
+<p>In our example, the Permissions functionality is handled by one function — <code>handlePermission()</code>. This starts off by querying the permission status using <a href="../../permissions/query/index.html"><code>Permissions.query()</code></a>. Depending on the value of the <a href="../../permissionstatus/state/index.html"><code>state</code></a> property of the <a href="../../permissionstatus/index.html"><code>PermissionStatus</code></a> object returned when the promise resolves, it reacts differently:</p>
+<ul>
+<li><code>&quot;granted&quot;</code>
+<ul>
+<li class="def">The &quot;Enable Geolocation&quot; button is hidden, as it isn't needed if Geolocation is already active.</li>
+</ul>
+</li>
+<li><code>&quot;prompt&quot;</code>
+<ul>
+<li class="def">The &quot;Enable Geolocation&quot; button is hidden, as it isn't needed if the user will be prompted to grant permission for Geolocation. The <a href="../../geolocation/getcurrentposition/index.html"><code>Geolocation.getCurrentPosition()</code></a> function is then run, which prompts the user for permission; it runs the <code>revealPosition()</code> function if permission is granted (which shows the map), or the <code>positionDenied()</code> function if permission is denied (which makes the &quot;Enable Geolocation&quot; button appear).</li>
+</ul>
+</li>
+<li><code>&quot;denied&quot;</code>
+<ul>
+<li class="def">The &quot;Enable Geolocation&quot; button is revealed (this code needs to be here too, in case the permission state is already set to denied for this origin when the page is first loaded).</li>
+</ul>
+</li>
+</ul>
+<pre><code class="language-js">function handlePermission() {
+  navigator.permissions.query({ name: &quot;geolocation&quot; }).then((result) =&gt; {
+    if (result.state === &quot;granted&quot;) {
+      report(result.state);
+      geoBtn.style.display = &quot;none&quot;;
+    } else if (result.state === &quot;prompt&quot;) {
+      report(result.state);
+      geoBtn.style.display = &quot;none&quot;;
+      navigator.geolocation.getCurrentPosition(
+        revealPosition,
+        positionDenied,
+        geoSettings,
+      );
+    } else if (result.state === &quot;denied&quot;) {
+      report(result.state);
+      geoBtn.style.display = &quot;inline&quot;;
+    }
+    result.addEventListener(&quot;change&quot;, () =&gt; {
+      report(result.state);
+    });
+  });
+}
+
+function report(state) {
+  console.log(`Permission ${state}`);
+}
+
+handlePermission();
+</code></pre>
+<h3 id="permission_descriptors">Permission descriptors</h3>
+<p>The <a href="../../permissions/query/index.html"><code>Permissions.query()</code></a> method takes a <code>PermissionDescriptor</code> dictionary as a parameter — this contains the name of the API you are interested in. Some APIs have more complex <code>PermissionDescriptor</code>s containing additional information, which inherit from the default <code>PermissionDescriptor</code>. For example, the <code>PushPermissionDescriptor</code> should also contain a Boolean that specifies if <a href="../../pushmanager/subscribe/index.html#parameters"><code>userVisibleOnly</code></a> is <code>true</code> or <code>false</code>.</p>
+<h3 id="responding_to_permission_state_changes">Responding to permission state changes</h3>
+<p>You'll notice that we're listening to the <a href="../../permissionstatus/change_event/index.html"><code>change</code></a> event in the code above, attached to the <a href="../../permissionstatus/index.html"><code>PermissionStatus</code></a> object — this allows us to respond to any changes in the permission status for the API we are interested in. At the moment we are just reporting the change in state.</p>
+<hr><p class="meta">“Using the Permissions API” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Permissions_API/Using_the_Permissions_API/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Permissions_API/Using_the_Permissions_API">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../../nav-browser.js"></script><script src="../../../../site.js"></script></body></html>

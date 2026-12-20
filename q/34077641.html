@@ -1,0 +1,123 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to detect page navigation on YouTube and modify its appearance seamlessly?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/navbars-and-menus.html">Navbars and menus</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to detect page navigation on YouTube and modify its appearance seamlessly?</h1>
+<p class="meta"><b>31 votes</b> · asked 2015-12-03 by Lauren · <span class="tag">javascript</span><span class="tag">google-chrome</span><span class="tag">google-chrome-extension</span> · <a href="https://stackoverflow.com/questions/34077641/how-to-detect-page-navigation-on-youtube-and-modify-its-appearance-seamlessly">original on Stack Overflow</a></p>
+<p>I'm making a simple Chrome extension to add up the length of each video in a YouTube playlist and insert the total length in the page. I've succeeded at that, but my script only works after refreshing a page but not when the site is navigated. That's not very convenient though.</p>
+
+<p><strong>Is it possible to detect page navigation on YouTube and insert HTML into the page</strong> before it's rendered in the browser so that the added content is shown immediately without any delay and no page refresh is required?</p>
+
+<p>Example link: <a href="https://www.youtube.com/playlist?list=PL_8APVyhfhpdgMJ3J80YQxWBMUhbwXw8B" rel="noreferrer">https://www.youtube.com/playlist?list=PL_8APVyhfhpdgMJ3J80YQxWBMUhbwXw8B</a></p>
+
+<p>P.S. My question is not the same as <a href="https://stackoverflow.com/a/32413134">Modify elements immediately after they are displayed (not after page completely loads) in greasemonkey script?</a> because I've tried MutationObserver and the problem is the same - a refresh is needed to show changes to the web page:</p>
+
+<pre><code>var observer = new MutationObserver(function(mutations) {
+    for (var i=0; i&lt;mutations.length; i++) {
+        var mutationAddedNodes = mutations[i].addedNodes;
+        for (var j=0; j&lt;mutationAddedNodes.length; j++) {
+            var node = mutationAddedNodes[j];
+            if (node.classList &amp;&amp; node.classList.contains("timestamp")) {
+                var videoLength = node.firstElementChild.innerText;
+                observer.disconnect();    
+
+                var lengthNode = document.createElement("li");
+                var lengthNodeText = document.createTextNode(videoLength);
+                lengthNode.appendChild(lengthNodeText);
+                document.getElementsByClassName("pl-header-details")[0].appendChild(lengthNode);
+
+                return;
+            }
+        }
+    }
+});
+observer.observe(document, {childList: true, subtree: true});
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>63 votes</b> · ✔ accepted answer · by woxxom · 2015-12-04 · <a href="https://stackoverflow.com/a/34100952">original</a></p><p>YouTube site doesn't reload pages on navigation, it replaces the <a href="https://developer.mozilla.org/docs/Web/API/History/pushState" rel="noreferrer">history state</a>.</p>
+<p>The extension's content scripts aren't reinjected when URL changes without a page being reloaded. Naturally when you reload a page manually the content script is executed.</p>
+<p>There are several methods to detect page transitions on Youtube site:</p>
+<ul>
+<li><p>using a background page (or MV3 service worker) script: <a href="https://developer.chrome.com/extensions/webNavigation#event-onHistoryStateUpdated" rel="noreferrer">webNavigation API</a>, <a href="https://developer.chrome.com/extensions/tabs#event-onUpdated" rel="noreferrer">tabs API</a></p>
+</li>
+<li><p>using a content script and <a href="https://developer.mozilla.org/en-US/docs/Web/API/Navigation/navigate_event" rel="noreferrer"><code>navigatesuccess</code> event</a> in modern Chrome</p>
+</li>
+<li><p><strong>using a content script and site's own event for video navigation</strong></p>
+<p>So, to find it, let's run <code>getEventListeners(document)</code> in devtools console:</p>
+<p><a href="https://i.sstatic.net/5lVdB.png" rel="noreferrer"><img src="https://i.sstatic.net/5lVdB.png" alt="enter image description here" /></a></p>
+<ul>
+<li><strong>yt-navigate-start</strong> is what we need in this case.</li>
+<li><strong>yt-navigate-finish</strong> may be better for other cases.</li>
+</ul>
+</li>
+</ul>
+<hr />
+<p><strong>manifest.json</strong>:</p>
+<pre><code>{
+  &quot;name&quot;: &quot;YouTube Playlist Length&quot;,
+  &quot;version&quot;: &quot;0.0.1&quot;,
+  &quot;manifest_version&quot;: 2,
+  &quot;description&quot;: &quot;.............&quot;,
+  &quot;content_scripts&quot;: [{
+      &quot;matches&quot;: [ &quot;*://*.youtube.com/*&quot; ],
+      &quot;js&quot;: [ &quot;content.js&quot; ],
+      &quot;run_at&quot;: &quot;document_start&quot;
+  }]
+}
+</code></pre>
+<p>Note: the <code>matches</code> key encompasses the entire youtube.com domain so that the content script runs when the user first opens the home youtube page then navigates to a watch page.</p>
+<p><strong>content.js</strong>:</p>
+<pre><code>document.addEventListener('yt-navigate-start', process);
+// Choose a different event depending on when you want to apply the change
+// document.addEventListener('yt-navigate-finish', process);
+
+if (document.body) process();
+else document.addEventListener('DOMContentLoaded', process);
+</code></pre>
+<p>The <code>process</code> function will alter the page.<br />
+Note, the specified element classes and structure will change in the future.</p>
+<pre><code>function process() {
+  if (!location.pathname.startsWith('/playlist')) {
+    return;
+  }
+  var seconds = [].reduce.call(
+    document.getElementsByClassName('timestamp'),
+    function (sum, ts) {
+      var minsec = ts.textContent.split(':');
+      return sum + minsec[0] * 60 + minsec[1] * 1;
+    },
+    0,
+  );
+  if (!seconds) {
+    console.warn('Got no timestamps. Empty playlist?');
+    return;
+  }
+  var timeHMS = new Date(seconds * 1000).toUTCString().split(' ')[4]
+    .replace(/^[0:]+/, ''); // trim leading zeroes
+  document.querySelector('.pl-header-details')
+    .insertAdjacentHTML('beforeend', '&lt;li&gt;Length: ' + timeHMS + '&lt;/li&gt;');
+}
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>21 votes</b> · by ZhengCheng · 2017-08-30 · <a href="https://stackoverflow.com/a/45956628">original</a></p><p>2017 answer:  </p>
+
+<p>I use this for new Material Design version Youtube</p>
+
+<pre><code>body.addEventListener("yt-navigate-finish", function(event) {
+    // code here
+});
+</code></pre>
+
+<p>and this for old Youtube</p>
+
+<pre><code>window.addEventListener("spfdone", function(e) {
+    // code here
+});
+</code></pre>
+
+<p>code come from 2 script I wrote call<br>
+"Youtube subtitle downloader" and "Youtube auto subtitle downloader".  </p>
+
+<p>both of them work, I tested.</p>
+
+<p>if you are interested in my script and want know more detail:<br>
+<a href="https://github.com/1c7/Youtube-Auto-Subtitle-Download" rel="noreferrer">https://github.com/1c7/Youtube-Auto-Subtitle-Download</a></p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

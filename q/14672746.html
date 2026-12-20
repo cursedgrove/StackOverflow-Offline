@@ -1,0 +1,335 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How to compress an image via Javascript in the browser?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/images-and-galleries.html">Images and galleries</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>How to compress an image via Javascript in the browser?</h1>
+<p class="meta"><b>192 votes</b> · asked 2013-02-03 by pomeh · <span class="tag">javascript</span><span class="tag">image</span><span class="tag">cross-browser</span><span class="tag">compression</span> · <a href="https://stackoverflow.com/questions/14672746/how-to-compress-an-image-via-javascript-in-the-browser">original on Stack Overflow</a></p>
+<p><strong>TL;DR;</strong></p>
+
+<p>Is there a way to compress an image (mostly jpeg, png and gif) directly browser-side, before uploading it ? I'm pretty sure JavaScript can do this, but I can't find a way to achieve it.</p>
+
+<p><br />
+Here's the full scenario I would like to implement:</p>
+
+<ul>
+<li>the user goes to my website, and choose an image via an <code>input type="file"</code> element,</li>
+<li>this image is retrieved via JavaScript, we do some verification such as correct file format, maximum file size etc,</li>
+<li>if every thing is OK, a preview of the image is displayed on the page,</li>
+<li>the user can do some basic operations such as rotate the image by 90°/-90°, crop it following a pre-defined ratio, etc, or the user can upload another image and return to step 1,</li>
+<li>when the user is satisfied, the edited image is then compressed and "saved" locally (not saved to a file, but in the browser memory/page),-</li>
+<li>the user fill a form with data like name, age etc,</li>
+<li>the user click on the "Finish" button, then the form containing datas + compressed image is sent to the server (without AJAX),</li>
+</ul>
+
+<p>The full process up to the last step should be done client side, and should be compatible on latest Chrome and Firefox, Safari 5+ and <strong>IE 8+</strong>. If possible, only JavaScript should be used (but I'm pretty sure this is not possible).</p>
+
+<p>I've not code anything right now, but I've thought about it already. File reading locally is possible via <a href="http://www.html5rocks.com/en/tutorials/file/dndfiles/">File API</a>, image previewing and editing could be done using <a href="http://www.html5rocks.com/en/tutorials/canvas/integrating/">Canvas</a> element, but <strong>I can't find a way to do the image compression part</strong>.</p>
+
+<p>According to <a href="http://html5please.com/">html5please.com</a> and <a href="http://caniuse.com/">caniuse.com</a>, supporting those browser is quite hard (thanks to IE), but could be done using polyfill such as <a href="http://flashcanvas.net/">FlashCanvas</a> and <a href="https://github.com/Jahdrien/FileReader">FileReader</a>.</p>
+
+<p>Actually, the goal is to reduce file size, so I see image compression as a solution. But, I know that uploaded images are going to be displayed on my website, every time at the same place, and I know the dimension of this display area (eg. 200x400). So, I could resize the image to fit those dimensions, thus reducing file size. I have no idea what would be the compression ratio for this technique.</p>
+
+<p>What do you think ? Do you have any advice to tell me ? Do you know any way to compress an image browser-side in JavaScript ? Thanks for your replies.</p>
+
+<div class="ans acc"><p class="meta"><b>261 votes</b> · ✔ accepted answer · by psychowood · 2013-02-03 · <a href="https://stackoverflow.com/a/14672943">original</a></p><p>In short:</p>
+<ol>
+<li>Read the files using the HTML5 FileReader API with <code>.readAsArrayBuffer</code></li>
+<li>Create a <code>Blob</code> with the file data and get its url with <a href="http://updates.html5rocks.com/2012/06/Don-t-Build-Blobs-Construct-Them" rel="noreferrer"><code>window.URL.createObjectURL(blob)</code></a></li>
+<li>Create new Image element and set it's src to the file blob url</li>
+<li>Send the image to the canvas. The canvas size is set to desired output size</li>
+<li>Get the scaled-down data back from canvas via <code>canvas.toDataURL(&quot;image/jpeg&quot;,0.7)</code> (set your own output format and quality)</li>
+<li>Attach new hidden inputs to the original form and transfer the dataURI images basically as normal text</li>
+<li>On backend, read the dataURI, decode from Base64, and save it</li>
+</ol>
+<p>Source: <a href="https://github.com/josefrichter/resize/blob/master/public/preprocess.js" rel="noreferrer">code</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>47 votes</b> · by Simon Lindholm · 2017-06-30 · <a href="https://stackoverflow.com/a/44849182">original</a></p><p>I see two things missing from the other answers:</p>
+
+<ul>
+<li><code>canvas.toBlob</code> (when available) is more performant than <code>canvas.toDataURL</code>, and also async.</li>
+<li>the file -> image -> canvas -> file conversion loses EXIF data; in particular, data about image rotation commonly set by modern phones/tablets.</li>
+</ul>
+
+<p>The following script deals with both points:</p>
+
+<pre><code>// From https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/toBlob, needed for Safari:
+if (!HTMLCanvasElement.prototype.toBlob) {
+    Object.defineProperty(HTMLCanvasElement.prototype, 'toBlob', {
+        value: function(callback, type, quality) {
+
+            var binStr = atob(this.toDataURL(type, quality).split(',')[1]),
+                len = binStr.length,
+                arr = new Uint8Array(len);
+
+            for (var i = 0; i &lt; len; i++) {
+                arr[i] = binStr.charCodeAt(i);
+            }
+
+            callback(new Blob([arr], {type: type || 'image/png'}));
+        }
+    });
+}
+
+window.URL = window.URL || window.webkitURL;
+
+// Modified from https://stackoverflow.com/a/32490603, cc by-sa 3.0
+// -2 = not jpeg, -1 = no data, 1..8 = orientations
+function getExifOrientation(file, callback) {
+    // Suggestion from http://code.flickr.net/2012/06/01/parsing-exif-client-side-using-javascript-2/:
+    if (file.slice) {
+        file = file.slice(0, 131072);
+    } else if (file.webkitSlice) {
+        file = file.webkitSlice(0, 131072);
+    }
+
+    var reader = new FileReader();
+    reader.onload = function(e) {
+        var view = new DataView(e.target.result);
+        if (view.getUint16(0, false) != 0xFFD8) {
+            callback(-2);
+            return;
+        }
+        var length = view.byteLength, offset = 2;
+        while (offset &lt; length) {
+            var marker = view.getUint16(offset, false);
+            offset += 2;
+            if (marker == 0xFFE1) {
+                if (view.getUint32(offset += 2, false) != 0x45786966) {
+                    callback(-1);
+                    return;
+                }
+                var little = view.getUint16(offset += 6, false) == 0x4949;
+                offset += view.getUint32(offset + 4, little);
+                var tags = view.getUint16(offset, little);
+                offset += 2;
+                for (var i = 0; i &lt; tags; i++)
+                    if (view.getUint16(offset + (i * 12), little) == 0x0112) {
+                        callback(view.getUint16(offset + (i * 12) + 8, little));
+                        return;
+                    }
+            }
+            else if ((marker &amp; 0xFF00) != 0xFF00) break;
+            else offset += view.getUint16(offset, false);
+        }
+        callback(-1);
+    };
+    reader.readAsArrayBuffer(file);
+}
+
+// Derived from https://stackoverflow.com/a/40867559, cc by-sa
+function imgToCanvasWithOrientation(img, rawWidth, rawHeight, orientation) {
+    var canvas = document.createElement('canvas');
+    if (orientation &gt; 4) {
+        canvas.width = rawHeight;
+        canvas.height = rawWidth;
+    } else {
+        canvas.width = rawWidth;
+        canvas.height = rawHeight;
+    }
+
+    if (orientation &gt; 1) {
+        console.log("EXIF orientation = " + orientation + ", rotating picture");
+    }
+
+    var ctx = canvas.getContext('2d');
+    switch (orientation) {
+        case 2: ctx.transform(-1, 0, 0, 1, rawWidth, 0); break;
+        case 3: ctx.transform(-1, 0, 0, -1, rawWidth, rawHeight); break;
+        case 4: ctx.transform(1, 0, 0, -1, 0, rawHeight); break;
+        case 5: ctx.transform(0, 1, 1, 0, 0, 0); break;
+        case 6: ctx.transform(0, 1, -1, 0, rawHeight, 0); break;
+        case 7: ctx.transform(0, -1, -1, 0, rawHeight, rawWidth); break;
+        case 8: ctx.transform(0, -1, 1, 0, 0, rawWidth); break;
+    }
+    ctx.drawImage(img, 0, 0, rawWidth, rawHeight);
+    return canvas;
+}
+
+function reduceFileSize(file, acceptFileSize, maxWidth, maxHeight, quality, callback) {
+    if (file.size &lt;= acceptFileSize) {
+        callback(file);
+        return;
+    }
+    var img = new Image();
+    img.onerror = function() {
+        URL.revokeObjectURL(this.src);
+        callback(file);
+    };
+    img.onload = function() {
+        URL.revokeObjectURL(this.src);
+        getExifOrientation(file, function(orientation) {
+            var w = img.width, h = img.height;
+            var scale = (orientation &gt; 4 ?
+                Math.min(maxHeight / w, maxWidth / h, 1) :
+                Math.min(maxWidth / w, maxHeight / h, 1));
+            h = Math.round(h * scale);
+            w = Math.round(w * scale);
+
+            var canvas = imgToCanvasWithOrientation(img, w, h, orientation);
+            canvas.toBlob(function(blob) {
+                console.log("Resized image to " + w + "x" + h + ", " + (blob.size &gt;&gt; 10) + "kB");
+                callback(blob);
+            }, 'image/jpeg', quality);
+        });
+    };
+    img.src = URL.createObjectURL(file);
+}
+</code></pre>
+
+<p>Example usage:</p>
+
+<pre><code>inputfile.onchange = function() {
+    // If file size &gt; 500kB, resize such that width &lt;= 1000, quality = 0.9
+    reduceFileSize(this.files[0], 500*1024, 1000, Infinity, 0.9, blob =&gt; {
+        let body = new FormData();
+        body.set('file', blob, blob.name || "file.jpg");
+        fetch('/upload-image', {method: 'POST', body}).then(...);
+    });
+};
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>24 votes</b> · by Vivian River · 2016-09-27 · <a href="https://stackoverflow.com/a/39735336">original</a></p><p>@PsychoWoods' answer is good.  I would like to offer my own solution.  This Javascript function takes an image data URL and a width, scales it to the new width, and returns a new data URL.</p>
+
+<pre><code>// Take an image URL, downscale it to the given width, and return a new image URL.
+function downscaleImage(dataUrl, newWidth, imageType, imageArguments) {
+    "use strict";
+    var image, oldWidth, oldHeight, newHeight, canvas, ctx, newDataUrl;
+
+    // Provide default values
+    imageType = imageType || "image/jpeg";
+    imageArguments = imageArguments || 0.7;
+
+    // Create a temporary image so that we can compute the height of the downscaled image.
+    image = new Image();
+    image.src = dataUrl;
+    oldWidth = image.width;
+    oldHeight = image.height;
+    newHeight = Math.floor(oldHeight / oldWidth * newWidth)
+
+    // Create a temporary canvas to draw the downscaled image on.
+    canvas = document.createElement("canvas");
+    canvas.width = newWidth;
+    canvas.height = newHeight;
+
+    // Draw the downscaled image on the canvas and return the new data URL.
+    ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0, newWidth, newHeight);
+    newDataUrl = canvas.toDataURL(imageType, imageArguments);
+    return newDataUrl;
+}
+</code></pre>
+
+<p>This code can be used anywhere you have a data URL and want a data URL for a downscaled image.</p>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by 王玉略 · 2018-12-23 · <a href="https://stackoverflow.com/a/53908629">original</a></p><p>You can take a look at <a href="https://github.com/WangYuLue/image-conversion" rel="noreferrer">image-conversion</a>,Try it here --> <a href="http://www.wangyulue.com/assets/image-comversion/example/index.html" rel="noreferrer">demo page</a></p>
+
+<p><a href="https://i.sstatic.net/0t5ta.png" rel="noreferrer"><img src="https://i.sstatic.net/0t5ta.png" alt="enter image description here"></a></p>
+</div>
+<div class="ans"><p class="meta"><b>14 votes</b> · by Eyni Kave · 2021-08-27 · <a href="https://stackoverflow.com/a/68956880">original</a></p><p><strong>Try this Customizable Pure JS Sample - Compress over 90% :</strong></p>
+<pre><code>   &lt;div id=&quot;root&quot;&gt;
+        &lt;p&gt;Upload an image and see the result&lt;/p&gt;
+        &lt;input id=&quot;img-input&quot; type=&quot;file&quot; accept=&quot;image/*&quot; style=&quot;display:block&quot; /&gt;
+    &lt;/div&gt;
+
+    &lt;script&gt;
+        const MAX_WIDTH = 320;
+        const MAX_HEIGHT = 180;
+        const MIME_TYPE = &quot;image/jpeg&quot;;
+        const QUALITY = 0.7;
+
+        const input = document.getElementById(&quot;img-input&quot;);
+        input.onchange = function (ev) {
+            const file = ev.target.files[0]; // get the file
+            const blobURL = URL.createObjectURL(file);
+            const img = new Image();
+            img.src = blobURL;
+            img.onerror = function () {
+                URL.revokeObjectURL(this.src);
+                // Handle the failure properly
+                console.log(&quot;Cannot load image&quot;);
+            };
+            img.onload = function () {
+                URL.revokeObjectURL(this.src);
+                const [newWidth, newHeight] = calculateSize(img, MAX_WIDTH, MAX_HEIGHT);
+                const canvas = document.createElement(&quot;canvas&quot;);
+                canvas.width = newWidth;
+                canvas.height = newHeight;
+                const ctx = canvas.getContext(&quot;2d&quot;);
+                ctx.drawImage(img, 0, 0, newWidth, newHeight);
+                canvas.toBlob(
+                    (blob) =&gt; {
+                        // Handle the compressed image. es. upload or save in local state
+                        displayInfo('Original file', file);
+                        displayInfo('Compressed file', blob);
+                    },
+                    MIME_TYPE,
+                    QUALITY
+                );
+                document.getElementById(&quot;root&quot;).append(canvas);
+            };
+        };
+
+        function calculateSize(img, maxWidth, maxHeight) {
+            let width = img.width;
+            let height = img.height;
+
+            // calculate the width and height, constraining the proportions
+            if (width &gt; height) {
+                if (width &gt; maxWidth) {
+                    height = Math.round((height * maxWidth) / width);
+                    width = maxWidth;
+                }
+            } else {
+                if (height &gt; maxHeight) {
+                    width = Math.round((width * maxHeight) / height);
+                    height = maxHeight;
+                }
+            }
+            return [width, height];
+        }
+
+        // Utility functions for demo purpose
+
+        function displayInfo(label, file) {
+            const p = document.createElement('p');
+            p.innerText = `${label} - ${readableBytes(file.size)}`;
+            document.getElementById('root').append(p);
+        }
+
+        function readableBytes(bytes) {
+            const i = Math.floor(Math.log(bytes) / Math.log(1024)),
+                sizes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
+
+            return (bytes / Math.pow(1024, i)).toFixed(2) + ' ' + sizes[i];
+        }
+    &lt;/script&gt;
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by uingtea · 2022-09-16 · <a href="https://stackoverflow.com/a/73744343">original</a></p><p>For Moderm browser use <a href="https://developer.mozilla.org/en-US/docs/Web/API/createImageBitmap" rel="noreferrer"><code>createImageBitmap()</code></a> instead of <code>img.onload</code></p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>async function compressImage(blobImg, percent) {
+  let bitmap = await createImageBitmap(blobImg);
+  let canvas = document.createElement("canvas");
+  let ctx = canvas.getContext("2d");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  ctx.drawImage(bitmap, 0, 0);
+  let dataUrl = canvas.toDataURL("image/jpeg", percent/100);
+  return dataUrl;
+}
+
+inputImg.addEventListener('change', async(e) =&gt; {
+  let img = e.target.files[0];
+  console.log('File Name: ', img.name)
+  console.log('Original Size: ', img.size.toLocaleString())
+  
+  let imgCompressed = await compressImage(img, 75) // set to 75%
+  let compSize = atob(imgCompressed.split(",")[1]).length;
+  console.log('Compressed Size: ', compSize.toLocaleString())
+  //console.log(imgCompressed)
+})</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;input type="file" id="inputImg"&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<p class="meta">Showing 6 of 15 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

@@ -1,0 +1,301 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Trusted Types API</title><link rel="stylesheet" href="../../../style.css"></head><body data-root="../../../" data-section="reference" data-tree="browser" data-path="trusted_types_api"><main><h1>Trusted Types API</h1><p class="meta">Also works in web workers.</p>
+<p>The <strong>Trusted Types API</strong> gives web developers a way to ensure that input has been passed through a user-specified transformation function before being passed to an API that might execute that input. This can help to protect against client-side <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Attacks/XSS">cross-site scripting (XSS)</a> attacks. Most commonly the transformation function <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Attacks/XSS#sanitization">sanitizes</a> the input.</p>
+<h2 id="concepts_and_usage">Concepts and usage</h2>
+<p>Client-side, or DOM-based, XSS attacks happen when data crafted by an attacker is passed to a browser API that executes that data as code. These APIs are known as <a href="#injection_sink_interfaces"><em>injection sinks</em></a>.</p>
+<p>The Trusted Types API distinguishes three sorts of injection sinks:</p>
+<ul>
+<li><strong>HTML sinks</strong>: APIs that interpret their input as HTML, such as <a href="../element/innerhtml/index.html"><code>Element.innerHTML</code></a> or <a href="../document/write/index.html"><code>document.write()</code></a>. These APIs could execute JavaScript if it is embedded in the HTML, for example in <a href="../../html/reference/elements/script/index.html"><code>&lt;script&gt;</code></a> tags or event handler attributes.</li>
+<li><strong>JavaScript sinks</strong>: APIs that interpret their input as JavaScript, such as <a href="../../javascript/reference/global_objects/eval/index.html"><code>eval()</code></a> or <a href="../htmlscriptelement/text/index.html"><code>HTMLScriptElement.text</code></a>.</li>
+<li><strong>JavaScript URL sinks</strong>: APIs that interpret their input as the URL of a script, such as <a href="../htmlscriptelement/src/index.html"><code>HTMLScriptElement.src</code></a>.</li>
+</ul>
+<p>One of the main defenses against DOM-based XSS attacks is to ensure that input is made safe before being passed to an injection sink.</p>
+<p>In the Trusted Types API, a developer defines a <em>policy object</em>, which contains methods that transform input bound for an injection sink so as to make it safe. The policy can define different methods for the different types of sink:</p>
+<ul>
+<li>For HTML sinks, the transformation function typically <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Attacks/XSS#sanitization">sanitizes</a> the input, for example by using a library like <a href="https://github.com/cure53/DOMPurify">DOMPurify</a>.</li>
+<li>For JavaScript and JavaScript URL sinks, the policy may turn off the sinks entirely or allow certain predefined inputs (for example, specific URLs).</li>
+</ul>
+<p>The Trusted Types API will then ensure that input is passed through the appropriate transformation function before being passed into the sink.</p>
+<p>That is, the API enables you to define your policy in one place and then be assured that any data passed to an injection sink has been passed through the policy.</p>
+<blockquote>
+<p><strong>Note:</strong></p>
+<p>The Trusted Types API does <em>not</em> itself supply a policy or any transformation functions: the developer defines their own policy, which contains the transformations that they wish to apply.</p>
+</blockquote>
+<p>The API has two main parts:</p>
+<ul>
+<li>A JavaScript API enables a developer to sanitize data before passing it to an injection sink.</li>
+<li>Two <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP">CSP</a> directives enforce and control the usage of the JavaScript API.</li>
+</ul>
+<h3 id="the_trusted_types_javascript_api">The Trusted Types JavaScript API</h3>
+<p>In the Trusted Types API:</p>
+<ul>
+<li>The <code>trustedTypes</code> global property, available in both <a href="../window/trustedtypes/index.html"><code>Window</code></a> and <a href="../workerglobalscope/trustedtypes/index.html"><code>Worker</code></a> contexts, is used to create <a href="../trustedtypepolicy/index.html"><code>TrustedTypePolicy</code></a> objects.</li>
+<li>A <a href="../trustedtypepolicy/index.html"><code>TrustedTypePolicy</code></a> object is used to create trusted type objects: it will do this by passing the data through a transformation function.</li>
+<li>Trusted type objects represent data that has been through the policy, and can therefore be safely passed to an injection sink. There are three sorts of trusted type, corresponding to the different sort of injection sink:
+<ul>
+<li><a href="../trustedhtml/index.html"><code>TrustedHTML</code></a> is for passing to a sink that will render the data as HTML.</li>
+<li><a href="../trustedscript/index.html"><code>TrustedScript</code></a> is for passing to a sink that will execute the data as JavaScript.</li>
+<li><a href="../trustedscripturl/index.html"><code>TrustedScriptURL</code></a> is for passing to a sink that will parse the data as a URL to a script.</li>
+</ul>
+</li>
+</ul>
+<p>With this API, instead of passing a string to an injection sink like <code>innerHTML</code>, you use a <code>TrustedTypePolicy</code> to create a <code>TrustedHTML</code> object from the string, then pass that into the sink, and can be sure that the string has been passed through a transformation function.</p>
+<p>For example, this code creates a <code>TrustedTypePolicy</code> that can create <code>TrustedHTML</code> objects by sanitizing the input strings with the <a href="https://github.com/cure53/DOMPurify">DOMPurify</a> library:</p>
+<pre><code class="language-js">const policy = trustedTypes.createPolicy(&quot;my-policy&quot;, {
+  createHTML: (input) =&gt; DOMPurify.sanitize(input),
+});
+</code></pre>
+<p>Next, you can use this <code>policy</code> object to create a <code>TrustedHTML</code> object, and pass that object into the injection sink:</p>
+<pre><code class="language-js">const userInput = &quot;&lt;p&gt;I might be XSS&lt;/p&gt;&quot;;
+const element = document.querySelector(&quot;#container&quot;);
+
+const trustedHTML = policy.createHTML(userInput);
+element.innerHTML = trustedHTML;
+</code></pre>
+<h3 id="using_a_csp_to_enforce_trusted_types">Using a CSP to enforce trusted types</h3>
+<p>The API described above enables you to sanitize data, but it doesn't ensure that your code never passes input directly to an injection sink: that is, it doesn't stop you passing a string into <code>innerHTML</code>.</p>
+<p>In order to enforce that a trusted type must always be passed, you include the <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/require-trusted-types-for"><code>require-trusted-types-for</code></a> directive in your <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP">CSP</a>.
+With this directive set, passing strings into injection sinks will result in a <code>TypeError</code> exception:</p>
+<pre><code class="language-js">const userInput = &quot;&lt;p&gt;I might be XSS&lt;/p&gt;&quot;;
+const element = document.querySelector(&quot;#container&quot;);
+
+element.innerHTML = userInput; // Throws a TypeError
+</code></pre>
+<p>Additionally, the <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/trusted-types"><code>trusted-types</code></a> CSP directive can be used to control which policies your code is allowed to create. When you create a policy using <a href="../trustedtypepolicyfactory/createpolicy/index.html"><code>trustedTypes.createPolicy()</code></a>, you pass a name for the policy. The <code>trusted-types</code> CSP directive lists acceptable policy names, so <code>createPolicy()</code> will throw an exception if it is passed a name which was not listed in <code>trusted-types</code>. This prevents some code in your web application from creating a policy that you were not expecting.</p>
+<h3 id="the_default_policy">The default policy</h3>
+<p>In the Trusted Types API, you can define a <em>default policy</em>. This helps you find any places in your code where you're still passing strings into injection sinks, so you can rewrite the code to create and pass trusted types instead.</p>
+<p>If you create a policy named <code>&quot;default&quot;</code>, and your CSP enforces the use of trusted types, then any string argument passed into injection sinks will be automatically passed to this policy. For example, suppose we create a policy like this:</p>
+<pre><code class="language-js">trustedTypes.createPolicy(&quot;default&quot;, {
+  createHTML(value) {
+    console.log(&quot;Please refactor this code&quot;);
+    return sanitize(value);
+  },
+});
+</code></pre>
+<p>With this policy, if your code assigns a string to <code>innerHTML</code>, the browser will call the policy's <code>createHTML()</code> method and assign its result to the sink:</p>
+<pre><code class="language-js">const userInput = &quot;&lt;p&gt;I might be XSS&lt;/p&gt;&quot;;
+const element = document.querySelector(&quot;#container&quot;);
+
+element.innerHTML = userInput;
+// Logs &quot;Please refactor this code&quot;
+// Assigns the result of sanitize(userInput)
+</code></pre>
+<p>If the default policy returned <code>null</code> or <code>undefined</code>, then the browser will throw a <code>TypeError</code> when assigning the result to the sink:</p>
+<pre><code class="language-js">trustedTypes.createPolicy(&quot;default&quot;, {
+  createHTML(value) {
+    console.log(&quot;Please refactor this code&quot;);
+    return null;
+  },
+});
+
+const userInput = &quot;&lt;p&gt;I might be XSS&lt;/p&gt;&quot;;
+const element = document.querySelector(&quot;#container&quot;);
+
+element.innerHTML = userInput;
+// Logs &quot;Please refactor this code&quot;
+// Throws a TypeError
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong>
+It's recommended that you use the default policy only while you are transitioning from legacy code that passes input directly to injection sinks, to code that uses trusted types explicitly.</p>
+</blockquote>
+<h3 id="injection_sink_interfaces">Injection sink interfaces</h3>
+<p>This section provides a list of &quot;direct&quot; injection sink interfaces.</p>
+<p>These are the API properties and methods which perform trusted type checks when they are evaluated.
+They can be passed trusted types (<code>TrustedHTML</code>, <code>TrustedScript</code>, or <code>TrustedScriptURL</code>) as well as strings, and must be passed trusted types when trusted type enforcement is enabled and no default policy is defined.</p>
+<h4 id="trustedhtml">TrustedHTML</h4>
+<ul>
+<li><a href="../document/execcommand/index.html"><code>Document.execCommand()</code></a> with a <code>commandName</code> of <a href="../document/execcommand/index.html#inserthtml"><code>&quot;insertHTML&quot;</code></a></li>
+<li><a href="../document/parsehtmlunsafe_static/index.html"><code>Document.parseHTMLUnsafe()</code></a></li>
+<li><a href="../document/write/index.html"><code>Document.write()</code></a></li>
+<li><a href="../document/writeln/index.html"><code>Document.writeln()</code></a></li>
+<li><a href="../domparser/parsefromstring/index.html"><code>DOMParser.parseFromString()</code></a></li>
+<li><a href="../element/innerhtml/index.html"><code>Element.innerHTML</code></a></li>
+<li><a href="../element/insertadjacenthtml/index.html"><code>Element.insertAdjacentHTML</code></a></li>
+<li><a href="../element/outerhtml/index.html"><code>Element.outerHTML</code></a></li>
+<li><a href="../element/sethtmlunsafe/index.html"><code>Element.setHTMLUnsafe()</code></a></li>
+<li><a href="../element/appendhtmlunsafe/index.html"><code>Element.appendHTMLUnsafe()</code></a></li>
+<li><a href="../element/prependhtmlunsafe/index.html"><code>Element.prependHTMLUnsafe()</code></a></li>
+<li><a href="../element/afterhtmlunsafe/index.html"><code>Element.afterHTMLUnsafe()</code></a></li>
+<li><a href="../element/beforehtmlunsafe/index.html"><code>Element.beforeHTMLUnsafe()</code></a></li>
+<li><a href="../element/replacewithhtmlunsafe/index.html"><code>Element.replaceWithHTMLUnsafe()</code></a></li>
+<li><a href="../htmliframeelement/srcdoc/index.html"><code>HTMLIFrameElement.srcdoc</code></a></li>
+<li><a href="../range/createcontextualfragment/index.html"><code>Range.createContextualFragment()</code></a></li>
+<li><a href="../shadowroot/innerhtml/index.html"><code>ShadowRoot.innerHTML</code></a></li>
+<li><a href="../shadowroot/sethtmlunsafe/index.html"><code>ShadowRoot.setHTMLUnsafe()</code></a></li>
+<li><a href="../shadowroot/appendhtmlunsafe/index.html"><code>ShadowRoot.appendHTMLUnsafe()</code></a></li>
+<li><a href="../shadowroot/prependhtmlunsafe/index.html"><code>ShadowRoot.prependHTMLUnsafe()</code></a></li>
+<li><a href="../characterdata/afterhtmlunsafe/index.html"><code>CharacterData.afterHTMLUnsafe()</code></a></li>
+<li><a href="../characterdata/beforehtmlunsafe/index.html"><code>CharacterData.beforeHTMLUnsafe()</code></a></li>
+<li><a href="../characterdata/replacewithhtmlunsafe/index.html"><code>CharacterData.replaceWithHTMLUnsafe()</code></a></li>
+</ul>
+<h4 id="trustedscript">TrustedScript</h4>
+<ul>
+<li><a href="../../javascript/reference/global_objects/asyncfunction/asyncfunction/index.html"><code>AsyncFunction()</code> constructor</a></li>
+<li><a href="../../javascript/reference/global_objects/asyncgeneratorfunction/asyncgeneratorfunction/index.html"><code>AsyncGeneratorFunction()</code> constructor</a></li>
+<li><a href="../../javascript/reference/global_objects/eval/index.html"><code>eval()</code></a></li>
+<li><a href="../element/setattribute/index.html#value"><code>Element.setAttribute()</code></a> (<code>value</code> argument)</li>
+<li><a href="../element/setattributens/index.html#value"><code>Element.setAttributeNS()</code></a> (<code>value</code> argument)</li>
+<li><a href="../../javascript/reference/global_objects/function/function/index.html"><code>Function()</code> constructor</a></li>
+<li><a href="../../javascript/reference/global_objects/generatorfunction/generatorfunction/index.html"><code>GeneratorFunction()</code> constructor</a></li>
+<li><a href="../htmlscriptelement/innertext/index.html"><code>HTMLScriptElement.innerText</code></a></li>
+<li><a href="../htmlscriptelement/textcontent/index.html"><code>HTMLScriptElement.textContent</code></a></li>
+<li><a href="../htmlscriptelement/text/index.html"><code>HTMLScriptElement.text</code></a></li>
+<li><a href="../window/settimeout/index.html#code"><code>window.setTimeout()</code></a> and <a href="../workerglobalscope/settimeout/index.html#code"><code>WorkerGlobalScope.setTimeout()</code></a> (<code>code</code> argument)</li>
+<li><a href="../window/setinterval/index.html#code"><code>window.setInterval()</code></a> and <a href="../workerglobalscope/setinterval/index.html#code"><code>WorkerGlobalScope.setInterval()</code></a> (<code>code</code> argument)</li>
+</ul>
+<h4 id="trustedscripturl">TrustedScriptURL</h4>
+<ul>
+<li><a href="../htmlscriptelement/src/index.html"><code>HTMLScriptElement.src</code></a></li>
+<li><a href="../serviceworkercontainer/register/index.html"><code>ServiceWorkerContainer.register()</code></a></li>
+<li><a href="../svganimatedstring/baseval/index.html"><code>SvgAnimatedString.baseVal</code></a></li>
+<li><a href="../workerglobalscope/importscripts/index.html"><code>WorkerGlobalScope.importScripts()</code></a></li>
+<li><code>url</code> argument to <a href="../worker/worker/index.html#url"><code>Worker()</code> constructor</a></li>
+<li><code>url</code> argument to <a href="../sharedworker/sharedworker/index.html#url"><code>SharedWorker()</code> constructor</a></li>
+</ul>
+<h3 id="indirect_injection_sinks">Indirect injection sinks</h3>
+<p><em>Indirect injection sinks</em> are sinks where untrusted strings are injected into the DOM via an intermediate mechanism that doesn't accept or enforce trusted types.
+These differ from the &quot;direct&quot; <a href="#injection_sink_interfaces">Injection sink interfaces</a> listed in the previous section, which run trusted type checks on injected strings when they are called.</p>
+<p>For example, the following code sets script element source indirectly.
+First a text node is created using a string provided by a user, and then a <a href="../../html/reference/elements/script/index.html"><code>&lt;script&gt;</code></a> element is constructed and the text node is appended as a child element.
+Next the script element is added to the document as a child of the <a href="../../html/reference/elements/body/index.html"><code>&lt;body&gt;</code></a> element — at this point scripts defined in the original string may be executed.</p>
+<pre><code class="language-js">// Create a text node
+const untrustedString =
+  &quot;console.log('A potentially malicious script from an untrusted source!');&quot;;
+const textNode = document.createTextNode(untrustedString);
+
+// Create a script element and append the text node
+const script = document.createElement(&quot;script&quot;);
+script.appendChild(textNode);
+
+// Add the script into the document, where it can run
+document.body.appendChild(script);
+</code></pre>
+<p>When the text node is created there is no reason for the browser to assume it is intended to be used as a trusted type source, so trusted types are serialized to string, and are not enforced.</p>
+<p>Instead, browsers run the checks when the script element becomes executable — i.e., in this example, when <code>document.body.appendChild(script)</code> is called to add the script element to the document.</p>
+<p>The browser will first check if the string used as the script content is trusted.
+Any operation that allows the text source of a <a href="../../html/reference/elements/script/index.html"><code>&lt;script&gt;</code></a> to be modified without explicitly setting a <a href="../trustedscript/index.html"><code>TrustedScript</code></a> makes it untrusted.
+The <a href="../node/appendchild/index.html"><code>Node.appendChild()</code></a> method used above is just one example (a number of others are listed in the WPT Live tests at <a href="https://wpt.live/trusted-types/script-enforcement-001.html">https://wpt.live/trusted-types/script-enforcement-001.html</a>).</p>
+<p>If the string is not trusted and trusted types are enforced, the browser will attempt to obtain a <code>TrustedScript</code> from a <a href="#the_default_policy">default policy</a> to use for source instead.
+If a default policy is not defined, or does not return a <code>TrustedScript</code>, the operation will throw an exception.</p>
+<h3 id="trusted_types_tinyfill">Trusted Types tinyfill</h3>
+<p>The <em>Trusted Types tinyfill</em> helps you work with browsers that don't support the Trusted Types API itself.</p>
+<p>The tinyfill is just this:</p>
+<pre><code class="language-js">if (typeof trustedTypes === &quot;undefined&quot;)
+  trustedTypes = { createPolicy: (n, rules) =&gt; rules };
+</code></pre>
+<p>That is, it provides an implementation of <code>trustedTypes.createPolicy()</code> which just returns the <a href="../trustedtypepolicyfactory/createpolicy/index.html#policyoptions"><code>policyOptions</code></a> object it was passed. The <code>policyOptions</code> object defines sanitization functions for data, and these functions are expected to return strings.</p>
+<p>With this tinyfill in place, suppose we create a policy:</p>
+<pre><code class="language-js">const policy = trustedTypes.createPolicy(&quot;my-policy&quot;, {
+  createHTML: (input) =&gt; DOMPurify.sanitize(input),
+});
+</code></pre>
+<p>In browsers that support trusted types, this will return a <code>TrustedTypePolicy</code>, which will create a <code>TrustedHTML</code> object when we call <code>policy.createHTML()</code>. The <code>TrustedHTML</code> object can then be passed to an injection sink, and we can enforce that the sink received a trusted type, rather than a string.</p>
+<p>In browsers that don't support trusted types, this code will return an object with a <code>createHTML()</code> function that sanitizes its input and returns it as a string. The sanitized string can then be passed to an injection sink.</p>
+<pre><code class="language-js">const userInput = &quot;I might be XSS&quot;;
+const element = document.querySelector(&quot;#container&quot;);
+
+const trustedHTML = policy.createHTML(userInput);
+// In supporting browsers, trustedHTML is a TrustedHTML object.
+// In non-supporting browsers, trustedHTML is a string.
+
+element.innerHTML = trustedHTML;
+// In supporting browsers, this will throw if trustedHTML
+// is not a TrustedHTML object.
+</code></pre>
+<p>Either way, the injection sink gets sanitized data, and because we could enforce the use of the policy in the supporting browser, we know that this code path goes through the sanitization function in the non-supporting browser, too.</p>
+<p>This means that, as long as you have tested your code on a supporting browser with the <code>require-trusted-types-for</code> CSP directive, then the tinyfill is enough to give the same protection even in browsers which don't support the Trusted Types API.</p>
+<p>This is because the enforcement forces you to refactor your code to ensure that all data is passed through the Trusted Types API (and therefore has been through a sanitization function) before being passed to an injection sink.
+If you then run the refactored code in a different browser without enforcement, it will still go through the same code paths, and give you the same protection.</p>
+<h2 id="interfaces">Interfaces</h2>
+<ul>
+<li><a href="../trustedhtml/index.html"><code>TrustedHTML</code></a>
+<ul>
+<li class="def">Represents a string to insert into an injection sink that will render it as HTML.</li>
+</ul>
+</li>
+<li><a href="../trustedscript/index.html"><code>TrustedScript</code></a>
+<ul>
+<li class="def">Represents a string to insert into an injection sink that could lead to the script being executed.</li>
+</ul>
+</li>
+<li><a href="../trustedscripturl/index.html"><code>TrustedScriptURL</code></a>
+<ul>
+<li class="def">Represents a string to insert into an injection sink that will parse it as a URL of an external script resource.</li>
+</ul>
+</li>
+<li><a href="../trustedtypepolicy/index.html"><code>TrustedTypePolicy</code></a>
+<ul>
+<li class="def">Defines the functions used to create the above Trusted Type objects.</li>
+</ul>
+</li>
+<li><a href="../trustedtypepolicyfactory/index.html"><code>TrustedTypePolicyFactory</code></a>
+<ul>
+<li class="def">Creates policies and verifies that Trusted Type object instances were created via one of the policies.</li>
+</ul>
+</li>
+</ul>
+<h3 id="extensions_to_other_interfaces">Extensions to other interfaces</h3>
+<ul>
+<li><a href="../window/trustedtypes/index.html"><code>Window.trustedTypes</code></a>
+<ul>
+<li class="def">Returns the <a href="../trustedtypepolicyfactory/index.html"><code>TrustedTypePolicyFactory</code></a> object associated with the global object in the main thread.
+This is the entry point for using the API in the Window thread.</li>
+</ul>
+</li>
+<li><a href="../workerglobalscope/trustedtypes/index.html"><code>WorkerGlobalScope.trustedTypes</code></a>.
+<ul>
+<li class="def">Returns the <a href="../trustedtypepolicyfactory/index.html"><code>TrustedTypePolicyFactory</code></a> object associated with the global object in a worker.</li>
+</ul>
+</li>
+</ul>
+<h3 id="extensions_to_http">Extensions to HTTP</h3>
+<h4 id="content-security-policy_directives"><code>Content-Security-Policy</code> directives</h4>
+<ul>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/require-trusted-types-for"><code>require-trusted-types-for</code></a>
+<ul>
+<li class="def">Enforces that Trusted Types are passed to DOM XSS <a href="#concepts_and_usage">injection sinks</a>.</li>
+</ul>
+</li>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/trusted-types"><code>trusted-types</code></a>
+<ul>
+<li class="def">Used to specify an allowlist of Trusted Types policy names.</li>
+</ul>
+</li>
+</ul>
+<h4 id="content-security-policy_keywords"><code>Content-Security-Policy</code> keywords</h4>
+<ul>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy#trusted-types-eval"><code>trusted-types-eval</code></a>
+<ul>
+<li class="def">Allows <a href="../../javascript/reference/global_objects/eval/index.html"><code>eval()</code></a> and similar functions to be used but only when Trusted Types are supported and enforced.</li>
+</ul>
+</li>
+</ul>
+<h2 id="examples">Examples</h2>
+<p>In the below example we create a policy that will create <a href="../trustedhtml/index.html"><code>TrustedHTML</code></a> objects using <a href="../trustedtypepolicyfactory/createpolicy/index.html"><code>TrustedTypePolicyFactory.createPolicy()</code></a>. We can then use <a href="../trustedtypepolicy/createhtml/index.html"><code>TrustedTypePolicy.createHTML()</code></a> to create a sanitized HTML string to be inserted into the document.</p>
+<p>The sanitized value can then be used with <a href="../element/innerhtml/index.html"><code>Element.innerHTML</code></a> to ensure that no new HTML elements can be injected.</p>
+<pre><code class="language-html">&lt;div id=&quot;myDiv&quot;&gt;&lt;/div&gt;
+</code></pre>
+<pre><code class="language-js">const escapeHTMLPolicy = trustedTypes.createPolicy(&quot;myEscapePolicy&quot;, {
+  createHTML: (string) =&gt;
+    string
+      .replace(/&amp;/g, &quot;&amp;amp;&quot;)
+      .replace(/&lt;/g, &quot;&amp;lt;&quot;)
+      .replace(/&quot;/g, &quot;&amp;quot;&quot;)
+      .replace(/'/g, &quot;&amp;apos;&quot;),
+});
+
+let el = document.getElementById(&quot;myDiv&quot;);
+const escaped = escapeHTMLPolicy.createHTML(&quot;&lt;img src=x onerror=alert(1)&gt;&quot;);
+console.log(escaped instanceof TrustedHTML); // true
+el.innerHTML = escaped;
+</code></pre>
+<p>Read more about this example, and discover other ways to sanitize input in the article <a href="https://web.dev/articles/trusted-types">Prevent DOM-based cross-site scripting vulnerabilities with Trusted Types</a>.</p>
+<h2 id="specifications">Specifications</h2>
+<ul><li><a href="https://w3c.github.io/trusted-types/dist/spec/#extensions-to-the-windoworworkerglobalscope-interface">w3c.github.io/trusted-types/dist/spec/#extensions-to-the-windoworworkerglobalscope-interface</a></li></ul>
+<h2 id="browser_compatibility">Browser compatibility</h2>
+<p>The numbers are browser versions. Anything from the last few years should have a ✔ if the number looks small.</p><table><tr><th></th><th>Chrome</th><th>Edge</th><th>Firefox</th><th>Safari</th><th>Chrome on Android</th><th>Safari on iPhone</th></tr><tr><th><code>trustedTypes</code></th><td class="yes">✔ Since 83</td><td class="yes">✔ Since 83</td><td class="yes">✔ Since 148</td><td class="yes">✔ Since 26</td><td class="yes">✔ Since 83</td><td class="yes">✔ Since 26</td></tr></table>
+<h2 id="see_also">See also</h2>
+<ul>
+<li><a href="https://web.dev/articles/trusted-types">Prevent DOM-based cross-site scripting vulnerabilities with Trusted Types</a></li>
+</ul>
+<hr><p class="meta">“Trusted Types API” by <a href="https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API/contributors.txt">MDN contributors</a>, from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API">MDN Web Docs</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a>. Reformatted for offline use.</p></main><script src="../../../nav-browser.js"></script><script src="../../../site.js"></script></body></html>

@@ -1,0 +1,234 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Streaming a video file to an html5 video player with Node.js so that the video controls continue to work?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>Streaming a video file to an html5 video player with Node.js so that the video controls continue to work?</h1>
+<p class="meta"><b>110 votes</b> · asked 2014-07-26 by WebDeveloper404 · <span class="tag">javascript</span><span class="tag">html</span><span class="tag">node.js</span><span class="tag">video</span> · <a href="https://stackoverflow.com/questions/24976123/streaming-a-video-file-to-an-html5-video-player-with-node-js-so-that-the-video-c">original on Stack Overflow</a></p>
+<h2>Tl;Dr - The Question:</h2>
+
+<p><strong>What is the right way to handle streaming a video file to an html5 video player with Node.js <em>so that the video controls continue to work?</em></strong></p>
+
+<p>I <em>think</em> it has to do with the way that the headers are handled. Anyway, here's the background information. The code is a <em>little</em> lengthy, however, it's pretty straightforward.</p>
+
+<h2>Streaming small video files to HTML5 video with Node is easy</h2>
+
+<p><a href="http://blog.dojchinovski.mk/?p=41#comment-63769" rel="noreferrer">I learned how to stream small video files to an HTML5 video player very easily.</a> With this setup, the controls work without any work on my part, and the video streams flawlessly. A working copy of the fully working code with sample video is <a href="https://docs.google.com/uc?authuser=0&amp;id=0BxeQvF3BluZUMGhUUXVHTjlzelU&amp;export=download" rel="noreferrer">here, for download on Google Docs</a>.</p>
+
+<p><strong>Client:</strong></p>
+
+<pre><code>&lt;html&gt;
+  &lt;title&gt;Welcome&lt;/title&gt;
+    &lt;body&gt;
+      &lt;video controls&gt;
+        &lt;source src="movie.mp4" type="video/mp4"/&gt;
+        &lt;source src="movie.webm" type="video/webm"/&gt;
+        &lt;source src="movie.ogg" type="video/ogg"/&gt;
+        &lt;!-- fallback --&gt;
+        Your browser does not support the &lt;code&gt;video&lt;/code&gt; element.
+    &lt;/video&gt;
+  &lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+
+<p><strong>Server:</strong></p>
+
+<pre><code>// Declare Vars &amp; Read Files
+
+var fs = require('fs'),
+    http = require('http'),
+    url = require('url'),
+    path = require('path');
+var movie_webm, movie_mp4, movie_ogg;
+// ... [snip] ... (Read index page)
+fs.readFile(path.resolve(__dirname,"movie.mp4"), function (err, data) {
+    if (err) {
+        throw err;
+    }
+    movie_mp4 = data;
+});
+// ... [snip] ... (Read two other formats for the video)
+
+// Serve &amp; Stream Video
+
+http.createServer(function (req, res) {
+    // ... [snip] ... (Serve client files)
+    var total;
+    if (reqResource == "/movie.mp4") {
+        total = movie_mp4.length;
+    }
+    // ... [snip] ... handle two other formats for the video
+    var range = req.headers.range;
+    var positions = range.replace(/bytes=/, "").split("-");
+    var start = parseInt(positions[0], 10);
+    var end = positions[1] ? parseInt(positions[1], 10) : total - 1;
+    var chunksize = (end - start) + 1;
+    if (reqResource == "/movie.mp4") {
+        res.writeHead(206, {
+            "Content-Range": "bytes " + start + "-" + end + "/" + total,
+                "Accept-Ranges": "bytes",
+                "Content-Length": chunksize,
+                "Content-Type": "video/mp4"
+        });
+        res.end(movie_mp4.slice(start, end + 1), "binary");
+    }
+    // ... [snip] ... handle two other formats for the video
+}).listen(8888);
+</code></pre>
+
+<p>But this method is limited to files &lt; 1GB in size. </p>
+
+
+
+<h2>Streaming (any size) video files with <code>fs.createReadStream</code></h2>
+
+<p>By utilizing <code>fs.createReadStream()</code>, the server can read the file in a stream rather than reading it all into memory at once. This sounds like the right way to do things, and the syntax is extremely simple:</p>
+
+<p><strong>Server Snippet:</strong></p>
+
+<pre><code>movieStream = fs.createReadStream(pathToFile);
+movieStream.on('open', function () {
+    res.writeHead(206, {
+        "Content-Range": "bytes " + start + "-" + end + "/" + total,
+            "Accept-Ranges": "bytes",
+            "Content-Length": chunksize,
+            "Content-Type": "video/mp4"
+    });
+    // This just pipes the read stream to the response object (which goes 
+    //to the client)
+    movieStream.pipe(res);
+});
+
+movieStream.on('error', function (err) {
+    res.end(err);
+});
+</code></pre>
+
+<p>This streams the video just fine! But the video controls no longer work. </p>
+
+<div class="ans acc"><p class="meta"><b>133 votes</b> · ✔ accepted answer · by tungd · 2014-07-26 · <a href="https://stackoverflow.com/a/24977085">original</a></p><p>The <code>Accept Ranges</code> header (the bit in <code>writeHead()</code>) is required for the HTML5 video controls to work.</p>
+<p>I think instead of just blindly send the full file, you should first check the <code>Accept Ranges</code> header in the REQUEST, then read in and send just that bit. <code>fs.createReadStream</code> support <code>start</code>, and <code>end</code> option for that.</p>
+<p>So I tried an example and it works. The code is not pretty but it is easy to understand. First we process the range header to get the start/end position. Then we use <code>fs.stat</code> to get the size of the file without reading the whole file into memory. Finally, use <code>fs.createReadStream</code> to send the requested part to the client.</p>
+<pre><code>var fs = require(&quot;fs&quot;),
+    http = require(&quot;http&quot;),
+    url = require(&quot;url&quot;),
+    path = require(&quot;path&quot;);
+
+http.createServer(function (req, res) {
+  if (req.url != &quot;/movie.mp4&quot;) {
+    res.writeHead(200, { &quot;Content-Type&quot;: &quot;text/html&quot; });
+    res.end('&lt;video src=&quot;http://localhost:8888/movie.mp4&quot; controls&gt;&lt;/video&gt;');
+  } else {
+    var file = path.resolve(__dirname,&quot;movie.mp4&quot;);
+    fs.stat(file, function(err, stats) {
+      if (err) {
+        if (err.code === 'ENOENT') {
+          // 404 Error if file not found
+          return res.sendStatus(404);
+        }
+        res.end(err);
+      }
+
+      var range = req.headers.range;
+      if (!range) {
+        // 416 Wrong range
+        return res.sendStatus(416);
+      }
+
+      var positions = range.replace(/bytes=/, &quot;&quot;).split(&quot;-&quot;);
+      var start = parseInt(positions[0], 10);
+      var total = stats.size;
+      var end = positions[1] ? parseInt(positions[1], 10) : total - 1;
+      var chunksize = (end - start) + 1;
+
+      res.writeHead(206, {
+        &quot;Content-Range&quot;: &quot;bytes &quot; + start + &quot;-&quot; + end + &quot;/&quot; + total,
+        &quot;Accept-Ranges&quot;: &quot;bytes&quot;,
+        &quot;Content-Length&quot;: chunksize,
+        &quot;Content-Type&quot;: &quot;video/mp4&quot;
+      });
+
+      var stream = fs.createReadStream(file, { start: start, end: end })
+        .on(&quot;open&quot;, function() {
+          stream.pipe(res);
+        }).on(&quot;error&quot;, function(err) {
+          res.end(err);
+        });
+    });
+  }
+}).listen(8888);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>26 votes</b> · by danludwig · 2016-08-20 · <a href="https://stackoverflow.com/a/39056085">original</a></p><p><a href="https://stackoverflow.com/a/24977085/304832">The accepted answer to this question</a> is awesome and should remain the accepted answer. However I ran into an issue with the code where the read stream was not always being ended/closed. Part of the solution was to send <code>autoClose: true</code> along with <code>start:start, end:end</code> in the second <code>createReadStream</code> arg.</p>
+
+<p>The other part of the solution was to limit the max <code>chunksize</code> being sent in the response. The other answer set <code>end</code> like so:</p>
+
+<pre><code>var end = positions[1] ? parseInt(positions[1], 10) : total - 1;
+</code></pre>
+
+<p>...which has the effect of sending the rest of the file from the requested start position through its last byte, no matter how many bytes that may be. However the client browser has the option to only read a portion of that stream, and will, if it doesn't need all of the bytes yet. This will cause the stream read to get blocked until the browser decides it's time to get more data (for example a user action like seek/scrub, or just by playing the stream).</p>
+
+<p>I needed this stream to be closed because I was displaying the <code>&lt;video&gt;</code> element on a page that allowed the user to delete the video file. However the file was not being removed from the filesystem until the client (or server) closed the connection, because that is the only way the stream was getting ended/closed.</p>
+
+<p>My solution was just to set a <code>maxChunk</code> configuration variable, set it to 1MB, and never pipe a read a stream of more than 1MB at a time to the response.</p>
+
+<pre><code>// same code as accepted answer
+var end = positions[1] ? parseInt(positions[1], 10) : total - 1;
+var chunksize = (end - start) + 1;
+
+// poor hack to send smaller chunks to the browser
+var maxChunk = 1024 * 1024; // 1MB at a time
+if (chunksize &gt; maxChunk) {
+  end = start + maxChunk - 1;
+  chunksize = (end - start) + 1;
+}
+</code></pre>
+
+<p>This has the effect of making sure that the read stream is ended/closed after each request, and not kept alive by the browser.</p>
+
+<p>I also wrote a separate StackOverflow <a href="https://stackoverflow.com/q/39049903/304832">question</a> and <a href="https://stackoverflow.com/a/39055780/304832">answer</a> covering this issue.</p>
+</div>
+<div class="ans"><p class="meta"><b>2 votes</b> · by Ibrahim Shah · 2020-10-29 · <a href="https://stackoverflow.com/a/64602285">original</a></p><p>Firstly create <code>app.js</code> file in the directory you want to publish.</p>
+<pre><code>var http = require('http');
+var fs = require('fs');
+var mime = require('mime');
+http.createServer(function(req,res){
+    if (req.url != '/app.js') {
+    var url = __dirname + req.url;
+        fs.stat(url,function(err,stat){
+            if (err) {
+            res.writeHead(404,{'Content-Type':'text/html'});
+            res.end('Your requested URI('+req.url+') wasn\'t found on our server');
+            } else {
+            var type = mime.getType(url);
+            var fileSize = stat.size;
+            var range = req.headers.range;
+                if (range) {
+                    var parts = range.replace(/bytes=/, &quot;&quot;).split(&quot;-&quot;);
+                var start = parseInt(parts[0], 10);
+                    var end = parts[1] ? parseInt(parts[1], 10) : fileSize-1;
+                    var chunksize = (end-start)+1;
+                    var file = fs.createReadStream(url, {start, end});
+                    var head = {
+                'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+                'Accept-Ranges': 'bytes',
+                'Content-Length': chunksize,
+                'Content-Type': type
+                }
+                    res.writeHead(206, head);
+                    file.pipe(res);
+                    } else {    
+                    var head = {
+                'Content-Length': fileSize,
+                'Content-Type': type
+                    }
+                res.writeHead(200, head);
+                fs.createReadStream(url).pipe(res);
+                    }
+            }
+        });
+    } else {
+    res.writeHead(403,{'Content-Type':'text/html'});
+    res.end('Sorry, access to that file is Forbidden');
+    }
+}).listen(8080);
+</code></pre>
+<p>Simply run <code>node app.js</code> and your server shall be running on port 8080. Besides video it can stream all kinds of files.</p>
+</div>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

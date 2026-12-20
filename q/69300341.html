@@ -1,0 +1,95 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>&quot;TypeError: Failed to fetch dynamically imported module&quot; on Vue/Vite vanilla setup</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../topics/data.html">Data</a> · <a href="../javascript.html">JavaScript</a></p>
+<h1>&quot;TypeError: Failed to fetch dynamically imported module&quot; on Vue/Vite vanilla setup</h1>
+<p class="meta"><b>112 votes</b> · asked 2021-09-23 by Fernando H&#x27;.&#x27; · <span class="tag">javascript</span><span class="tag">typescript</span><span class="tag">vue.js</span><span class="tag">webpack</span><span class="tag">vite</span> · <a href="https://stackoverflow.com/questions/69300341/typeerror-failed-to-fetch-dynamically-imported-module-on-vue-vite-vanilla-set">original on Stack Overflow</a></p>
+<p>We have a vanilla Vue/Vite setup and I'm receiving <code>TypeError: Failed to fetch dynamically imported module</code> on sentry logs.</p>
+<p>It seems like the errors are correlated in time with new deployment to prod, although I don't have enough data to confirm. It doesn't happen on local and appears only on deployed code.<br />
+I've seen some similar questions for react's setups, but none with a satisfactory response.<br />
+I've also found a <a href="https://stackoverflow.com/questions/61488617/uncaught-in-promise-typeerror-failed-to-fetch-dynamically-imported-module">similar question regarding dynamically imported svgs</a>, but our errors happen for full components.</p>
+<p>The only place where we use dynamic imported components is on routing:</p>
+<pre class="lang-js prettyprint-override"><code>export const router = createRouter({
+  history: routerHistory,
+  strict: true,
+  routes: [
+    {
+      path: '/',
+      name: routes.homepage.name,
+      component: () =&gt; import('@/views/Home.vue'),
+      children: [
+        {
+          path: '/overview',
+          name: routes.overview.name,
+          component: () =&gt; import('@/views/Overview.vue'),
+        },
+        // other similar routes
+      ],
+    },
+  ],
+});
+</code></pre>
+<p>Our deps versions:</p>
+<pre class="lang-js prettyprint-override"><code>    &quot;vue&quot;: &quot;^3.0.9&quot;,
+    &quot;vue-router&quot;: &quot;^4.0.5&quot;,
+    &quot;vite&quot;: &quot;^2.0.5&quot;,
+</code></pre>
+<p>Any additional information on this issue and how to debug it would be much appreciated!</p>
+
+<div class="ans acc"><p class="meta"><b>121 votes</b> · ✔ accepted answer · by domnantas · 2022-10-13 · <a href="https://stackoverflow.com/a/74057337">original</a></p><p>When you dynamically import a route/component, during build it creates a separate chunk. By default, chunk filenames are <em>hashed</em> according to their content – <code>Overview.abc123.js</code>. If you don't change the component code, the hash remains the same. If the component code changes, the hash changes too - <code>Overview.32ab1c.js</code>. This is great for caching.</p>
+<p>Now this is what happens when you get this error:</p>
+<ol>
+<li>You deploy the application</li>
+<li>Your Home chunk has a link to <code>/overview</code> route, which would load <code>Overview.abc123.js</code></li>
+<li>Client visits your site</li>
+<li>You make changes in your code, not necessarily to the Overview component itself, but maybe to some children components that Overview imports.</li>
+<li>You deploy changes, and Overview is built with a different hash now - <code>Overview.32ab1c.js</code></li>
+<li>Client clicks on <code>/overview</code> link - gets the <code>Failed to fetch dynamically imported module</code> error, because <code>Overview.abc123.js</code> no longer exists</li>
+</ol>
+<p>That is why the errors correlate with deployments. One way to fix it is to not use lazy loaded routes, but that's not a great solution when you have many heavy routes - it will make your main bundle large</p>
+</div>
+<div class="ans"><p class="meta"><b>55 votes</b> · by Wouter Sioen · 2022-12-20 · <a href="https://stackoverflow.com/a/74861436">original</a></p><p>The accepted answer correctly explains when this error is triggered but does not really provide a good solution.</p>
+<p>The way I fixed this is by using an error handler on the router. This error handler makes sure that when this error occurs (so thus when a new version of the app is deployed), the next route change triggers a hard reload of the page instead of dynamically loading the modules. The code looks like this:</p>
+<pre><code>router.onError((error, to) =&gt; {
+  if (error.message.includes('Failed to fetch dynamically imported module') || error.message.includes(&quot;Importing a module script failed&quot;)) {
+    window.location = to.fullPath
+  }
+})
+</code></pre>
+<p>Where <code>router</code> is your vue-router instance.</p>
+</div>
+<div class="ans"><p class="meta"><b>27 votes</b> · by Ilyich · 2022-04-23 · <a href="https://stackoverflow.com/a/71978673">original</a></p><p>In my case the error was caused by not adding <code>.vue</code> extension to module name.</p>
+<pre><code>import MyComponent from 'components/MyComponent'
+</code></pre>
+<p>It worked in webpack setup, but with Vite file extension is required:</p>
+<pre><code>import MyComponent from 'components/MyComponent.vue'
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>26 votes</b> · by thomas · 2021-10-20 · <a href="https://stackoverflow.com/a/69656201">original</a></p><p>I had the exact same issue. In my case some routes worked and some didn't. The solution was relatively easy. I just restarted the dev server.</p>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by penguinflip · 2024-05-09 · <a href="https://stackoverflow.com/a/78454579">original</a></p><p>For anyone, like me, who lands here looking for a solution, Vite have added this event:</p>
+<blockquote>
+<p>&quot;vite:preloadError&quot;</p>
+</blockquote>
+<p>So you can do something like:</p>
+<pre class="lang-js prettyprint-override"><code>window.addEventListener('vite:preloadError', (event) =&gt; {
+  window.location.reload() // for example, refresh the page
+})
+</code></pre>
+<p><a href="https://vitejs.dev/guide/build#load-error-handling" rel="noreferrer">See docs</a>.</p>
+<p>This was added as part of <a href="https://github.com/vitejs/vite/blob/main/packages/vite/CHANGELOG.md#440-2023-07-06" rel="noreferrer">v4.4</a>, via this <a href="https://github.com/vitejs/vite/commit/2eca54e" rel="noreferrer">commit</a>.
+Which caught me out, as I had to update my vite package.</p>
+</div>
+<div class="ans"><p class="meta"><b>13 votes</b> · by Giedrius · 2023-08-10 · <a href="https://stackoverflow.com/a/76874399">original</a></p><p>Wouter Sioen's solution is good, but after this fix I encountered another problem when chunkLoad error occurs: Cannot read properties of undefined (reading 'fullPath'). My solution to that was:</p>
+<pre><code>router.onError((error, to) =&gt; {
+  if (
+    error.message.includes('Failed to fetch dynamically imported module') ||
+    error.message.includes('Importing a module script failed')
+  ) {
+    if (!to?.fullPath) {
+      window.location.reload();
+    } else {
+      window.location = to.fullPath;
+    }
+  }
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 19 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

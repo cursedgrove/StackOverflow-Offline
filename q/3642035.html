@@ -1,0 +1,187 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>jQuery&#x27;s append is not working with an SVG element</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../html.html">HTML</a></p>
+<h1>jQuery&#x27;s append is not working with an SVG element</h1>
+<p class="meta"><b>221 votes</b> · asked 2010-09-04 by 1521237 · <span class="tag">jquery</span><span class="tag">html</span><span class="tag">svg</span> · <a href="https://stackoverflow.com/questions/3642035/jquerys-append-is-not-working-with-an-svg-element">original on Stack Overflow</a></p>
+<p>Assuming this:</p>
+<pre class="lang-html prettyprint-override"><code>&lt;html&gt;
+    &lt;head&gt;
+        &lt;script type=&quot;text/javascript&quot; src=&quot;jquery.js&quot;&gt;&lt;/script&gt;
+        &lt;script type=&quot;text/javascript&quot;&gt;
+            $(document).ready(function(){
+             $(&quot;svg&quot;).append('&lt;circle cx=&quot;100&quot; cy=&quot;50&quot; r=&quot;40&quot; stroke=&quot;black&quot; stroke-width=&quot;2&quot; fill=&quot;red&quot;/&gt;');
+            });
+        &lt;/script&gt;
+    &lt;/head&gt;
+
+    &lt;body&gt;
+        &lt;svg xmlns:svg=&quot;http://www.w3.org/2000/svg&quot; xmlns=&quot;http://www.w3.org/2000/svg&quot; viewBox=&quot;0 0 200 100&quot; width=&quot;200px&quot; height=&quot;100px&quot;&gt;
+        &lt;/svg&gt;
+    &lt;/body&gt;
+</code></pre>
+<p>Why don't I see anything?</p>
+
+<div class="ans acc"><p class="meta"><b>269 votes</b> · ✔ accepted answer · by bobince · 2010-09-04 · <a href="https://stackoverflow.com/a/3642265">original</a></p><p>When you pass a markup string into <code>$</code>, it's parsed as HTML using the browser's <code>innerHTML</code> property on a <code>&lt;div&gt;</code> (or other suitable container for special cases like <code>&lt;tr&gt;</code>). <code>innerHTML</code> can't parse SVG or other non-HTML content, and even if it could it wouldn't be able to tell that <code>&lt;circle&gt;</code> was supposed to be in the SVG namespace.</p>
+<p><code>innerHTML</code> is not available on SVGElement—it is a property of HTMLElement only. Neither is there currently an <code>innerSVG</code> property or other way(*) to parse content into an SVGElement. For this reason you should use <a href="https://en.wikipedia.org/wiki/Document_Object_Model" rel="nofollow noreferrer">DOM</a>-style methods. jQuery doesn't give you easy access to the namespaced methods needed to create SVG elements. Really jQuery isn't designed for use with SVG at all and many operations may fail.</p>
+<p>HTML5 promises to let you use <code>&lt;svg&gt;</code> without an <code>xmlns</code> inside a plain HTML (<code>text/html</code>) document in the future. But this is just a parser hack(**), the SVG content will still be SVGElements in the SVG namespace, and not HTMLElements, so you'll not be able to use <code>innerHTML</code> even though they <em>look</em> like part of an HTML document.</p>
+<p>However, for today's browsers you must use <em>X</em>HTML (properly served as <code>application/xhtml+xml</code>; save with the .xhtml file extension for local testing) to get SVG to work at all. (It kind of makes sense to anyway; SVG is a properly XML-based standard.) This means you'd have to escape the <code>&lt;</code> symbols inside your script block (or enclose in a <a href="https://en.wikipedia.org/wiki/CDATA" rel="nofollow noreferrer">CDATA</a> section), and include the <a href="https://en.wikipedia.org/wiki/XHTML" rel="nofollow noreferrer">XHTML</a> <code>xmlns</code> declaration. Example:</p>
+<pre><code>&lt;!DOCTYPE html&gt;
+&lt;html xmlns=&quot;http://www.w3.org/1999/xhtml&quot;&gt;&lt;head&gt;
+&lt;/head&gt;&lt;body&gt;
+    &lt;svg id=&quot;s&quot; xmlns=&quot;http://www.w3.org/2000/svg&quot;/&gt;
+    &lt;script type=&quot;text/javascript&quot;&gt;
+        function makeSVG(tag, attrs) {
+            var el= document.createElementNS('http://www.w3.org/2000/svg', tag);
+            for (var k in attrs)
+                el.setAttribute(k, attrs[k]);
+            return el;
+        }
+
+        var circle= makeSVG('circle', {cx: 100, cy: 50, r:40, stroke: 'black', 'stroke-width': 2, fill: 'red'});
+        document.getElementById('s').appendChild(circle);
+        circle.onmousedown= function() {
+            alert('hello');
+        };
+    &lt;/script&gt;
+&lt;/body&gt;&lt;/html&gt;
+</code></pre>
+<p>*: well, there's DOM Level 3 LS's <a href="http://www.w3.org/TR/DOM-Level-3-LS/load-save.html#LS-LSParser-parseWithContext" rel="nofollow noreferrer">parseWithContext</a>, but browser support is very poor. Edit to add: however, whilst you can't inject markup into an SVGElement, you could inject a new SVGElement into an HTMLElement using <code>innerHTML</code>, then transfer it to the desired target. It'll likely be a bit slower though:</p>
+<pre><code>&lt;script type=&quot;text/javascript&quot;&gt;&lt;![CDATA[
+    function parseSVG(s) {
+        var div= document.createElementNS('http://www.w3.org/1999/xhtml', 'div');
+        div.innerHTML= '&lt;svg xmlns=&quot;http://www.w3.org/2000/svg&quot;&gt;'+s+'&lt;/svg&gt;';
+        var frag= document.createDocumentFragment();
+        while (div.firstChild.firstChild)
+            frag.appendChild(div.firstChild.firstChild);
+        return frag;
+    }
+
+    document.getElementById('s').appendChild(parseSVG(
+        '&lt;circle cx=&quot;100&quot; cy=&quot;50&quot; r=&quot;40&quot; stroke=&quot;black&quot; stroke-width=&quot;2&quot; fill=&quot;red&quot; onmousedown=&quot;alert(\'hello\');&quot;/&gt;'
+    ));
+]]&gt;&lt;/script&gt;
+</code></pre>
+<p>**: I hate the way the authors of HTML5 seem to be scared of XML and determined to shoehorn XML-based features into the crufty mess that is HTML. XHTML solved these problems years ago.</p>
+</div>
+<div class="ans"><p class="meta"><b>176 votes</b> · by Timo Kähkönen · 2012-11-30 · <a href="https://stackoverflow.com/a/13654655">original</a></p><p>The <a href="https://stackoverflow.com/a/3642265/1691517">accepted answer</a> shows a too-complicated way. As Forresto claims in <a href="https://stackoverflow.com/a/7381068/1691517">his answer</a>, &quot;<em>it does seem to add them in the DOM explorer, but not on the screen</em>&quot; and the reason for this is different namespaces for HTML and SVG.</p>
+<p>The easiest workaround is to &quot;refresh&quot; the whole SVG image. After appending a circle (or other elements), use this:</p>
+<pre><code>$(&quot;body&quot;).html($(&quot;body&quot;).html());
+</code></pre>
+<p>This does the trick. The circle is on the screen.</p>
+<p>Or if you want, use a container <a href="https://en.wikipedia.org/wiki/HTML_element#Other_block_elements" rel="nofollow noreferrer">div</a>:</p>
+<pre><code>$(&quot;#cont&quot;).html($(&quot;#cont&quot;).html());
+</code></pre>
+<p>And wrap your 'svg' element inside a container 'div':</p>
+<pre><code>&lt;div id=&quot;cont&quot;&gt;
+    &lt;svg xmlns:svg=&quot;http://www.w3.org/2000/svg&quot; xmlns=&quot;http://www.w3.org/2000/svg&quot; viewBox=&quot;0 0 200 100&quot; width=&quot;200px&quot; height=&quot;100px&quot;&gt;
+    &lt;/svg&gt;
+&lt;/div&gt;
+</code></pre>
+<p>The functional example:
+<a href="http://jsbin.com/ejifab/1/edit" rel="nofollow noreferrer">http://jsbin.com/ejifab/1/edit</a></p>
+<p>The advantages of this technique:</p>
+<ul>
+<li>you can edit an existing SVG image (that is already in the <a href="https://en.wikipedia.org/wiki/Document_Object_Model" rel="nofollow noreferrer">DOM</a>), e.g., created using <a href="https://en.wikipedia.org/wiki/Rapha%C3%ABl_(JavaScript_library)" rel="nofollow noreferrer">Raphaël</a> or like in your example &quot;hard coded&quot; without scripting.</li>
+<li>you can add complex element structures as strings, e.g., <code>$('svg').prepend('&lt;defs&gt;&lt;marker&gt;&lt;/marker&gt;&lt;mask&gt;&lt;/mask&gt;&lt;/defs&gt;');</code> like you do in jQuery.</li>
+<li>after the elements are appended and made visible on the screen using <code>$(&quot;#cont&quot;).html($(&quot;#cont&quot;).html());</code>, their attributes can be edited using jQuery.</li>
+</ul>
+<hr />
+<p>EDIT:</p>
+<p>The above technique works with hard coded or DOM manipulated (= document.createElementNS, etc.) SVG only. If Raphael is used for creating elements, (according to my tests) the linking between Raphael objects and SVG DOM is broken if <code>$(&quot;#cont&quot;).html($(&quot;#cont&quot;).html());</code> is used. The workaround to this is not to use <code>$(&quot;#cont&quot;).html($(&quot;#cont&quot;).html());</code> at all and instead of it use dummy SVG document.</p>
+<p>This dummy SVG is first a textual representation of the SVG document and contains only elements that are needed. If we want, e.g., to add a filter element to Raphaël document, the dummy could be something like <code>&lt;svg id=&quot;dummy&quot; style=&quot;display:none&quot;&gt;&lt;defs&gt;&lt;filter&gt;&lt;!-- Filter definitons --&gt;&lt;/filter&gt;&lt;/defs&gt;&lt;/svg&gt;</code>. The textual representation is first converted to DOM using jQuery's $(&quot;body&quot;).append() method. And when the (filter) element is in DOM, it can be queried using standard jQuery methods and appended to the main SVG document which is created by Raphael.</p>
+<p>Why this dummy is needed? Why not to add a filter element strictly to Raphael created document? If you try it using, e.g., <code>$(&quot;svg&quot;).append(&quot;&lt;circle ... /&gt;&quot;)</code>, it is created as an HTML element and nothing is on screen as described in answers. <strong>But if the whole SVG document is appended, then the browser handles automatically the namespace conversion of all the elements in SVG document.</strong></p>
+<p>An example enlighten the technique:</p>
+<pre><code>// Add a Raphaël SVG document to container element
+var p = Raphael(&quot;cont&quot;, 200, 200);
+
+// Add id for easy access
+$(p.canvas).attr(&quot;id&quot;,&quot;p&quot;);
+
+// Textual representation of element(s) to be added
+var f = '&lt;filter id=&quot;myfilter&quot;&gt;&lt;!-- filter definitions --&gt;&lt;/filter&gt;';
+
+// Create a dummy SVG image with a filter definition
+$(&quot;body&quot;).append('&lt;svg id=&quot;dummy&quot; style=&quot;display:none&quot;&gt;&lt;defs&gt;' + f + '&lt;/defs&gt;&lt;/svg&gt;');
+
+// Append the filter definition to the Raphaël-created SVG image
+$(&quot;#p defs&quot;).append($(&quot;#dummy filter&quot;));
+
+// Remove the dummy
+$(&quot;#dummy&quot;).remove();
+
+// Now we can create Raphaël objects and add filters to them:
+var r = p.rect(10,10,100,100);
+$(r.node).attr(&quot;filter&quot;,&quot;url(#myfilter)&quot;);
+</code></pre>
+<p>A full working demo of this technique is here: <a href="http://jsbin.com/ilinan/1/edit" rel="nofollow noreferrer">http://jsbin.com/ilinan/1/edit</a>.</p>
+<p>(I have (yet) no idea, why <code>$(&quot;#cont&quot;).html($(&quot;#cont&quot;).html());</code> doesn't work when using Raphaël. It would be very short hack.)</p>
+</div>
+<div class="ans"><p class="meta"><b>40 votes</b> · by nategood · 2013-05-19 · <a href="https://stackoverflow.com/a/16641960">original</a></p><p>The increasingly popular <a href="https://d3js.org/" rel="nofollow noreferrer">D3</a> library handles the oddities of appending/manipulating SVG images very nicely.  You may want to consider using it as opposed to the jQuery hacks mentioned here.</p>
+<p>HTML</p>
+<pre><code>&lt;svg xmlns=&quot;http://www.w3.org/2000/svg&quot;&gt;&lt;/svg&gt;
+</code></pre>
+<p>JavaScript</p>
+<pre><code>var circle = d3.select(&quot;svg&quot;).append(&quot;circle&quot;)
+    .attr(&quot;r&quot;, &quot;10&quot;)
+    .attr(&quot;style&quot;, &quot;fill:white;stroke:black;stroke-width:5&quot;);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>27 votes</b> · by forresto · 2011-09-11 · <a href="https://stackoverflow.com/a/7381068">original</a></p><p>jQuery can't append elements to <code>&lt;svg&gt;</code> (it does seem to add them in the DOM explorer, but not on the screen).</p>
+<p>One workaround is to append an <code>&lt;svg&gt;</code> with all of the elements that you need to the page, and then modify the attributes of the elements using <code>.attr()</code>.</p>
+<pre><code>$('body')
+  .append($('&lt;svg&gt;&lt;circle id=&quot;c&quot; cx=&quot;10&quot; cy=&quot;10&quot; r=&quot;10&quot; fill=&quot;green&quot; /&gt;&lt;/svg&gt;'))
+  .mousemove( function (e) {
+      $(&quot;#c&quot;).attr({
+          cx: e.pageX,
+          cy: e.pageY
+      });
+  });
+</code></pre>
+<p><a href="http://jsfiddle.net/8FBjb/1/" rel="nofollow noreferrer">A JSFiddle</a>.</p>
+</div>
+<div class="ans"><p class="meta"><b>22 votes</b> · by Chris Dolphin · 2013-12-30 · <a href="https://stackoverflow.com/a/20852029">original</a></p><p>I haven't seen someone mention this method but <code>document.createElementNS()</code> is helpful in this instance.</p>
+
+<p>You can create the elements using vanilla Javascript as normal DOM nodes with the correct namespace and then jQuery-ify them from there. Like so:</p>
+
+<pre><code>var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'),
+    circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+
+var $circle = $(circle).attr({ //All your attributes });
+
+$(svg).append($circle);
+</code></pre>
+
+<p>The only down side is that you have to create each SVG element with the right namespace individually or it won't work.</p>
+</div>
+<div class="ans"><p class="meta"><b>19 votes</b> · by Matthieu Charbonnier · 2016-03-30 · <a href="https://stackoverflow.com/a/36305466">original</a></p><p>Found an easy way which works with all browsers I have (Chrome 49, Edge 25, Firefox 44, IE11, Safari 5 [Win], Safari 8 (MacOS)) :</p>
+
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="false" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>// Clean svg content (if you want to update the svg's objects)
+// Note : .html('') doesn't works for svg in some browsers
+$('#svgObject').empty();
+// add some objects
+$('#svgObject').append('&lt;polygon class="svgStyle" points="10,10 50,10 50,50 10,50 10,10" /&gt;');
+$('#svgObject').append('&lt;circle class="svgStyle" cx="100" cy="30" r="25"/&gt;');
+
+// Magic happens here: refresh DOM (you must refresh svg's parent for Edge/IE and Safari)
+$('#svgContainer').html($('#svgContainer').html());</code></pre>
+<pre class="snippet-code-css lang-css prettyprint-override"><code>.svgStyle
+{
+  fill:cornflowerblue;
+  fill-opacity:0.2;
+  stroke-width:2;
+  stroke-dasharray:5,5;
+  stroke:black;
+}</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;script src="https://ajax.googleapis.com/ajax/libs/jquery/2.1.1/jquery.min.js"&gt;&lt;/script&gt;
+
+&lt;div id="svgContainer"&gt;
+  &lt;svg id="svgObject" height="100" width="200"&gt;&lt;/svg&gt;
+&lt;/div&gt;
+
+&lt;span&gt;It works if two shapes (one square and one circle) are displayed above.&lt;/span&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<p class="meta">Showing 6 of 18 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

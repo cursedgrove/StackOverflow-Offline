@@ -1,0 +1,217 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Remove All Event Listeners of Specific Type</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>Remove All Event Listeners of Specific Type</h1>
+<p class="meta"><b>264 votes</b> · asked 2013-10-19 by J S · <span class="tag">javascript</span><span class="tag">events</span> · <a href="https://stackoverflow.com/questions/19469881/remove-all-event-listeners-of-specific-type">original on Stack Overflow</a></p>
+<p>I want to remove all event listeners of a specific type that were added using <code>addEventListener()</code>. All the resources I'm seeing are saying you need to do this:</p>
+
+<pre><code>elem.addEventListener('mousedown',specific_function);
+elem.removeEventListener('mousedown',specific_function);
+</code></pre>
+
+<p>But I want to be able to clear it without knowing what it is currently, like this:</p>
+
+<pre><code>elem.addEventListener('mousedown',specific_function);
+elem.removeEventListener('mousedown');
+</code></pre>
+
+<div class="ans acc"><p class="meta"><b>297 votes</b> · ✔ accepted answer · by plalx · 2013-10-19 · <a href="https://stackoverflow.com/a/19470348">original</a></p><p>That is not possible without intercepting <code>addEventListener</code> calls and keep track of the listeners or use a library that allows such features unfortunately. It would have been if the listeners collection was accessible but the <a href="https://stackoverflow.com/questions/7810534/have-any-browsers-implemented-the-dom3-eventlistenerlist">feature wasn't implemented</a>.</p>
+
+<p>The closest thing you can do is to remove all listeners by cloning the element, which will not clone the listeners collection.</p>
+
+<p><em>Note: This will also remove listeners on element's children.</em></p>
+
+<pre><code>var el = document.getElementById('el-id'),
+    elClone = el.cloneNode(true);
+
+el.parentNode.replaceChild(elClone, el);
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>124 votes</b> · by Chris Middleton · 2017-10-27 · <a href="https://stackoverflow.com/a/46986927">original</a></p><p>If your only goal by removing the listeners is to stop them from running, you can add an event listener to the window capturing and canceling all events of the given type:</p>
+<pre><code>window.addEventListener(type, function(event) {
+    event.stopImmediatePropagation();
+}, true);
+</code></pre>
+<p>Passing in <code>true</code> for the third parameter causes the event to be captured on the way down. Stopping propagation means that the event never reaches the listeners that are listening for it.</p>
+<p>Keep in mind though that this has very limited use as you can't add new listeners for the given type (they will all be blocked). There are ways to get around this somewhat, e.g., by firing a new kind of event that only your listeners would know to listen for. Here is how you can do that:</p>
+<pre><code>window.addEventListener('click', function (event) {
+    // (note: not cross-browser)
+    var event2 = new CustomEvent('click2', {detail: {original: event}});
+    event.target.dispatchEvent(event2);
+    event.stopPropagation();
+}, true);
+
+element.addEventListener('click2', function(event) {
+    if (event.detail &amp;&amp; event.detail.original) {
+        event = event.detail.original
+    }
+    // Do something with event
+});
+</code></pre>
+<p>However, note that this may not work as well for fast events like mousemove, given that the re-dispatching of the event introduces a delay.</p>
+<p>Better would be to just keep track of the listeners added in the first place, as outlined in Martin Wantke's answer, if you need to do this.</p>
+<p>As a reference: <a href="https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener" rel="noreferrer">https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener</a> says the 3rd parameter is either an object with configuration or a boolean, the boolean being a shortcut for the &quot;capture&quot; configuration. Capture means the event will be passed to this callback &quot;before&quot; any other registered handler.</p>
+</div>
+<div class="ans"><p class="meta"><b>34 votes</b> · by Martin Wantke · 2017-11-04 · <a href="https://stackoverflow.com/a/47117084">original</a></p><p>You must override EventTarget.prototype.addEventListener to build an trap function for logging all 'add listener' calls. Something like this:</p>
+
+<pre><code>var _listeners = [];
+
+EventTarget.prototype.addEventListenerBase = EventTarget.prototype.addEventListener;
+EventTarget.prototype.addEventListener = function(type, listener)
+{
+    _listeners.push({target: this, type: type, listener: listener});
+    this.addEventListenerBase(type, listener);
+};
+</code></pre>
+
+<p>Then you can build an EventTarget.prototype.removeEventListener<strong>s</strong>:</p>
+
+<pre><code>EventTarget.prototype.removeEventListeners = function(targetType)
+{
+    for(var index = 0; index != _listeners.length; index++)
+    {
+        var item = _listeners[index];
+
+        var target = item.target;
+        var type = item.type;
+        var listener = item.listener;
+
+        if(target == this &amp;&amp; type == targetType)
+        {
+            this.removeEventListener(type, listener);
+        }
+    }
+}
+</code></pre>
+
+<p>In ES6 you can use a Symbol, to hide the original function and the list of all added listener directly in the instantiated object self.</p>
+
+<pre><code>(function()
+{
+    let target = EventTarget.prototype;
+    let functionName = 'addEventListener';
+    let func = target[functionName];
+
+    let symbolHidden = Symbol('hidden');
+
+    function hidden(instance)
+    {
+        if(instance[symbolHidden] === undefined)
+        {
+            let area = {};
+            instance[symbolHidden] = area;
+            return area;
+        }
+
+        return instance[symbolHidden];
+    }
+
+    function listenersFrom(instance)
+    {
+        let area = hidden(instance);
+        if(!area.listeners) { area.listeners = []; }
+        return area.listeners;
+    }
+
+    target[functionName] = function(type, listener)
+    {
+        let listeners = listenersFrom(this);
+
+        listeners.push({ type, listener });
+
+        func.apply(this, [type, listener]);
+    };
+
+    target['removeEventListeners'] = function(targetType)
+    {
+        let self = this;
+
+        let listeners = listenersFrom(this);
+        let removed = [];
+
+        listeners.forEach(item =&gt;
+        {
+            let type = item.type;
+            let listener = item.listener;
+
+            if(type == targetType)
+            {
+                self.removeEventListener(type, listener);
+            }
+        });
+    };
+})();
+</code></pre>
+
+<p>You can test this code with this little snipper:</p>
+
+<pre><code>document.addEventListener("DOMContentLoaded", event =&gt; { console.log('event 1'); });
+document.addEventListener("DOMContentLoaded", event =&gt; { console.log('event 2'); });
+document.addEventListener("click", event =&gt; { console.log('click event'); });
+
+document.dispatchEvent(new Event('DOMContentLoaded'));
+document.removeEventListeners('DOMContentLoaded');
+document.dispatchEvent(new Event('DOMContentLoaded'));
+// click event still works, just do a click in the browser
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>18 votes</b> · by Thomas Higginbotham · 2021-09-17 · <a href="https://stackoverflow.com/a/69225064">original</a></p><p>A modern way to remove event listeners without referencing the original function is to use <a href="https://developer.mozilla.org/en-US/docs/Web/API/AbortController" rel="noreferrer">AbortController</a>. A caveat being that you can only abort the listeners that you added yourself.</p>
+<p><div class="snippet" data-lang="js" data-hide="false" data-console="true" data-babel="false">
+<div class="snippet-code">
+<pre class="snippet-code-js lang-js prettyprint-override"><code>const buttonOne = document.querySelector('#button-one');
+const buttonTwo = document.querySelector('#button-two');
+const abortController = new AbortController();
+
+// Add multiple click event listeners to button one
+buttonOne.addEventListener(
+  'click',
+  () =&gt; alert('First'),
+  { signal: abortController.signal }
+);
+
+buttonOne.addEventListener(
+  'click',
+  () =&gt; alert('Second'),
+  { signal: abortController.signal }
+);
+
+// Add listener to remove first button's listeners
+buttonTwo.addEventListener(
+  'click',
+  () =&gt; abortController.abort()
+);</code></pre>
+<pre class="snippet-code-html lang-html prettyprint-override"><code>&lt;p&gt;The first button will fire two alert dialogs when clicked. Click the second button to remove those listeners from the first button.&lt;/p&gt;
+
+&lt;button type="button" id="button-one"&gt;Click for alerts&lt;/button&gt;
+&lt;button type="button" id="button-two"&gt;Remove listeners&lt;/button&gt;</code></pre>
+</div>
+</div>
+</p>
+</div>
+<div class="ans"><p class="meta"><b>16 votes</b> · by Chris Hayes · 2020-09-14 · <a href="https://stackoverflow.com/a/63890965">original</a></p><h2>Remove all listeners on a global event</h2>
+<pre><code>element.onmousedown = null;
+</code></pre>
+<p>now you can go back to adding event listeners via</p>
+<pre><code>element.addEventListener('mousedown', handler, ...);
+</code></pre>
+<p>This solution only works on &quot;Global&quot; events. Custom events won't work. Here's a list of all global events: <a href="https://developer.mozilla.org/en-US/docs/Web/API/GlobalEventHandlers" rel="noreferrer">https://developer.mozilla.org/en-US/docs/Web/API/GlobalEventHandlers</a></p>
+</div>
+<div class="ans"><p class="meta"><b>10 votes</b> · by PaladinMattt · 2017-07-18 · <a href="https://stackoverflow.com/a/45174013">original</a></p><p>I know this is old, but I had a similar issue with no real answers, where I wanted to remove all <code>keydown</code> event listeners from the document.  Instead of removing them, I override the <code>addEventListener</code> to ignore them before they were even added, similar to Toms answer above, by adding this before any other scripts are loaded:</p>
+<pre><code>&lt;script type=&quot;text/javascript&quot;&gt;
+    var current = document.addEventListener;
+    document.addEventListener = function (type, listener) {
+        if(type ==&quot;keydown&quot;)
+        {
+            //do nothing
+        }
+        else
+        {
+            var args = [];
+            args[0] = type;
+            args[1] = listener;
+            current.apply(this, args);
+        }
+    };
+&lt;/script&gt;
+</code></pre>
+</div>
+<p class="meta">Showing 6 of 12 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>

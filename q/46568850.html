@@ -1,0 +1,123 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>What is Firebase Firestore &#x27;Reference&#x27; data type good for?</title><link rel="stylesheet" href="../style.css"></head><body data-root="../" data-section="questions" data-tree="" data-path=""><main><p class="meta"><a href="../questions.html">Questions</a> › <a href="../javascript.html">JavaScript</a></p>
+<h1>What is Firebase Firestore &#x27;Reference&#x27; data type good for?</h1>
+<p class="meta"><b>316 votes</b> · asked 2017-10-04 by Jürgen Brandstetter · <span class="tag">javascript</span><span class="tag">node.js</span><span class="tag">firebase</span><span class="tag">google-cloud-platform</span><span class="tag">google-cloud-firestore</span> · <a href="https://stackoverflow.com/questions/46568850/what-is-firebase-firestore-reference-data-type-good-for">original on Stack Overflow</a></p>
+<p>I'm just exploring the new Firebase Firestore and it contains a data type called <a href="https://docs.cloud.google.com/firestore/native/docs/concepts/data-types" rel="nofollow noreferrer"><code>reference</code></a>. It is not clear to me what this does.</p>
+<ul>
+<li>Is it like foreign key?</li>
+<li>Can it be used to point to a collection that is located somewhere else?</li>
+<li>If <code>reference</code> is an actual reference, can I use it for queries? For example can I have a reference that points directly to the user, instead of storing the userId in a text field? And can I use this user reference for querying?</li>
+</ul>
+
+<div class="ans acc"><p class="meta"><b>141 votes</b> · ✔ accepted answer · by Gil Gilbert · 2017-10-04 · <a href="https://stackoverflow.com/a/46570119">original</a></p><p>References are very much like foreign keys.</p>
+
+<p>The currently released SDKs cannot store references to other projects. Within a project, references can point to any other document in any other collection.</p>
+
+<p>You can use references in queries like any other value: for filtering, ordering, and for paging (startAt/startAfter).</p>
+
+<p>Unlike foreign keys in a SQL database, references are not useful for performing joins in a single query. You can use them for dependent lookups (which seem join like), but be careful because each hop will result in another round trip to the server.</p>
+</div>
+<div class="ans"><p class="meta"><b>207 votes</b> · by Ben Cochrane · 2017-12-06 · <a href="https://stackoverflow.com/a/47673346">original</a></p><p>Adding below what worked for me using references in Firestore.</p>
+<p>As the other answers say, it's like a foreign key. The reference attribute  doesn't return the data of the reference doc though. For example, I have a list of products, with a userRef reference as one of the attributes on the product. Getting the list of products, gives me the reference of the user that created that product. But it doesn't give me the details of the user in that reference. I've used other back end as a services with pointers before that have a &quot;populate: true&quot; flag that gives the user details back instead of just the reference id of the user, which would be great to have here (hopefully a future improvement).</p>
+<p>Below is some example code that I used to set the reference as well as get the collection of products list then get the user details from the user reference id given.</p>
+<p><strong>Set a reference on a collection:</strong></p>
+<pre><code>let data = {
+  name: 'productName',
+  size: 'medium',
+  userRef: db.doc('users/' + firebase.auth().currentUser.uid)
+};
+db.collection('products').add(data);
+</code></pre>
+<p><strong>Get a collection (products) and all references on each document (user details):</strong></p>
+<pre><code>db.collection('products').get()
+    .then(res =&gt; {
+      vm.mainListItems = [];
+      res.forEach(doc =&gt; {
+        let newItem = doc.data();
+        newItem.id = doc.id;
+        if (newItem.userRef) {
+          newItem.userRef.get()
+          .then(res =&gt; { 
+            newItem.userData = res.data() 
+            vm.mainListItems.push(newItem);
+          })
+          .catch(err =&gt; console.error(err));
+        } else {
+          vm.mainListItems.push(newItem);  
+        }
+        
+      });
+    })
+    .catch(err =&gt; { console.error(err) });
+</code></pre>
+</div>
+<div class="ans"><p class="meta"><b>35 votes</b> · by Aswin Kumar · 2019-05-19 · <a href="https://stackoverflow.com/a/56211902">original</a></p><p>For those looking for a Javascript solution to querying by reference - the concept is that, you need to use a 'document reference' object in the query statement</p>
+
+<pre><code>teamDbRef = db.collection('teams').doc('CnbasS9cZQ2SfvGY2r3b'); /* CnbasS9cZQ2SfvGY2r3b being the collection ID */
+//
+//
+db.collection("squad").where('team', '==', teamDbRef).get().then((querySnapshot) =&gt; {
+  //
+}).catch(function(error) {
+  //
+});
+</code></pre>
+
+<p>(Kudos to the answer here: <a href="https://stackoverflow.com/a/53141199/1487867">https://stackoverflow.com/a/53141199/1487867</a>)</p>
+</div>
+<div class="ans"><p class="meta"><b>12 votes</b> · by Vikum Dheemantha · 2021-10-17 · <a href="https://stackoverflow.com/a/69610456">original</a></p><p>A lot of answers mentioned it is just a reference to another document but does not return data for that reference but we can use it to fetch data separately.</p>
+<p>Here is an example of how you could use it in the firebase <code>JavaScript SDK 9, modular</code> version.</p>
+<p>let's assume your firestore have a collection called <code>products</code> and it contains the following document.</p>
+<pre><code>{
+  name: 'productName',
+  size: 'medium',
+  userRef: 'user/dfjalskerijfs'
+}
+</code></pre>
+<p>here users have a reference to a document in the <code>users</code> collection. we can use the following code segment to get the product and then retrieve the user from the reference.</p>
+<pre><code>import { collection, getDocs, getDoc, query, where } from &quot;firebase/firestore&quot;;
+import { db } from &quot;./main&quot;; // firestore db object
+
+let productsWithUser = []
+const querySnaphot = await getDocs(collection(db, 'products'));
+querySnapshot.forEach(async (doc) =&gt; {
+  let newItem = {id: doc.id, ...doc.data()};
+  if(newItem.userRef) {
+    let userData = await getDoc(newItem.userRef);
+    if(userData.exists()) {
+      newItem.userData = {userID: userData.id, ...userData.data()}
+    }
+    productwithUser.push(newItem);
+  } else {
+    productwithUser.push(newItem);
+  }
+});
+</code></pre>
+<p>here <code>collection, getDocs, getDoc, query, where</code> are firestore related modules we can use to get data whenever necessary. we use user reference returned from the <code>products</code> document directly to fetch the user document for that reference using the following code,</p>
+<pre><code>let userData = await getDoc(newItem.userRef);
+</code></pre>
+<p>to read more on how to use modular ver SDK refer to <a href="https://firebase.google.com/docs/firestore/query-data/get-data#web-version-9_5" rel="noreferrer">official documentation</a> to learn more.</p>
+</div>
+<div class="ans"><p class="meta"><b>11 votes</b> · by Pavel Shastov · 2020-09-21 · <a href="https://stackoverflow.com/a/63988555">original</a></p><p>According to the #AskFirebase <a href="https://youtu.be/Elg2zDVIcLo?t=276" rel="noreferrer">https://youtu.be/Elg2zDVIcLo?t=276</a>
+the primary use-case for now is a link in Firebase console UI</p>
+</div>
+<div class="ans"><p class="meta"><b>6 votes</b> · by Super Kai - Kazuya Ito · 2021-12-15 · <a href="https://stackoverflow.com/a/70368630">original</a></p><p>If you don't use <strong>Reference data type</strong>, you need to <strong>update every document</strong>.</p>
+<p>For example, you have 2 collections <strong>&quot;categories&quot;</strong> and <strong>&quot;products&quot;</strong> and you stored the category name <strong>&quot;Fruits&quot;</strong> in <strong>categories</strong> to every document of <strong>&quot;Apple&quot;</strong> and <strong>&quot;Lemon&quot;</strong> in <strong>products</strong> as shown below. But, if you update the category name <strong>&quot;Fruits&quot;</strong> in <strong>categories</strong>, you also need to update the category name <strong>&quot;Fruits&quot;</strong> in every document of <strong>&quot;Apple&quot;</strong> and <strong>&quot;Lemon&quot;</strong> in <strong>products</strong>:</p>
+<pre class="lang-html prettyprint-override"><code>collection | document | field
+
+categories &gt; 67f60ad3 &gt; name: &quot;Fruits&quot;
+</code></pre>
+<pre class="lang-html prettyprint-override"><code>collection | document | field
+
+  products &gt; 32d410a7 &gt; name: &quot;Apple&quot;, category: &quot;Fruits&quot;
+             58d16c57 &gt; name: &quot;Lemon&quot;, category: &quot;Fruits&quot;
+</code></pre>
+<p>But, if you store <strong>the reference of &quot;Fruits&quot;</strong> in <strong>categories</strong> to every document of <strong>&quot;Apple&quot;</strong> and <strong>&quot;Lemon&quot;</strong> in <strong>products</strong>, you don't need to update every document of <strong>&quot;Apple&quot;</strong> and <strong>&quot;Lemon&quot;</strong> when  you update the category name <strong>&quot;Fruits&quot;</strong> in <strong>categories</strong>:</p>
+<pre class="lang-html prettyprint-override"><code>collection | document | field
+
+  products &gt; 32d410a7 &gt; name: &quot;Apple&quot;, category: categories/67f60ad3
+             58d16c57 &gt; name: &quot;Lemon&quot;, category: categories/67f60ad3
+</code></pre>
+<p>This is the goodness of <strong>Reference data type</strong>.</p>
+</div>
+<p class="meta">Showing 6 of 9 answers.</p>
+<hr><p class="meta">From Stack Overflow, by the authors named above, licensed CC BY-SA.</p></main><script src="../site.js"></script></body></html>
